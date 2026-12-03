@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.8] - 2026-12-02
+
 ### Changed
 
 - The JVM binding (`com.x:chatxdk`) now targets Java 8+ instead of Java 17+,
