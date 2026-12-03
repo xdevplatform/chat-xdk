@@ -1,5 +1,6 @@
 package com.x.chatxdk;
 
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.sun.net.httpserver.Headers;
@@ -80,7 +81,7 @@ class FeatureSwitchTest {
         }
         // The public constructors take no feature endpoint: Chat() and Chat(juiceboxConfigJson).
         assertEquals(
-                List.of("", "String"),
+                listOf("", "String"),
                 Arrays.stream(Chat.class.getConstructors())
                         .map(c -> Arrays.stream(c.getParameterTypes())
                                 .map(Class::getSimpleName)
@@ -125,13 +126,13 @@ class FeatureSwitchTest {
             first.setIdentity(new SetIdentityParams("1001", "1"));
             second.setIdentity(new SetIdentityParams("51001", "1"));
             other.setIdentity(new SetIdentityParams("2002", "1"));
-            waitFor("v1 everywhere", () -> List.of(first, second, other).stream()
+            waitFor("v1 everywhere", () -> listOf(first, second, other).stream()
                     .allMatch(chat -> sendVersion(chat).equals("10")));
             List<String> bucketed = server.queries().stream()
                     .filter(query -> !query.isEmpty())
                     .sorted()
                     .collect(Collectors.toList());
-            assertEquals(List.of("bucket=1001", "bucket=2002"), bucketed, server.queries().toString());
+            assertEquals(listOf("bucket=1001", "bucket=2002"), bucketed, server.queries().toString());
         }
     }
 
@@ -218,7 +219,7 @@ class FeatureSwitchTest {
             {200, "not json", 0L},
             {200, "{\"v1_send\":true}", 0L},
             {200, "{\"features\":{\"v1_send\":\"true\"}}", 0L},
-            {200, "{\"features\":{\"v1_send\":true}}" + " ".repeat(64 * 1024), 0L},
+            {200, "{\"features\":{\"v1_send\":true}}" + repeat(" ", 64 * 1024), 0L},
             {200, "{\"features\":{\"v1_send\":true}}", 1000L},
         };
         for (Object[] c : cases) {

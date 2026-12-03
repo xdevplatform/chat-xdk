@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** JVM binding tests (no network). */
@@ -48,7 +49,7 @@ class ChatTest {
         }
         assertNotNull(dir, "tests/fixtures/sdk_vectors.json not found above " + System.getProperty("user.dir"));
         return new ObjectMapper().readTree(
-                Files.readString(dir.resolve("tests/fixtures/sdk_vectors.json"), StandardCharsets.UTF_8));
+                new String(Files.readAllBytes(dir.resolve("tests/fixtures/sdk_vectors.json")), StandardCharsets.UTF_8));
     }
 
     private static JsonNode loadFixture(String name) throws Exception {
@@ -58,7 +59,7 @@ class ChatTest {
         }
         assertNotNull(dir, "tests/fixtures/" + name + " not found above " + System.getProperty("user.dir"));
         return new ObjectMapper().readTree(
-                Files.readString(dir.resolve("tests/fixtures/" + name), StandardCharsets.UTF_8));
+                new String(Files.readAllBytes(dir.resolve("tests/fixtures/" + name)), StandardCharsets.UTF_8));
     }
 
     private static byte[] b64(JsonNode vectors, String field) {
@@ -87,7 +88,7 @@ class ChatTest {
 
     /** The key map of the fixture conversation key, which opens the conversation-key media message and the reply vectors. */
     private static Map<String, byte[]> conversationKeys(JsonNode v) {
-        return Map.of(v.get("event_conversation_key_version").asText(), b64(v, "conversation_key_b64"));
+        return mapOf(v.get("event_conversation_key_version").asText(), b64(v, "conversation_key_b64"));
     }
 
     /** The one {@code action_signatures} entry of a prepared delete or read receipt. */
@@ -125,7 +126,7 @@ class ChatTest {
 
     /** The key map that opens the message-key and link-card vectors. */
     private static Map<String, byte[]> messageKeyConversationKeys(JsonNode v) {
-        return Map.of(
+        return mapOf(
                 v.get("message_key_conversation_key_version").asText(),
                 ChatXdkUtilities.hexToBytes(v.get("message_key_conversation_key_hex").asText()));
     }
@@ -164,7 +165,7 @@ class ChatTest {
     /** Produce a fresh conversation key via a prepared key change (for crypto tests). */
     private static byte[] newConvKey(Chat chat) throws Exception {
         PublicKeyInput input = new PublicKeyInput("910002", chat.getPublicKeys().identity, "1");
-        ConversationKeyChangeParams params = new ConversationKeyChangeParams(List.of(input));
+        ConversationKeyChangeParams params = new ConversationKeyChangeParams(listOf(input));
         params.senderId = "910002";
         params.signingKeyVersion = "1";
         params.conversationId = "conv-1";
@@ -192,16 +193,14 @@ class ChatTest {
             // token_map) must be accepted as-is; the embedded config carries
             // realm public keys and server thresholds that the realms require.
             String xApiConfig =
-                    """
-                    {
-                      "key_store_token_map_json": "{\\"realms\\":[{\\"id\\":\\"aa11\\",\\"address\\":\\"https://realm-b.example/\\"},{\\"id\\":\\"bb22\\",\\"address\\":\\"https://realm-east.example/\\",\\"public_key\\":\\"e8b2\\"}],\\"register_threshold\\":2,\\"recover_threshold\\":2,\\"pin_hashing_mode\\":\\"Standard2019\\"}",
-                      "max_guess_count": 20,
-                      "token_map": [
-                        {"key": "aa11", "value": {"address": "https://realm-b.example/", "token": "t1"}},
-                        {"key": "bb22", "value": {"address": "https://realm-east.example/", "token": "t2"}}
-                      ]
-                    }
-                    """;
+                    "{\n"
+                            + "  \"key_store_token_map_json\": \"{\\\"realms\\\":[{\\\"id\\\":\\\"aa11\\\",\\\"address\\\":\\\"https://realm-b.example/\\\"},{\\\"id\\\":\\\"bb22\\\",\\\"address\\\":\\\"https://realm-east.example/\\\",\\\"public_key\\\":\\\"e8b2\\\"}],\\\"register_threshold\\\":2,\\\"recover_threshold\\\":2,\\\"pin_hashing_mode\\\":\\\"Standard2019\\\"}\",\n"
+                            + "  \"max_guess_count\": 20,\n"
+                            + "  \"token_map\": [\n"
+                            + "    {\"key\": \"aa11\", \"value\": {\"address\": \"https://realm-b.example/\", \"token\": \"t1\"}},\n"
+                            + "    {\"key\": \"bb22\", \"value\": {\"address\": \"https://realm-east.example/\", \"token\": \"t2\"}}\n"
+                            + "  ]\n"
+                            + "}\n";
             chat.updateConfig(xApiConfig); // must not throw
         }
     }
@@ -212,14 +211,12 @@ class ChatTest {
             // A malformed embedded config must error, not silently fall back
             // to the lossy token_map derivation.
             String badConfig =
-                    """
-                    {
-                      "key_store_token_map_json": "not json",
-                      "token_map": [
-                        {"key": "aa11", "value": {"address": "https://realm-b.example/", "token": "t1"}}
-                      ]
-                    }
-                    """;
+                    "{\n"
+                            + "  \"key_store_token_map_json\": \"not json\",\n"
+                            + "  \"token_map\": [\n"
+                            + "    {\"key\": \"aa11\", \"value\": {\"address\": \"https://realm-b.example/\", \"token\": \"t1\"}}\n"
+                            + "  ]\n"
+                            + "}\n";
             ChatXdkException ex =
                     assertThrows(ChatXdkException.class, () -> chat.updateConfig(badConfig));
             assertTrue(ex.getMessage().contains("Invalid key_store_token_map_json"), ex.getMessage());
@@ -407,12 +404,12 @@ class ChatTest {
         for (java.lang.reflect.Field field : Types.AttachmentDescriptor.class.getFields()) {
             assertTrue(java.lang.reflect.Modifier.isFinal(field.getModifiers()), field.getName());
         }
-        Map<Class<?>, List<String>> required = Map.of(
-                EntityDescriptor.class, List.of("start", "end", "entityType"),
-                Types.UrlAttachmentImageDescriptor.class, List.of("mediaHashKey", "filesizeBytes", "filename"),
+        Map<Class<?>, List<String>> required = mapOf(
+                EntityDescriptor.class, listOf("start", "end", "entityType"),
+                Types.UrlAttachmentImageDescriptor.class, listOf("mediaHashKey", "filesizeBytes", "filename"),
                 SigningKeyEntry.class,
-                List.of("userId", "publicKeyVersion", "publicKey", "identityPublicKey", "identityPublicKeySignature"),
-                PublicKeyInput.class, List.of("userId", "identityPublicKey", "publicKeyVersion"));
+                listOf("userId", "publicKeyVersion", "publicKey", "identityPublicKey", "identityPublicKeySignature"),
+                PublicKeyInput.class, listOf("userId", "identityPublicKey", "publicKeyVersion"));
         for (Map.Entry<Class<?>, List<String>> type : required.entrySet()) {
             String name = type.getKey().getSimpleName();
             java.lang.reflect.Constructor<?>[] constructors = type.getKey().getConstructors();
@@ -437,21 +434,21 @@ class ChatTest {
             byte[] ckey = newConvKey(chat);
             String noName = "has an empty filename: pass the file's original name";
             String noSize = "has filesize_bytes 0: pass the encrypted file's size, which encrypted_file_size gives";
-            for (Map.Entry<Types.AttachmentDescriptor, String> c : List.of(
-                    Map.entry(Types.AttachmentDescriptor.media("photo", 100, 100, 1000, "", 1, null),
+            for (Map.Entry<Types.AttachmentDescriptor, String> c : listOf(
+                    mapEntry(Types.AttachmentDescriptor.media("photo", 100, 100, 1000, "", 1, null),
                             "media_hash_key 'photo' " + noName),
-                    Map.entry(Types.AttachmentDescriptor.media("photo", 100, 100, 0, "photo.jpg", 1, null),
+                    mapEntry(Types.AttachmentDescriptor.media("photo", 100, 100, 0, "photo.jpg", 1, null),
                             "media_hash_key 'photo' " + noSize),
-                    Map.entry(Types.AttachmentDescriptor.urlCard("https://example.com", "Example",
+                    mapEntry(Types.AttachmentDescriptor.urlCard("https://example.com", "Example",
                                     new Types.UrlAttachmentImageDescriptor("banner", 1000, ""), null),
                             "media_hash_key 'banner' " + noName),
-                    Map.entry(Types.AttachmentDescriptor.urlCard("https://example.com", "Example",
+                    mapEntry(Types.AttachmentDescriptor.urlCard("https://example.com", "Example",
                                     null, new Types.UrlAttachmentImageDescriptor("favicon", 0, "favicon.png")),
                             "media_hash_key 'favicon' " + noSize))) {
                 EncryptMessageParams p = new EncryptMessageParams("conv-1", "a file");
                 p.conversationKey = ckey;
                 p.conversationKeyVersion = "1";
-                p.attachments = List.of(c.getKey());
+                p.attachments = listOf(c.getKey());
                 ChatXdkException e = assertThrows(ChatXdkException.class, () -> chat.encryptMessage(p));
                 assertEquals(ChatXdkException.Kind.INVALID_INPUT, e.getKind());
                 assertEquals(c.getValue(), e.getMessage());
@@ -461,26 +458,48 @@ class ChatTest {
 
     @Test
     void invalidOffsetsLinksPostsAndDimensionsFailWithInvalidInput() throws Exception {
-        record Case(List<EntityDescriptor> entities, List<Types.AttachmentDescriptor> attachments, String message) {}
+        final class Case {
+            final List<EntityDescriptor> entities;
+            final List<Types.AttachmentDescriptor> attachments;
+            final String message;
+
+            Case(List<EntityDescriptor> entities, List<Types.AttachmentDescriptor> attachments, String message) {
+                this.entities = entities;
+                this.attachments = attachments;
+                this.message = message;
+            }
+
+            List<EntityDescriptor> entities() {
+                return entities;
+            }
+
+            List<Types.AttachmentDescriptor> attachments() {
+                return attachments;
+            }
+
+            String message() {
+                return message;
+            }
+        }
         try (Chat chat = createUnlocked()) {
             chat.setIdentity(new SetIdentityParams("1001", "66"));
             byte[] ckey = newConvKey(chat);
             Types.UrlAttachmentImageDescriptor banner = new Types.UrlAttachmentImageDescriptor("banner", 1000, "b.png");
             banner.height = -1L;
-            List<Case> cases = List.of(
-                    new Case(List.of(new EntityDescriptor(-1, 4, "mention")), null,
+            List<Case> cases = listOf(
+                    new Case(listOf(new EntityDescriptor(-1, 4, "mention")), null,
                             "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0"),
-                    new Case(List.of(new EntityDescriptor(5, 3, "mention")), null,
+                    new Case(listOf(new EntityDescriptor(5, 3, "mention")), null,
                             "Invalid entity offsets 5..3: end is before start"),
-                    new Case(List.of(new EntityDescriptor(3, 8, "mention")), null,
+                    new Case(listOf(new EntityDescriptor(3, 8, "mention")), null,
                             "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8"),
-                    new Case(null, List.of(Types.AttachmentDescriptor.urlCard("", null)),
+                    new Case(null, listOf(Types.AttachmentDescriptor.urlCard("", null)),
                             "a URL card's url is empty: pass the link the card shows"),
-                    new Case(null, List.of(Types.AttachmentDescriptor.post(null, null)),
+                    new Case(null, listOf(Types.AttachmentDescriptor.post(null, null)),
                             "a post attachment has neither rest_id nor post_url: pass the post's id or its URL"),
-                    new Case(null, List.of(Types.AttachmentDescriptor.media("photo", -1, 100, 1000, "photo.jpg", 1, null)),
+                    new Case(null, listOf(Types.AttachmentDescriptor.media("photo", -1, 100, 1000, "photo.jpg", 1, null)),
                             "media_hash_key 'photo' has width -1: pass the width in pixels, 0 or more"),
-                    new Case(null, List.of(Types.AttachmentDescriptor.urlCard("https://example.com", null, banner, null)),
+                    new Case(null, listOf(Types.AttachmentDescriptor.urlCard("https://example.com", null, banner, null)),
                             "media_hash_key 'banner' has height -1: pass the height in pixels, 0 or more"));
             for (Case c : cases) {
                 EncryptMessageParams p = new EncryptMessageParams("conv-1", "hi @bob");
@@ -496,7 +515,7 @@ class ChatTest {
             EncryptMessageParams utf8 = new EncryptMessageParams("conv-1", "é @bob");
             utf8.conversationKey = ckey;
             utf8.conversationKeyVersion = "1";
-            utf8.entities = List.of(new EntityDescriptor(3, 7, "mention"));
+            utf8.entities = listOf(new EntityDescriptor(3, 7, "mention"));
             chat.encryptMessage(utf8);
         }
     }
@@ -526,7 +545,7 @@ class ChatTest {
                 EncryptMessageParams p = new EncryptMessageParams("conv-1", "hi @bob");
                 p.conversationKey = ckey;
                 p.conversationKeyVersion = "1";
-                p.entities = List.of(new EntityDescriptor(3, 7, entityType));
+                p.entities = listOf(new EntityDescriptor(3, 7, entityType));
                 ChatXdkException e = assertThrows(ChatXdkException.class, () -> chat.encryptMessage(p));
                 assertEquals(ChatXdkException.Kind.INVALID_INPUT, e.getKind());
                 assertEquals("Invalid entity_type '" + entityType + "': pass url, mention, hashtag, cashtag, "
@@ -546,7 +565,7 @@ class ChatTest {
             p.conversationKeyVersion = "1";
             // Only image/gif/video media may appear in multiples; any other
             // attachment type must be the message's only attachment.
-            p.attachments = java.util.List.of(
+            p.attachments = listOf(
                     Types.AttachmentDescriptor.media("hash", 100, 100, 1000, "pic.jpg", 1, null),
                     Types.AttachmentDescriptor.urlCard("https://example.com", null));
             ChatXdkException ex =
@@ -585,7 +604,7 @@ class ChatTest {
                 assertTrue(json.contains("\"" + key + "\""), "attachment JSON missing " + key + ": " + json);
             }
 
-            p.attachments = java.util.List.of(attachment);
+            p.attachments = listOf(attachment);
             SendPayload payload = chat.encryptMessage(p);
             assertFalse(payload.encodedMessageCreateEvent.isEmpty());
             assertFalse(payload.signature.isEmpty());
@@ -715,7 +734,7 @@ class ChatTest {
             // of the raw target event.
             EncryptEditParams p = new EncryptEditParams(null, "see https://example.com");
             EntityDescriptor url = new EntityDescriptor(4, 23, "url");
-            p.entities = List.of(url);
+            p.entities = listOf(url);
             p.conversationId = "conv-1";
             p.targetMessageSequenceId = "seq-99";
             p.senderId = "111";
@@ -753,7 +772,7 @@ class ChatTest {
         try (Chat chat = createUnlocked()) {
             // A 1:1 id is signed in its canonical colon form; delete-for-all
             // signs the wire action 2.
-            MessageDeleteParams p = new MessageDeleteParams("222-111", List.of("seq-10", "seq-11"), true);
+            MessageDeleteParams p = new MessageDeleteParams("222-111", listOf("seq-10", "seq-11"), true);
             p.senderId = "111";
             p.signingKeyVersion = "1";
             PreparedAction prepared = chat.prepareMessageDelete(p);
@@ -779,7 +798,7 @@ class ChatTest {
         try (Chat chat = createUnlocked()) {
             // Group ids pass through unchanged; delete-for-self signs the wire
             // action 1.
-            MessageDeleteParams p = new MessageDeleteParams("g999", List.of("seq-1"), false);
+            MessageDeleteParams p = new MessageDeleteParams("g999", listOf("seq-1"), false);
             p.senderId = "111";
             p.signingKeyVersion = "1";
             ActionSignature sig = onlyAction(chat.prepareMessageDelete(p));
@@ -792,7 +811,7 @@ class ChatTest {
         try (Chat chat = createUnlocked()) {
             PublicKeyInput key = new PublicKeyInput("111", chat.getPublicKeys().identity, "1");
             GroupMembersRemoveParams removal =
-                    new GroupMembersRemoveParams(List.of(key), "g100", List.of("910007"));
+                    new GroupMembersRemoveParams(listOf(key), "g100", listOf("910007"));
             removal.senderId = "111";
             removal.signingKeyVersion = "1";
             PreparedConversationChange rotated = chat.prepareGroupMembersRemove(removal);
@@ -805,7 +824,7 @@ class ChatTest {
                     + ",111,g100,910007"));
 
             GroupMembersRemoveParams noKeys =
-                    new GroupMembersRemoveParams(List.of(), "g100", List.of("910007"));
+                    new GroupMembersRemoveParams(listOf(), "g100", listOf("910007"));
             noKeys.senderId = "111";
             noKeys.signingKeyVersion = "1";
             ChatXdkException noKeysError =
@@ -894,7 +913,7 @@ class ChatTest {
                     uncachedError.getMessage());
 
             GroupMembersRemoveParams withTitle =
-                    new GroupMembersRemoveParams(List.of(key), "g100", List.of("910007"));
+                    new GroupMembersRemoveParams(listOf(key), "g100", listOf("910007"));
             withTitle.senderId = "111";
             withTitle.signingKeyVersion = "1";
             withTitle.title = "Board";
@@ -914,10 +933,42 @@ class ChatTest {
     }
 
     /** One signed action and the fields it signs after the sender. */
-    private record SignedAction(ActionSignature action, String fields) {}
+    private static final class SignedAction {
+        private final ActionSignature action;
+        private final String fields;
+
+        SignedAction(ActionSignature action, String fields) {
+            this.action = action;
+            this.fields = fields;
+        }
+
+        ActionSignature action() {
+            return action;
+        }
+
+        String fields() {
+            return fields;
+        }
+    }
 
     /** One signed action: the event its payload names and the prepare call. */
-    private record GroupActionCase(String event, Callable<SignedAction> prepare) {}
+    private static final class GroupActionCase {
+        private final String event;
+        private final Callable<SignedAction> prepare;
+
+        GroupActionCase(String event, Callable<SignedAction> prepare) {
+            this.event = event;
+            this.prepare = prepare;
+        }
+
+        String event() {
+            return event;
+        }
+
+        Callable<SignedAction> prepare() {
+            return prepare;
+        }
+    }
 
     // The group and conversation-metadata actions each sign one action at signature version 7 over
     // the event name, the action's message id, the sender, the conversation and the signed fields,
@@ -941,10 +992,10 @@ class ChatTest {
             }));
             cases.put("admins add", new GroupActionCase("GroupChangeEvent.GroupAdminAddChange",
                     () -> new SignedAction(onlyAction(chat.prepareGroupAdminsAdd(
-                            new GroupAdminsAddParams("g100", List.of("910008", "910009")))), ",g100,910008,910009")));
+                            new GroupAdminsAddParams("g100", listOf("910008", "910009")))), ",g100,910008,910009")));
             cases.put("admins remove", new GroupActionCase("GroupChangeEvent.GroupAdminRemoveChange",
                     () -> new SignedAction(onlyAction(chat.prepareGroupAdminsRemove(
-                            new GroupAdminsRemoveParams("g100", List.of("910008")))), ",g100,910008")));
+                            new GroupAdminsRemoveParams("g100", listOf("910008")))), ",g100,910008")));
             cases.put("invite enable", new GroupActionCase("GroupChangeEvent.GroupInviteEnable",
                     () -> new SignedAction(onlyAction(chat.prepareGroupInviteEnable(
                             new GroupInviteEnableParams("g100", "https://x.com/i/invite/abc"))),
@@ -957,7 +1008,7 @@ class ChatTest {
                             new GroupJoinRequestParams("g100"))), ",g100,111")));
             cases.put("join reject", new GroupActionCase("GroupChangeEvent.GroupJoinReject",
                     () -> new SignedAction(onlyAction(chat.prepareGroupJoinReject(
-                            new GroupJoinRejectParams("g100", List.of("910010")))), ",g100,910010")));
+                            new GroupJoinRejectParams("g100", listOf("910010")))), ",g100,910010")));
             cases.put("ttl change", new GroupActionCase("ConversationMetadataChangeEvent.MessageDurationChange",
                     () -> new SignedAction(onlyAction(chat.prepareMessageTtlChange(
                             new MessageTtlChangeParams("g100", 86400000L))), ",g100,86400000")));
@@ -1079,7 +1130,7 @@ class ChatTest {
     void generatedKeysSignOnlyWithTheRegisteredVersion() throws Exception {
         try (Chat chat = new Chat(); Chat restored = new Chat()) {
             chat.generateKeypairs();
-            MessageDeleteParams p = new MessageDeleteParams("1234-5678", List.of("seq-1"), false);
+            MessageDeleteParams p = new MessageDeleteParams("1234-5678", listOf("seq-1"), false);
             p.senderId = "1234";
             ChatXdkException ex =
                     assertThrows(ChatXdkException.class, () -> chat.prepareMessageDelete(p));
@@ -1186,7 +1237,7 @@ class ChatTest {
         try (Chat chat = createUnlocked()) {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
-            ConversationKeyChangeParams params = new ConversationKeyChangeParams(List.of(input));
+            ConversationKeyChangeParams params = new ConversationKeyChangeParams(listOf(input));
             params.senderId = "910002";
             params.signingKeyVersion = "1";
             params.conversationId = "conv-1";
@@ -1214,26 +1265,26 @@ class ChatTest {
         try (Chat chat = createUnlocked()) {
             chat.setIdentity(new SetIdentityParams("910002", "1"));
             List<PublicKeyInput> publicKeys =
-                    List.of(new PublicKeyInput("910002", chat.getPublicKeys().identity, "1"));
+                    listOf(new PublicKeyInput("910002", chat.getPublicKeys().identity, "1"));
 
             ConversationKeyChangeParams keyChange = new ConversationKeyChangeParams(publicKeys);
             keyChange.conversationId = "910002:910005";
-            GroupMembersRemoveParams removal = new GroupMembersRemoveParams(publicKeys, "g123", List.of("910005"));
-            List<PreparedConversationChange> prepared = List.of(
+            GroupMembersRemoveParams removal = new GroupMembersRemoveParams(publicKeys, "g123", listOf("910005"));
+            List<PreparedConversationChange> prepared = listOf(
                     chat.prepareConversationKeyChange(keyChange),
                     chat.prepareGroupCreate(new GroupCreateParams(
-                            publicKeys, "g123", List.of("910002", "910005"), List.of("910002"))),
+                            publicKeys, "g123", listOf("910002", "910005"), listOf("910002"))),
                     chat.prepareGroupMembersRemove(removal));
 
             for (PreparedConversationChange change : prepared) {
                 assertEquals(32, change.conversationKey.length);
-                for (ObjectMapper mapper : List.of(ChatJson.MAPPER, new ObjectMapper())) {
+                for (ObjectMapper mapper : listOf(ChatJson.MAPPER, new ObjectMapper())) {
                     JsonNode json = mapper.readTree(mapper.writeValueAsString(change));
                     assertFalse(json.has("conversation_key"), "JSON carries the key: " + json);
                     List<String> fields = new ArrayList<>();
                     json.fieldNames().forEachRemaining(fields::add);
                     assertEquals(
-                            List.of("conversation_id", "conversation_key_version",
+                            listOf("conversation_id", "conversation_key_version",
                                     "conversation_participant_keys", "action_signatures"),
                             fields);
                 }
@@ -1244,7 +1295,7 @@ class ChatTest {
     @Test
     void extractConversationKeysEmptyEventsReturnsEmptyBundle() throws Exception {
         try (Chat chat = createUnlocked()) {
-            ConversationKeyBundle bundle = chat.extractConversationKeys(List.of());
+            ConversationKeyBundle bundle = chat.extractConversationKeys(listOf());
             assertNotNull(bundle);
             assertTrue(bundle.keys.isEmpty());
             assertNull(bundle.latestVersion);
@@ -1257,7 +1308,7 @@ class ChatTest {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             GroupMembersChangeParams p = new GroupMembersChangeParams(
-                    List.of(input), "g123", List.of("910006"), List.of("910002"), List.of("910002"), List.of());
+                    listOf(input), "g123", listOf("910006"), listOf("910002"), listOf("910002"), listOf());
             p.senderId = "910002";
             p.signingKeyVersion = "1";
             p.currentTitle = "Test Group";
@@ -1287,7 +1338,7 @@ class ChatTest {
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             String avatarUrl = "https://ton.x.com/xchat_media/g123/avatar";
             GroupMembersChangeParams p = new GroupMembersChangeParams(
-                    List.of(input), "g123", List.of("910006"), List.of("910002"), List.of("910002"), List.of());
+                    listOf(input), "g123", listOf("910006"), listOf("910002"), listOf("910002"), listOf());
             p.senderId = "910002";
             p.signingKeyVersion = "1";
             p.currentTitle = "Test Group";
@@ -1311,7 +1362,7 @@ class ChatTest {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             GroupMembersChangeParams p = new GroupMembersChangeParams(
-                    List.of(input), "g123", List.of("910006"), List.of("910002"), List.of("910002"), List.of());
+                    listOf(input), "g123", listOf("910006"), listOf("910002"), listOf("910002"), listOf());
             p.senderId = "910002";
             p.signingKeyVersion = "1";
             p.currentScreenCaptureBlockingEnabled = true;
@@ -1331,7 +1382,7 @@ class ChatTest {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             GroupCreateParams p = new GroupCreateParams(
-                    List.of(input), "g123", List.of("910002", "910005"), List.of("910002"));
+                    listOf(input), "g123", listOf("910002", "910005"), listOf("910002"));
             p.senderId = "910002";
             p.signingKeyVersion = "1";
             p.title = "Test Group";
@@ -1357,7 +1408,7 @@ class ChatTest {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput a = new PublicKeyInput("1491585161162473473", keys.identity, "1");
             PublicKeyInput b = new PublicKeyInput("17380288", keys.identity, "1");
-            ConversationKeyChangeParams params = new ConversationKeyChangeParams(List.of(a, b));
+            ConversationKeyChangeParams params = new ConversationKeyChangeParams(listOf(a, b));
             params.senderId = "1491585161162473473";
             params.signingKeyVersion = "1";
             PreparedConversationChange prepared = chat.prepareConversationKeyChange(params);
@@ -1374,7 +1425,7 @@ class ChatTest {
             // participant key decrypts locally.
             PublicKeyInput a = new PublicKeyInput("17380288", keys.identity, "1");
             PublicKeyInput b = new PublicKeyInput("1491585161162473473", keys.identity, "1");
-            ConversationKeyChangeParams params = new ConversationKeyChangeParams(List.of(a, b));
+            ConversationKeyChangeParams params = new ConversationKeyChangeParams(listOf(a, b));
             params.senderId = "17380288";
             params.signingKeyVersion = "1";
             PreparedConversationChange prepared = chat.prepareConversationKeyChange(params);
@@ -1404,7 +1455,7 @@ class ChatTest {
     @Test
     void decryptEventsEmptyListReturnsNonNullResult() throws Exception {
         try (Chat chat = createUnlocked()) {
-            DecryptEventsResult result = chat.decryptEvents(new DecryptEventsParams(List.of()));
+            DecryptEventsResult result = chat.decryptEvents(new DecryptEventsParams(listOf()));
             assertNotNull(result);
             assertTrue(result.events.isEmpty());
             assertTrue(result.errors.isEmpty());
@@ -1445,7 +1496,7 @@ class ChatTest {
         try (Chat chat = new Chat()) {
             chat.importKeys(new ImportKeysParams(b64(v, "private_keys_concat_b64")));
             String keyChange = "ConversationKeyChangeEvent,mk1,1001,1001:1002,1800000000000,a2V5";
-            for (byte[] data : List.of(keyChange.getBytes(StandardCharsets.UTF_8), b64(v, "identity_public_b64"))) {
+            for (byte[] data : listOf(keyChange.getBytes(StandardCharsets.UTF_8), b64(v, "identity_public_b64"))) {
                 ChatXdkException e = assertThrows(ChatXdkException.class, () -> chat.sign(data));
                 assertTrue(e.getMessage().contains("only the SDK signs"), e.getMessage());
             }
@@ -1464,7 +1515,7 @@ class ChatTest {
             // Batch path never throws: the garbage event is collected as an
             // indexed error, the signed KeyChange's key is adopted, and the
             // message verifies with the fixture text.
-            DecryptEventsParams batch = new DecryptEventsParams(List.of(
+            DecryptEventsParams batch = new DecryptEventsParams(listOf(
                     v.get("event_key_change_b64").asText(),
                     v.get("event_message_b64").asText(),
                     v.get("event_garbage_b64").asText()));
@@ -1514,7 +1565,7 @@ class ChatTest {
             assertTrue(single.path("verified").asBoolean());
 
             // … and throws on the garbage event.
-            DecryptEventParams garbage = new DecryptEventParams(v.get("event_garbage_b64").asText(), Map.of());
+            DecryptEventParams garbage = new DecryptEventParams(v.get("event_garbage_b64").asText(), mapOf());
             garbage.signingKeys = signingKeys;
             assertThrows(ChatXdkException.class, () -> chat.decryptEvent(garbage));
         }
@@ -1536,7 +1587,7 @@ class ChatTest {
             String version = v.get("event_conversation_key_version").asText();
 
             EncryptForwardParams forward = new EncryptForwardParams("conv-1", "see https://x.com");
-            forward.forwardedEntities = List.of(new EntityDescriptor(4, 17, "url"));
+            forward.forwardedEntities = listOf(new EntityDescriptor(4, 17, "url"));
             forward.text = "look";
             forward.conversationKey = key;
             forward.conversationKeyVersion = version;
@@ -1622,7 +1673,7 @@ class ChatTest {
             EncryptMessageParams photo = new EncryptMessageParams(conversationId, "a photo");
             photo.conversationKey = key;
             photo.conversationKeyVersion = version;
-            photo.attachments = List.of(
+            photo.attachments = listOf(
                     AttachmentDescriptor.media("hashed", 4, 3, 64, "hashed.jpg", 1, null, hash),
                     AttachmentDescriptor.media("unhashed", 4, 3, 64, "unhashed.jpg", 1, null));
             SendPayload sent = chat.encryptMessage(photo);
@@ -1676,7 +1727,7 @@ class ChatTest {
                     + "' that target_event carries: pass that id or leave target_message_id unset",
                     editError.getMessage());
 
-            photo.attachments = List.of(AttachmentDescriptor.media("hashed", 4, 3, 64, "hashed.jpg", 1, null, "c2hvcnQ="));
+            photo.attachments = listOf(AttachmentDescriptor.media("hashed", 4, 3, 64, "hashed.jpg", 1, null, "c2hvcnQ="));
             ChatXdkException error = assertThrows(ChatXdkException.class, () -> chat.encryptMessage(photo));
             assertEquals(ChatXdkException.Kind.INVALID_INPUT, error.getKind());
             assertEquals("media_hash_key 'hashed' has plaintext_sha256 'c2hvcnQ=': pass the base64 SHA-256 of the "
@@ -1705,7 +1756,7 @@ class ChatTest {
             // Without the key the description was encrypted under, the change
             // still decrypts, with the description unavailable.
             DecryptEventParams keyless =
-                    new DecryptEventParams(v.get("event_group_description_b64").asText(), Map.of());
+                    new DecryptEventParams(v.get("event_group_description_b64").asText(), mapOf());
             keyless.signingKeys = eventSigningKeys(v);
             GroupText unavailable = mapper.treeToValue(
                     chat.decryptEvent(keyless).path("change").path("new_description"), GroupText.class);
@@ -1721,7 +1772,7 @@ class ChatTest {
         try (Chat chat = new Chat()) {
             // The avatar URL is not encrypted, so the change reads without any key.
             DecryptEventParams params =
-                    new DecryptEventParams(v.get("event_group_avatar_change_b64").asText(), Map.of());
+                    new DecryptEventParams(v.get("event_group_avatar_change_b64").asText(), mapOf());
             params.signingKeys = eventSigningKeys(v);
             JsonNode event = chat.decryptEvent(params);
             assertTrue(event.path("verified").asBoolean());
@@ -1787,7 +1838,7 @@ class ChatTest {
     void vectorsGroupCreateDecryptsItsTitleOnReceive() throws Exception {
         JsonNode v = loadVectors();
         try (Chat chat = new Chat()) {
-            Map<String, byte[]> createKeys = Map.of(
+            Map<String, byte[]> createKeys = mapOf(
                     v.get("event_group_create_conversation_key_version").asText(),
                     Base64.getDecoder().decode(v.get("event_group_create_conversation_key_b64").asText()));
             DecryptEventParams params =
@@ -1811,7 +1862,7 @@ class ChatTest {
             // paths, with its title unavailable as the ciphertext it carries.
             String ciphertext = v.get("event_group_create_encrypted_title").asText();
             DecryptEventParams keyless =
-                    new DecryptEventParams(v.get("event_group_create_b64").asText(), Map.of());
+                    new DecryptEventParams(v.get("event_group_create_b64").asText(), mapOf());
             keyless.signingKeys = eventSigningKeys(v);
             JsonNode keylessChange = chat.decryptEvent(keyless).path("change");
             assertEquals(v.get("event_sender_id").asText(), keylessChange.path("member_ids").path(0).asText());
@@ -1819,7 +1870,7 @@ class ChatTest {
             assertEquals("Unavailable", unavailable.kind);
             assertEquals(ciphertext, unavailable.raw);
             DecryptEventsParams batch =
-                    new DecryptEventsParams(List.of(v.get("event_group_create_b64").asText()));
+                    new DecryptEventsParams(listOf(v.get("event_group_create_b64").asText()));
             batch.signingKeys = eventSigningKeys(v);
             DecryptEventsResult result = chat.decryptEvents(batch);
             assertTrue(result.errors.isEmpty(), result.errors.toString());
@@ -1834,7 +1885,7 @@ class ChatTest {
     void vectorsFailureEventDecodesTypeAndRateLimitTier() throws Exception {
         JsonNode v = loadVectors();
         try (Chat chat = new Chat()) { // default reject-unverified policy
-            JsonNode event = chat.decryptEvent(new DecryptEventParams(v.get("event_failure_b64").asText(), Map.of()));
+            JsonNode event = chat.decryptEvent(new DecryptEventParams(v.get("event_failure_b64").asText(), mapOf()));
             assertEquals("Failure", event.path("type").asText());
             assertEquals("RateLimitUpsell", event.path("failure").asText());
             assertEquals("Premium", event.path("rate_limit_tier").asText());
@@ -1883,7 +1934,7 @@ class ChatTest {
             String conversationId = v.get("event_conversation_id").asText();
 
             chat.setCacheKeys(true);
-            DecryptEventsParams keyChange = new DecryptEventsParams(List.of(v.get("event_key_change_b64").asText()));
+            DecryptEventsParams keyChange = new DecryptEventsParams(listOf(v.get("event_key_change_b64").asText()));
             keyChange.signingKeys = eventSigningKeys(v);
             chat.decryptEvents(keyChange);
 
@@ -1900,7 +1951,7 @@ class ChatTest {
 
             // A file of a message sent from the cache encrypts under the same cached key.
             EncryptMessageParams withPhoto = new EncryptMessageParams(conversationId, "a photo");
-            withPhoto.attachments = List.of(photo("photo"));
+            withPhoto.attachments = listOf(photo("photo"));
             SendPayload photoPayload = chat.encryptMessage(withPhoto);
             byte[] file = "photo bytes".getBytes(StandardCharsets.UTF_8);
             byte[] encrypted = chat.encryptFile(new EncryptFileParams(file, photoPayload.eventB64, "photo"));
@@ -1925,7 +1976,7 @@ class ChatTest {
             chat.setSigningKeys(eventSigningKeys(v));
 
             DecryptEventsResult result =
-                    chat.decryptEvents(new DecryptEventsParams(List.of(v.get("event_key_change_b64").asText())));
+                    chat.decryptEvents(new DecryptEventsParams(listOf(v.get("event_key_change_b64").asText())));
             assertTrue(result.errors.isEmpty(), "errors: " + result.errors);
 
             JsonNode single = chat.decryptEvent(
@@ -1945,7 +1996,7 @@ class ChatTest {
         try (Chat chat = new Chat()) {
             chat.importKeys(new ImportKeysParams(b64(v, "private_keys_concat_b64"), v.get("event_recipient_key_version").asText()));
 
-            DecryptEventsParams replies = new DecryptEventsParams(List.of(
+            DecryptEventsParams replies = new DecryptEventsParams(listOf(
                     v.get("event_key_change_b64").asText(),
                     v.get("event_reply_valid_b64").asText(),
                     v.get("event_reply_forged_b64").asText()));
@@ -2002,7 +2053,7 @@ class ChatTest {
             List<String> hashes = new ArrayList<>();
             event.path("media_hashes").forEach(h -> hashes.add(h.path("media_hash_key").asText()));
             assertEquals(
-                    List.of(v.get("media_first_hash_key").asText(), v.get("media_second_hash_key").asText()),
+                    listOf(v.get("media_first_hash_key").asText(), v.get("media_second_hash_key").asText()),
                     hashes);
         }
     }
@@ -2017,7 +2068,7 @@ class ChatTest {
     @Test
     void vectorsOneMediaFileOpensFromItsMessage() throws Exception {
         JsonNode v = loadVectors();
-        Map<String, byte[]> keys = Map.of(
+        Map<String, byte[]> keys = mapOf(
                 v.get("message_key_short_conversation_key_version").asText(),
                 ChatXdkUtilities.hexToBytes(v.get("message_key_short_conversation_key_hex").asText()));
         assertMediaOpens(v, "event_message_key_short_b64", keys, "short");
@@ -2055,7 +2106,7 @@ class ChatTest {
                 {Arrays.copyOf(first, first.length / 2), mkEvent, mkKeys, firstHash, "truncated"},
                 {first, v.get("event_unencrypted_b64").asText(), mkKeys,
                     v.get("media_unencrypted_hash_key").asText(), "the message is not encrypted"},
-                {first, mkEvent, Map.of(mkVersion, new byte[3]), firstHash, "is not 32 bytes"},
+                {first, mkEvent, mapOf(mkVersion, new byte[3]), firstHash, "is not 32 bytes"},
                 {first, v.get("event_reply_named_b64").asText(), conversationKeys(v), firstHash,
                     "under any key the reply gives for it"},
             };
@@ -2079,7 +2130,7 @@ class ChatTest {
         JsonNode v = loadVectors();
         try (Chat chat = new Chat()) {
             chat.importKeys(new ImportKeysParams(b64(v, "private_keys_concat_b64"), v.get("event_recipient_key_version").asText()));
-            DecryptEventsParams batch = new DecryptEventsParams(List.of(
+            DecryptEventsParams batch = new DecryptEventsParams(listOf(
                     v.get("event_key_change_message_key_b64").asText(),
                     v.get("event_message_key_b64").asText()));
             batch.signingKeys =
@@ -2095,7 +2146,7 @@ class ChatTest {
                     texts.add(dm.event.path("content").path("text").asText());
                 }
             }
-            assertEquals(List.of(v.get("event_message_key_text").asText()), texts);
+            assertEquals(listOf(v.get("event_message_key_text").asText()), texts);
             assertMediaOpens(v, "event_message_key_b64", result.conversationKeys.keys, "second");
         }
     }
@@ -2106,7 +2157,7 @@ class ChatTest {
         try (Chat chat = new Chat()) {
             DecryptEventParams params = new DecryptEventParams(
                     v.get("event_message_key_short_b64").asText(),
-                    Map.of(
+                    mapOf(
                             v.get("message_key_short_conversation_key_version").asText(),
                             ChatXdkUtilities.hexToBytes(v.get("message_key_short_conversation_key_hex").asText())));
             params.signingKeys = signingKeysFor(v, v.get("message_key_short_sender_id").asText());
@@ -2123,7 +2174,7 @@ class ChatTest {
             byte[] key = b64(v, "conversation_key_b64");
             DecryptEventParams params = new DecryptEventParams(
                     v.get("event_reply_message_key_b64").asText(),
-                    Map.of(v.get("event_conversation_key_version").asText(), key));
+                    mapOf(v.get("event_conversation_key_version").asText(), key));
             params.signingKeys =
                     signingKeysFor(v, v.get("event_sender_id").asText(), v.get("message_key_sender_id").asText());
             JsonNode event = chat.decryptEvent(params);
@@ -2218,7 +2269,7 @@ class ChatTest {
         EncryptMessageParams p = new EncryptMessageParams(v.get("event_conversation_id").asText(), text);
         p.conversationKey = b64(v, "conversation_key_b64");
         p.conversationKeyVersion = v.get("event_conversation_key_version").asText();
-        p.attachments = attachments.length == 0 ? null : List.of(attachments);
+        p.attachments = attachments.length == 0 ? null : listOf(attachments);
         FeatureServer.waitForV1(chat);
         SendPayload payload = chat.encryptMessage(p);
         assertEquals("10", payload.signatureInfo.signatureVersion);
@@ -2230,7 +2281,7 @@ class ChatTest {
     private static String delivered(String eventB64, String sequenceId) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         writeThriftString(out, 1, sequenceId);
-        out.writeBytes(Base64.getDecoder().decode(eventB64));
+        writeBytes(out, Base64.getDecoder().decode(eventB64));
         return Base64.getEncoder().encodeToString(out.toByteArray());
     }
 
@@ -2257,7 +2308,7 @@ class ChatTest {
         try (Chat chat = quickReplyChat(v, FeatureServer.v1Chat())) {
             SendPayload payload = sendFiles(chat, v, "a photo", photo("photo"));
             Map<String, byte[]> wrongKeys =
-                    Map.of(v.get("event_conversation_key_version").asText(), newConvKey(chat));
+                    mapOf(v.get("event_conversation_key_version").asText(), newConvKey(chat));
             ChatXdkException e = assertThrows(ChatXdkException.class, () -> chat.decryptFile(
                     new DecryptFileParams(new byte[64], payload.eventB64, wrongKeys, "photo")));
             assertTrue(e.getMessage().contains("does not decrypt the message"), e.getMessage());
@@ -2446,7 +2497,7 @@ class ChatTest {
             EncryptMessageParams twice = new EncryptMessageParams(conversationId, "twice");
             twice.conversationKey = ckey;
             twice.conversationKeyVersion = keyVersion;
-            twice.attachments = List.of(photo("photo"), photo("photo"));
+            twice.attachments = listOf(photo("photo"), photo("photo"));
             ChatXdkException e = assertThrows(ChatXdkException.class, () -> chat.encryptMessage(twice));
             assertTrue(e.getMessage().contains("media_hash_key 'photo' is in more than one attachment"), e.getMessage());
 
@@ -2476,7 +2527,7 @@ class ChatTest {
                     new EncryptReplyParams(conversationId, "and mine", delivered(payload.eventB64, "100"));
             replyParams.conversationKey = ckey;
             replyParams.conversationKeyVersion = keyVersion;
-            replyParams.attachments = List.of(photo("reply-photo"));
+            replyParams.attachments = listOf(photo("reply-photo"));
             SendPayload reply = chat.encryptReply(replyParams);
             e = assertThrows(ChatXdkException.class, () -> chat.encryptFile(
                     encryptFileParams(v, new byte[] {1}, reply.eventB64, "photo")));
@@ -2487,7 +2538,7 @@ class ChatTest {
                 EncryptMessageParams withPhoto = new EncryptMessageParams(conversationId, "a photo");
                 withPhoto.conversationKey = ckey;
                 withPhoto.conversationKeyVersion = keyVersion;
-                withPhoto.attachments = List.of(photo("photo"));
+                withPhoto.attachments = listOf(photo("photo"));
                 e = assertThrows(ChatXdkException.class, () -> noIdentity.encryptMessage(withPhoto));
                 assertTrue(e.getMessage().contains("set_identity"), e.getMessage());
             }
@@ -2595,7 +2646,7 @@ class ChatTest {
             send.conversationKey = conversationKey;
             send.conversationKeyVersion = "1";
             DecryptEventParams received =
-                    new DecryptEventParams(sender.encryptMessage(send).eventB64, Map.of("1", conversationKey));
+                    new DecryptEventParams(sender.encryptMessage(send).eventB64, mapOf("1", conversationKey));
             assertThrows(ChatXdkException.class, () -> chat.decryptEvent(received));
             chat.setRejectUnverified(false);
             JsonNode unverified = chat.decryptEvent(received);
@@ -2615,7 +2666,7 @@ class ChatTest {
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             for (String title : new String[] {"", null}) {
                 GroupCreateParams p = new GroupCreateParams(
-                        List.of(input), "g123", List.of("910002", "910005"), List.of("910002"));
+                        listOf(input), "g123", listOf("910002", "910005"), listOf("910002"));
                 p.senderId = "910002";
                 p.signingKeyVersion = "1";
                 p.title = title;
@@ -2639,7 +2690,7 @@ class ChatTest {
             PublicKeys keys = chat.getPublicKeys();
             PublicKeyInput input = new PublicKeyInput("910002", keys.identity, "1");
             GroupCreateParams p = new GroupCreateParams(
-                    List.of(input), "g123", List.of("910002", "910005"), List.of("910002"));
+                    listOf(input), "g123", listOf("910002", "910005"), listOf("910002"));
             p.senderId = "910002";
             p.signingKeyVersion = "1";
             p.title = "Team, the sequel";
@@ -2662,7 +2713,7 @@ class ChatTest {
     private static QuickReply sampleQuickReplyRequest() {
         QuickReplyOptionsRequest options = new QuickReplyOptionsRequest();
         options.id = "qr-1";
-        options.options = List.of(
+        options.options = listOf(
                 quickReplyOption("yes", "Yes", "m-yes", "Confirm"),
                 quickReplyOption("no", "No", "m-no", "Decline"));
         return QuickReply.request(options);
@@ -2685,7 +2736,7 @@ class ChatTest {
         out.write(data.length >> 16);
         out.write(data.length >> 8);
         out.write(data.length);
-        out.writeBytes(data);
+        writeBytes(out, data);
     }
 
     private static Chat quickReplyChat(JsonNode v) throws Exception {
@@ -2701,7 +2752,7 @@ class ChatTest {
     private static JsonNode decryptOwnContent(Chat chat, JsonNode v, SendPayload payload) throws Exception {
         DecryptEventParams params = new DecryptEventParams(
                 payload.eventB64,
-                Map.of(v.get("event_conversation_key_version").asText(), b64(v, "conversation_key_b64")));
+                mapOf(v.get("event_conversation_key_version").asText(), b64(v, "conversation_key_b64")));
         params.signingKeys = eventSigningKeys(v);
         JsonNode event = chat.decryptEvent(params);
         assertTrue(event.get("verified").asBoolean(), event.toString());

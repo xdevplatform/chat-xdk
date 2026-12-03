@@ -189,6 +189,22 @@ jobs:
         working-directory: chat-xdk/crates/jvm/java/chatxdk
         run: mvn test -Djna.library.path="${GITHUB_WORKSPACE}/chat-xdk/target/release"
 
+      # The Maven artifact targets Java 8 bytecode; rerun the suite on the JDK 8
+      # floor so both bytecode compatibility and Java 8 runtime paths are verified.
+      - name: Setup Java 8 (JVM floor)
+        if: runner.os == 'Linux'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+          cache-dependency-path: chat-xdk/crates/jvm/java/chatxdk/pom.xml
+
+      - name: Test (JVM / JNA bindings on Java 8)
+        if: runner.os == 'Linux'
+        working-directory: chat-xdk/crates/jvm/java/chatxdk
+        run: mvn clean test -Djna.library.path="${GITHUB_WORKSPACE}/chat-xdk/target/release"
+
       - name: Setup .NET (.NET bindings)
         if: runner.os == 'Linux'
         uses: actions/setup-dotnet@v4

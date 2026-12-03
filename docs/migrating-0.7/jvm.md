@@ -121,7 +121,7 @@ Set the dependency to the newest 0.7.x release, 0.7.5 or later. With Maven:
 
 With Gradle, `implementation("com.x:chatxdk:0.7.5")`. Both take the version
 as written, so write the number of the newest 0.7.x release once a later one
-is out. It needs Java 17 or newer. Every app that shares conversations with
+is out. It needs Java 8 or newer. Every app that shares conversations with
 yours reads the formats 0.7.x sends only once it runs a 0.7.x release too,
 so plan the rollout below before you deploy.
 
