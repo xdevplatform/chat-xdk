@@ -244,8 +244,8 @@ validation; without it, every switch stays off:
   SDK call.
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
-  waits for the times of the next), a goroutine in Go, `HttpClient.sendAsync`
-  in the JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
+  waits for the times of the next), a goroutine in Go, a daemon thread in the
+  JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never
