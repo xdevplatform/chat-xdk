@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,10 +16,15 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/xdevplatform/chat-xdk</RepositoryUrl>
     <Description>
-      X Chat SDK - encryption for X Direct Messages (.NET bindings).
+      X Chat SDK - encryption for X Direct Messages (.NET 8+ and .NET Framework 4.7.2+ via netstandard2.0).
       Wraps the Rust chat-xdk-core library via P/Invoke (csbindgen-generated).
     </Description>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+  </ItemGroup>
 
   <!--
     Native libraries ship under runtimes/<rid>/native/ and are resolved by the

@@ -91,7 +91,7 @@ namespace ChatXdk
         /// </exception>
         public Chat(string juiceboxConfigJson) : this(juiceboxConfigJson, null, TimeSpan.Zero, TimeSpan.Zero)
         {
-            ArgumentNullException.ThrowIfNull(juiceboxConfigJson);
+            Compat.ThrowIfNull(juiceboxConfigJson);
         }
 
         /// <summary>
@@ -163,10 +163,10 @@ namespace ChatXdk
             // Always marshal both strings before freeing — avoids a double-free
             // if the error branch short-circuits.
             string? data = result.data != null
-                ? Marshal.PtrToStringUTF8((IntPtr)result.data)
+                ? Compat.PtrToStringUtf8(result.data)
                 : null;
             string? error = result.error != null
-                ? Marshal.PtrToStringUTF8((IntPtr)result.error)
+                ? Compat.PtrToStringUtf8(result.error)
                 : null;
 
             if (result.data != null) NativeMethods.chat_xdk_free_string(result.data);
@@ -275,7 +275,7 @@ namespace ChatXdk
         public void SetIdentity(SetIdentityParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["user_id"] = parameters.UserId,
@@ -391,10 +391,12 @@ namespace ChatXdk
         public void AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>> records)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(records);
+            Compat.ThrowIfNull(records);
             var byUser = new Dictionary<string, List<PublicKeyRecord>>();
-            foreach (var (userId, userRecords) in records)
+            foreach (var entry in records)
             {
+                var userId = entry.Key;
+                var userRecords = entry.Value;
                 if (userRecords == null)
                     continue;
                 var kept = new List<PublicKeyRecord>(userRecords.Count);
@@ -427,16 +429,16 @@ namespace ChatXdk
         public IReadOnlyList<string> MissingPublicKeys(DecryptEventsResult result)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(result);
+            Compat.ThrowIfNull(result);
             if (result.MissingSigningKeys.Count == 0)
                 return Array.Empty<string>();
             var missing = new Dictionary<string, Dictionary<string, string>>();
-            foreach (var (index, key) in result.MissingSigningKeys)
+            foreach (var entry in result.MissingSigningKeys)
             {
-                missing[index] = new Dictionary<string, string>
+                missing[entry.Key] = new Dictionary<string, string>
                 {
-                    ["user_id"] = key.UserId,
-                    ["public_key_version"] = key.PublicKeyVersion,
+                    ["user_id"] = entry.Value.UserId,
+                    ["public_key_version"] = entry.Value.PublicKeyVersion,
                 };
             }
             var jsonBytes = Utf8Z(JsonSerializer.Serialize(missing, JsonOpts));
@@ -532,7 +534,7 @@ namespace ChatXdk
         public PublicKeys Setup(byte[] pin)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(pin);
+            Compat.ThrowIfNull(pin);
             string json;
             fixed (byte* pinPtr = pin)
                 json = ConsumeResult(NativeMethods.chat_xdk_setup(_handle, pinPtr, (nuint)pin.Length));
@@ -550,7 +552,7 @@ namespace ChatXdk
         public void Unlock(byte[] pin)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(pin);
+            Compat.ThrowIfNull(pin);
             fixed (byte* pinPtr = pin)
                 ConsumeResult(NativeMethods.chat_xdk_unlock(_handle, pinPtr, (nuint)pin.Length));
             GC.KeepAlive(this);
@@ -574,8 +576,8 @@ namespace ChatXdk
         public void ChangePin(byte[] oldPin, byte[] newPin)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(oldPin);
-            ArgumentNullException.ThrowIfNull(newPin);
+            Compat.ThrowIfNull(oldPin);
+            Compat.ThrowIfNull(newPin);
             fixed (byte* oldPtr = oldPin)
             fixed (byte* newPtr = newPin)
                 ConsumeResult(NativeMethods.chat_xdk_change_pin(
@@ -660,7 +662,7 @@ namespace ChatXdk
         public void ImportKeys(ImportKeysParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var keys = parameters.Keys ?? Array.Empty<byte>();
             var json = ParamsJson(new Dictionary<string, object?>
             {
@@ -735,7 +737,7 @@ namespace ChatXdk
         public JsonElement DecryptEvent(DecryptEventParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["event_b64"] = parameters.EventB64,
@@ -744,8 +746,15 @@ namespace ChatXdk
             });
             var jsonBytes = Utf8Z(json);
             string resultJson;
-            fixed (byte* jsonPtr = jsonBytes)
-                resultJson = ConsumeResult(NativeMethods.chat_xdk_decrypt_event(_handle, jsonPtr));
+            try
+            {
+                fixed (byte* jsonPtr = jsonBytes)
+                    resultJson = ConsumeResult(NativeMethods.chat_xdk_decrypt_event(_handle, jsonPtr));
+            }
+            finally
+            {
+                Array.Clear(jsonBytes, 0, jsonBytes.Length);
+            }
             GC.KeepAlive(this);
 
             using var doc = JsonDocument.Parse(resultJson);
@@ -757,8 +766,8 @@ namespace ChatXdk
         {
             var convKeysB64 = new Dictionary<string, string>();
             if (conversationKeys != null)
-                foreach (var (version, key) in conversationKeys)
-                    convKeysB64[version] = Convert.ToBase64String(key);
+                foreach (var entry in conversationKeys)
+                    convKeysB64[entry.Key] = Convert.ToBase64String(entry.Value);
             return convKeysB64;
         }
 
@@ -793,7 +802,7 @@ namespace ChatXdk
         public DecryptEventsResult DecryptEvents(DecryptEventsParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["events"] = parameters.Events ?? Array.Empty<string>(),
@@ -834,7 +843,8 @@ namespace ChatXdk
                 var el = prop.Value;
                 unverifiedKeyChanges[prop.Name] = new UnverifiedKeyChange
                 {
-                    Reason = Enum.Parse<UnverifiedKeyChangeReason>(el.GetProperty("reason").GetString()!),
+                    Reason = (UnverifiedKeyChangeReason)Enum.Parse(
+                        typeof(UnverifiedKeyChangeReason), el.GetProperty("reason").GetString()!),
                     KeyDropped = el.GetProperty("key_dropped").GetBoolean(),
                     ConversationId = el.GetProperty("conversation_id").GetString(),
                     ConversationKeyVersion = el.GetProperty("conversation_key_version").GetString()!,
@@ -849,7 +859,8 @@ namespace ChatXdk
                 var el = prop.Value;
                 undecryptableKeyChanges[prop.Name] = new UndecryptableKeyChange
                 {
-                    Reason = Enum.Parse<UndecryptableKeyChangeReason>(el.GetProperty("reason").GetString()!),
+                    Reason = (UndecryptableKeyChangeReason)Enum.Parse(
+                        typeof(UndecryptableKeyChangeReason), el.GetProperty("reason").GetString()!),
                     ConversationId = el.GetProperty("conversation_id").GetString(),
                     ConversationKeyVersion = el.GetProperty("conversation_key_version").GetString()!,
                     SenderId = el.GetProperty("sender_id").GetString(),
@@ -1152,13 +1163,20 @@ namespace ChatXdk
         public string Decrypt(string ciphertextB64, byte[] conversationKey)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(conversationKey);
+            Compat.ThrowIfNull(conversationKey);
             var ct = Utf8Z(ciphertextB64);
             var ck = Utf8Z(Convert.ToBase64String(conversationKey));
             string plaintext;
-            fixed (byte* ctPtr = ct)
-            fixed (byte* ckPtr = ck)
-                plaintext = ConsumeResult(NativeMethods.chat_xdk_decrypt(_handle, ctPtr, ckPtr));
+            try
+            {
+                fixed (byte* ctPtr = ct)
+                fixed (byte* ckPtr = ck)
+                    plaintext = ConsumeResult(NativeMethods.chat_xdk_decrypt(_handle, ctPtr, ckPtr));
+            }
+            finally
+            {
+                Array.Clear(ck, 0, ck.Length);
+            }
             GC.KeepAlive(this);
             return plaintext;
         }
@@ -1237,8 +1255,15 @@ namespace ChatXdk
         {
             var jsonBytes = Utf8Z(paramsJson);
             string resultJson;
-            fixed (byte* jsonPtr = jsonBytes)
-                resultJson = ConsumeResult(fn(_handle, jsonPtr));
+            try
+            {
+                fixed (byte* jsonPtr = jsonBytes)
+                    resultJson = ConsumeResult(fn(_handle, jsonPtr));
+            }
+            finally
+            {
+                Array.Clear(jsonBytes, 0, jsonBytes.Length);
+            }
             GC.KeepAlive(this);
             return JsonSerializer.Deserialize<SendPayload>(resultJson, JsonOpts)!;
         }
@@ -1281,7 +1306,7 @@ namespace ChatXdk
         public byte[] EncryptFile(EncryptFileParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["file"] = Convert.ToBase64String(parameters.File ?? Array.Empty<byte>()),
@@ -1307,7 +1332,7 @@ namespace ChatXdk
         public byte[] DecryptFile(DecryptFileParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["encrypted"] = Convert.ToBase64String(parameters.Encrypted ?? Array.Empty<byte>()),
@@ -1323,8 +1348,15 @@ namespace ChatXdk
         {
             var jsonBytes = Utf8Z(paramsJson);
             string resultB64;
-            fixed (byte* jsonPtr = jsonBytes)
-                resultB64 = ConsumeResult(fn(_handle, jsonPtr));
+            try
+            {
+                fixed (byte* jsonPtr = jsonBytes)
+                    resultB64 = ConsumeResult(fn(_handle, jsonPtr));
+            }
+            finally
+            {
+                Array.Clear(jsonBytes, 0, jsonBytes.Length);
+            }
             GC.KeepAlive(this);
             return Convert.FromBase64String(resultB64);
         }
@@ -1336,7 +1368,7 @@ namespace ChatXdk
         public FileEncryptor FileEncryptor(FileEncryptorParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["event_b64"] = parameters.EventB64,
@@ -1357,7 +1389,7 @@ namespace ChatXdk
         public FileDecryptor FileDecryptor(FileDecryptorParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var decryptor = ChatXdk.FileDecryptor.Create(
                 _handle, FileParamsJson(parameters.EventB64, parameters.ConversationKeys, parameters.MediaHashKey));
             GC.KeepAlive(this);
@@ -1387,7 +1419,7 @@ namespace ChatXdk
         public byte[] EncryptFileWithKey(EncryptFileWithKeyParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["file"] = Convert.ToBase64String(parameters.File ?? Array.Empty<byte>()),
@@ -1409,7 +1441,7 @@ namespace ChatXdk
         public byte[] DecryptFileWithKey(DecryptFileWithKeyParams parameters)
         {
             ThrowIfDisposed();
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var json = ParamsJson(new Dictionary<string, object?>
             {
                 ["encrypted"] = Convert.ToBase64String(parameters.Encrypted ?? Array.Empty<byte>()),

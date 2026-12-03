@@ -33,8 +33,15 @@ namespace ChatXdk
         {
             var paramsBytes = Chat.Utf8Z(paramsJson);
             FileEncryptorHandle* handle = null;
-            fixed (byte* paramsPtr = paramsBytes)
-                Chat.ConsumeResult(NativeMethods.chat_xdk_file_encryptor_new(chat, paramsPtr, &handle));
+            try
+            {
+                fixed (byte* paramsPtr = paramsBytes)
+                    Chat.ConsumeResult(NativeMethods.chat_xdk_file_encryptor_new(chat, paramsPtr, &handle));
+            }
+            finally
+            {
+                Array.Clear(paramsBytes, 0, paramsBytes.Length);
+            }
             return new FileEncryptor(handle);
         }
 
@@ -47,8 +54,15 @@ namespace ChatXdk
             ThrowIfDisposed();
             var ptB64 = Chat.Utf8Z(Convert.ToBase64String(plaintext));
             string resultB64;
-            fixed (byte* ptPtr = ptB64)
-                resultB64 = Chat.ConsumeResult(NativeMethods.chat_xdk_file_encryptor_push(_handle, ptPtr));
+            try
+            {
+                fixed (byte* ptPtr = ptB64)
+                    resultB64 = Chat.ConsumeResult(NativeMethods.chat_xdk_file_encryptor_push(_handle, ptPtr));
+            }
+            finally
+            {
+                Array.Clear(ptB64, 0, ptB64.Length);
+            }
             GC.KeepAlive(this);
             return Convert.FromBase64String(resultB64);
         }
