@@ -2,18 +2,7 @@
 
 ## [Unreleased]
 
-## [0.7.8] - 2026-12-02
-
-### Changed
-
-- The JVM binding (`com.x:chatxdk`) now targets Java 8+ instead of Java 17+,
-  with no public API changes.
-- `chat-xdk-core` depends on `thrift` 0.25 from crates.io instead of a git pin
-  of an unreleased apache/thrift commit, so it resolves alongside other crates
-  that use the released `thrift`. thrift 0.25 contains every fix the pin
-  carried; its new dependency `varint-rs` is 0BSD, which `deny.toml` now
-  allows. `make codegen` builds the compiler from the apache/thrift `v0.25.0`
-  tag.
+## [0.7.9] - 2026-12-02
 
 ### Fixed
 
@@ -26,6 +15,19 @@
   itself. The request still goes through the HTTP proxy of the default
   `ProxySelector`, with no credentials for the proxy, and TLS is still the
   default `SSLContext`'s.
+
+## [0.7.8] - 2026-12-02
+
+### Changed
+
+- The JVM binding (`com.x:chatxdk`) now targets Java 8+ instead of Java 17+,
+  with no public API changes.
+- `chat-xdk-core` depends on `thrift` 0.25 from crates.io instead of a git pin
+  of an unreleased apache/thrift commit, so it resolves alongside other crates
+  that use the released `thrift`. thrift 0.25 contains every fix the pin
+  carried; its new dependency `varint-rs` is 0BSD, which `deny.toml` now
+  allows. `make codegen` builds the compiler from the apache/thrift `v0.25.0`
+  tag.
 
 ## [0.7.7] - 2026-11-24
 
