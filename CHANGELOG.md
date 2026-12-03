@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.10] - 2026-12-03
+
 ### Added
 
 - Ruby bindings (`chat_xdk` gem under `crates/ruby/`, Ruby 3.0+), wrapping
