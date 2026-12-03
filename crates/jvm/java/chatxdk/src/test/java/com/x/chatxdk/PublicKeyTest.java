@@ -18,6 +18,7 @@ import java.util.Set;
 import static com.x.chatxdk.KeyChangeSignerTest.GROUP;
 import static com.x.chatxdk.KeyChangeSignerTest.KEY_VERSION;
 import static com.x.chatxdk.KeyChangeSignerTest.sentMessage;
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -50,7 +51,7 @@ class PublicKeyTest {
     private static Map<String, List<PublicKeyRecord>> recordsOf(Party... parties) {
         Map<String, List<PublicKeyRecord>> records = new LinkedHashMap<>();
         for (Party party : parties) {
-            records.put(party.userId, List.of(recordOf(party)));
+            records.put(party.userId, listOf(recordOf(party)));
         }
         return records;
     }
@@ -61,17 +62,16 @@ class PublicKeyTest {
      */
     private static String apiRecord(Party party, String version) {
         SigningKeyEntry key = party.signingKey;
-        return """
-                {
-                  "public_key_version": %s,
-                  "public_key": "%s",
-                  "signing_public_key": "%s",
-                  "identity_public_key_signature": "%s",
-                  "juicebox_config": {"max_guess_count": 20, "token_map": []},
-                  "public_key_fingerprint": null
-                }
-                """
-                .formatted(version, key.identityPublicKey, key.publicKey, key.identityPublicKeySignature);
+        return String.format(
+                "{\n"
+                        + "  \"public_key_version\": %s,\n"
+                        + "  \"public_key\": \"%s\",\n"
+                        + "  \"signing_public_key\": \"%s\",\n"
+                        + "  \"identity_public_key_signature\": \"%s\",\n"
+                        + "  \"juicebox_config\": {\"max_guess_count\": 20, \"token_map\": []},\n"
+                        + "  \"public_key_fingerprint\": null\n"
+                        + "}\n",
+                version, key.identityPublicKey, key.publicKey, key.identityPublicKeySignature);
     }
 
     /** A resolver that answers from the records of the parties it knows, and the user ids of each call it gets. */
@@ -85,7 +85,7 @@ class PublicKeyTest {
 
         @Override
         public Map<String, List<PublicKeyRecord>> resolve(List<String> userIds) {
-            calls.add(List.copyOf(userIds));
+            calls.add(Collections.unmodifiableList(new ArrayList<>(userIds)));
             Map<String, List<PublicKeyRecord>> found = new LinkedHashMap<>();
             for (String userId : userIds) {
                 if (known.containsKey(userId)) {
@@ -108,8 +108,8 @@ class PublicKeyTest {
         final List<String> events;
 
         Page() throws Exception {
-            change = new KeyChange(admin, List.of(admin, member, bot), GROUP);
-            events = List.of(change.eventB64, sentMessage(member, GROUP, change, "hello group"));
+            change = new KeyChange(admin, listOf(admin, member, bot), GROUP);
+            events = listOf(change.eventB64, sentMessage(member, GROUP, change, "hello group"));
         }
 
         /** The bot's decryptEvents of the page with no signing keys passed. */
@@ -151,7 +151,7 @@ class PublicKeyTest {
     private static void assertDecrypted(DecryptEventsResult result) {
         assertTrue(result.errors.isEmpty(), result.errors.toString());
         assertTrue(result.missingSigningKeys.isEmpty());
-        assertEquals(List.of("hello group"), texts(result));
+        assertEquals(listOf("hello group"), texts(result));
     }
 
     /** The users a prepared change encrypted its key to, sorted. */
@@ -174,7 +174,35 @@ class PublicKeyTest {
      * A prepare call of user 5001 that passes no public keys: the conversation id its result
      * carries, and the users it encrypts its key to, in the order the call names them.
      */
-    private record Keyless(String name, String conversationId, List<String> members, Prepare prepare) {}
+    private static final class Keyless {
+        private final String name;
+        private final String conversationId;
+        private final List<String> members;
+        private final Prepare prepare;
+
+        Keyless(String name, String conversationId, List<String> members, Prepare prepare) {
+            this.name = name;
+            this.conversationId = conversationId;
+            this.members = members;
+            this.prepare = prepare;
+        }
+
+        String name() {
+            return name;
+        }
+
+        String conversationId() {
+            return conversationId;
+        }
+
+        List<String> members() {
+            return members;
+        }
+
+        Prepare prepare() {
+            return prepare;
+        }
+    }
 
     /**
      * The four calls that make a conversation key, as user 5001 makes them with no public keys
@@ -182,8 +210,8 @@ class PublicKeyTest {
      * rotation; then a key change in the one-to-one with 5002.
      */
     private static List<Keyless> keylessPrepares() {
-        List<String> both = List.of("5001", "5002");
-        GroupMembersRemoveParams removal = new GroupMembersRemoveParams(GROUP, List.of("5004"));
+        List<String> both = listOf("5001", "5002");
+        GroupMembersRemoveParams removal = new GroupMembersRemoveParams(GROUP, listOf("5004"));
         removal.remainingMemberIds = both;
         ConversationKeyChangeParams rotation = new ConversationKeyChangeParams();
         rotation.conversationId = GROUP;
@@ -191,18 +219,18 @@ class PublicKeyTest {
         // A one-to-one names its two users by its id: here the other user's id alone.
         ConversationKeyChangeParams direct = new ConversationKeyChangeParams();
         direct.conversationId = "5002";
-        return List.of(
+        return listOf(
                 new Keyless(
                         "group create",
                         GROUP,
                         both,
-                        chat -> chat.prepareGroupCreate(new GroupCreateParams(GROUP, both, List.of("5001")))),
+                        chat -> chat.prepareGroupCreate(new GroupCreateParams(GROUP, both, listOf("5001")))),
                 new Keyless(
                         "group members change",
                         GROUP,
-                        List.of("5001", "5002", "5004"),
+                        listOf("5001", "5002", "5004"),
                         chat -> chat.prepareGroupMembersChange(new GroupMembersChangeParams(
-                                GROUP, List.of("5004"), both, List.of("5001"), List.of()))),
+                                GROUP, listOf("5004"), both, listOf("5001"), listOf()))),
                 new Keyless("group members remove", GROUP, both, chat -> chat.prepareGroupMembersRemove(removal)),
                 new Keyless("key change", GROUP, both, chat -> chat.prepareConversationKeyChange(rotation)),
                 new Keyless(
@@ -218,19 +246,19 @@ class PublicKeyTest {
             DecryptEventsResult result = page.decrypt();
 
             assertTrue(result.events.isEmpty());
-            assertEquals(Set.of("0", "1"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("0", "1"), result.missingSigningKeys.keySet());
             assertMissing(result.missingSigningKeys.get("0"), "5001");
             assertMissing(result.missingSigningKeys.get("1"), "5002");
-            assertEquals(List.of("5001", "5002"), page.bot.chat.missingPublicKeys(result));
+            assertEquals(listOf("5001", "5002"), page.bot.chat.missingPublicKeys(result));
 
             // Nothing was added: neither key is asked for again at once.
             assertTrue(page.bot.chat.missingPublicKeys(result).isEmpty());
 
             // With the member's keys given, only the admin's is missing.
             DecryptEventsParams params = new DecryptEventsParams(page.events);
-            params.signingKeys = List.of(page.member.signingKey);
+            params.signingKeys = listOf(page.member.signingKey);
             result = page.bot.chat.decryptEvents(params);
-            assertEquals(Set.of("0"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("0"), result.missingSigningKeys.keySet());
             assertMissing(result.missingSigningKeys.get("0"), "5001");
         }
     }
@@ -251,16 +279,16 @@ class PublicKeyTest {
 
             // No records add nothing.
             page.bot.chat.addPublicKeys(null);
-            page.bot.chat.addPublicKeys(Map.of());
+            page.bot.chat.addPublicKeys(mapOf());
             assertTrue(page.decrypt().events.isEmpty());
 
             // A record without its signing key is left out.
             PublicKeyRecord partial = recordOf(page.admin);
             partial.signingPublicKey = "";
-            page.bot.chat.addPublicKeys(Map.of("5001", List.of(partial)));
+            page.bot.chat.addPublicKeys(mapOf("5001", listOf(partial)));
             assertTrue(page.decrypt().events.isEmpty());
 
-            page.bot.chat.addPublicKeys(Map.of("5001", List.of(admin), "5002", List.of(member)));
+            page.bot.chat.addPublicKeys(mapOf("5001", listOf(admin), "5002", listOf(member)));
             assertDecrypted(page.decrypt());
         }
     }
@@ -273,13 +301,13 @@ class PublicKeyTest {
 
             // Signing keys that are passed are what the call verifies with.
             DecryptEventsParams passed = new DecryptEventsParams(page.events);
-            passed.signingKeys = List.of(page.member.signingKey);
+            passed.signingKeys = listOf(page.member.signingKey);
             DecryptEventsResult result = page.bot.chat.decryptEvents(passed);
-            assertEquals(Set.of("0"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("0"), result.missingSigningKeys.keySet());
             assertTrue(directory.calls.isEmpty());
 
             assertDecrypted(page.decrypt());
-            assertEquals(List.of(List.of("5001", "5002")), directory.calls);
+            assertEquals(listOf(listOf("5001", "5002")), directory.calls);
 
             // Setting a resolver turned the key cache on: a send that passes no key finds the
             // verified key.
@@ -304,13 +332,13 @@ class PublicKeyTest {
 
             // The member's keys are not found, and the result says so.
             DecryptEventsResult result = page.decrypt();
-            assertEquals(Set.of("1"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("1"), result.missingSigningKeys.keySet());
             assertMissing(result.missingSigningKeys.get("1"), "5002");
-            assertEquals(List.of(List.of("5001", "5002")), directory.calls);
+            assertEquals(listOf(listOf("5001", "5002")), directory.calls);
 
             // The next call does not ask again.
             result = page.decrypt();
-            assertEquals(Set.of("1"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("1"), result.missingSigningKeys.keySet());
             assertEquals(1, directory.calls.size());
         }
     }
@@ -322,7 +350,7 @@ class PublicKeyTest {
 
             DecryptEventsResult result = page.decrypt();
             assertTrue(result.events.isEmpty());
-            assertEquals(Set.of("0", "1"), result.missingSigningKeys.keySet());
+            assertEquals(setOf("0", "1"), result.missingSigningKeys.keySet());
         }
     }
 
@@ -361,15 +389,15 @@ class PublicKeyTest {
             }
 
             // Public keys passed as null or as an empty list are read from the store too.
-            List<String> both = List.of("5001", "5002");
+            List<String> both = listOf("5001", "5002");
             assertEquals(
                     both,
                     recipients(admin.chat.prepareGroupCreate(
-                            new GroupCreateParams(null, GROUP, both, List.of("5001")))));
+                            new GroupCreateParams(null, GROUP, both, listOf("5001")))));
             assertEquals(
                     both,
                     recipients(admin.chat.prepareGroupCreate(
-                            new GroupCreateParams(List.of(), GROUP, both, List.of("5001")))));
+                            new GroupCreateParams(listOf(), GROUP, both, listOf("5001")))));
         }
     }
 
@@ -400,7 +428,7 @@ class PublicKeyTest {
 
                     PreparedConversationChange prepared = call.prepare().on(admin.chat);
                     assertEquals(call.members(), recipients(prepared), call.name());
-                    assertEquals(List.of(call.members()), directory.calls, call.name());
+                    assertEquals(listOf(call.members()), directory.calls, call.name());
 
                     // The keys are stored: the next call needs no lookup.
                     call.prepare().on(admin.chat);
@@ -417,22 +445,22 @@ class PublicKeyTest {
                 Party joiner = new Party("5004")) {
             Directory directory = new Directory(admin, member, joiner);
             admin.chat.setResolvePublicKeys(directory);
-            List<PublicKeyInput> both = List.of(admin.publicKey, member.publicKey);
+            List<PublicKeyInput> both = listOf(admin.publicKey, member.publicKey);
             ConversationKeyChangeParams rotation = new ConversationKeyChangeParams(both);
             rotation.conversationId = GROUP;
 
             // Public keys that are passed are used as they are.
             PreparedConversationChange created = admin.chat.prepareGroupCreate(
-                    new GroupCreateParams(both, GROUP, List.of("5001", "5002"), List.of("5001")));
-            assertEquals(List.of("5001", "5002"), recipients(created));
+                    new GroupCreateParams(both, GROUP, listOf("5001", "5002"), listOf("5001")));
+            assertEquals(listOf("5001", "5002"), recipients(created));
             admin.chat.prepareGroupMembersChange(new GroupMembersChangeParams(
-                    List.of(admin.publicKey, member.publicKey, joiner.publicKey),
+                    listOf(admin.publicKey, member.publicKey, joiner.publicKey),
                     GROUP,
-                    List.of("5004"),
-                    List.of("5001", "5002"),
-                    List.of("5001"),
-                    List.of()));
-            admin.chat.prepareGroupMembersRemove(new GroupMembersRemoveParams(both, GROUP, List.of("5004")));
+                    listOf("5004"),
+                    listOf("5001", "5002"),
+                    listOf("5001"),
+                    listOf()));
+            admin.chat.prepareGroupMembersRemove(new GroupMembersRemoveParams(both, GROUP, listOf("5004")));
             admin.chat.prepareConversationKeyChange(rotation);
 
             assertTrue(directory.calls.isEmpty());

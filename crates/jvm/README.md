@@ -12,7 +12,7 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 
 ## Prerequisites
 
-- **JDK 17+** and **Maven**
+- **JDK 8+** and **Maven**
 - **Rust** (stable) to build the native `chat_xdk_ffi` library
 
 ## Setup

@@ -5,32 +5,39 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.jna.Memory;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
-import java.time.Duration;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Flow;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Reads a chat's feature switches ({@code GET /2/chat/features}) when the chat is created, when
  * its identity is set, and again after each answer. The native core decides what to fetch, when to
  * fetch it again and what an answer means; this class performs each GET it hands out with
- * {@link HttpClient} and reports the status and body to it. Nothing here is API.
+ * {@link HttpURLConnection} and reports the status and body to it. Nothing here is API.
  */
 final class FeatureFetch {
-    // The read is anonymous: the client has no cookie handler, so it stores and sends no cookies,
-    // and it follows no redirect, so a 3xx answer reaches the core as a failed read rather than as
-    // a request to another URL.
-    private static final HttpClient HTTP =
-            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+    private static final byte[] EMPTY = new byte[0];
+
+    private static final ScheduledExecutorService SCHEDULER =
+            Executors.newSingleThreadScheduledExecutor(daemonFactory("chatxdk-features-sched"));
+
+    private static final ExecutorService WORKER =
+            Executors.newCachedThreadPool(daemonFactory("chatxdk-features-io"));
 
     private FeatureFetch() {}
+
+    private static ThreadFactory daemonFactory(String name) {
+        return r -> {
+            Thread t = new Thread(r, name);
+            t.setDaemon(true);
+            return t;
+        };
+    }
 
     /**
      * Start {@code chat}'s reads of the feature switches for its identity: perform the GET the
@@ -57,11 +64,13 @@ final class FeatureFetch {
         int maxBytes = fetch.get("max_bytes").asInt();
         long delayMs = fetch.path("delay_ms").asLong();
         if (delayMs <= 0) {
-            perform(id, url, timeoutMs, maxBytes);
+            WORKER.execute(() -> perform(id, url, timeoutMs, maxBytes));
             return;
         }
-        CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS)
-                .execute(() -> perform(id, url, timeoutMs, maxBytes));
+        SCHEDULER.schedule(
+                () -> WORKER.execute(() -> perform(id, url, timeoutMs, maxBytes)),
+                delayMs,
+                TimeUnit.MILLISECONDS);
     }
 
     /**
@@ -79,80 +88,78 @@ final class FeatureFetch {
     }
 
     /**
-     * Start the GET; when it ends, or at its timeout, its status and body go back to the core, and
-     * the refresh or retry the core returns, if any, is scheduled. Status 0 when no complete
+     * Perform the GET; when it ends, or at its timeout, its status and body go back to the core,
+     * and the refresh or retry the core returns, if any, is scheduled. Status 0 when no complete
      * response arrived.
      */
     private static void perform(long id, String url, long timeoutMs, int maxBytes) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMillis(timeoutMs))
-                .header("Accept", "application/json")
-                .GET()
-                .build();
-        CompletableFuture<HttpResponse<byte[]>> exchange =
-                HTTP.sendAsync(request, info -> new CappedBody(maxBytes));
-        CompletableFuture.delayedExecutor(timeoutMs, TimeUnit.MILLISECONDS).execute(() -> exchange.cancel(true));
-        exchange.whenComplete((response, error) -> {
-            if (error == null && response.body() != null) {
-                complete(id, response.statusCode(), response.body());
-            } else {
-                complete(id, 0, new byte[0]);
+        int status = 0;
+        byte[] body = EMPTY;
+        HttpURLConnection conn = null;
+        try {
+            // HttpURLConnection sends no credentials and stores no cookies by default, and
+            // redirects are disabled so 3xx answers fail rather than following to another URL.
+            // Note: HttpURLConnection consults JVM-wide CookieHandler.getDefault() and
+            // Authenticator.setDefault() if the host application has installed them.
+            conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
+            int timeout = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMs));
+            long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setConnectTimeout(timeout);
+            conn.setReadTimeout(timeout);
+            conn.setRequestProperty("Accept", "application/json");
+
+            int code = conn.getResponseCode();
+            byte[] data = readCapped(
+                    code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
+                    maxBytes,
+                    deadlineNanos);
+            if (data != null) {
+                status = code;
+                body = data;
             }
-        });
+        } catch (Throwable ignored) {
+            status = 0;
+            body = EMPTY;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+        complete(id, status, body);
+    }
+
+    /**
+     * Read up to one byte past {@code maxBytes}, then stop reading. Returns {@code null} if the
+     * overall deadline expires before reading finishes.
+     */
+    private static byte[] readCapped(InputStream in, int maxBytes, long deadlineNanos) throws Exception {
+        if (in == null) {
+            return EMPTY;
+        }
+        int limit = maxBytes + 1;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        byte[] buf = new byte[Math.min(4096, limit)];
+        try (InputStream stream = in) {
+            while (bytes.size() < limit) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    return null;
+                }
+                int toRead = Math.min(buf.length, limit - bytes.size());
+                int n = stream.read(buf, 0, toRead);
+                if (n < 0) {
+                    break;
+                }
+                bytes.write(buf, 0, n);
+            }
+        }
+        return bytes.toByteArray();
     }
 
     private static void complete(long id, int status, byte[] body) {
         schedule(FfiStrings.consume(
                 FeatureNative.INSTANCE.chat_xdk_internal_feature_complete(id, status, body, body.length)));
-    }
-
-    /** Collects the body up to one byte past {@code maxBytes}, then stops reading. */
-    private static final class CappedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final int limit;
-        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        private Flow.Subscription subscription;
-
-        CappedBody(int maxBytes) {
-            this.limit = maxBytes + 1;
-        }
-
-        @Override
-        public CompletionStage<byte[]> getBody() {
-            return result;
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription subscription) {
-            this.subscription = subscription;
-            subscription.request(Long.MAX_VALUE);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> buffers) {
-            for (ByteBuffer buffer : buffers) {
-                if (result.isDone()) {
-                    return;
-                }
-                byte[] chunk = new byte[Math.min(buffer.remaining(), limit - bytes.size())];
-                buffer.get(chunk);
-                bytes.write(chunk, 0, chunk.length);
-                if (bytes.size() >= limit) {
-                    subscription.cancel();
-                    result.complete(bytes.toByteArray());
-                    return;
-                }
-            }
-        }
-
-        @Override
-        public void onError(Throwable error) {
-            result.completeExceptionally(error);
-        }
-
-        @Override
-        public void onComplete() {
-            result.complete(bytes.toByteArray());
-        }
     }
 }

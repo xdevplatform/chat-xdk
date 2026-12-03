@@ -168,7 +168,7 @@ clean:
 dotnet-build:
 	cargo build -p chat-xdk-ffi --release
 
-# Build JVM bindings tests — requires JDK 17+ and Maven on PATH.
+# Build JVM bindings tests — requires JDK 8+ and Maven on PATH.
 # Builds the same native cdylib as .NET (`chat_xdk_ffi`) then runs JUnit via Maven.
 jvm-test: dotnet-build
 	cd crates/jvm/java/chatxdk && mvn test -Djna.library.path="$(CURDIR)/target/release"
@@ -273,7 +273,7 @@ help:
 	@echo "  make test-go      - Run Go binding tests"
 	@echo "  make dotnet-build - Build .NET native library (cdylib)"
 	@echo "  make dotnet-test  - Build .NET library and run C# tests"
-	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 17+, Maven)"
+	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 8+, Maven)"
 	@echo ""
 	@echo "  make ci           - Run full CI checks"
 	@echo "  make help         - Show this help"

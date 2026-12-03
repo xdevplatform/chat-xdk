@@ -7,11 +7,10 @@ import com.sun.jna.Pointer;
 import com.sun.jna.ptr.PointerByReference;
 import com.x.chatxdk.Types.*;
 
-import java.lang.ref.Cleaner;
-import java.lang.ref.Reference;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -45,22 +44,14 @@ import java.util.function.Function;
 public final class Chat implements AutoCloseable {
 
     /**
-     * Shared cleaner providing a GC backstop for native handles across the
-     * binding ({@link Chat}, {@link FileEncryptor}, {@link FileDecryptor}).
-     * Explicit {@code close()} remains the primary release mechanism; the
-     * cleaner only frees handles whose owner was garbage-collected unclosed.
-     */
-    static final Cleaner CLEANER = Cleaner.create();
-
-    /**
-     * Frees a native Chat handle. Registered with {@link #CLEANER}; the cleaner
+     * Frees a native Chat handle. Registered with {@link NativeCleaner}; the cleaner
      * runs a registered action at most once, so an explicit {@code close()} and
      * the GC backstop can never double-free.
      *
      * <p>An object becomes phantom-reachable as soon as its last use passes —
      * even while one of its methods is still executing native code — so every
      * method that passes {@code handle} to the native library calls
-     * {@link Reference#reachabilityFence} on {@code this} in a {@code finally}
+     * {@link NativeCleaner#reachabilityFence} on {@code this} in a {@code finally}
      * block, keeping the cleaner from freeing the handle mid-call.
      */
     private static final class FreeHandle implements Runnable {
@@ -78,7 +69,7 @@ public final class Chat implements AutoCloseable {
 
     private Pointer handle;
     private boolean disposed;
-    private final Cleaner.Cleanable cleanable;
+    private final NativeCleaner.Cleanable cleanable;
 
     /** The resolver {@link #setResolvePublicKeys} set, or null. */
     private volatile PublicKeyResolver publicKeyResolver;
@@ -122,7 +113,7 @@ public final class Chat implements AutoCloseable {
             }
         }
         handle = out.getValue();
-        cleanable = CLEANER.register(this, new FreeHandle(handle));
+        cleanable = NativeCleaner.register(this, new FreeHandle(handle));
         if (featureEndpoint != null) {
             configureFeatures(featureEndpoint, featureTimeout, featureRefresh);
         }
@@ -155,7 +146,7 @@ public final class Chat implements AutoCloseable {
         try {
             return FfiStrings.consumeBool(ChatNative.INSTANCE.chat_xdk_is_unlocked(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -167,7 +158,7 @@ public final class Chat implements AutoCloseable {
         try {
             return FfiStrings.consumeBool(ChatNative.INSTANCE.chat_xdk_has_identity_key(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -184,7 +175,7 @@ public final class Chat implements AutoCloseable {
         try {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_set_reject_unverified(handle, reject ? 1 : 0));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -206,7 +197,7 @@ public final class Chat implements AutoCloseable {
         try (Memory j = FfiStrings.utf8(n.toString())) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_set_identity(handle, j));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
         FeatureFetch.start(this);
     }
@@ -235,7 +226,7 @@ public final class Chat implements AutoCloseable {
         try {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_set_cache_keys(handle, enabled ? 1 : 0));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -244,7 +235,7 @@ public final class Chat implements AutoCloseable {
             FfiStrings.consume(FeatureNative.INSTANCE.chat_xdk_internal_feature_configure(
                     handle, e, timeout.toMillis(), refresh.toMillis()));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -256,7 +247,7 @@ public final class Chat implements AutoCloseable {
         try {
             return FfiStrings.consume(FeatureNative.INSTANCE.chat_xdk_internal_feature_start(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -272,7 +263,7 @@ public final class Chat implements AutoCloseable {
         try (Memory j = FfiStrings.utf8(json)) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_set_signing_keys(handle, j));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -288,7 +279,7 @@ public final class Chat implements AutoCloseable {
         try (Memory j = FfiStrings.utf8(json)) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_add_signing_keys(handle, j));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -312,7 +303,7 @@ public final class Chat implements AutoCloseable {
         try (Memory j = FfiStrings.utf8(json)) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_add_public_keys(handle, j));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -330,12 +321,12 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         Objects.requireNonNull(result, "result");
         String json = ChatJson.MAPPER.writeValueAsString(
-                result.missingSigningKeys == null ? Map.of() : result.missingSigningKeys);
+                result.missingSigningKeys == null ? Collections.emptyMap() : result.missingSigningKeys);
         try (Memory j = FfiStrings.utf8(json)) {
             return parseUserIds(
                     FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_missing_public_keys(handle, j)));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -353,7 +344,7 @@ public final class Chat implements AutoCloseable {
             return parseUserIds(FfiStrings.consume(
                     ChatNative.INSTANCE.chat_xdk_missing_public_keys_for(handle, c, j)));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -409,7 +400,7 @@ public final class Chat implements AutoCloseable {
         try {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_lock(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -424,7 +415,7 @@ public final class Chat implements AutoCloseable {
         try (Memory cfg = FfiStrings.utf8(configJson)) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_update_config(handle, cfg));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -465,7 +456,7 @@ public final class Chat implements AutoCloseable {
                     p -> ChatNative.INSTANCE.chat_xdk_setup(handle, p, pin.length)));
             return ChatJson.MAPPER.readValue(json, PublicKeys.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -482,7 +473,7 @@ public final class Chat implements AutoCloseable {
             FfiStrings.consume(withSecret(pin,
                     p -> ChatNative.INSTANCE.chat_xdk_unlock(handle, p, pin.length)));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -495,7 +486,7 @@ public final class Chat implements AutoCloseable {
         try {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_delete(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -510,7 +501,7 @@ public final class Chat implements AutoCloseable {
             FfiStrings.consume(withSecret(oldPin, o -> withSecret(newPin,
                     n -> ChatNative.INSTANCE.chat_xdk_change_pin(handle, o, oldPin.length, n, newPin.length))));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -555,7 +546,7 @@ public final class Chat implements AutoCloseable {
             String json = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_generate_keypairs(handle));
             return ChatJson.MAPPER.readValue(json, PublicKeyRegistrationPayload.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -566,7 +557,7 @@ public final class Chat implements AutoCloseable {
             String json = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_get_public_keys(handle));
             return ChatJson.MAPPER.readValue(json, PublicKeys.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -580,7 +571,7 @@ public final class Chat implements AutoCloseable {
         try {
             return FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_get_public_key_fingerprint(handle));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -596,7 +587,7 @@ public final class Chat implements AutoCloseable {
             String b64 = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_export_keys(handle));
             return Base64.getDecoder().decode(b64);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -632,7 +623,7 @@ public final class Chat implements AutoCloseable {
                 }
             }
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
         FfiStrings.consume(r);
     }
@@ -656,7 +647,7 @@ public final class Chat implements AutoCloseable {
                     FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_extract_conversation_keys(handle, ev));
             return parseConversationKeyBundle(ChatJson.MAPPER.readTree(resultJson));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -690,7 +681,7 @@ public final class Chat implements AutoCloseable {
             String resultJson = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_decrypt_event(handle, j));
             return ChatJson.MAPPER.readTree(resultJson);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -742,7 +733,7 @@ public final class Chat implements AutoCloseable {
     /** Decrypt a batch with the signing keys the params pass, or the stored ones when they pass none. */
     private DecryptEventsResult decryptEventsOnce(DecryptEventsParams parameters) throws Exception {
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
-        n.set("events", ChatJson.MAPPER.valueToTree(parameters.events == null ? List.of() : parameters.events));
+        n.set("events", ChatJson.MAPPER.valueToTree(parameters.events == null ? Collections.emptyList() : parameters.events));
         if (parameters.signingKeys != null) {
             n.set("signing_keys", ChatJson.MAPPER.valueToTree(parameters.signingKeys));
         }
@@ -778,7 +769,7 @@ public final class Chat implements AutoCloseable {
             out.missingSigningKeys = parseIndexed(root.get("missing_signing_keys"), MissingSigningKey.class);
             return out;
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -887,7 +878,7 @@ public final class Chat implements AutoCloseable {
                     ChatNative.INSTANCE.chat_xdk_prepare_message_delete(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, PreparedAction.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -908,7 +899,7 @@ public final class Chat implements AutoCloseable {
                     ChatNative.INSTANCE.chat_xdk_prepare_mark_conversation_read(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, PreparedAction.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1086,7 +1077,7 @@ public final class Chat implements AutoCloseable {
             String resultJson = FfiStrings.consume(fn.apply(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, PreparedConversationChange.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1096,7 +1087,7 @@ public final class Chat implements AutoCloseable {
             String resultJson = FfiStrings.consume(fn.apply(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, PreparedGroupMetadataChange.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1105,7 +1096,7 @@ public final class Chat implements AutoCloseable {
             String resultJson = FfiStrings.consume(fn.apply(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, PreparedAction.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1121,7 +1112,7 @@ public final class Chat implements AutoCloseable {
                 Memory ck = FfiStrings.utf8(Base64.getEncoder().encodeToString(conversationKey))) {
             return FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_decrypt(handle, ct, ck));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1186,7 +1177,7 @@ public final class Chat implements AutoCloseable {
             String resultJson = FfiStrings.consume(fn.apply(handle, j));
             return ChatJson.MAPPER.readValue(resultJson, SendPayload.class);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1205,7 +1196,7 @@ public final class Chat implements AutoCloseable {
             String b64 = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_decrypt_conversation_key(handle, enc));
             return Base64.getDecoder().decode(b64);
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1244,7 +1235,7 @@ public final class Chat implements AutoCloseable {
         try (Memory j = FfiStrings.utf8(params.toString())) {
             return Base64.getDecoder().decode(FfiStrings.consume(fn.apply(handle, j)));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1310,7 +1301,7 @@ public final class Chat implements AutoCloseable {
             putConversationKey(n, parameters.conversationKey, parameters.conversationKeyVersion);
             return FileEncryptor.create(handle, n.toString());
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1329,7 +1320,7 @@ public final class Chat implements AutoCloseable {
             return FileDecryptor.create(
                     handle, fileParamsJson(parameters.eventB64, parameters.conversationKeys, parameters.mediaHashKey));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1396,7 +1387,7 @@ public final class Chat implements AutoCloseable {
                 }
             }
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
         String sigB64 = FfiStrings.consume(r);
         return Base64.getDecoder().decode(sigB64);
@@ -1428,7 +1419,7 @@ public final class Chat implements AutoCloseable {
                 return FfiStrings.consumeBool(ChatNative.INSTANCE.chat_xdk_verify(handle, pk, sig, dm, data.length));
             }
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1445,7 +1436,7 @@ public final class Chat implements AutoCloseable {
             return FfiStrings.consumeBool(
                     ChatNative.INSTANCE.chat_xdk_verify_key_binding(handle, identity, signing, sig));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
@@ -1461,14 +1452,14 @@ public final class Chat implements AutoCloseable {
         try (Memory publicKey = FfiStrings.utf8(publicKeyB64)) {
             return FfiStrings.consumeBool(ChatNative.INSTANCE.chat_xdk_matches_registered_key(handle, publicKey));
         } finally {
-            Reference.reachabilityFence(this);
+            NativeCleaner.reachabilityFence(this);
         }
     }
 
     private static ConversationKeyBundle parseConversationKeyBundle(JsonNode root) throws Exception {
         ConversationKeyBundle b = new ConversationKeyBundle();
         if (root == null || root.isNull()) {
-            b.keys = Map.of();
+            b.keys = Collections.emptyMap();
             return b;
         }
         b.keys = parseKeyMap(root.get("keys"));
@@ -1695,14 +1686,14 @@ public final class Chat implements AutoCloseable {
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("conversation_id", p.conversationId);
         n.set("sequence_ids", ChatJson.MAPPER.valueToTree(
-                p.sequenceIds == null ? List.of() : p.sequenceIds));
+                p.sequenceIds == null ? Collections.emptyList() : p.sequenceIds));
         n.put("delete_for_all", p.deleteForAll);
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 
     private static void putIds(ObjectNode n, String field, List<String> ids) {
-        n.set(field, ChatJson.MAPPER.valueToTree(ids == null ? List.of() : ids));
+        n.set(field, ChatJson.MAPPER.valueToTree(ids == null ? Collections.emptyList() : ids));
     }
 
     /**
@@ -1710,7 +1701,7 @@ public final class Chat implements AutoCloseable {
      * when they pass none, which has the call read the stored public keys.
      */
     private static void putPublicKeys(ObjectNode n, List<PublicKeyInput> publicKeys) {
-        n.set("public_keys", ChatJson.MAPPER.valueToTree(publicKeys == null ? List.of() : publicKeys));
+        n.set("public_keys", ChatJson.MAPPER.valueToTree(publicKeys == null ? Collections.emptyList() : publicKeys));
     }
 
     /** Write a list of user ids the stored public keys are read for, left out when there are none. */
@@ -1923,13 +1914,13 @@ public final class Chat implements AutoCloseable {
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         n.put("conversation_id", p.conversationId);
         n.set("new_member_ids", ChatJson.MAPPER.valueToTree(
-                p.newMemberIds == null ? List.of() : p.newMemberIds));
+                p.newMemberIds == null ? Collections.emptyList() : p.newMemberIds));
         n.set("current_member_ids", ChatJson.MAPPER.valueToTree(
-                p.currentMemberIds == null ? List.of() : p.currentMemberIds));
+                p.currentMemberIds == null ? Collections.emptyList() : p.currentMemberIds));
         n.set("current_admin_ids", ChatJson.MAPPER.valueToTree(
-                p.currentAdminIds == null ? List.of() : p.currentAdminIds));
+                p.currentAdminIds == null ? Collections.emptyList() : p.currentAdminIds));
         n.set("current_pending_member_ids", ChatJson.MAPPER.valueToTree(
-                p.currentPendingMemberIds == null ? List.of() : p.currentPendingMemberIds));
+                p.currentPendingMemberIds == null ? Collections.emptyList() : p.currentPendingMemberIds));
         if (p.currentTitle != null) {
             n.put("current_title", p.currentTitle);
         }
@@ -1955,8 +1946,8 @@ public final class Chat implements AutoCloseable {
         putPublicKeys(n, p.publicKeys);
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         n.put("conversation_id", p.conversationId);
-        n.set("member_ids", ChatJson.MAPPER.valueToTree(p.memberIds == null ? List.of() : p.memberIds));
-        n.set("admin_ids", ChatJson.MAPPER.valueToTree(p.adminIds == null ? List.of() : p.adminIds));
+        n.set("member_ids", ChatJson.MAPPER.valueToTree(p.memberIds == null ? Collections.emptyList() : p.memberIds));
+        n.set("admin_ids", ChatJson.MAPPER.valueToTree(p.adminIds == null ? Collections.emptyList() : p.adminIds));
         if (p.title != null) {
             n.put("title", p.title);
         }

@@ -254,7 +254,7 @@ make wheel-dev          # Python: maturin develop
 make wasm               # WASM: wasm-pack build --target web, staged into both npm packages
 make test-go            # Go: build staticlib + go test
 make dotnet-test        # .NET: native cdylib + xUnit
-make jvm-test           # JVM: native cdylib + mvn test (JDK 17+)
+make jvm-test           # JVM: native cdylib + mvn test (JDK 8+)
 ```
 
 The repo depends on the [Juicebox SDK](https://github.com/juicebox-systems/juicebox-sdk)

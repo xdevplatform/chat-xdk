@@ -4,6 +4,8 @@
 
 ### Changed
 
+- The JVM binding (`com.x:chatxdk`) now targets Java 8+ instead of Java 17+,
+  with no public API changes.
 - `chat-xdk-core` depends on `thrift` 0.25 from crates.io instead of a git pin
   of an unreleased apache/thrift commit, so it resolves alongside other crates
   that use the released `thrift`. thrift 0.25 contains every fix the pin
