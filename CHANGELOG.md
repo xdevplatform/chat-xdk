@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ruby bindings (`chat_xdk` gem under `crates/ruby/`, Ruby 3.0+), wrapping
+  `chat_xdk_ffi` via Ruby FFI with full parity across key management, Juicebox
+  key storage, event decryption, message/file encryption, signed group and
+  conversation actions, public-key resolution (`set_resolve_public_keys`),
+  background anonymous feature-switch reads, and stateless utilities. Includes
+  an example bot and multi-user cache under `examples/ruby/`, `make ruby-test`,
+  CI jobs, and RubyGems OIDC release packaging in `release.yml`.
+
 ## [0.7.9] - 2026-12-02
 
 ### Fixed

@@ -1,7 +1,7 @@
 # chat-xdk Makefile
 # Run `make help` for available targets
 
-.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
+.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
 
 # Detect host platform for prebuilt target
 HOST_OS   := $(shell go env GOOS 2>/dev/null)
@@ -173,6 +173,11 @@ dotnet-build:
 jvm-test: dotnet-build
 	cd crates/jvm/java/chatxdk && mvn test -Djna.library.path="$(CURDIR)/target/release"
 
+# Build Ruby bindings tests — requires Ruby 3.0+ with the `ffi` and `minitest` gems.
+# Builds the same native cdylib as .NET/JVM (`chat_xdk_ffi`) then runs Minitest via Rake.
+ruby-test: dotnet-build
+	cd crates/ruby && CHAT_XDK_LIB_PATH="$(CURDIR)/target/release" rake test
+
 # Build .NET native library and run C# tests.
 # The native lib must sit next to the test assembly at runtime: build first,
 # stage the lib into the output dir, then run without rebuilding.
@@ -274,6 +279,7 @@ help:
 	@echo "  make dotnet-build - Build .NET native library (cdylib)"
 	@echo "  make dotnet-test  - Build .NET library and run C# tests"
 	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 8+, Maven)"
+	@echo "  make ruby-test    - Build cdylib + run Ruby (FFI) tests (Ruby 3.0+)"
 	@echo ""
 	@echo "  make ci           - Run full CI checks"
 	@echo "  make help         - Show this help"

@@ -10,9 +10,9 @@ REPO     := $(abspath ..)
 PYO3_PKG := $(REPO)/crates/pyo3/python
 JAVA17   := $(shell /usr/libexec/java_home -v 17+ 2>/dev/null)
 
-.PHONY: test-all test-rust test-go test-js test-python test-dotnet test-jvm build-python help
+.PHONY: test-all test-rust test-go test-js test-python test-dotnet test-jvm test-ruby build-python help
 
-test-all: test-rust test-go test-js test-python test-dotnet test-jvm ## Run all available example tests
+test-all: test-rust test-go test-js test-python test-dotnet test-jvm test-ruby ## Run all available example tests
 
 test-rust: ## Rust (builds chat-xdk-core from source)
 	@echo "== rust ==" && cd rust && cargo test
@@ -44,6 +44,12 @@ test-jvm: ## JVM (needs JDK 17+ and Maven; builds the native chat_xdk_ffi lib)
 	cd $(REPO) && cargo build -p chat-xdk-ffi --release
 	cd $(REPO)/crates/jvm/java/chatxdk && JAVA_HOME=$(JAVA17) mvn -q -DskipTests install
 	cd jvm && JAVA_HOME=$(JAVA17) mvn -q test
+
+test-ruby: ## Ruby (needs Ruby 3.0+ with ffi and minitest; builds the native chat_xdk_ffi lib)
+	@command -v ruby >/dev/null 2>&1 || { echo "== ruby == (skipped: ruby not installed)"; exit 0; }
+	@echo "== ruby =="
+	cd $(REPO) && cargo build -p chat-xdk-ffi --release
+	cd ruby && CHAT_XDK_LIB_PATH=$(REPO)/target/release rake test
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | \

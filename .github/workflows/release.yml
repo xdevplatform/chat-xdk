@@ -40,7 +40,7 @@ on:
         description: "Binding to release (js-server: republish only @xdevplatform/chat-xdk-server)"
         required: true
         type: choice
-        options: [rust, python, js, js-server, go, dotnet, java, all]
+        options: [rust, python, js, js-server, go, dotnet, java, ruby, all]
       bump:
         description: "Version bump (none = republish the current version)"
         required: true
@@ -464,12 +464,12 @@ jobs:
         run: ls -la fresh-libs/*/libchat_xdk_ffi.a
 
   # ---------------------------------------------------------------------------
-  # Also runs for `java`: the JVM binding loads the same chat_xdk_ffi cdylib
-  # (via JNA), so the java job reuses these per-platform artifacts.
+  # Also runs for `java` and `ruby`: the JVM and Ruby bindings load the same
+  # chat_xdk_ffi cdylib, so both jobs reuse these per-platform artifacts.
   dotnet-build:
     name: Build .NET native (${{ matrix.rid }})
     needs: prepare
-    if: ${{ contains(fromJSON('["dotnet","java","all"]'), inputs.binding) }}
+    if: ${{ contains(fromJSON('["dotnet","java","ruby","all"]'), inputs.binding) }}
     runs-on: ${{ matrix.runs_on }}
     strategy:
       fail-fast: false
@@ -660,3 +660,66 @@ jobs:
             exit 1
           fi
           mvn -B -DskipTests -Prelease -f crates/jvm/java/chatxdk/pom.xml deploy
+
+  # ---------------------------------------------------------------------------
+  ruby:
+    name: Publish Ruby (RubyGems)
+    needs: [prepare, dotnet-build, tag]
+    # `tag` is skipped on dry runs, so success is only required on real ones.
+    if: ${{ !cancelled() && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["ruby","all"]'), inputs.binding) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.ref || format('v{0}', needs.prepare.outputs.version) }}
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Stamp release version
+        run: ./scripts/version.sh set "${{ needs.prepare.outputs.version }}"
+      - name: Download native artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dotnet-native-*
+      - name: Build platform gems
+        run: |
+          set -euo pipefail
+          mkdir -p dist-gems
+          cp LICENSE THIRD_PARTY_NOTICES.md crates/ruby/
+          build_gem() {
+            local rid="$1" gem_platform="$2" lib="$3"
+            rm -rf crates/ruby/lib/chat_xdk/native
+            mkdir -p "crates/ruby/lib/chat_xdk/native/$rid"
+            cp "artifacts/dotnet-native-$rid/$lib" "crates/ruby/lib/chat_xdk/native/$rid/"
+            (cd crates/ruby && CHAT_XDK_GEM_PLATFORM="$gem_platform" gem build chat_xdk.gemspec)
+            local gem_file
+            gem_file="$(ls crates/ruby/chat_xdk-*-"$gem_platform".gem)"
+            # Verify the gem bundles the native library, LICENSE, and THIRD_PARTY_NOTICES.md.
+            local contents
+            contents="$(gem unpack "$gem_file" --target "$RUNNER_TEMP/verify-$rid" >/dev/null && find "$RUNNER_TEMP/verify-$rid" -type f)"
+            for req in "lib/chat_xdk/native/$rid/$lib" "LICENSE" "THIRD_PARTY_NOTICES.md"; do
+              if ! grep -q "/$req$" <<<"$contents"; then
+                echo "::error::$gem_file is missing $req"
+                exit 1
+              fi
+            done
+            mv "$gem_file" dist-gems/
+            echo "Built and verified $gem_file"
+          }
+          build_gem osx-arm64 arm64-darwin libchat_xdk_ffi.dylib
+          build_gem osx-x64 x86_64-darwin libchat_xdk_ffi.dylib
+          build_gem linux-x64 x86_64-linux libchat_xdk_ffi.so
+          build_gem linux-arm64 aarch64-linux libchat_xdk_ffi.so
+          build_gem win-x64 x64-mingw-ucrt chat_xdk_ffi.dll
+          ls -lh dist-gems/
+      - name: Configure RubyGems credentials (OIDC trusted publisher)
+        if: ${{ !inputs.dry_run }}
+        uses: rubygems/configure-rubygems-credentials@v1
+      - name: Push to RubyGems
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          for gem_file in dist-gems/*.gem; do
+            gem push "$gem_file"
+          done

@@ -187,8 +187,11 @@ crates/
 ├── dotnet/                       # .NET bindings (P/Invoke over the ffi shared library)
 │   └── dotnet/ChatXdk/           # C# package
 │
-└── jvm/                          # JVM bindings (JNA over the ffi shared library)
-    └── java/chatxdk/             # Java package
+├── jvm/                          # JVM bindings (JNA over the ffi shared library)
+│   └── java/chatxdk/             # Java package
+│
+└── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
+    └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
 
 go/chatxdk/                       # Go bindings (cgo over the ffi static archive)
 ```
