@@ -1,6 +1,7 @@
 package com.x.chatxdk;
 
 import java.io.ByteArrayOutputStream;
+import java.net.Authenticator;
 import java.util.AbstractMap;
 import java.util.Arrays;
 import java.util.Collections;
@@ -73,5 +74,17 @@ final class TestCompat {
 
     static void writeBytes(ByteArrayOutputStream out, byte[] data) {
         out.write(data, 0, data.length);
+    }
+
+    /**
+     * The JVM's default Authenticator, for a test to put back. Java 8 cannot read it: there, null,
+     * as this suite sets none of its own.
+     */
+    static Authenticator defaultAuthenticator() throws Exception {
+        try {
+            return (Authenticator) Authenticator.class.getMethod("getDefault").invoke(null);
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
     }
 }

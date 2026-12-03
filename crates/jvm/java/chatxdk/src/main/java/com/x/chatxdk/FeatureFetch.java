@@ -4,10 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.jna.Memory;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URI;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -18,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  * Reads a chat's feature switches ({@code GET /2/chat/features}) when the chat is created, when
  * its identity is set, and again after each answer. The native core decides what to fetch, when to
  * fetch it again and what an answer means; this class performs each GET it hands out with
- * {@link HttpURLConnection} and reports the status and body to it. Nothing here is API.
+ * {@link FeatureHttp} and reports the status and body to it. Nothing here is API.
  */
 final class FeatureFetch {
     private static final byte[] EMPTY = new byte[0];
@@ -95,67 +91,15 @@ final class FeatureFetch {
     private static void perform(long id, String url, long timeoutMs, int maxBytes) {
         int status = 0;
         byte[] body = EMPTY;
-        HttpURLConnection conn = null;
+        int timeout = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMs));
         try {
-            // HttpURLConnection sends no credentials and stores no cookies by default, and
-            // redirects are disabled so 3xx answers fail rather than following to another URL.
-            // Note: HttpURLConnection consults JVM-wide CookieHandler.getDefault() and
-            // Authenticator.setDefault() if the host application has installed them.
-            conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
-            int timeout = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMs));
-            long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
-            conn.setRequestMethod("GET");
-            conn.setInstanceFollowRedirects(false);
-            conn.setUseCaches(false);
-            conn.setConnectTimeout(timeout);
-            conn.setReadTimeout(timeout);
-            conn.setRequestProperty("Accept", "application/json");
-
-            int code = conn.getResponseCode();
-            byte[] data = readCapped(
-                    code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
-                    maxBytes,
-                    deadlineNanos);
-            if (data != null) {
-                status = code;
-                body = data;
-            }
+            FeatureHttp.Answer answer = FeatureHttp.get(url, timeout, maxBytes, SCHEDULER);
+            status = answer.status;
+            body = answer.body;
         } catch (Throwable ignored) {
-            status = 0;
-            body = EMPTY;
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            // No complete response: status 0.
         }
         complete(id, status, body);
-    }
-
-    /**
-     * Read up to one byte past {@code maxBytes}, then stop reading. Returns {@code null} if the
-     * overall deadline expires before reading finishes.
-     */
-    private static byte[] readCapped(InputStream in, int maxBytes, long deadlineNanos) throws Exception {
-        if (in == null) {
-            return EMPTY;
-        }
-        int limit = maxBytes + 1;
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        byte[] buf = new byte[Math.min(4096, limit)];
-        try (InputStream stream = in) {
-            while (bytes.size() < limit) {
-                if (System.nanoTime() >= deadlineNanos) {
-                    return null;
-                }
-                int toRead = Math.min(buf.length, limit - bytes.size());
-                int n = stream.read(buf, 0, toRead);
-                if (n < 0) {
-                    break;
-                }
-                bytes.write(buf, 0, n);
-            }
-        }
-        return bytes.toByteArray();
     }
 
     private static void complete(long id, int status, byte[] body) {

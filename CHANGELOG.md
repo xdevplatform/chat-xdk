@@ -15,6 +15,18 @@
   allows. `make codegen` builds the compiler from the apache/thrift `v0.25.0`
   tag.
 
+### Fixed
+
+- JVM: the feature-switch read takes no cookies or credentials from the JVM.
+  Since the binding targets Java 8 it made the request with
+  `HttpURLConnection`, which sends the cookies of the JVM's default
+  `CookieHandler`, stores the answer's cookies there, and answers a 401 with
+  the default `Authenticator`'s credentials, so the read was not anonymous in
+  an application that sets either. The binding now writes the GET to a socket
+  itself. The request still goes through the HTTP proxy of the default
+  `ProxySelector`, with no credentials for the proxy, and TLS is still the
+  default `SSLContext`'s.
+
 ## [0.7.7] - 2026-11-24
 
 ### Added
