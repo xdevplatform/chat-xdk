@@ -11,10 +11,8 @@ import java.net.URI;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Reads a chat's feature switches ({@code GET /2/chat/features}) when the chat is created, when
@@ -98,11 +96,14 @@ final class FeatureFetch {
         int status = 0;
         byte[] body = EMPTY;
         HttpURLConnection conn = null;
-        AtomicBoolean timedOut = new AtomicBoolean(false);
-        ScheduledFuture<?> watchdog = null;
         try {
+            // HttpURLConnection sends no credentials and stores no cookies by default, and
+            // redirects are disabled so 3xx answers fail rather than following to another URL.
+            // Note: HttpURLConnection consults JVM-wide CookieHandler.getDefault() and
+            // Authenticator.setDefault() if the host application has installed them.
             conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
             int timeout = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeoutMs));
+            long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(false);
             conn.setUseCaches(false);
@@ -110,15 +111,12 @@ final class FeatureFetch {
             conn.setReadTimeout(timeout);
             conn.setRequestProperty("Accept", "application/json");
 
-            HttpURLConnection active = conn;
-            watchdog = SCHEDULER.schedule(() -> {
-                timedOut.set(true);
-                active.disconnect();
-            }, timeout, TimeUnit.MILLISECONDS);
-
             int code = conn.getResponseCode();
-            byte[] data = readCapped(code >= 400 ? conn.getErrorStream() : conn.getInputStream(), maxBytes, timedOut);
-            if (!timedOut.get()) {
+            byte[] data = readCapped(
+                    code >= 400 ? conn.getErrorStream() : conn.getInputStream(),
+                    maxBytes,
+                    deadlineNanos);
+            if (data != null) {
                 status = code;
                 body = data;
             }
@@ -126,9 +124,6 @@ final class FeatureFetch {
             status = 0;
             body = EMPTY;
         } finally {
-            if (watchdog != null) {
-                watchdog.cancel(false);
-            }
             if (conn != null) {
                 conn.disconnect();
             }
@@ -136,8 +131,11 @@ final class FeatureFetch {
         complete(id, status, body);
     }
 
-    /** Read up to one byte past {@code maxBytes}, then stop reading. */
-    private static byte[] readCapped(InputStream in, int maxBytes, AtomicBoolean timedOut) throws Exception {
+    /**
+     * Read up to one byte past {@code maxBytes}, then stop reading. Returns {@code null} if the
+     * overall deadline expires before reading finishes.
+     */
+    private static byte[] readCapped(InputStream in, int maxBytes, long deadlineNanos) throws Exception {
         if (in == null) {
             return EMPTY;
         }
@@ -145,7 +143,10 @@ final class FeatureFetch {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buf = new byte[Math.min(4096, limit)];
         try (InputStream stream = in) {
-            while (!timedOut.get() && bytes.size() < limit) {
+            while (bytes.size() < limit) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    return null;
+                }
                 int toRead = Math.min(buf.length, limit - bytes.size());
                 int n = stream.read(buf, 0, toRead);
                 if (n < 0) {
