@@ -65,6 +65,12 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - name: Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/examples/ruby
 
       # --- Build the bindings the examples import -------------------------------
       - name: wasm32 target + wasm-pack
@@ -111,3 +117,9 @@ jobs:
           dotnet build ChatBot.Tests/ChatBot.Tests.csproj
           cp ../../target/release/libchat_xdk_ffi.so ChatBot.Tests/bin/Debug/net8.0/
           dotnet test ChatBot.Tests/ChatBot.Tests.csproj --no-build
+
+      - name: Ruby example
+        working-directory: chat-xdk/examples/ruby
+        run: bundle exec rake test
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release

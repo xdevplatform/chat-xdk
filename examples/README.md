@@ -50,6 +50,7 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | Go | [`go/`](go) | `github.com/xdevplatform/chat-xdk/go/chatxdk` (cgo) | Go 1.21+ |
 | .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ |
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
+| Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
 
 ## How they are structured
 

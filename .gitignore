@@ -34,3 +34,12 @@ docs/internal/
 
 # Multi-arch natives staged at pack/release time (not committed)
 crates/jvm/java/chatxdk/src/main/resources/native/
+
+# Ruby (gem artifacts and natives staged at pack/release time, not committed)
+crates/ruby/lib/chat_xdk/native/
+crates/ruby/*.gem
+crates/ruby/pkg/
+crates/ruby/LICENSE
+crates/ruby/THIRD_PARTY_NOTICES.md
+crates/ruby/Gemfile.lock
+examples/ruby/Gemfile.lock

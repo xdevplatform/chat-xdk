@@ -22,6 +22,7 @@ NPM_PKG="$ROOT_DIR/crates/wasm/js/package.json"
 NPM_SERVER_PKG="$ROOT_DIR/crates/wasm/js-server/package.json"
 POM="$ROOT_DIR/crates/jvm/java/chatxdk/pom.xml"
 CSPROJ="$ROOT_DIR/crates/dotnet/dotnet/ChatXdk/ChatXdk.csproj"
+RUBY_VERSION="$ROOT_DIR/crates/ruby/lib/chat_xdk/version.rb"
 EXAMPLE_POM="$ROOT_DIR/examples/jvm/pom.xml"
 
 get_current_version() {
@@ -94,6 +95,10 @@ set_version() {
   perl -0pi -e "s{<version>.*?</version>}{<version>$maven_v</version>}s" "$POM"
   # .NET package version.
   perl -0pi -e "s{<Version>.*?</Version>}{<Version>$v</Version>}s" "$CSPROJ"
+  # Ruby gem version (RubyGems uses dots rather than hyphens for prereleases,
+  # e.g. 0.7.9-beta.1 -> 0.7.9.beta.1).
+  local ruby_v="${v//-/.}"
+  perl -pi -e "s/^(\\s*VERSION\\s*=\\s*\")[^\"]*(\")/\${1}$ruby_v\${2}/" "$RUBY_VERSION"
   # JVM example's chatxdk.version property (Maven cannot express a path
   # dependency, so the example pins the locally installed jar's version).
   perl -0pi -e "s{<chatxdk\.version>[^<]*</chatxdk\.version>}{<chatxdk.version>$maven_v</chatxdk.version>}s" "$EXAMPLE_POM"
@@ -108,6 +113,7 @@ print_all() {
   echo "npm server (js-server):  $(perl -0ne 'print $1 if /"version":\s*"([^"]+)"/' "$NPM_SERVER_PKG")"
   echo "jvm (pom.xml):           $(perl -0ne 'print $1 if m{<version>(.*?)</version>}s' "$POM")"
   echo "dotnet (csproj):         $(perl -0ne 'print $1 if m{<Version>(.*?)</Version>}s' "$CSPROJ")"
+  echo "ruby (version.rb):       $(perl -ne 'print $1 if /^\s*VERSION\s*=\s*"([^"]+)"/' "$RUBY_VERSION")"
   echo "go:                      (tag-based: go/chatxdk/v<version>)"
 }
 

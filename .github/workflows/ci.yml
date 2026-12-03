@@ -218,6 +218,43 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/chat-xdk/target/release
 
+      - name: Setup Ruby (Ruby / FFI bindings)
+        if: runner.os == 'Linux'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Test (Ruby / FFI bindings)
+        if: runner.os == 'Linux'
+        working-directory: chat-xdk/crates/ruby
+        run: bundle exec rake test
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
+      # Verify Ruby 3.1 floor compatibility alongside Ruby 3.3. Remove the
+      # lockfile written by the Ruby 3.3 step so Bundler resolves compatible
+      # test-dependency versions (e.g. minitest without prism >= 3.3) for 3.1.
+      - name: Clear Ruby 3.3 Gemfile.lock before Ruby 3.1
+        if: runner.os == 'Linux'
+        run: rm -f crates/ruby/Gemfile.lock
+
+      - name: Setup Ruby 3.1 (Ruby floor)
+        if: runner.os == 'Linux'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.1"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Test (Ruby / FFI bindings on Ruby 3.1)
+        if: runner.os == 'Linux'
+        working-directory: chat-xdk/crates/ruby
+        run: bundle exec rake test
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
   compat-v05:
     # Hard gate for 0.7.0: the released 0.5.x packages read the v0 sends this
     # tree makes with every feature switch off, and open the files it encrypts
