@@ -715,7 +715,11 @@ jobs:
           ls -lh dist-gems/
       - name: Configure RubyGems credentials (OIDC trusted publisher)
         if: ${{ !inputs.dry_run }}
-        uses: rubygems/configure-rubygems-credentials@v1
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          # Only required when pushing a brand-new gem via a Pending Trusted
+          # Publisher; omitted when unset.
+          owner: ${{ vars.RUBYGEMS_OWNER || secrets.RUBYGEMS_OWNER }}
       - name: Push to RubyGems
         if: ${{ !inputs.dry_run }}
         run: |
