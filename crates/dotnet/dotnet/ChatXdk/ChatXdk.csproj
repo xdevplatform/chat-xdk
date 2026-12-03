@@ -28,11 +28,13 @@
 
   <!--
     Native libraries ship under runtimes/<rid>/native/ and are resolved by the
-    .NET runtime at load time from the P/Invoke name "chat_xdk_ffi". CI
-    builds one cdylib per RID (osx-arm64, osx-x64, linux-x64, linux-arm64,
-    win-x64) and stages it there before packing. For a local package, build
-    the cdylib in the release profile and copy it into the matching runtimes
-    path.
+    .NET 8+ runtime at load time from the P/Invoke name "chat_xdk_ffi". On
+    .NET Framework 4.7.2+, build/net472/XDevPlatform.ChatXdk.targets copies
+    runtimes/win-x64/native/chat_xdk_ffi.dll and runtimes/win-x86/native/chat_xdk_ffi.dll
+    to the output directory and NativeLibraryLoader pre-loads the binary
+    matching the running process architecture. CI builds one cdylib per RID
+    (osx-arm64, osx-x64, linux-x64, linux-arm64, win-x64, win-x86) and stages
+    it under runtimes/ before packing.
   -->
   <ItemGroup>
     <InternalsVisibleTo Include="ChatXdk.Tests" />
@@ -40,6 +42,8 @@
 
   <ItemGroup>
     <None Include="runtimes/**/*" Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="build/XDevPlatform.ChatXdk.targets" Pack="true" PackagePath="build/net472/XDevPlatform.ChatXdk.targets" />
+    <None Include="build/XDevPlatform.ChatXdk.targets" Pack="true" PackagePath="buildTransitive/net472/XDevPlatform.ChatXdk.targets" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <None Include="../../../../THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="THIRD_PARTY_NOTICES.md" />
   </ItemGroup>
