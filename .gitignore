@@ -41,3 +41,5 @@ crates/ruby/*.gem
 crates/ruby/pkg/
 crates/ruby/LICENSE
 crates/ruby/THIRD_PARTY_NOTICES.md
+crates/ruby/Gemfile.lock
+examples/ruby/Gemfile.lock

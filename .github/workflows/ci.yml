@@ -233,7 +233,13 @@ jobs:
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 
-      # Verify Ruby 3.1 floor compatibility alongside Ruby 3.3.
+      # Verify Ruby 3.1 floor compatibility alongside Ruby 3.3. Remove the
+      # lockfile written by the Ruby 3.3 step so Bundler resolves compatible
+      # test-dependency versions (e.g. minitest without prism >= 3.3) for 3.1.
+      - name: Clear Ruby 3.3 Gemfile.lock before Ruby 3.1
+        if: runner.os == 'Linux'
+        run: rm -f crates/ruby/Gemfile.lock
+
       - name: Setup Ruby 3.1 (Ruby floor)
         if: runner.os == 'Linux'
         uses: ruby/setup-ruby@v1
