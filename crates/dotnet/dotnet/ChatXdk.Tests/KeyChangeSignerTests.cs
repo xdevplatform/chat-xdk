@@ -109,14 +109,14 @@ namespace ChatXdk.Tests
             public KeyChange AtVersion(string version)
             {
                 Assert.Equal(Version.Length, version.Length);
-                var detail = Encoding.Latin1.GetString(Convert.FromBase64String(Signed.EncodedMessageEventDetail));
+                var detail = TestCompat.Latin1.GetString(Convert.FromBase64String(Signed.EncodedMessageEventDetail));
                 var at = detail.IndexOf(Version, StringComparison.Ordinal);
                 Assert.True(at >= 0);
                 var rewritten = detail.Remove(at, Version.Length).Insert(at, version);
                 var action = new ActionSignature
                 {
                     MessageId = Signed.MessageId,
-                    EncodedMessageEventDetail = Convert.ToBase64String(Encoding.Latin1.GetBytes(rewritten)),
+                    EncodedMessageEventDetail = Convert.ToBase64String(TestCompat.Latin1.GetBytes(rewritten)),
                     MessageEventSignature = Signed.MessageEventSignature,
                 };
                 return this with
@@ -199,7 +199,9 @@ namespace ChatXdk.Tests
             /// <paramref name="reason"/> and lost its key.</summary>
             public void AssertUnverified(DecryptEventsResult result, UnverifiedKeyChangeReason reason)
             {
-                var (index, unverified) = Assert.Single(result.UnverifiedKeyChanges);
+                var entry = Assert.Single(result.UnverifiedKeyChanges);
+                var index = entry.Key;
+                var unverified = entry.Value;
                 Assert.Equal("0", index);
                 Assert.Equal(reason, unverified.Reason);
                 Assert.True(unverified.KeyDropped);
@@ -239,8 +241,8 @@ namespace ChatXdk.Tests
             Assert.Equal(
                 expected.Keys.OrderBy(version => version, StringComparer.Ordinal),
                 actual.Keys.OrderBy(version => version, StringComparer.Ordinal));
-            foreach (var (version, key) in expected)
-                Assert.Equal(key, actual[version]);
+            foreach (var entry in expected)
+                Assert.Equal(entry.Value, actual[entry.Key]);
         }
 
         /// <summary>Asserts that <paramref name="actual"/> holds the keys of
@@ -252,8 +254,8 @@ namespace ChatXdk.Tests
             Assert.Equal(
                 expected.Keys.OrderBy(id => id, StringComparer.Ordinal),
                 actual.Keys.OrderBy(id => id, StringComparer.Ordinal));
-            foreach (var (conversationId, keys) in expected)
-                AssertKeys(keys, actual[conversationId]);
+            foreach (var entry in expected)
+                AssertKeys(entry.Value, actual[entry.Key]);
         }
 
         [Fact]
@@ -312,10 +314,10 @@ namespace ChatXdk.Tests
             var result = DecryptWith(page.Bot.Chat, page.Events, page.Member.SigningKey, unbound);
 
             Assert.Empty(result.Events);
-            var (index, rejected) = Assert.Single(result.RejectedSigningKeys);
-            Assert.Equal("1", index);
-            Assert.Equal("5001", rejected.UserId);
-            Assert.Equal(KeyVersion, rejected.PublicKeyVersion);
+            var rejectedEntry = Assert.Single(result.RejectedSigningKeys);
+            Assert.Equal("1", rejectedEntry.Key);
+            Assert.Equal("5001", rejectedEntry.Value.UserId);
+            Assert.Equal(KeyVersion, rejectedEntry.Value.PublicKeyVersion);
             page.AssertUnverified(result, UnverifiedKeyChangeReason.RejectedSigningKey);
             Assert.Contains(
                 "the signing key given for sender 5001 at public_key_version 1 was rejected: its identity binding does not verify",
@@ -363,12 +365,12 @@ namespace ChatXdk.Tests
 
             Assert.Empty(result.Events);
             Assert.Empty(result.UnverifiedKeyChanges);
-            var (index, undecryptable) = Assert.Single(result.UndecryptableKeyChanges);
-            Assert.Equal("0", index);
-            Assert.Equal(UndecryptableKeyChangeReason.NotARecipient, undecryptable.Reason);
-            Assert.Equal(Group, undecryptable.ConversationId);
-            Assert.Equal(change.Version, undecryptable.ConversationKeyVersion);
-            Assert.Equal("5001", undecryptable.SenderId);
+            var undecryptableEntry = Assert.Single(result.UndecryptableKeyChanges);
+            Assert.Equal("0", undecryptableEntry.Key);
+            Assert.Equal(UndecryptableKeyChangeReason.NotARecipient, undecryptableEntry.Value.Reason);
+            Assert.Equal(Group, undecryptableEntry.Value.ConversationId);
+            Assert.Equal(change.Version, undecryptableEntry.Value.ConversationKeyVersion);
+            Assert.Equal("5001", undecryptableEntry.Value.SenderId);
             Assert.Contains(
                 "event 0 of the batch, holds no key this chat can decrypt: it holds no key for this chat's user",
                 result.Errors["1"]);

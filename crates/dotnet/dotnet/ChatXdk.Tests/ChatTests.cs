@@ -206,7 +206,7 @@ namespace ChatXdk.Tests
             using var decryptor = chat.FileDecryptor(new FileDecryptorParams(eventB64, keys, mediaHashKey));
             var incremental = new List<byte>();
             for (var i = 0; i < encrypted.Length; i += 700)
-                incremental.AddRange(decryptor.Push(encrypted[i..Math.Min(i + 700, encrypted.Length)]));
+                incremental.AddRange(decryptor.Push(TestCompat.Slice(encrypted, i, Math.Min(700, encrypted.Length - i))));
             incremental.AddRange(decryptor.Finish());
             Assert.Equal(whole, incremental.ToArray());
             return whole;
@@ -1490,7 +1490,7 @@ namespace ChatXdk.Tests
             });
             var ciphertext = new List<byte>();
             for (var i = 0; i < plaintext.Length; i += 700)
-                ciphertext.AddRange(encryptor.Push(plaintext[i..Math.Min(i + 700, plaintext.Length)]));
+                ciphertext.AddRange(encryptor.Push(TestCompat.Slice(plaintext, i, Math.Min(700, plaintext.Length - i))));
             ciphertext.AddRange(encryptor.Finish());
             var encrypted = ciphertext.ToArray();
 
@@ -1499,12 +1499,12 @@ namespace ChatXdk.Tests
             using var decryptor = chat.FileDecryptor(new FileDecryptorParams(payload.EventB64, ConversationKeys(v), "second"));
             var output = new List<byte>();
             for (var i = 0; i < encrypted.Length; i += 333)
-                output.AddRange(decryptor.Push(encrypted[i..Math.Min(i + 333, encrypted.Length)]));
+                output.AddRange(decryptor.Push(TestCompat.Slice(encrypted, i, Math.Min(333, encrypted.Length - i))));
             output.AddRange(decryptor.Finish());
             Assert.Equal(plaintext, output.ToArray());
 
             using var truncated = chat.FileDecryptor(new FileDecryptorParams(payload.EventB64, ConversationKeys(v), "second"));
-            truncated.Push(encrypted[..^4]);
+            truncated.Push(TestCompat.Slice(encrypted, 0, encrypted.Length - 4));
             var ex = Assert.Throws<ChatXdkException>(() => truncated.Finish());
             Assert.Contains("truncated", ex.Message);
         }
@@ -1551,13 +1551,18 @@ namespace ChatXdk.Tests
             var encrypted = chat.EncryptFileWithKey(new EncryptFileWithKeyParams(new byte[1800], key));
 
             var shortKey = Assert.Throws<ChatXdkException>(
-                () => chat.EncryptFileWithKey(new EncryptFileWithKeyParams(new byte[] { 1 }, key[..31])));
+                () => chat.EncryptFileWithKey(new EncryptFileWithKeyParams(new byte[] { 1 }, TestCompat.Slice(key, 0, 31))));
             Assert.Equal(ChatXdkErrorKind.InvalidInput, shortKey.Kind);
             Assert.Contains("expected 32 bytes, got 31", shortKey.Message);
             Assert.Equal(ChatXdkErrorKind.InvalidInput, Assert.Throws<ChatXdkException>(
                 () => chat.DecryptFileWithKey(new DecryptFileWithKeyParams(encrypted, null!))).Kind);
 
-            foreach (var bad in new[] { encrypted[..^1], encrypted[..(24 + 1041)], encrypted[..10] })
+            foreach (var bad in new[]
+            {
+                TestCompat.Slice(encrypted, 0, encrypted.Length - 1),
+                TestCompat.Slice(encrypted, 0, 24 + 1041),
+                TestCompat.Slice(encrypted, 0, 10),
+            })
                 Assert.Equal(ChatXdkErrorKind.Decryption, Assert.Throws<ChatXdkException>(
                     () => chat.DecryptFileWithKey(new DecryptFileWithKeyParams(bad, key))).Kind);
             Assert.Equal(ChatXdkErrorKind.Decryption, Assert.Throws<ChatXdkException>(
@@ -2148,7 +2153,7 @@ namespace ChatXdk.Tests
             var v = LoadVectors();
             using var chat = QuickReplyChat(v, v1: true);
             var key = Convert.FromBase64String(v.ConversationKeyB64);
-            var hash = Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(
+            var hash = Convert.ToBase64String(TestCompat.Sha256(
                 System.Text.Encoding.UTF8.GetBytes("the photo's plaintext bytes")));
 
             var sent = SendFiles(chat, v, "a photo",
@@ -2593,7 +2598,7 @@ namespace ChatXdk.Tests
                 (first, v.EventMessageB64, ConversationKeys(v), v.MediaFirstHashKey, "the message has no media"),
                 (second, v.EventMessageKeyB64, mkKeys, v.MediaFirstHashKey,
                     $"encrypted file of media_hash_key '{v.MediaFirstHashKey}'"),
-                (first[..(first.Length / 2)], v.EventMessageKeyB64, mkKeys, v.MediaFirstHashKey, "truncated"),
+                (TestCompat.Slice(first, 0, first.Length / 2), v.EventMessageKeyB64, mkKeys, v.MediaFirstHashKey, "truncated"),
                 (first, v.EventUnencryptedB64, mkKeys, v.MediaUnencryptedHashKey, "the message is not encrypted"),
                 (first, v.EventMessageKeyB64,
                     new Dictionary<string, byte[]> { [v.MessageKeyConversationKeyVersion] = new byte[3] },
@@ -2700,8 +2705,8 @@ namespace ChatXdk.Tests
             Assert.False(e.TryGetProperty("reply_preview_validation", out _));
 
             // The quoted message is under another key version than the reply's.
-            foreach (var (version, key) in MessageKeyConversationKeys(v))
-                keys[version] = key;
+            foreach (var entry in MessageKeyConversationKeys(v))
+                keys[entry.Key] = entry.Value;
             Assert.Equal(
                 Convert.FromBase64String(v.MediaFirstPlaintextB64),
                 OpenMedia(v.EventReplyNamedB64, keys, v.MediaFirstHashKey, v.MediaFirstEncryptedB64));

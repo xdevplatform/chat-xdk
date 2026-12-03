@@ -147,12 +147,20 @@ namespace ChatXdk.Tests
 
         private async Task AcceptAsync()
         {
+            using var stopReg = _stop.Token.Register(() =>
+            {
+                try { _listener.Stop(); } catch (Exception) { }
+            });
             while (!_stop.IsCancellationRequested)
             {
                 TcpClient client;
                 try
                 {
+#if NETFRAMEWORK
+                    client = await _listener.AcceptTcpClientAsync();
+#else
                     client = await _listener.AcceptTcpClientAsync(_stop.Token);
+#endif
                 }
                 catch (Exception)
                 {
@@ -178,8 +186,8 @@ namespace ChatXdk.Tests
                         return;
                     }
                     var queryStart = target.IndexOf('?');
-                    var query = queryStart >= 0 ? target[(queryStart + 1)..] : "";
-                    if ((queryStart >= 0 ? target[..queryStart] : target) != _path)
+                    var query = queryStart >= 0 ? target.Substring(queryStart + 1) : "";
+                    if ((queryStart >= 0 ? target.Substring(0, queryStart) : target) != _path)
                     {
                         await WriteResponseAsync(stream, 404, "", "");
                         return;
@@ -215,8 +223,9 @@ namespace ChatXdk.Tests
             var bytes = Encoding.UTF8.GetBytes(body);
             var head = $"HTTP/1.1 {status} Status\r\nContent-Type: application/json\r\n{extraHeaders}"
                 + $"Content-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-            await stream.WriteAsync(bytes, _stop.Token);
+            var headBytes = Encoding.ASCII.GetBytes(head);
+            await stream.WriteAsync(headBytes, 0, headBytes.Length, _stop.Token);
+            await stream.WriteAsync(bytes, 0, bytes.Length, _stop.Token);
         }
 
         /// <summary>The request line and headers, up to the blank line that ends them.</summary>
@@ -226,11 +235,12 @@ namespace ChatXdk.Tests
             var buffer = new byte[1024];
             while (head.Count < 16 * 1024)
             {
-                var read = await stream.ReadAsync(buffer, _stop.Token);
+                var read = await stream.ReadAsync(buffer, 0, buffer.Length, _stop.Token);
                 if (read == 0) break;
-                head.AddRange(buffer.AsSpan(0, read).ToArray());
+                for (var i = 0; i < read; i++)
+                    head.Add(buffer[i]);
                 var text = Encoding.ASCII.GetString(head.ToArray());
-                if (text.Contains("\r\n\r\n", StringComparison.Ordinal)) return text;
+                if (text.IndexOf("\r\n\r\n", StringComparison.Ordinal) >= 0) return text;
             }
             throw new IOException("incomplete request");
         }
