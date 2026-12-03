@@ -47,6 +47,7 @@ final class FeatureServer implements AutoCloseable {
     private long delayMs;
     private String location;
     private String setCookie;
+    private String challenge;
     private int followed;
     final String endpoint;
 
@@ -84,6 +85,7 @@ final class FeatureServer implements AutoCloseable {
             long replyDelay;
             String replyLocation;
             String replyCookie;
+            String replyChallenge;
             synchronized (this) {
                 queries.add(query == null ? "" : query);
                 Headers seen = new Headers();
@@ -94,6 +96,7 @@ final class FeatureServer implements AutoCloseable {
                 replyDelay = delayMs;
                 replyLocation = location;
                 replyCookie = setCookie;
+                replyChallenge = status == 401 ? challenge : null;
             }
             try {
                 if (replyDelay > 0) {
@@ -106,6 +109,9 @@ final class FeatureServer implements AutoCloseable {
                 }
                 if (replyCookie != null) {
                     exchange.getResponseHeaders().add("Set-Cookie", replyCookie);
+                }
+                if (replyChallenge != null) {
+                    exchange.getResponseHeaders().add("WWW-Authenticate", replyChallenge);
                 }
                 exchange.sendResponseHeaders(replyStatus, bytes.length == 0 ? -1 : bytes.length);
                 try (OutputStream out = exchange.getResponseBody()) {
@@ -148,6 +154,12 @@ final class FeatureServer implements AutoCloseable {
 
     synchronized void setCookie(String cookie) {
         setCookie = cookie;
+    }
+
+    /** Answer each request with a 401 that asks for credentials as {@code challenge} says. */
+    synchronized void challenge(String challenge) {
+        status = 401;
+        this.challenge = challenge;
     }
 
     /** How many requests reached {@link #REDIRECT_TARGET}. */
