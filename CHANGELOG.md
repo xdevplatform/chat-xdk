@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-03
+
 ### Added
 
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64

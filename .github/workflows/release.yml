@@ -528,7 +528,7 @@ jobs:
           ref: "0.3.4"
           path: juicebox-sdk
           submodules: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           targets: ${{ matrix.rust_target }}
       - name: Install Linux build tools
