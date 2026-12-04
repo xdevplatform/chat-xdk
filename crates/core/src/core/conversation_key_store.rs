@@ -8,6 +8,7 @@
 //! from an identity-bound stored signing key before entering the cache or
 //! advancing the monotonic high-water mark.
 
+use super::decrypt::conversation_of;
 use super::*;
 use crate::params::RecoverSendParams;
 use serde::{Deserialize, Serialize};
@@ -114,10 +115,7 @@ impl ChatCore {
         sender_id: Option<&str>,
     ) -> String {
         let trimmed = conversation_id.trim();
-        let sender = sender_id
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .or_else(|| self.session_identity().map(|(id, _)| id));
+        let sender = self.resolve_sender_id(sender_id).ok();
         if let Some(sender) = sender {
             crate::pipeline::canonical_conversation_id(trimmed, &sender).into_owned()
         } else {
@@ -341,7 +339,7 @@ impl ChatCore {
         events: &[&str],
     ) -> BTreeMap<String, Vec<String>> {
         let mut by_conv: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let now = crate::features::shared::now_ms();
+        let now = crate::clock::now_ms();
 
         // Collect versions already carried by KeyChange events in this batch so
         // we don't ask the hook for keys the batch already contains.
@@ -447,7 +445,7 @@ impl ChatCore {
         canonical_conv_id: &str,
         version: Option<&str>,
     ) -> bool {
-        let now = crate::features::shared::now_ms();
+        let now = crate::clock::now_ms();
         let lookups = self
             .conversation_key_lookups
             .lock()
@@ -461,7 +459,7 @@ impl ChatCore {
         canonical_conv_id: &str,
         version: Option<&str>,
     ) {
-        let now = crate::features::shared::now_ms();
+        let now = crate::clock::now_ms();
         let mut lookups = self
             .conversation_key_lookups
             .lock()

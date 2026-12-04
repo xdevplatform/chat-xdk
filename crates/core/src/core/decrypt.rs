@@ -143,7 +143,7 @@ impl CheckedSigningKeys {
 
 /// The conversation an event belongs to, as
 /// [`canonical_event_conversation_id`] files it.
-fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
+pub(super) fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
     event
         .conversation_id
         .as_deref()
