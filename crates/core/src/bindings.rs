@@ -23,7 +23,7 @@ use crate::crypto::keys::XChatConversationKey;
 use crate::error::{JuiceboxError, SdkError};
 use crate::features::shared;
 use crate::keys::juicebox::JuiceboxConfig;
-use crate::types::MissingSigningKey;
+use crate::types::{ConversationKeyRecord, MissingConversationKey, MissingSigningKey};
 
 /// The error document the C ABI returns for `error`: the kind, the message
 /// and, for an invalid PIN that Juicebox reported a count for, the attempts
@@ -127,6 +127,41 @@ pub fn missing_signing_keys_in_order<K: Into<MissingSigningKey>>(
         ))
     });
     entries.into_iter().map(|(_, key)| key).collect()
+}
+
+/// A batch result's `missing_conversation_keys` as a binding holds it, each
+/// event's index a string, in batch order: what
+/// [`crate::ChatCore::missing_conversation_keys_among`] takes.
+pub fn missing_conversation_keys_in_order<K: Into<MissingConversationKey>>(
+    by_index: HashMap<String, K>,
+) -> Vec<MissingConversationKey> {
+    let mut entries: Vec<(usize, MissingConversationKey)> = by_index
+        .into_iter()
+        .map(|(index, key)| (index.parse().unwrap_or(usize::MAX), key.into()))
+        .collect();
+    entries.sort_by(|(index, key), (other_index, other_key)| {
+        (index, &key.conversation_id, &key.conversation_key_version).cmp(&(
+            other_index,
+            &other_key.conversation_id,
+            &other_key.conversation_key_version,
+        ))
+    });
+    entries.into_iter().map(|(_, key)| key).collect()
+}
+
+/// Deserialize conversation key records from either a JSON array of
+/// [`ConversationKeyRecord`], a full X API response envelope
+/// (`{ "data": [...], "errors": [...], "meta": ... }` where `data` may be
+/// absent or `null` for 200-with-errors), or `null`.
+pub fn parse_conversation_key_records(json: &str) -> Result<Vec<ConversationKeyRecord>, SdkError> {
+    crate::core::parse_conversation_key_records(json)
+}
+
+/// [`parse_conversation_key_records`] over an already-parsed JSON value.
+pub fn parse_conversation_key_records_value(
+    value: serde_json::Value,
+) -> Result<Vec<ConversationKeyRecord>, SdkError> {
+    crate::core::parse_conversation_key_records_value(value)
 }
 
 /// Register the millisecond clock the core times GETs by. Only WebAssembly

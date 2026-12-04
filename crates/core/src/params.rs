@@ -41,8 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, EntityDescriptor, PublicKeyInput, QuickReply, ScreenCaptureChange,
-    SigningKeyEntry,
+    AttachmentDescriptor, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
+    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -2625,6 +2625,81 @@ impl std::fmt::Debug for DecryptFileWithKeyParams {
             )
             .field("key", &"[REDACTED]")
             .finish()
+    }
+}
+
+/// Parameters for [`crate::ChatCore::recover_send`] and
+/// [`crate::ChatCore::recover_send_with_version`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RecoverSendParams {
+    /// Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`).
+    pub conversation_id: String,
+    /// Send problem returned by `POST /2/chat/conversations/:id/messages`.
+    pub problem: SendProblem,
+    /// Group member ids, used when recovering from `recipient-key-changed` in
+    /// a group conversation (optional for one-to-one conversations, where the
+    /// two participants are derived from `conversation_id`).
+    pub member_ids: Option<Vec<String>>,
+    /// Records from `GET /2/chat/conversations/:id/keys` for
+    /// `conversation-key-out-of-date`. When unset, the SDK fetches the latest
+    /// key through the `resolve_conversation_keys` hook.
+    pub conversation_keys: Option<Vec<ConversationKeyRecord>>,
+    /// Records from `GET /2/users/:id/public_keys`, keyed by user id, for
+    /// `recipient-key-changed`. When unset, the SDK forces a fresh fetch
+    /// through the `resolve_public_keys` hook.
+    pub public_keys: Option<HashMap<String, Vec<PublicKeyRecord>>>,
+    /// Optional sender user id override (defaults to session identity).
+    pub sender_id: Option<String>,
+    /// Optional signing key version override (defaults to session identity).
+    pub signing_key_version: Option<String>,
+}
+
+impl RecoverSendParams {
+    /// Create params for recovering from `problem` on `conversation_id`.
+    pub fn new(conversation_id: impl Into<String>, problem: SendProblem) -> Self {
+        Self {
+            conversation_id: conversation_id.into(),
+            problem,
+            member_ids: None,
+            conversation_keys: None,
+            public_keys: None,
+            sender_id: None,
+            signing_key_version: None,
+        }
+    }
+
+    /// Set the group member ids for `recipient-key-changed`.
+    pub fn with_member_ids(mut self, member_ids: Vec<String>) -> Self {
+        if !member_ids.is_empty() {
+            self.member_ids = Some(member_ids);
+        }
+        self
+    }
+
+    /// Supply the conversation key records from
+    /// `GET /2/chat/conversations/:id/keys` for `conversation-key-out-of-date`.
+    pub fn with_conversation_keys(mut self, records: Vec<ConversationKeyRecord>) -> Self {
+        self.conversation_keys = Some(records);
+        self
+    }
+
+    /// Supply the refreshed public keys from `GET /2/users/:id/public_keys`
+    /// for `recipient-key-changed`.
+    pub fn with_public_keys(mut self, records: HashMap<String, Vec<PublicKeyRecord>>) -> Self {
+        self.public_keys = Some(records);
+        self
+    }
+
+    /// Override the sender user id and signing key version.
+    pub fn with_identity(
+        mut self,
+        sender_id: impl Into<String>,
+        signing_key_version: impl Into<String>,
+    ) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self.signing_key_version = non_empty(signing_key_version);
+        self
     }
 }
 
