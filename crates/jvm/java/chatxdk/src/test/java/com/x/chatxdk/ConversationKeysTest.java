@@ -121,7 +121,6 @@ class ConversationKeysTest {
     void coldCacheHookCanonicalIdAndDecryptAutoFetch() throws Exception {
         try (TestParty alice = new TestParty("100", "1");
                 TestParty bob = new TestParty("200", "1")) {
-            bob.chat.setCacheKeys(true);
             ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
 
             List<String> aliceCalls = new ArrayList<>();
@@ -150,7 +149,7 @@ class ConversationKeysTest {
             assertEquals(1, decrypted.events.size());
             assertEquals(
                     "hello from jvm",
-                    decrypted.events.get(0).event.path("Message").path("text").asText());
+                    decrypted.events.get(0).event.path("content").path("text").asText());
             assertEquals(Collections.singletonList("100:200|" + rec.keyVersion), bobCalls);
         }
     }
@@ -181,6 +180,7 @@ class ConversationKeysTest {
             alice.chat.setCacheKeys(true);
             alice.chat.addPublicKeys(pkMap(alice, bob));
             ConversationKeyRecord rec1 = makeKeyRecord(alice, Arrays.asList(alice, bob), "100:200");
+            Thread.sleep(5);
             ConversationKeyRecord rec2 = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
             alice.chat.addConversationKeys(Collections.singletonList(rec1));
 
@@ -239,7 +239,7 @@ class ConversationKeysTest {
             assertEquals(2, dec.events.size());
             assertEquals(
                     "after rotation",
-                    dec.events.get(1).event.path("Message").path("text").asText());
+                    dec.events.get(1).event.path("content").path("text").asText());
         }
     }
 }

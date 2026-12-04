@@ -56,7 +56,6 @@ class ConversationKeysTest < Minitest::Test
   def test_cold_cache_hook_canonical_id_and_decrypt_auto_fetch
     alice = make_party("100")
     bob = make_party("200")
-    bob[:chat].set_cache_keys(true)
     rec, ver = make_key_record(bob, [alice, bob], "100:200")
 
     alice_calls = []
@@ -87,7 +86,7 @@ class ConversationKeysTest < Minitest::Test
     dec = bob[:chat].decrypt_events(ChatXdk::DecryptEventsParams.new(events: [sent1.event_b64]))
     assert_empty dec.errors
     assert_equal 1, dec.events.length
-    assert_equal "hello from ruby", dec.events.first.event["Message"]["text"]
+    assert_equal "hello from ruby", dec.events.first.event.dig("content", "text")
     assert_equal [["100:200", [ver]]], bob_calls
   ensure
     alice[:chat]&.close if alice
@@ -127,6 +126,7 @@ class ConversationKeysTest < Minitest::Test
     alice[:chat].add_public_keys(pk_map(alice, bob))
 
     rec1, _ver1 = make_key_record(alice, [alice, bob], "100:200")
+    sleep(0.005)
     rec2, ver2 = make_key_record(bob, [alice, bob], "100:200")
     alice[:chat].add_conversation_keys([rec1])
 
@@ -206,7 +206,7 @@ class ConversationKeysTest < Minitest::Test
       ChatXdk::DecryptEventsParams.new(events: [change_ev, after_rotation.event_b64])
     )
     assert_equal 2, dec.events.length
-    assert_equal "after rotation", dec.events[1].event["Message"]["text"]
+    assert_equal "after rotation", dec.events[1].event.dig("content", "text")
   ensure
     alice[:chat]&.close if alice
     bob_v1[:chat]&.close if bob_v1

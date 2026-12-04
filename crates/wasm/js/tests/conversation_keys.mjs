@@ -5,6 +5,8 @@ import { deliveredAction } from "./frame.mjs";
 import { free } from "./key_cache.mjs";
 import { KEY_VERSION, keyChange, party } from "./key_change_signers.mjs";
 
+const ENFORCED_SEQUENCE = "2100000000000000000";
+
 function pkRecord(user, version = KEY_VERSION) {
   return {
     public_key_version: version,
@@ -116,7 +118,7 @@ export async function conversationKeyTests(newChat) {
       assert.equal(calls[0][0], "100:200");
       assert.deepEqual(calls[0][1], [kc1.version, kc2.version]);
       assert.equal(dec.events.length, 1);
-      assert.equal(dec.events[0].text, "under v1");
+      assert.equal(dec.events[0].event.content.text, "under v1");
       assert.ok("1" in dec.errors);
     } finally {
       free(alice, bob);
@@ -211,10 +213,10 @@ export async function conversationKeyTests(newChat) {
       assert.equal(afterRotate.conversationKeyVersion, recov2.conversationKeyVersion);
 
       const kcEventB64 = deliveredAction(
-        alice,
-        "100:200",
         recov2.keyChange.actionSignatures[0],
-        recov2.keyChange,
+        alice.userId,
+        "100:200",
+        ENFORCED_SEQUENCE,
       );
       bobV2.chat.addPublicKeys(pkMap(alice));
       const dec = bobV2.chat.decryptEvents({
@@ -222,7 +224,7 @@ export async function conversationKeyTests(newChat) {
       });
       assert.deepEqual(dec.errors, {});
       assert.equal(dec.events.length, 2);
-      assert.equal(dec.events[1].text, "after rotate");
+      assert.equal(dec.events[1].event.content.text, "after rotate");
     } finally {
       free(alice, bobV1, bobV2);
     }
