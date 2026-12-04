@@ -3,5 +3,5 @@
 module ChatXdk
   # Canonical release version, stamped by scripts/version.sh in lockstep with
   # the workspace Cargo.toml.
-  VERSION = "0.7.10"
+  VERSION = "0.7.11"
 end
