@@ -13,6 +13,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -112,156 +114,132 @@ class ConversationKeysTest {
         String ev = deliveredAction(
                 prepared.actionSignatures.get(0), signer.userId, conversationId, ENFORCED_SEQUENCE);
         return new ConversationKeyRecord(
-                prepared.conversationKeyVersion, conversationId.replace(':', '-'), ev);
+                prepared.conversationKeyVersion, conversationId, ev);
     }
 
     @Test
-    void happyPathColdCacheSendAndDecrypt() throws Exception {
+    void coldCacheHookCanonicalIdAndDecryptAutoFetch() throws Exception {
         try (TestParty alice = new TestParty("100", "1");
                 TestParty bob = new TestParty("200", "1")) {
             bob.chat.setCacheKeys(true);
             ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
 
-            List<String> calls = new ArrayList<>();
+            List<String> aliceCalls = new ArrayList<>();
             alice.chat.setResolvePublicKeys(ids -> pkMap(bob));
             alice.chat.setResolveConversationKeys((convId, versions) -> {
-                calls.add(convId + ":" + versions.size());
+                aliceCalls.add(convId + "|" + String.join(",", versions));
                 return Collections.singletonList(rec);
             });
 
             SendPayload sent1 = alice.chat.encryptMessage(
                     new EncryptMessageParams("100:200", "hello from jvm"));
             assertEquals(rec.keyVersion, sent1.conversationKeyVersion);
-            assertEquals(Collections.singletonList("100-200:0"), calls);
+            assertEquals(Collections.singletonList("100:200|"), aliceCalls);
 
-            SendPayload sent2 = alice.chat.encryptMessage(
-                    new EncryptMessageParams("100-200", "cached"));
-            assertEquals(rec.keyVersion, sent2.conversationKeyVersion);
-            assertEquals(1, calls.size());
+            alice.chat.encryptMessage(new EncryptMessageParams("100:200", "second hits cache"));
+            assertEquals(1, aliceCalls.size());
 
-            bob.chat.addPublicKeys(pkMap(alice));
-            DecryptEventsResult dec = bob.chat.decryptEvents(
-                    new DecryptEventsParams(Collections.singletonList(sent1.eventB64)));
-            assertTrue(dec.errors.isEmpty());
-            assertEquals(1, dec.events.size());
-        }
-    }
-
-    @Test
-    void keyVersionsChunkingAnd200WithErrors() throws Exception {
-        try (TestParty alice = new TestParty("100", "1")) {
-            List<List<String>> batches = new ArrayList<>();
-            alice.chat.setResolveConversationKeys((convId, versions) -> {
-                assertEquals("100-200", convId);
-                batches.add(new ArrayList<>(versions));
-                return Collections.emptyList();
+            List<String> bobCalls = new ArrayList<>();
+            bob.chat.setResolvePublicKeys(ids -> pkMap(alice, bob));
+            bob.chat.setResolveConversationKeys((convId, versions) -> {
+                bobCalls.add(convId + "|" + String.join(",", versions));
+                return Collections.singletonList(rec);
             });
-
-            List<String> versions = new ArrayList<>();
-            for (int i = 0; i < 22; i++) {
-                versions.add(String.valueOf(1001 + i));
-            }
-            AddConversationKeysResult res = alice.chat.refreshConversationKeys("100:200", versions);
-            assertTrue(res.errors.isEmpty());
-            assertNull(res.conversationKeys.latestVersion);
-            assertEquals(2, batches.size());
-            assertEquals(20, batches.get(0).size());
-            assertEquals(2, batches.get(1).size());
-
-            ChatXdkException ex = assertThrows(
-                    ChatXdkException.class,
-                    () -> alice.chat.refreshConversationKeys("100-200", Collections.singletonList("0")));
-            assertEquals(ChatXdkException.Kind.INVALID_INPUT, ex.getKind());
-
-            AddConversationKeysResult empty = alice.chat.addConversationKeysJson(
-                    "{\"errors\":[{\"type\":\"https://api.x.com/2/problems/resource-not-found\"}]}");
-            assertTrue(empty.errors.isEmpty());
-            assertNull(empty.conversationKeys.latestVersion);
+            DecryptEventsResult decrypted = bob.chat.decryptEvents(
+                    new DecryptEventsParams(Collections.singletonList(sent1.eventB64)));
+            assertEquals(1, decrypted.events.size());
+            assertEquals(
+                    "hello from jvm",
+                    decrypted.events.get(0).event.path("Message").path("text").asText());
+            assertEquals(Collections.singletonList("100:200|" + rec.keyVersion), bobCalls);
         }
     }
 
     @Test
-    void tamperedOrMismatchedEncodedEventRejected() throws Exception {
+    void rejectsTamperedConversationKeyEvent() throws Exception {
         try (TestParty alice = new TestParty("100", "1");
                 TestParty bob = new TestParty("200", "1")) {
-            alice.chat.addPublicKeys(pkMap(bob));
-            ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
+            bob.chat.setCacheKeys(true);
+            bob.chat.addPublicKeys(pkMap(alice));
 
+            ConversationKeyRecord rec = makeKeyRecord(alice, Arrays.asList(alice, bob), "100:200");
             byte[] raw = Base64.getDecoder().decode(rec.encodedEvent);
-            raw[raw.length - 5] ^= (byte) 0xFF;
+            raw[raw.length - 1] ^= (byte) 0xff;
             ConversationKeyRecord tampered = new ConversationKeyRecord(
-                    rec.keyVersion, rec.conversationId, Base64.getEncoder().encodeToString(raw));
-            ConversationKeyRecord wrongVer = new ConversationKeyRecord(
-                    "999999", rec.conversationId, rec.encodedEvent);
-            ConversationKeyRecord wrongConv = new ConversationKeyRecord(
-                    rec.keyVersion, "100-300", rec.encodedEvent);
+                    rec.keyVersion, "100:200", Base64.getEncoder().encodeToString(raw));
 
-            AddConversationKeysResult added = alice.chat.addConversationKeys(
-                    Arrays.asList(tampered, wrongVer, wrongConv));
-            assertEquals(3, added.errors.size());
-            assertNull(added.conversationKeys.latestVersion);
-
-            ChatXdkException ex = assertThrows(
-                    ChatXdkException.class,
-                    () -> alice.chat.encryptMessage(new EncryptMessageParams("100-200", "blocked")));
-            assertEquals(ChatXdkException.Kind.INVALID_STATE, ex.getKind());
+            assertThrows(ChatXdkException.class, () -> bob.chat.addConversationKeys(Collections.singletonList(tampered)));
+            assertThrows(ChatXdkException.class, () -> bob.chat.encryptMessage(
+                    new EncryptMessageParams("100:200", "must not use tampered key")));
         }
     }
 
     @Test
-    void recoverSendBothProblemsAndDecryptMissingKeyHook() throws Exception {
+    void recoverSendOutOfDateAndDowngradeRejection() throws Exception {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bob = new TestParty("200", "1")) {
+            alice.chat.setCacheKeys(true);
+            alice.chat.addPublicKeys(pkMap(alice, bob));
+            ConversationKeyRecord rec1 = makeKeyRecord(alice, Arrays.asList(alice, bob), "100:200");
+            ConversationKeyRecord rec2 = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
+            alice.chat.addConversationKeys(Collections.singletonList(rec1));
+
+            AtomicReference<ConversationKeyRecord> latest = new AtomicReference<>(rec1);
+            alice.chat.setResolveConversationKeys((convId, versions) -> Collections.singletonList(latest.get()));
+
+            assertThrows(ChatXdkException.class, () -> alice.chat.recoverSend(
+                    new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE)));
+
+            latest.set(rec2);
+            SendRecovery recovery = alice.chat.recoverSend(
+                    new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+            assertEquals(SendRecoveryAction.REENCRYPT, recovery.action);
+            assertEquals(rec2.keyVersion, recovery.conversationKeyVersion);
+            assertNull(recovery.keyChange);
+
+            SendPayload resent = alice.chat.encryptMessage(
+                    new EncryptMessageParams("100:200", "reencrypted"));
+            assertEquals(rec2.keyVersion, resent.conversationKeyVersion);
+        }
+    }
+
+    @Test
+    void recoverSendRecipientKeyChanged() throws Exception {
         try (TestParty alice = new TestParty("100", "1");
                 TestParty bobV1 = new TestParty("200", "1");
                 TestParty bobV2 = new TestParty("200", "2")) {
-            alice.chat.addPublicKeys(pkMap(bobV1));
-
-            ConversationKeyRecord rec1 =
-                    makeKeyRecord(bobV1, Arrays.asList(alice, bobV1), "100:200");
-            Thread.sleep(5);
-            ConversationKeyRecord rec2 =
-                    makeKeyRecord(bobV1, Arrays.asList(alice, bobV1), "100:200");
-
+            alice.chat.setCacheKeys(true);
+            alice.chat.addPublicKeys(pkMap(alice, bobV1));
+            ConversationKeyRecord rec1 = makeKeyRecord(alice, Arrays.asList(alice, bobV1), "100:200");
             alice.chat.addConversationKeys(Collections.singletonList(rec1));
-            alice.chat.setResolveConversationKeys(
-                    (cid, vers) -> Collections.singletonList(rec2));
 
-            SendRecovery recov1 = alice.chat.recoverSend(new RecoverSendParams(
-                    "100-200", "https://api.x.com/2/problems/conversation-key-out-of-date"));
-            assertEquals(SendRecoveryAction.REENCRYPT, recov1.action);
-            assertEquals(rec2.keyVersion, recov1.conversationKeyVersion);
-
-            SendPayload retried = alice.chat.encryptMessage(
-                    new EncryptMessageParams("100-200", "retried"));
-            assertEquals(rec2.keyVersion, retried.conversationKeyVersion);
-
-            alice.chat.setResolvePublicKeys(ids -> pkMap(alice, bobV2));
-            SendRecovery recov2 = alice.chat.recoverSend(
-                    new RecoverSendParams(
-                            "100-200", "https://api.x.com/2/problems/recipient-key-changed")
-                            .conversationKeyVersion("9000000000002"));
-            assertEquals(SendRecoveryAction.ROTATE_KEY, recov2.action);
-            assertNotNull(recov2.keyChange);
-            assertEquals("9000000000002", recov2.conversationKeyVersion);
-            assertEquals(32, recov2.keyChange.conversationKey.length);
-
-            SendPayload after = alice.chat.encryptMessage(
-                    new EncryptMessageParams("100-200", "after rotate"));
-            assertEquals("9000000000002", after.conversationKeyVersion);
-
-            bobV2.chat.addPublicKeys(pkMap(alice));
-            String kcEvent = deliveredAction(
-                    recov2.keyChange.actionSignatures.get(0), "100", "100:200", ENFORCED_SEQUENCE);
-            bobV2.chat.setResolveConversationKeys((cid, vers) -> {
-                if (vers.size() == 1 && "9000000000002".equals(vers.get(0))) {
-                    return Collections.singletonList(
-                            new ConversationKeyRecord("9000000000002", cid, kcEvent));
-                }
-                return Collections.emptyList();
+            AtomicInteger pkCalls = new AtomicInteger();
+            alice.chat.setResolvePublicKeys(ids -> {
+                pkCalls.incrementAndGet();
+                return pkMap(alice, bobV2);
             });
+
+            SendRecovery recovery = alice.chat.recoverSend(
+                    new RecoverSendParams("100:200", SendProblem.RECIPIENT_KEY_CHANGED)
+                            .memberIds(Arrays.asList("100", "200")));
+            assertEquals(SendRecoveryAction.ROTATE_KEY, recovery.action);
+            assertNotNull(recovery.keyChange);
+            assertEquals(1, pkCalls.get());
+
+            SendPayload afterRotation = alice.chat.encryptMessage(
+                    new EncryptMessageParams("100:200", "after rotation"));
+            assertEquals(recovery.conversationKeyVersion, afterRotation.conversationKeyVersion);
+
+            bobV2.chat.setCacheKeys(true);
+            bobV2.chat.addPublicKeys(pkMap(alice));
+            String changeEv = deliveredAction(
+                    recovery.keyChange.actionSignatures.get(0), alice.userId, "100:200", ENFORCED_SEQUENCE);
             DecryptEventsResult dec = bobV2.chat.decryptEvents(
-                    new DecryptEventsParams(Collections.singletonList(after.eventB64)));
-            assertTrue(dec.errors.isEmpty());
-            assertEquals(1, dec.events.size());
+                    new DecryptEventsParams(Arrays.asList(changeEv, afterRotation.eventB64)));
+            assertEquals(2, dec.events.size());
+            assertEquals(
+                    "after rotation",
+                    dec.events.get(1).event.path("Message").path("text").asText());
         }
     }
 }

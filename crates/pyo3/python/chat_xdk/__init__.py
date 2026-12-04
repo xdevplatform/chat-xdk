@@ -649,52 +649,33 @@ class DecryptEventsResult(TypedDict):
     undecryptable_key_changes: dict[str, UndecryptableKeyChange]
     rejected_signing_keys: dict[str, RejectedSigningKey]
     missing_signing_keys: dict[str, MissingSigningKey]
-    missing_conversation_keys: dict[str, "MissingConversationKey"]
+
+
+class SendProblem(str, Enum):
+    """Send problem kind passed to ``Chat.recover_send``."""
+
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
+
+
+class SendRecoveryAction(str, Enum):
+    """Next step after ``Chat.recover_send`` succeeds."""
+
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
 
 
 class ConversationKeyRecord(TypedDict, total=False):
-    """One conversation key record from ``GET /2/chat/conversations/:id/keys``."""
+    """One conversation key record for a conversation."""
 
     key_version: Union[str, int, None]
     conversation_id: Optional[str]
     encoded_event: Optional[str]
 
 
-class MissingConversationKey(TypedDict):
-    """A conversation key version needed by an event in ``decrypt_events``."""
-
-    conversation_id: str
-    conversation_key_version: str
-
-
-class AddConversationKeysResult(TypedDict):
-    """Result from ``Chat.add_conversation_keys`` / ``refresh_conversation_keys``."""
-
-    conversation_keys: ConversationKeyResult
-    errors: dict[str, str]
-    unverified_key_changes: dict[str, UnverifiedKeyChange]
-    undecryptable_key_changes: dict[str, UndecryptableKeyChange]
-    rejected_signing_keys: dict[str, RejectedSigningKey]
-    missing_signing_keys: dict[str, MissingSigningKey]
-
-
-class SendRecovery(TypedDict, total=False):
-    """Result from ``Chat.recover_send``."""
-
-    action: Literal["Reencrypt", "RotateKey"]
-    conversation_key_version: str
-    conversation_keys: AddConversationKeysResult
-    key_change: dict[str, Any]
-
-
 ResolveConversationKeys = Callable[
     [str, list[str]],
-    Optional[
-        Union[
-            Sequence[Union[ConversationKeyRecord, Mapping[str, Any]]],
-            Mapping[str, Any],
-        ]
-    ],
+    Optional[Sequence[ConversationKeyRecord]],
 ]
 
 
@@ -751,6 +732,14 @@ class PreparedConversationChange(TypedDict, total=False):
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
+
+
+class SendRecovery(TypedDict, total=False):
+    """Result from ``Chat.recover_send``."""
+
+    action: SendRecoveryAction
+    conversation_key_version: str
+    key_change: PreparedConversationChange
 
 
 def _documented_natively(method):
@@ -848,55 +837,24 @@ class Chat(_native.Chat):
             return []
         return list(response)
 
+    def _resolve_signer_public_keys_for_records(self, records):
+        hook = self._resolve_public_keys
+        if hook is None or records is None:
+            return
+        missing = self._missing_public_keys_for_conversation_key_records(records)
+        if missing:
+            self.add_public_keys(hook(missing) or {})
+
     @_documented_natively
     def add_conversation_keys(self, records):
-        result = super().add_conversation_keys(records)
-        hook = self._resolve_public_keys
-        if hook is None:
-            return result
-        missing = self.missing_public_keys(result)
-        if not missing:
-            return result
-        self.add_public_keys(hook(missing) or {})
+        self._resolve_signer_public_keys_for_records(records)
         return super().add_conversation_keys(records)
-
-    def refresh_conversation_keys(self, conversation_id, key_versions=None):
-        """Force-fetch conversation keys through ``resolve_conversation_keys``,
-        verify them, and update the store."""
-        hook = self._resolve_conversation_keys
-        if hook is None:
-            raise InvalidStateError(
-                "no resolve_conversation_keys hook is set: call set_resolve_conversation_keys first"
-            )
-        plan = self._prepare_conversation_keys_refresh(
-            conversation_id, list(key_versions) if key_versions is not None else None
-        )
-        records = []
-        for chunk in plan["chunks"]:
-            records.extend(
-                self._collect_conversation_key_records(hook(plan["conversation_id"], chunk))
-            )
-        return self.add_conversation_keys(records)
-
-    def refresh_public_keys(self, user_ids):
-        """Force-fetch public keys through ``resolve_public_keys`` (bypassing
-        cooldown) and add them to the store."""
-        unique = list(dict.fromkeys(uid for uid in (user_ids or []) if uid))
-        if not unique:
-            return
-        hook = self._resolve_public_keys
-        if hook is None:
-            raise InvalidStateError(
-                "no resolve_public_keys hook is set: call set_resolve_public_keys first"
-            )
-        self._clear_public_key_lookups(unique)
-        self.add_public_keys(hook(unique) or {})
 
     @_documented_natively
     def recover_send(self, params):
         if not isinstance(params, RecoverSendParams):
             return super().recover_send(params)
-        plan = self._prepare_send_recovery(params)
+        plan = self._send_recovery_fetch_plan(params)
         conversation_keys = params.conversation_keys
         public_keys = params.public_keys
         if plan["fetch_conversation_keys"]:
@@ -906,6 +864,8 @@ class Chat(_native.Chat):
                     "no conversation_keys provided and no resolve_conversation_keys hook is set"
                 )
             conversation_keys = hook(plan["conversation_id"], [])
+        if plan["problem"] == SendProblem.CONVERSATION_KEY_OUT_OF_DATE.value and conversation_keys is not None:
+            self._resolve_signer_public_keys_for_records(conversation_keys)
         if plan["fetch_public_keys"]:
             hook = self._resolve_public_keys
             if hook is None:
@@ -913,8 +873,6 @@ class Chat(_native.Chat):
                     "no public_keys provided and no resolve_public_keys hook is set"
                 )
             public_keys = hook(plan["fetch_public_keys"]) or {}
-        if plan["problem"] == "ConversationKeyOutOfDate" and conversation_keys is not None:
-            self.add_conversation_keys(conversation_keys)
         next_params = RecoverSendParams(
             params.conversation_id,
             params.problem,
@@ -923,7 +881,6 @@ class Chat(_native.Chat):
             public_keys=public_keys,
             sender_id=params.sender_id,
             signing_key_version=params.signing_key_version,
-            conversation_key_version=params.conversation_key_version,
         )
         return super().recover_send(next_params)
 
@@ -931,17 +888,9 @@ class Chat(_native.Chat):
         hook = self._resolve_conversation_keys
         if hook is None:
             return
-        rest_id = self._needs_conversation_key(conversation_id, sender_id)
-        if rest_id is not None:
-            self.add_conversation_keys(hook(rest_id, []))
-
-    def _ensure_conversation_key_for_event(self, event_b64):
-        hook = self._resolve_conversation_keys
-        if hook is None:
-            return
-        rest_id = self._needs_conversation_key_for_event(event_b64)
-        if rest_id is not None:
-            self.add_conversation_keys(hook(rest_id, []))
+        canonical_id = self._needs_conversation_key(conversation_id, sender_id)
+        if canonical_id is not None:
+            self.add_conversation_keys(hook(canonical_id, []))
 
     @_documented_natively
     def encrypt_message(self, params):
@@ -979,11 +928,9 @@ class Chat(_native.Chat):
             isinstance(params, EncryptReactionParams)
             and not params.conversation_key
             and not params.conversation_key_version
+            and params.conversation_id
         ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_add_reaction(params)
 
     @_documented_natively
@@ -992,11 +939,9 @@ class Chat(_native.Chat):
             isinstance(params, EncryptReactionParams)
             and not params.conversation_key
             and not params.conversation_key_version
+            and params.conversation_id
         ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_remove_reaction(params)
 
     @_documented_natively
@@ -1005,32 +950,10 @@ class Chat(_native.Chat):
             isinstance(params, EncryptEditParams)
             and not params.conversation_key
             and not params.conversation_key_version
+            and params.conversation_id
         ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_edit(params)
-
-    @_documented_natively
-    def encrypt_file(self, params):
-        if (
-            isinstance(params, EncryptFileParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key_for_event(params.event_b64)
-        return super().encrypt_file(params)
-
-    @_documented_natively
-    def file_encryptor(self, params):
-        if (
-            isinstance(params, FileEncryptorParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key_for_event(params.event_b64)
-        return super().file_encryptor(params)
 
     @_documented_natively
     def prepare_group_title_change(self, params):
@@ -1071,18 +994,18 @@ class Chat(_native.Chat):
                 fetched_any = True
 
         ckey_hook = self._resolve_conversation_keys
-        if ckey_hook is not None:
-            missing_ckeys = self.missing_conversation_keys(result)
+        if ckey_hook is not None and params.events:
+            missing_ckeys = self._missing_conversation_keys_in_events(list(params.events))
             if missing_ckeys:
                 records = []
                 for conv_id, versions in missing_ckeys.items():
-                    for i in range(0, len(versions), 20):
-                        chunk = versions[i : i + 20]
-                        records.extend(
-                            self._collect_conversation_key_records(ckey_hook(conv_id, chunk))
-                        )
-                self.add_conversation_keys(records)
-                fetched_any = True
+                    records.extend(self._collect_conversation_key_records(ckey_hook(conv_id, versions)))
+                if records:
+                    try:
+                        self.add_conversation_keys(records)
+                        fetched_any = True
+                    except ChatXdkError:
+                        pass
 
         if not fetched_any:
             return result
@@ -1203,9 +1126,7 @@ __all__ = [
     "QuickReplyOptionsResponse",
     "QuickReplyRequest",
     "QuickReplyResponse",
-    "AddConversationKeysResult",
     "ConversationKeyRecord",
-    "MissingConversationKey",
     "RecoverSendParams",
     "RejectedSigningKey",
     "ResolveConversationKeys",
@@ -1213,7 +1134,9 @@ __all__ = [
     "ScreenCaptureChange",
     "ScreenCaptureParams",
     "SendPayload",
+    "SendProblem",
     "SendRecovery",
+    "SendRecoveryAction",
     "SetIdentityParams",
     "SignatureInfo",
     "SigningKeyEntry",

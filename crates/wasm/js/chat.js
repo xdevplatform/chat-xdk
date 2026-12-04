@@ -447,7 +447,6 @@ export class ChatWithJuicebox {
   addPublicKeys(records) { return this.#inner.addPublicKeys(records); }
   missingPublicKeys(result) { return this.#inner.missingPublicKeys(result); }
   addConversationKeys(records) { return this.#inner.addConversationKeys(records); }
-  missingConversationKeys(result) { return this.#inner.missingConversationKeys(result); }
   recoverSend(params) {
     const res = this.#inner.recoverSend(params);
     if (res?.keyChange) keepKeyOutOfJson(res.keyChange);
@@ -522,85 +521,34 @@ export class ChatWithJuicebox {
   }
 
   /**
-   * Set the hook that fetches conversation keys from
-   * `GET /2/chat/conversations/:id/keys`, or remove it with `null`:
-   * `(conversationId, keyVersions) => records | { data?, errors? }`.
+   * Set the hook that fetches conversation keys, or remove it with `null`:
+   * `(conversationId, keyVersions) => records`.
    *
-   * Setting a hook turns the key cache on (`setCacheKeys`).
+   * Setting a hook turns the key cache on (`setCacheKeys`). `conversationId`
+   * is canonical (`A:B` or `g…`); callers whose REST URL uses hyphens
+   * rehyphenate `:` to `-` in their HTTP layer.
    */
   setResolveConversationKeys(resolveConversationKeys) {
     this.#resolveConversationKeys = conversationKeysHook(resolveConversationKeys);
     if (this.#resolveConversationKeys) this.#inner.setCacheKeys(true);
   }
 
-  /**
-   * `addConversationKeys`, resolving missing signer public keys through
-   * `resolvePublicKeys` when set.
-   */
-  async addConversationKeysAsync(records) {
-    const result = this.#inner.addConversationKeys(records);
+  async #resolveSignerPublicKeysForRecords(records) {
     const resolvePublicKeys = this.#resolvePublicKeys;
-    if (!resolvePublicKeys) return result;
-    const missing = this.#inner.missingPublicKeys(result);
-    if (missing.length === 0) return result;
-    this.#inner.addPublicKeys(await resolvePublicKeys(missing));
-    return this.#inner.addConversationKeys(records);
+    if (!resolvePublicKeys || records == null) return;
+    const missing = this.#inner.missingPublicKeysForConversationKeyRecords(records);
+    if (missing.length > 0) {
+      this.#inner.addPublicKeys(await resolvePublicKeys(missing));
+    }
   }
 
   /**
-   * Force-fetch conversation keys through `resolveConversationKeys` (empty
-   * `keyVersions` for latest, or specific versions chunked to at most 20),
-   * verify them, and store them.
-   */
-  async refreshConversationKeysAsync(conversationId, keyVersions = []) {
-    const resolveConversationKeys = this.#resolveConversationKeys;
-    if (!resolveConversationKeys) {
-      throw new ChatXdkError(
-        "invalidState",
-        "no resolveConversationKeys hook is set: pass resolveConversationKeys to createChat or call setResolveConversationKeys first",
-      );
-    }
-    const plan = this.#inner.prepareConversationKeysRefresh(conversationId, keyVersions);
-    const records = [];
-    for (const chunk of plan.chunks) {
-      const response = await resolveConversationKeys(plan.conversationId, chunk);
-      if (Array.isArray(response)) {
-        records.push(...response);
-      } else if (response && Array.isArray(response.data)) {
-        records.push(...response.data);
-      } else if (response && (response.encoded_event || response.encodedEvent)) {
-        records.push(response);
-      }
-    }
-    return this.addConversationKeysAsync(records);
-  }
-
-  /**
-   * Force-fetch users' public keys through `resolvePublicKeys` (bypassing
-   * cooldown) and add them to the store.
-   */
-  async refreshPublicKeysAsync(userIds) {
-    const unique = [...new Set((userIds ?? []).filter((id) => typeof id === "string" && id.length > 0))];
-    if (unique.length === 0) return;
-    const resolvePublicKeys = this.#resolvePublicKeys;
-    if (!resolvePublicKeys) {
-      throw new ChatXdkError(
-        "invalidState",
-        "no resolvePublicKeys hook is set: pass resolvePublicKeys to createChat or call setResolvePublicKeys first",
-      );
-    }
-    this.#inner.clearPublicKeyLookups(unique);
-    this.#inner.addPublicKeys(await resolvePublicKeys(unique));
-  }
-
-  /**
-   * Recover from a `POST /2/chat/conversations/:id/messages` send problem
-   * (`conversation-key-out-of-date` or `recipient-key-changed`), invoking
-   * `resolveConversationKeys` / `resolvePublicKeys` when explicit keys are
-   * not supplied in `params`.
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`), invoking `resolveConversationKeys` /
+   * `resolvePublicKeys` when explicit keys are not supplied in `params`.
    */
   async recoverSendAsync(params) {
-    const plan = this.#inner.prepareSendRecovery(params);
+    const plan = this.#inner.sendRecoveryFetchPlan(params);
     const nextParams = { ...params };
     if (plan.fetchConversationKeys) {
       const resolveConversationKeys = this.#resolveConversationKeys;
@@ -612,6 +560,9 @@ export class ChatWithJuicebox {
       }
       nextParams.conversationKeys = await resolveConversationKeys(plan.conversationId, []);
     }
+    if (plan.problem === "conversationKeyOutOfDate" && nextParams.conversationKeys != null) {
+      await this.#resolveSignerPublicKeysForRecords(nextParams.conversationKeys);
+    }
     if (plan.fetchPublicKeys.length > 0) {
       const resolvePublicKeys = this.#resolvePublicKeys;
       if (!resolvePublicKeys) {
@@ -622,117 +573,30 @@ export class ChatWithJuicebox {
       }
       nextParams.publicKeys = await resolvePublicKeys(plan.fetchPublicKeys);
     }
-    if (plan.problem === "conversationKeyOutOfDate" && nextParams.conversationKeys != null) {
-      await this.addConversationKeysAsync(nextParams.conversationKeys);
-    }
     return this.recoverSend(nextParams);
   }
 
-  async #ensureConversationKey(conversationId, senderId) {
-    const resolveConversationKeys = this.#resolveConversationKeys;
-    if (!resolveConversationKeys) return;
-    const restId = this.#inner.needsConversationKey(conversationId, senderId ?? undefined);
-    if (!restId) return;
-    const response = await resolveConversationKeys(restId, []);
-    await this.addConversationKeysAsync(response);
-  }
-
-  async #ensureConversationKeyForEvent(eventB64) {
-    const resolveConversationKeys = this.#resolveConversationKeys;
-    if (!resolveConversationKeys) return;
-    const restId = this.#inner.needsConversationKeyForEvent(eventB64);
-    if (!restId) return;
-    const response = await resolveConversationKeys(restId, []);
-    await this.addConversationKeysAsync(response);
-  }
-
+  /**
+   * `encryptMessage`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit
+   * `conversationKey` / `conversationKeyVersion` is passed.
+   */
   async encryptMessageAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      const resolveConversationKeys = this.#resolveConversationKeys;
+      if (resolveConversationKeys) {
+        const canonicalId = this.#inner.needsConversationKey(
+          params?.conversationId ?? "",
+          params?.senderId ?? undefined,
+        );
+        if (canonicalId) {
+          const records = await resolveConversationKeys(canonicalId, []);
+          await this.#resolveSignerPublicKeysForRecords(records);
+          this.#inner.addConversationKeys(records);
+        }
+      }
     }
     return this.encryptMessage(params);
-  }
-
-  async encryptForwardAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
-    }
-    return this.encryptForward(params);
-  }
-
-  async encryptReplyAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
-    }
-    return this.encryptReply(params);
-  }
-
-  async encryptAddReactionAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
-      } else if (params?.targetEvent) {
-        await this.#ensureConversationKeyForEvent(params.targetEvent);
-      }
-    }
-    return this.encryptAddReaction(params);
-  }
-
-  async encryptRemoveReactionAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
-      } else if (params?.targetEvent) {
-        await this.#ensureConversationKeyForEvent(params.targetEvent);
-      }
-    }
-    return this.encryptRemoveReaction(params);
-  }
-
-  async encryptEditAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
-      } else if (params?.targetEvent) {
-        await this.#ensureConversationKeyForEvent(params.targetEvent);
-      }
-    }
-    return this.encryptEdit(params);
-  }
-
-  async encryptFileAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
-      await this.#ensureConversationKeyForEvent(params.eventB64);
-    }
-    return this.encryptFile(params);
-  }
-
-  async fileEncryptorAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
-      await this.#ensureConversationKeyForEvent(params.eventB64);
-    }
-    return this.fileEncryptor(params);
-  }
-
-  async prepareGroupTitleChangeAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
-    }
-    return this.prepareGroupTitleChange(params);
-  }
-
-  async prepareGroupDescriptionChangeAsync(params) {
-    if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
-    }
-    return this.prepareGroupDescriptionChange(params);
-  }
-
-  async prepareGroupAvatarChangeAsync(params) {
-    if (!params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
-    }
-    return this.prepareGroupAvatarChange(params);
   }
 
   /**
@@ -754,26 +618,28 @@ export class ChatWithJuicebox {
     }
 
     const resolveConversationKeys = this.#resolveConversationKeys;
-    if (resolveConversationKeys) {
-      const missingCkeys = this.#inner.missingConversationKeys(result);
+    if (resolveConversationKeys && Array.isArray(params?.events) && params.events.length > 0) {
+      const missingCkeys = this.#inner.missingConversationKeysInEvents(params.events);
       const entries = Object.entries(missingCkeys);
       if (entries.length > 0) {
         const records = [];
         for (const [convId, versions] of entries) {
-          for (let i = 0; i < versions.length; i += 20) {
-            const chunk = versions.slice(i, i + 20);
-            const response = await resolveConversationKeys(convId, chunk);
-            if (Array.isArray(response)) {
-              records.push(...response);
-            } else if (response && Array.isArray(response.data)) {
-              records.push(...response.data);
-            } else if (response && (response.encoded_event || response.encodedEvent)) {
-              records.push(response);
-            }
+          const response = await resolveConversationKeys(convId, versions);
+          if (Array.isArray(response)) {
+            records.push(...response);
+          } else if (response && Array.isArray(response.data)) {
+            records.push(...response.data);
           }
         }
-        await this.addConversationKeysAsync(records);
-        fetchedAny = true;
+        if (records.length > 0) {
+          await this.#resolveSignerPublicKeysForRecords(records);
+          try {
+            this.#inner.addConversationKeys(records);
+            fetchedAny = true;
+          } catch {
+            // Invalid/unverified fetched records stay uncached; decrypt reports the error.
+          }
+        }
       }
     }
 

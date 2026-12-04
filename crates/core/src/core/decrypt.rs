@@ -769,16 +769,16 @@ impl ChatCore {
         }
 
         if let Some(resolve_ckeys) = self.conversation_keys_hook() {
-            let missing_ckeys = self.missing_conversation_keys(&result);
+            let missing_ckeys = self.missing_conversation_keys_in_events(&events);
             if !missing_ckeys.is_empty() {
                 let mut all_records = Vec::new();
-                for (rest_conv_id, versions) in missing_ckeys {
-                    for chunk in versions.chunks(CONVERSATION_KEYS_MAX_VERSIONS) {
-                        all_records.extend(resolve_ckeys(&rest_conv_id, chunk));
-                    }
+                for (canonical_conv_id, versions) in missing_ckeys {
+                    all_records.extend(resolve_ckeys(&canonical_conv_id, &versions));
                 }
-                let _ = self.add_conversation_keys(&all_records);
-                fetched_any = true;
+                if !all_records.is_empty() {
+                    let _ = self.add_conversation_keys(&all_records);
+                    fetched_any = true;
+                }
             }
         }
 
@@ -827,8 +827,6 @@ impl ChatCore {
         let conversation_keys = keys.into_result(latest_version, latest_versions);
         let lost = lost_key_versions(&unverified_key_changes, &undecryptable_key_changes);
         let missing_signing_keys = self.missing_signing_keys(events, &signing_keys);
-        let missing_conversation_keys =
-            self.missing_conversation_keys_in_batch(events, &conversation_keys, &lost);
 
         let mut decrypted = Vec::new();
         let mut errors = HashMap::new();
@@ -878,85 +876,7 @@ impl ChatCore {
             undecryptable_key_changes,
             rejected_signing_keys: signing_keys.rejected,
             missing_signing_keys,
-            missing_conversation_keys,
         }
-    }
-
-    /// Conversation keys that events in the batch needed which were neither in
-    /// the batch nor in the key cache, excluding versions whose key change was
-    /// in the batch and gave no key.
-    fn missing_conversation_keys_in_batch(
-        &self,
-        events: &[&str],
-        conversation_keys: &ConversationKeyResult,
-        lost: &[(Option<String>, String)],
-    ) -> HashMap<usize, MissingConversationKey> {
-        let mut missing = HashMap::new();
-        for (index, event_b64) in events.iter().enumerate() {
-            let Ok(parsed) = Self::parse_event_b64(event_b64) else {
-                continue;
-            };
-            let Some(conversation) = conversation_of(&parsed) else {
-                continue;
-            };
-            let version = match parsed.detail.as_ref() {
-                Some(MessageEventDetail::MessageCreateEvent(mce)) if mce.contents.is_some() => mce
-                    .conversation_key_version
-                    .as_deref()
-                    .filter(|v| !v.is_empty()),
-                Some(MessageEventDetail::GroupChangeEvent(gce)) => {
-                    use crate::thrift::event::GroupChange as GenGC;
-                    match gce.group_change.as_ref() {
-                        Some(GenGC::GroupCreate(c))
-                            if c.title.as_deref().is_some_and(|t| !t.is_empty()) =>
-                        {
-                            c.conversation_key_version
-                                .as_deref()
-                                .filter(|v| !v.is_empty())
-                        }
-                        Some(GenGC::GroupTitleChange(c))
-                            if c.custom_title.as_deref().is_some_and(|t| !t.is_empty()) =>
-                        {
-                            c.conversation_key_version
-                                .as_deref()
-                                .filter(|v| !v.is_empty())
-                        }
-                        Some(GenGC::GroupDescriptionChange(c))
-                            if c.custom_description
-                                .as_deref()
-                                .is_some_and(|t| !t.is_empty()) =>
-                        {
-                            c.conversation_key_version
-                                .as_deref()
-                                .filter(|v| !v.is_empty())
-                        }
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            let Some(version) = version else {
-                continue;
-            };
-            if lost.iter().any(|(id, lost_ver)| {
-                id.as_deref() == Some(conversation.as_ref()) && lost_ver == version
-            }) {
-                continue;
-            }
-            let keys = event_keys(conversation_keys, Some(conversation.as_ref()), lost);
-            if keys.contains_key(version)
-                || self
-                    .cached_key_for(conversation.as_ref(), version)
-                    .is_some()
-            {
-                continue;
-            }
-            missing.insert(
-                index,
-                MissingConversationKey::new(conversation.as_ref(), version),
-            );
-        }
-        missing
     }
 
     /// The signing keys the batch's events name that are not among

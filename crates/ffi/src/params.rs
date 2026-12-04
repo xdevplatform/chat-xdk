@@ -497,12 +497,10 @@ pub(crate) struct FfiRecoverSendParams {
     pub(crate) sender_id: Option<String>,
     #[serde(default)]
     pub(crate) signing_key_version: Option<String>,
-    #[serde(default)]
-    pub(crate) conversation_key_version: Option<String>,
 }
 
 impl FfiRecoverSendParams {
-    pub(crate) fn into_core(self) -> Result<(RecoverSendParams, Option<String>), SdkError> {
+    pub(crate) fn into_core(self) -> Result<RecoverSendParams, SdkError> {
         let mut params = RecoverSendParams::new(self.conversation_id, self.problem);
         if let Some(member_ids) = self.member_ids {
             params = params.with_member_ids(member_ids);
@@ -526,9 +524,27 @@ impl FfiRecoverSendParams {
         if let Some(ver) = self.signing_key_version.filter(|s| !s.is_empty()) {
             params.signing_key_version = Some(ver);
         }
-        let ckey_ver = self.conversation_key_version.filter(|s| !s.is_empty());
-        Ok((params, ckey_ver))
+        Ok(params)
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum FfiConversationKeyFetchPlanRequest {
+    ForSend {
+        conversation_id: String,
+        #[serde(default)]
+        sender_id: Option<String>,
+    },
+    ForEvents {
+        events: Vec<String>,
+    },
+    ForRecords {
+        records: serde_json::Value,
+    },
+    ForRecovery {
+        params: FfiRecoverSendParams,
+    },
 }
 
 /// Deserialize a single-JSON params document into its FFI mirror struct.

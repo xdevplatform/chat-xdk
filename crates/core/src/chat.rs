@@ -247,63 +247,20 @@ impl Chat {
     pub fn set_resolve_public_keys(&self, hook: Option<crate::ResolvePublicKeys>) {
         self.inner.set_resolve_public_keys(hook);
     }
-    /// Verify and store conversation keys from
-    /// `GET /2/chat/conversations/:id/keys`; see
+    /// Verify and store conversation keys; see
     /// [`crate::ChatCore::add_conversation_keys`].
     pub fn add_conversation_keys(
         &self,
         records: &[ConversationKeyRecord],
-    ) -> AddConversationKeysResult {
+    ) -> Result<(), SdkError> {
         self.inner.add_conversation_keys(records)
-    }
-    /// The users whose public keys a conversation-key verification result was
-    /// missing; see [`crate::ChatCore::missing_public_keys_from_conversation_keys`].
-    pub fn missing_public_keys_from_conversation_keys(
-        &self,
-        result: &AddConversationKeysResult,
-    ) -> Vec<String> {
-        self.inner
-            .missing_public_keys_from_conversation_keys(result)
-    }
-    /// The conversation keys a batch result was missing; see
-    /// [`crate::ChatCore::missing_conversation_keys`].
-    pub fn missing_conversation_keys(
-        &self,
-        result: &DecryptEventsResult,
-    ) -> std::collections::BTreeMap<String, Vec<String>> {
-        self.inner.missing_conversation_keys(result)
-    }
-    /// [`Self::missing_conversation_keys`] for a slice of
-    /// [`MissingConversationKey`] entries; see
-    /// [`crate::ChatCore::missing_conversation_keys_among`].
-    pub fn missing_conversation_keys_among(
-        &self,
-        missing: &[MissingConversationKey],
-    ) -> std::collections::BTreeMap<String, Vec<String>> {
-        self.inner.missing_conversation_keys_among(missing)
     }
     /// Set the hook that fetches conversation keys, or remove it; see
     /// [`crate::ChatCore::set_resolve_conversation_keys`].
     pub fn set_resolve_conversation_keys(&self, hook: Option<crate::ResolveConversationKeys>) {
         self.inner.set_resolve_conversation_keys(hook);
     }
-    /// Force-fetch conversation keys via the registered hook; see
-    /// [`crate::ChatCore::refresh_conversation_keys`].
-    pub fn refresh_conversation_keys(
-        &self,
-        conversation_id: &str,
-        key_versions: &[String],
-    ) -> Result<AddConversationKeysResult, SdkError> {
-        self.inner
-            .refresh_conversation_keys(conversation_id, key_versions)
-    }
-    /// Force-fetch public keys via the registered hook; see
-    /// [`crate::ChatCore::refresh_public_keys`].
-    pub fn refresh_public_keys(&self, user_ids: &[String]) -> Result<(), SdkError> {
-        self.inner.refresh_public_keys(user_ids)
-    }
-    /// Recover from a `POST /2/chat/conversations/:id/messages` send problem;
-    /// see [`crate::ChatCore::recover_send`].
+    /// Recover from a send problem; see [`crate::ChatCore::recover_send`].
     pub fn recover_send(
         &self,
         params: &crate::RecoverSendParams,
@@ -319,44 +276,6 @@ impl Chat {
     ) -> Result<SendRecovery, SdkError> {
         self.inner
             .recover_send_with_version(params, conversation_key_version)
-    }
-    /// Internal binding helper; see [`crate::ChatCore::needs_conversation_key`].
-    #[doc(hidden)]
-    pub fn needs_conversation_key(
-        &self,
-        conversation_id: &str,
-        sender_id: Option<&str>,
-    ) -> Option<String> {
-        self.inner
-            .needs_conversation_key(conversation_id, sender_id)
-    }
-    /// Internal binding helper; see [`crate::ChatCore::needs_conversation_key_for_event`].
-    #[doc(hidden)]
-    pub fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
-        self.inner.needs_conversation_key_for_event(event_b64)
-    }
-    /// Internal binding helper; see [`crate::ChatCore::prepare_conversation_keys_refresh`].
-    #[doc(hidden)]
-    pub fn prepare_conversation_keys_refresh(
-        &self,
-        conversation_id: &str,
-        key_versions: &[String],
-    ) -> Result<crate::ConversationKeysRefreshPlan, SdkError> {
-        self.inner
-            .prepare_conversation_keys_refresh(conversation_id, key_versions)
-    }
-    /// Internal binding helper; see [`crate::ChatCore::prepare_send_recovery`].
-    #[doc(hidden)]
-    pub fn prepare_send_recovery(
-        &self,
-        params: &crate::RecoverSendParams,
-    ) -> Result<crate::SendRecoveryPlan, SdkError> {
-        self.inner.prepare_send_recovery(params)
-    }
-    /// Internal binding helper; see [`crate::ChatCore::clear_public_key_lookups`].
-    #[doc(hidden)]
-    pub fn clear_public_key_lookups(&self, user_ids: &[String]) {
-        self.inner.clear_public_key_lookups(user_ids);
     }
     /// The URL of this chat's feature switches; see
     /// [`crate::ChatCore::feature_switches_url`].

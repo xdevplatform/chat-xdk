@@ -88,43 +88,7 @@ pub(crate) fn json_decrypt_events_result(
         "missing_signing_keys".into(),
         serde_json::to_value(&r.missing_signing_keys)?,
     );
-    root.insert(
-        "missing_conversation_keys".into(),
-        serde_json::to_value(&r.missing_conversation_keys)?,
-    );
     serde_json::to_string(&serde_json::Value::Object(root))
-}
-
-pub(crate) fn json_add_conversation_keys_result(
-    r: &chat_xdk_core::AddConversationKeysResult,
-) -> Result<serde_json::Value, serde_json::Error> {
-    let mut errors = serde_json::Map::new();
-    for (k, v) in &r.errors {
-        errors.insert(k.to_string(), serde_json::Value::String(v.clone()));
-    }
-    let mut root = serde_json::Map::new();
-    root.insert(
-        "conversation_keys".into(),
-        json_conversation_key_bundle(&r.conversation_keys)?,
-    );
-    root.insert("errors".into(), serde_json::Value::Object(errors));
-    root.insert(
-        "unverified_key_changes".into(),
-        serde_json::to_value(&r.unverified_key_changes)?,
-    );
-    root.insert(
-        "undecryptable_key_changes".into(),
-        serde_json::to_value(&r.undecryptable_key_changes)?,
-    );
-    root.insert(
-        "rejected_signing_keys".into(),
-        serde_json::to_value(&r.rejected_signing_keys)?,
-    );
-    root.insert(
-        "missing_signing_keys".into(),
-        serde_json::to_value(&r.missing_signing_keys)?,
-    );
-    Ok(serde_json::Value::Object(root))
 }
 
 pub(crate) fn json_prepared_change_value(
@@ -173,12 +137,6 @@ pub(crate) fn json_send_recovery(
         "conversation_key_version".into(),
         serde_json::Value::String(r.conversation_key_version.clone()),
     );
-    if let Some(ref ckeys) = r.conversation_keys {
-        root.insert(
-            "conversation_keys".into(),
-            json_add_conversation_keys_result(ckeys)?,
-        );
-    }
     if let Some(ref kc) = r.key_change {
         root.insert("key_change".into(), json_prepared_change_value(kc)?);
     }

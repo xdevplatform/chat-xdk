@@ -1,5 +1,4 @@
-"""Tests for conversation key fetch (GET /2/chat/conversations/:id/keys) and
-send-problem recovery (conversation-key-out-of-date, recipient-key-changed)."""
+"""Tests for conversation key fetch and send-problem recovery."""
 
 import base64
 import os
@@ -54,7 +53,7 @@ def _key_record(signer: _Party, members: list, conversation_id: str):
     kc = _KeyChange(signer, members, conversation_id)
     return kc, {
         "key_version": kc.version,
-        "conversation_id": conversation_id.replace(":", "-"),
+        "conversation_id": conversation_id,
         "encoded_event": kc.event_b64,
     }
 
@@ -63,155 +62,175 @@ def _key_record(signer: _Party, members: list, conversation_id: str):
 class ConversationKeysTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        keep_offline()
+        cls._offline = keep_offline()
+        cls._offline.__enter__()
 
-    def test_happy_path_cold_cache_send_and_decrypt(self):
+    @classmethod
+    def tearDownClass(cls):
+        cls._offline.__exit__(None, None, None)
+
+    def test_cold_cache_send_fetches_via_hooks_with_canonical_id(self):
         alice = _with_identity("100")
         bob = _with_identity("200")
-        bob.chat.set_cache_keys(True)
         kc, rec = _key_record(bob, [alice, bob], "100:200")
 
         calls = []
-        alice.chat.set_resolve_public_keys(
-            lambda ids: {uid: _pk_map(bob)[uid] for uid in ids if uid == "200"}
-        )
 
         def fetch_keys(conv_id, versions):
             calls.append((conv_id, list(versions)))
-            return {"data": [rec], "meta": {"result_count": 1}}
+            return [rec]
 
+        bob_pks = _pk_map(bob)
+        alice.chat.set_resolve_public_keys(
+            lambda ids: {uid: bob_pks[uid] for uid in ids if uid in bob_pks}
+        )
         alice.chat.set_resolve_conversation_keys(fetch_keys)
 
         sent1 = alice.chat.encrypt_message(
-            chat_xdk.EncryptMessageParams("100:200", "hello from python")
+            chat_xdk.EncryptMessageParams("100-200", "cold cache send")
         )
         self.assertEqual(sent1.conversation_key_version, kc.version)
-        self.assertEqual(calls, [("100-200", [])])
+        self.assertEqual(calls, [("100:200", [])])
 
-        # Second send hits cache.
-        sent2 = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "cached"))
+        # Warm cache avoids repeating hook call.
+        sent2 = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("200", "warm cache"))
         self.assertEqual(sent2.conversation_key_version, kc.version)
         self.assertEqual(len(calls), 1)
 
-        # Bob decrypts Alice's message.
-        bob.chat.add_public_keys(_pk_map(alice))
-        dec = bob.chat.decrypt_events(chat_xdk.DecryptEventsParams([sent1.event_b64]))
-        self.assertEqual(dec["errors"], {})
-        self.assertEqual(len(dec["events"]), 1)
-        self.assertEqual(dec["events"][0]["event"]["content"]["text"], "hello from python")
-
-    def test_key_versions_chunking_and_200_with_errors(self):
+    def test_decrypt_events_fetches_key_versions_and_handles_empty_and_partial_records(self):
         alice = _with_identity("100")
-        calls = []
+        bob = _with_identity("200")
 
-        def fetch_keys(conv_id, versions):
-            calls.append((conv_id, list(versions)))
-            return {"errors": [{"type": "https://api.x.com/2/problems/resource-not-found"}]}
+        # Empty records list is a no-op (200-with-errors).
+        self.assertIsNone(alice.chat.add_conversation_keys([]))
 
-        alice.chat.set_resolve_conversation_keys(fetch_keys)
-        versions = [str(1001 + i) for i in range(22)]
-        res = alice.chat.refresh_conversation_keys("100:200", versions)
-        self.assertEqual(res["errors"], {})
-        self.assertIsNone(res["conversation_keys"]["latest_version"])
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0][0], "100-200")
-        self.assertEqual(len(calls[0][1]), 20)
-        self.assertEqual(len(calls[1][1]), 2)
+        kc1, rec1 = _key_record(bob, [alice, bob], "100:200")
+        time.sleep(0.01)
+        kc2, _rec2 = _key_record(bob, [alice, bob], "100:200")
+        self.assertNotEqual(kc1.version, kc2.version)
 
-        with self.assertRaises(chat_xdk.InvalidInputError):
-            alice.chat.refresh_conversation_keys("100-200", ["0"])
-
-        # Direct 200-with-errors envelope ingestion.
-        empty = alice.chat.add_conversation_keys(
-            {"errors": [{"type": "https://api.x.com/2/problems/resource-not-found"}]}
+        msg1 = bob.chat.encrypt_message(
+            chat_xdk.EncryptMessageParams(
+                "100-200", "under v1", conversation_key=kc1.key, conversation_key_version=kc1.version
+            )
         )
-        self.assertEqual(empty["errors"], {})
-        self.assertIsNone(empty["conversation_keys"]["latest_version"])
+        msg2 = bob.chat.encrypt_message(
+            chat_xdk.EncryptMessageParams(
+                "100-200", "under v2", conversation_key=kc2.key, conversation_key_version=kc2.version
+            )
+        )
 
-    def test_tampered_or_mismatched_encoded_event_rejected(self):
+        calls = []
+        alice.chat.add_public_keys(_pk_map(bob))
+        alice.chat.set_resolve_conversation_keys(
+            lambda conv_id, versions: (calls.append((conv_id, list(versions))), [rec1])[1]
+        )
+
+        dec = alice.chat.decrypt_events(
+            chat_xdk.DecryptEventsParams([msg1.event_b64, msg2.event_b64])
+        )
+        self.assertEqual(calls, [("100:200", [kc1.version, kc2.version])])
+        self.assertEqual(len(dec["events"]), 1)
+        self.assertEqual(dec["events"][0]["event"]["text"], "under v1")
+        self.assertIn("1", dec["errors"])
+
+    def test_tampered_and_mismatched_records_rejected_atomically(self):
         alice = _with_identity("100")
         bob = _with_identity("200")
         alice.chat.add_public_keys(_pk_map(bob))
-        _kc, rec = _key_record(bob, [alice, bob], "100:200")
+        kc, rec = _key_record(bob, [alice, bob], "100:200")
 
         raw = bytearray(base64.b64decode(rec["encoded_event"]))
-        raw[-5] ^= 0xFF
-        tampered = dict(rec, encoded_event=base64.b64encode(bytes(raw)).decode("ascii"))
-        wrong_ver = dict(rec, key_version="999999")
-        wrong_conv = dict(rec, conversation_id="100-300")
+        raw[len(raw) // 2] ^= 0xFF
+        tampered = {**rec, "encoded_event": base64.b64encode(bytes(raw)).decode()}
+        wrong_ver = {**rec, "key_version": "999999"}
+        wrong_conv = {**rec, "conversation_id": "100:999"}
 
-        added = alice.chat.add_conversation_keys([tampered, wrong_ver, wrong_conv])
-        self.assertEqual(len(added["errors"]), 3)
-        self.assertIsNone(added["conversation_keys"]["latest_version"])
+        with self.assertRaises(chat_xdk.ChatXdkError):
+            alice.chat.add_conversation_keys([tampered])
+        with self.assertRaises(chat_xdk.ChatXdkError):
+            alice.chat.add_conversation_keys([rec, wrong_ver])
+        with self.assertRaises(chat_xdk.ChatXdkError):
+            alice.chat.add_conversation_keys([wrong_conv])
+
+        # Nothing cached from rejected atomic calls.
         with self.assertRaises(chat_xdk.InvalidStateError):
-            alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "blocked"))
+            alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "no key"))
 
-    def test_recover_send_both_problems_and_decrypt_missing_key_hook(self):
+        alice.chat.add_conversation_keys([rec])
+        ok = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "now ok"))
+        self.assertEqual(ok.conversation_key_version, kc.version)
+
+    def test_recover_send_both_problems(self):
         alice = _with_identity("100")
         bob_v1 = _with_identity("200", "1")
         bob_v2 = _with_identity("200", "2")
-        alice.chat.add_public_keys(_pk_map(bob_v1))
+        alice.chat.add_public_keys(_pk_map(alice, bob_v1))
 
-        _kc1, rec1 = _key_record(bob_v1, [alice, bob_v1], "100:200")
-        time.sleep(0.005)
+        kc1, rec1 = _key_record(bob_v1, [alice, bob_v1], "100:200")
+        time.sleep(0.01)
         kc2, rec2 = _key_record(bob_v1, [alice, bob_v1], "100:200")
+        self.assertGreater(int(kc2.version), int(kc1.version))
 
         alice.chat.add_conversation_keys([rec1])
-        alice.chat.set_resolve_conversation_keys(lambda _cid, _vers: {"data": [rec2]})
 
+        # Stale replay rejected.
+        with self.assertRaises(chat_xdk.InvalidStateError):
+            alice.chat.recover_send(
+                chat_xdk.RecoverSendParams(
+                    "100-200",
+                    chat_xdk.SendProblem.CONVERSATION_KEY_OUT_OF_DATE,
+                    conversation_keys=[rec1],
+                )
+            )
+
+        # conversation_key_out_of_date via hook -> reencrypt
+        alice.chat.set_resolve_conversation_keys(lambda _cid, _vers: [rec2])
         recov1 = alice.chat.recover_send(
             chat_xdk.RecoverSendParams(
-                "100-200", "https://api.x.com/2/problems/conversation-key-out-of-date"
+                "100-200", chat_xdk.SendProblem.CONVERSATION_KEY_OUT_OF_DATE
             )
         )
-        self.assertEqual(recov1["action"], "Reencrypt")
+        self.assertEqual(recov1["action"], chat_xdk.SendRecoveryAction.REENCRYPT)
         self.assertEqual(recov1["conversation_key_version"], kc2.version)
+        self.assertNotIn("key_change", recov1)
 
         retried = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "retried"))
         self.assertEqual(retried.conversation_key_version, kc2.version)
 
-        # Recipient rotated to v2 -> recipient-key-changed.
+        # recipient_key_changed -> refresh public keys + rotate_key
         alice.chat.set_resolve_public_keys(lambda _ids: _pk_map(alice, bob_v2))
         recov2 = alice.chat.recover_send(
-            chat_xdk.RecoverSendParams(
-                "100-200",
-                "https://api.x.com/2/problems/recipient-key-changed",
-                conversation_key_version="9000000000002",
+            chat_xdk.RecoverSendParams("100-200", chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED)
+        )
+        self.assertEqual(recov2["action"], chat_xdk.SendRecoveryAction.ROTATE_KEY)
+        self.assertEqual(
+            recov2["conversation_key_version"], recov2["key_change"]["conversation_key_version"]
+        )
+        self.assertTrue(
+            any(
+                pk["user_id"] == "200" and pk["public_key_version"] == "2"
+                for pk in recov2["key_change"]["conversation_participant_keys"]
             )
         )
-        self.assertEqual(recov2["action"], "RotateKey")
-        self.assertEqual(recov2["conversation_key_version"], "9000000000002")
-        bob_entry = next(
-            k for k in recov2["key_change"]["conversation_participant_keys"] if k["user_id"] == "200"
-        )
-        self.assertEqual(bob_entry["public_key_version"], "2")
 
         after = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "after rotate"))
-        self.assertEqual(after.conversation_key_version, "9000000000002")
+        self.assertEqual(after.conversation_key_version, recov2["conversation_key_version"])
 
-        # Bob v2 decrypts via decrypt_events + resolve_conversation_keys hook.
-        bob_v2.chat.add_public_keys(_pk_map(alice))
         kc_event = _delivered_action(
-            recov2["key_change"]["action_signatures"][0],
-            "100",
+            alice,
             "100:200",
-            ENFORCED_SEQUENCE,
+            recov2["key_change"]["action_signatures"][0],
+            recov2["key_change"],
+            sequence_id=ENFORCED_SEQUENCE,
         )
-        bob_v2.chat.set_resolve_conversation_keys(
-            lambda cid, vers: [
-                {
-                    "key_version": "9000000000002",
-                    "conversation_id": cid,
-                    "encoded_event": kc_event,
-                }
-            ]
-            if vers == ["9000000000002"]
-            else []
+        bob_v2.chat.add_public_keys(_pk_map(alice))
+        dec = bob_v2.chat.decrypt_events(
+            chat_xdk.DecryptEventsParams([kc_event, after.event_b64])
         )
-        dec = bob_v2.chat.decrypt_events(chat_xdk.DecryptEventsParams([after.event_b64]))
         self.assertEqual(dec["errors"], {})
-        self.assertEqual(len(dec["events"]), 1)
-        self.assertEqual(dec["events"][0]["event"]["content"]["text"], "after rotate")
+        self.assertEqual(len(dec["events"]), 2)
+        self.assertEqual(dec["events"][1]["event"]["text"], "after rotate")
 
 
 if __name__ == "__main__":

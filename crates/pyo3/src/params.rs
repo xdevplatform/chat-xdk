@@ -2035,7 +2035,6 @@ pub struct RecoverSendParams {
     pub(crate) public_keys: Option<Py<PyAny>>,
     pub(crate) sender_id: Option<String>,
     pub(crate) signing_key_version: Option<String>,
-    pub(crate) conversation_key_version: Option<String>,
 }
 
 #[pymethods]
@@ -2050,7 +2049,6 @@ impl RecoverSendParams {
         public_keys=None,
         sender_id=None,
         signing_key_version=None,
-        conversation_key_version=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
@@ -2061,7 +2059,6 @@ impl RecoverSendParams {
         public_keys: Option<Py<PyAny>>,
         sender_id: Option<String>,
         signing_key_version: Option<String>,
-        conversation_key_version: Option<String>,
     ) -> Self {
         Self {
             conversation_id,
@@ -2071,17 +2068,21 @@ impl RecoverSendParams {
             public_keys,
             sender_id,
             signing_key_version,
-            conversation_key_version,
         }
     }
 }
 
 impl RecoverSendParams {
-    pub(crate) fn to_core(
-        &self,
-        py: Python<'_>,
-    ) -> PyResult<(chat_xdk_core::RecoverSendParams, Option<String>)> {
-        let problem = chat_xdk_core::SendProblem::parse(&self.problem).map_err(to_py_err)?;
+    pub(crate) fn to_core(&self, py: Python<'_>) -> PyResult<chat_xdk_core::RecoverSendParams> {
+        let problem: chat_xdk_core::SendProblem =
+            serde_json::from_value(serde_json::Value::String(self.problem.clone())).map_err(
+                |_| {
+                    invalid_input(format!(
+                        "Unknown send problem {:?}: expected SendProblem.CONVERSATION_KEY_OUT_OF_DATE ('conversation_key_out_of_date') or SendProblem.RECIPIENT_KEY_CHANGED ('recipient_key_changed')",
+                        self.problem
+                    ))
+                },
+            )?;
         let mut params = chat_xdk_core::RecoverSendParams::new(&self.conversation_id, problem);
         if let Some(ref member_ids) = self.member_ids {
             params = params.with_member_ids(member_ids.clone());
@@ -2113,11 +2114,6 @@ impl RecoverSendParams {
                 params.signing_key_version = Some(ver.clone());
             }
         }
-        let ckey_ver = self
-            .conversation_key_version
-            .as_ref()
-            .filter(|s| !s.is_empty())
-            .cloned();
-        Ok((params, ckey_ver))
+        Ok(params)
     }
 }

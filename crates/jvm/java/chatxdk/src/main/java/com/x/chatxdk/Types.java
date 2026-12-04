@@ -622,18 +622,9 @@ public final class Types {
          * {@link Chat#missingPublicKeys} reads the users to fetch keys for from this map.
          */
         public Map<String, MissingSigningKey> missingSigningKeys = Collections.emptyMap();
-
-        /**
-         * String indices into the input batch for events that could not decrypt because the
-         * conversation key was missing. {@link Chat#missingConversationKeys} groups them for
-         * {@code GET /2/chat/conversations/:id/keys}.
-         */
-        public Map<String, MissingConversationKey> missingConversationKeys = Collections.emptyMap();
     }
 
-    /**
-     * One item of {@code GET /2/chat/conversations/:id/keys}'s {@code data} array.
-     */
+    /** One conversation key record. */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static final class ConversationKeyRecord {
         @JsonProperty("key_version")
@@ -654,56 +645,43 @@ public final class Types {
         }
     }
 
-    /** A conversation key missing from a {@link Chat#decryptEvents} batch. */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    public static final class MissingConversationKey {
-        @JsonProperty("conversation_id")
-        public String conversationId = "";
+    /** Send problem passed to {@link Chat#recoverSend}. */
+    public enum SendProblem {
+        @JsonProperty("conversation_key_out_of_date")
+        CONVERSATION_KEY_OUT_OF_DATE("conversation_key_out_of_date"),
+        @JsonProperty("recipient_key_changed")
+        RECIPIENT_KEY_CHANGED("recipient_key_changed");
 
-        @JsonProperty("conversation_key_version")
-        public String conversationKeyVersion = "";
+        private final String wireValue;
 
-        public MissingConversationKey() {}
-    }
+        SendProblem(String wireValue) {
+            this.wireValue = wireValue;
+        }
 
-    /** Result of {@link Chat#addConversationKeys} and {@link Chat#refreshConversationKeys}. */
-    public static final class AddConversationKeysResult {
-        public ConversationKeyBundle conversationKeys = new ConversationKeyBundle();
-        public Map<String, String> errors = Collections.emptyMap();
-        public Map<String, UnverifiedKeyChange> unverifiedKeyChanges = Collections.emptyMap();
-        public Map<String, UndecryptableKeyChange> undecryptableKeyChanges = Collections.emptyMap();
-        public Map<String, RejectedSigningKey> rejectedSigningKeys = Collections.emptyMap();
-        public Map<String, MissingSigningKey> missingSigningKeys = Collections.emptyMap();
+        public String wireValue() {
+            return wireValue;
+        }
     }
 
     /** Action returned by {@link Chat#recoverSend}. */
-    public static final class SendRecoveryAction {
-        public static final String REENCRYPT = "Reencrypt";
-        public static final String ROTATE_KEY = "RotateKey";
-
-        private SendRecoveryAction() {}
-    }
-
-    /** Send problem types returned by {@code POST /2/chat/conversations/:id/messages}. */
-    public static final class SendProblem {
-        public static final String CONVERSATION_KEY_OUT_OF_DATE = "conversation-key-out-of-date";
-        public static final String RECIPIENT_KEY_CHANGED = "recipient-key-changed";
-
-        private SendProblem() {}
+    public enum SendRecoveryAction {
+        @JsonProperty("reencrypt")
+        REENCRYPT,
+        @JsonProperty("rotate_key")
+        ROTATE_KEY
     }
 
     /** Parameters for {@link Chat#recoverSend}. */
     public static final class RecoverSendParams {
         public String conversationId;
-        public String problem;
+        public SendProblem problem;
         public List<String> memberIds;
         public List<ConversationKeyRecord> conversationKeys;
         public Map<String, List<PublicKeyRecord>> publicKeys;
         public String senderId;
         public String signingKeyVersion;
-        public String conversationKeyVersion;
 
-        public RecoverSendParams(String conversationId, String problem) {
+        public RecoverSendParams(String conversationId, SendProblem problem) {
             this.conversationId = conversationId;
             this.problem = problem;
         }
@@ -732,18 +710,12 @@ public final class Types {
             this.signingKeyVersion = signingKeyVersion;
             return this;
         }
-
-        public RecoverSendParams conversationKeyVersion(String conversationKeyVersion) {
-            this.conversationKeyVersion = conversationKeyVersion;
-            return this;
-        }
     }
 
     /** Result of {@link Chat#recoverSend}. */
     public static final class SendRecovery {
-        public String action = "";
+        public SendRecoveryAction action;
         public String conversationKeyVersion = "";
-        public AddConversationKeysResult conversationKeys;
         public PreparedConversationChange keyChange;
     }
 

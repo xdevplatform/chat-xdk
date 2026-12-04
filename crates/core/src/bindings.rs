@@ -15,15 +15,17 @@
 //! finding one of its GETs under way, and calls [`restart_fetches`] in the
 //! child.
 
+pub use crate::core::SendRecoveryFetchPlan;
 pub use crate::features::Fetch;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::error::{JuiceboxError, SdkError};
 use crate::features::shared;
 use crate::keys::juicebox::JuiceboxConfig;
-use crate::types::{ConversationKeyRecord, MissingConversationKey, MissingSigningKey};
+use crate::params::RecoverSendParams;
+use crate::types::{ConversationKeyRecord, MissingSigningKey};
 
 /// The error document the C ABI returns for `error`: the kind, the message
 /// and, for an invalid PIN that Juicebox reported a count for, the attempts
@@ -129,30 +131,9 @@ pub fn missing_signing_keys_in_order<K: Into<MissingSigningKey>>(
     entries.into_iter().map(|(_, key)| key).collect()
 }
 
-/// A batch result's `missing_conversation_keys` as a binding holds it, each
-/// event's index a string, in batch order: what
-/// [`crate::ChatCore::missing_conversation_keys_among`] takes.
-pub fn missing_conversation_keys_in_order<K: Into<MissingConversationKey>>(
-    by_index: HashMap<String, K>,
-) -> Vec<MissingConversationKey> {
-    let mut entries: Vec<(usize, MissingConversationKey)> = by_index
-        .into_iter()
-        .map(|(index, key)| (index.parse().unwrap_or(usize::MAX), key.into()))
-        .collect();
-    entries.sort_by(|(index, key), (other_index, other_key)| {
-        (index, &key.conversation_id, &key.conversation_key_version).cmp(&(
-            other_index,
-            &other_key.conversation_id,
-            &other_key.conversation_key_version,
-        ))
-    });
-    entries.into_iter().map(|(_, key)| key).collect()
-}
-
 /// Deserialize conversation key records from either a JSON array of
-/// [`ConversationKeyRecord`], a full X API response envelope
-/// (`{ "data": [...], "errors": [...], "meta": ... }` where `data` may be
-/// absent or `null` for 200-with-errors), or `null`.
+/// [`ConversationKeyRecord`], an envelope carrying `data` (where `data` may be
+/// absent or `null`), or `null`.
 pub fn parse_conversation_key_records(json: &str) -> Result<Vec<ConversationKeyRecord>, SdkError> {
     crate::core::parse_conversation_key_records(json)
 }
@@ -162,6 +143,98 @@ pub fn parse_conversation_key_records_value(
     value: serde_json::Value,
 ) -> Result<Vec<ConversationKeyRecord>, SdkError> {
     crate::core::parse_conversation_key_records_value(value)
+}
+
+/// Internal conversation-key hook planning for this repository's language
+/// bindings. Not part of the public Rust API.
+pub trait ConversationKeyBindings {
+    /// If `conversation_id` has no cached key and is not on cooldown, record
+    /// the lookup and return the canonical conversation id to pass to the
+    /// binding's `resolve_conversation_keys` hook.
+    fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String>;
+
+    /// Conversation keys that `events` need which are neither in the batch nor
+    /// in the key cache, grouped by canonical conversation id and filtered by
+    /// the negative-lookup cooldown.
+    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>>;
+
+    /// Sender user ids whose public keys are not yet in the store for the
+    /// key-change events carried in `records`.
+    fn missing_public_keys_for_conversation_key_records(
+        &self,
+        records: &[ConversationKeyRecord],
+    ) -> Vec<String>;
+
+    /// Compute what the binding's hooks need to fetch for `recover_send`,
+    /// clearing negative-lookup cooldowns for those keys.
+    fn send_recovery_fetch_plan(
+        &self,
+        params: &RecoverSendParams,
+    ) -> Result<SendRecoveryFetchPlan, SdkError>;
+}
+
+impl ConversationKeyBindings for crate::ChatCore {
+    fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String> {
+        crate::ChatCore::needs_conversation_key(self, conversation_id, sender_id)
+    }
+
+    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>> {
+        crate::ChatCore::missing_conversation_keys_in_events(self, events)
+    }
+
+    fn missing_public_keys_for_conversation_key_records(
+        &self,
+        records: &[ConversationKeyRecord],
+    ) -> Vec<String> {
+        crate::ChatCore::missing_public_keys_for_conversation_key_records(self, records)
+    }
+
+    fn send_recovery_fetch_plan(
+        &self,
+        params: &RecoverSendParams,
+    ) -> Result<SendRecoveryFetchPlan, SdkError> {
+        crate::ChatCore::send_recovery_fetch_plan(self, params)
+    }
+}
+
+#[cfg(feature = "juicebox")]
+impl ConversationKeyBindings for crate::Chat {
+    fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String> {
+        ConversationKeyBindings::needs_conversation_key(self.core(), conversation_id, sender_id)
+    }
+
+    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>> {
+        ConversationKeyBindings::missing_conversation_keys_in_events(self.core(), events)
+    }
+
+    fn missing_public_keys_for_conversation_key_records(
+        &self,
+        records: &[ConversationKeyRecord],
+    ) -> Vec<String> {
+        ConversationKeyBindings::missing_public_keys_for_conversation_key_records(
+            self.core(),
+            records,
+        )
+    }
+
+    fn send_recovery_fetch_plan(
+        &self,
+        params: &RecoverSendParams,
+    ) -> Result<SendRecoveryFetchPlan, SdkError> {
+        ConversationKeyBindings::send_recovery_fetch_plan(self.core(), params)
+    }
 }
 
 /// Register the millisecond clock the core times GETs by. Only WebAssembly

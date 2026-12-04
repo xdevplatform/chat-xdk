@@ -44,20 +44,7 @@ public interface ChatNative extends Library {
 
     FfiResult.ByValue chat_xdk_add_conversation_keys(Pointer handle, Pointer recordsJson);
 
-    FfiResult.ByValue chat_xdk_missing_conversation_keys(
-            Pointer handle, Pointer missingConversationKeysJson);
-
-    FfiResult.ByValue chat_xdk_needs_conversation_key(
-            Pointer handle, Pointer conversationId, Pointer senderId);
-
-    FfiResult.ByValue chat_xdk_needs_conversation_key_for_event(Pointer handle, Pointer eventB64);
-
-    FfiResult.ByValue chat_xdk_prepare_conversation_keys_refresh(
-            Pointer handle, Pointer conversationId, Pointer keyVersionsJson);
-
-    FfiResult.ByValue chat_xdk_clear_public_key_lookups(Pointer handle, Pointer userIdsJson);
-
-    FfiResult.ByValue chat_xdk_prepare_send_recovery(Pointer handle, Pointer paramsJson);
+    FfiResult.ByValue chat_xdk_conversation_key_fetch_plan(Pointer handle, Pointer requestJson);
 
     FfiResult.ByValue chat_xdk_recover_send(Pointer handle, Pointer paramsJson);
 

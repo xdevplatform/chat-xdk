@@ -212,8 +212,9 @@ module ChatXdk
     end
 
     # Set the hook that fetches conversation keys from
-    # GET /2/chat/conversations/:id/keys, or remove it with nil.
-    # Accepts a callable (#call) or a block taking (conversation_id, key_versions).
+    # Set the hook that fetches conversation keys, or remove it with nil.
+    # Accepts a callable (#call) or a block taking (conversation_id, key_versions)
+    # where conversation_id is canonical ("A:B" or "g...").
     #
     # @param resolver [#call, nil]
     def set_resolve_conversation_keys(resolver = nil, &block)
@@ -229,145 +230,64 @@ module ChatXdk
       nil
     end
 
-    # Verify and store conversation keys from GET /2/chat/conversations/:id/keys.
-    # Accepts an Array of {ConversationKeyRecord} / Hash, a full API response Hash
-    # (including 200-with-errors responses omitting data), a JSON String, or nil.
+    # Verify and store conversation key records.
     #
-    # @return [AddConversationKeysResult]
+    # @param records [Array<ConversationKeyRecord, Hash>, nil]
+    # @return [nil]
     def add_conversation_keys(records)
-      json = serialize_conversation_keys_input(records)
-      raw = with_handle { |h| Native.consume(Native.chat_xdk_add_conversation_keys(h, Native.utf8_ptr(json))) }
-      out = AddConversationKeysResult.from_h(JSON.parse(raw))
-      pk_resolver = current_resolver
-      if pk_resolver && !out.missing_signing_keys.empty?
-        missing_map = {}
-        out.missing_signing_keys.each do |idx, entry|
-          missing_map[idx.to_s] = entry.is_a?(MissingSigningKey) ? entry.to_h : entry
-        end
-        m_json = JSON.generate(missing_map)
-        m_raw = with_handle { |h| Native.consume(Native.chat_xdk_missing_public_keys(h, Native.utf8_ptr(m_json))) }
-        missing = parse_user_ids(m_raw)
-        unless missing.empty?
-          resolved = pk_resolver.call(missing)
-          add_public_keys(resolved) unless resolved.nil?
-          raw = with_handle { |h| Native.consume(Native.chat_xdk_add_conversation_keys(h, Native.utf8_ptr(json))) }
-          out = AddConversationKeysResult.from_h(JSON.parse(raw))
-        end
-      end
-      out
-    end
+      list = normalize_conversation_key_records(records)
+      return nil if list.empty?
 
-    # Conversation keys missing from a {#decrypt_events} result, grouped by
-    # REST-format conversation id to deduplicated valid key versions.
-    #
-    # @param result [DecryptEventsResult]
-    # @return [Hash{String => Array<String>}]
-    def missing_conversation_keys(result)
-      require_params!(result, DecryptEventsResult)
-      missing = {}
-      (result.missing_conversation_keys || {}).each do |idx, entry|
-        missing[idx.to_s] = entry.is_a?(MissingConversationKey) ? entry.to_h : entry
-      end
-      json = JSON.generate(missing)
-      raw = with_handle { |h| Native.consume(Native.chat_xdk_missing_conversation_keys(h, Native.utf8_ptr(json))) }
-      JSON.parse(raw)
-    end
-
-    # Force-fetch conversation keys via the registered hook, verify, and store.
-    #
-    # @param conversation_id [String]
-    # @param key_versions [Array<String>, nil]
-    # @return [AddConversationKeysResult]
-    def refresh_conversation_keys(conversation_id, key_versions = nil)
-      resolver = current_conversation_key_resolver
-      if resolver.nil?
-        raise InvalidStateError.new(
-          "cannot refresh conversation keys without a resolve_conversation_keys hook; pass keys directly or call set_resolve_conversation_keys",
-          kind: :invalid_state
-        )
-      end
-
-      plan_raw = with_handle do |h|
-        vers_ptr = key_versions.nil? ? FFI::Pointer::NULL : Native.utf8_ptr(JSON.generate(key_versions))
-        Native.consume(Native.chat_xdk_prepare_conversation_keys_refresh(h, Native.utf8_ptr(conversation_id.to_s), vers_ptr))
-      end
-      plan = JSON.parse(plan_raw)
-      rest_id = plan["conversation_id"]
-      collected = []
-      (plan["chunks"] || []).each do |batch|
-        fetched = resolver.call(rest_id, batch)
-        collected.concat(extract_records_list(fetched))
-      end
-      add_conversation_keys(collected)
-    end
-
-    # Force-fetch public keys via the registered hook, bypassing cooldown.
-    #
-    # @param user_ids [Array<String>]
-    def refresh_public_keys(user_ids)
-      ids = Array(user_ids).map(&:to_s)
-      return nil if ids.empty?
-
-      resolver = current_resolver
-      if resolver.nil?
-        raise InvalidStateError.new(
-          "cannot refresh public keys without a resolve_public_keys hook; call add_public_keys or set_resolve_public_keys",
-          kind: :invalid_state
-        )
-      end
-
-      json = JSON.generate(ids)
-      with_handle { |h| Native.consume(Native.chat_xdk_clear_public_key_lookups(h, Native.utf8_ptr(json))) }
-      resolved = resolver.call(ids)
-      add_public_keys(resolved) unless resolved.nil?
+      resolve_signer_public_keys_for_records(list)
+      json = JSON.generate(list)
+      with_handle { |h| Native.consume(Native.chat_xdk_add_conversation_keys(h, Native.utf8_ptr(json))) }
       nil
     end
 
-    # Recover from a POST /2/chat/conversations/:id/messages send problem
-    # (conversation-key-out-of-date or recipient-key-changed).
+    # Recover from a send problem (SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+    # or SendProblem::RECIPIENT_KEY_CHANGED).
     #
     # @param params [RecoverSendParams]
     # @return [SendRecovery]
     def recover_send(params)
       require_params!(params, RecoverSendParams)
-      initial_doc = build_recover_send_doc(params, nil, false)
-      plan_raw = with_handle do |h|
-        Native.consume(Native.chat_xdk_prepare_send_recovery(h, Native.utf8_ptr(JSON.generate(initial_doc))))
-      end
-      plan = JSON.parse(plan_raw)
+      plan = conversation_key_fetch_plan(
+        "kind" => "for_recovery",
+        "params" => build_recover_send_doc(params, nil, nil)
+      )
 
       resolved_keys = nil
       if plan["fetch_conversation_keys"]
         ck_resolver = current_conversation_key_resolver
         if ck_resolver.nil?
           raise InvalidStateError.new(
-            "cannot recover from conversation-key-out-of-date without conversation_keys or a set_resolve_conversation_keys hook",
+            "cannot recover from conversation_key_out_of_date without conversation_keys or a set_resolve_conversation_keys hook",
             kind: :invalid_state
           )
         end
         fetched = ck_resolver.call(plan["conversation_id"], [])
-        resolved_keys = extract_records_list(fetched)
+        resolved_keys = normalize_conversation_key_records(fetched)
       end
 
-      public_keys_refreshed = false
+      effective_keys = resolved_keys.nil? ? normalize_conversation_key_records(params.conversation_keys) : resolved_keys
+      if plan["problem"] == SendProblem::CONVERSATION_KEY_OUT_OF_DATE && !effective_keys.empty?
+        resolve_signer_public_keys_for_records(effective_keys)
+      end
+
+      resolved_public_keys = nil
       need_pk = plan["fetch_public_keys"] || []
       unless need_pk.empty?
-        if current_resolver.nil?
+        pk_resolver = current_resolver
+        if pk_resolver.nil?
           raise InvalidStateError.new(
-            "cannot recover from recipient-key-changed without public_keys or a set_resolve_public_keys hook",
+            "cannot recover from recipient_key_changed without public_keys or a set_resolve_public_keys hook",
             kind: :invalid_state
           )
         end
-        refresh_public_keys(need_pk)
-        public_keys_refreshed = true
+        resolved_public_keys = pk_resolver.call(need_pk) || {}
       end
 
-      effective_keys = resolved_keys.nil? ? params.conversation_keys : resolved_keys
-      if effective_keys && current_resolver
-        add_conversation_keys(effective_keys)
-      end
-
-      final_doc = build_recover_send_doc(params, resolved_keys, public_keys_refreshed)
+      final_doc = build_recover_send_doc(params, resolved_keys, resolved_public_keys)
       raw = with_handle do |h|
         Native.consume(Native.chat_xdk_recover_send(h, Native.utf8_ptr(JSON.generate(final_doc))))
       end
@@ -536,13 +456,19 @@ module ChatXdk
             fetched = true
           end
         end
-        if ck_resolver
-          missing_keys = missing_conversation_keys(result)
-          missing_keys.each do |conv_id, versions|
-            versions.each_slice(20) do |batch|
-              records = ck_resolver.call(conv_id, batch)
-              add_conversation_keys(records)
+        if ck_resolver && params.events && !params.events.empty?
+          missing_keys = conversation_key_fetch_plan("kind" => "for_events", "events" => params.events)
+          all_records = []
+          (missing_keys || {}).each do |conv_id, versions|
+            records = ck_resolver.call(conv_id, versions)
+            all_records.concat(normalize_conversation_key_records(records))
+          end
+          unless all_records.empty?
+            begin
+              add_conversation_keys(all_records)
               fetched = true
+            rescue ChatXdk::Error
+              # Invalid/tampered key records leave the batch errors intact.
             end
           end
         end
@@ -1020,12 +946,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_add_reaction(params)
       require_params!(params, EncryptReactionParams)
-      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id)
-        elsif params.target_event && !params.target_event.empty?
-          resolve_conversation_key_for_event(params.target_event)
-        end
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?) &&
+         params.conversation_id && !params.conversation_id.empty?
+        resolve_conversation_key_for(params.conversation_id)
       end
       call_encrypt(build_reaction_json(params), :chat_xdk_encrypt_add_reaction)
     end
@@ -1036,12 +959,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_remove_reaction(params)
       require_params!(params, EncryptReactionParams)
-      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id)
-        elsif params.target_event && !params.target_event.empty?
-          resolve_conversation_key_for_event(params.target_event)
-        end
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?) &&
+         params.conversation_id && !params.conversation_id.empty?
+        resolve_conversation_key_for(params.conversation_id)
       end
       call_encrypt(build_reaction_json(params), :chat_xdk_encrypt_remove_reaction)
     end
@@ -1052,12 +972,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_edit(params)
       require_params!(params, EncryptEditParams)
-      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id)
-        elsif params.target_event && !params.target_event.empty?
-          resolve_conversation_key_for_event(params.target_event)
-        end
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?) &&
+         params.conversation_id && !params.conversation_id.empty?
+        resolve_conversation_key_for(params.conversation_id)
       end
       doc = { "updated_text" => params.updated_text }
       doc["target_event"] = params.target_event unless params.target_event.nil?
@@ -1081,9 +998,6 @@ module ChatXdk
     # @return [String] encrypted binary bytes
     def encrypt_file(params)
       require_params!(params, EncryptFileParams)
-      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for_event(params.event_b64)
-      end
       doc = {
         "file" => Native.b64_encode(params.file.nil? ? "".b : params.file),
         "event_b64" => params.event_b64,
@@ -1115,9 +1029,6 @@ module ChatXdk
     # @return [FileEncryptor, Object]
     def file_encryptor(params)
       require_params!(params, FileEncryptorParams)
-      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for_event(params.event_b64)
-      end
       doc = {
         "event_b64" => params.event_b64,
         "media_hash_key" => params.media_hash_key
@@ -1312,43 +1223,36 @@ module ChatXdk
       @resolver_mutex.synchronize { @conversation_key_resolver }
     end
 
-    def serialize_conversation_keys_input(records)
-      return "[]" if records.nil?
-      return records if records.is_a?(String)
-      return JSON.generate(records.to_h) if records.is_a?(ConversationKeyRecord)
-      if records.is_a?(Array)
-        return JSON.generate(records.map { |r| r.is_a?(ConversationKeyRecord) ? r.to_h : r })
+    def conversation_key_fetch_plan(req)
+      raw = with_handle do |h|
+        Native.consume(Native.chat_xdk_conversation_key_fetch_plan(h, Native.utf8_ptr(JSON.generate(req))))
       end
-      if records.is_a?(Hash)
-        data = records["data"] || records[:data]
-        if data.is_a?(Array)
-          copy = records.transform_keys(&:to_s)
-          copy["data"] = data.map { |r| r.is_a?(ConversationKeyRecord) ? r.to_h : r }
-          return JSON.generate(copy)
-        end
-        return JSON.generate(records)
-      end
-      JSON.generate(records)
+      JSON.parse(raw)
     end
 
-    def extract_records_list(input)
-      return [] if input.nil?
-      return [input.to_h] if input.is_a?(ConversationKeyRecord)
-      return input.map { |r| r.is_a?(ConversationKeyRecord) ? r.to_h : r } if input.is_a?(Array)
-      if input.is_a?(String)
-        return extract_records_list(JSON.parse(input))
+    def normalize_conversation_key_records(records)
+      return [] if records.nil?
+      return [records.to_h] if records.is_a?(ConversationKeyRecord)
+      unless records.is_a?(Array)
+        raise TypeError, "expected Array of ConversationKeyRecord, got #{records.class.name}"
       end
-      if input.is_a?(Hash)
-        data = input["data"] || input[:data]
-        return extract_records_list(data) if data.is_a?(Array)
-        return [] if input.key?("errors") || input.key?(:errors) || input.key?("meta") || input.key?(:meta) || input.key?("data") || input.key?(:data)
 
-        return [input]
-      end
-      []
+      records.map { |r| r.is_a?(ConversationKeyRecord) ? r.to_h : r }
     end
 
-    def build_recover_send_doc(params, resolved_keys, public_keys_refreshed = false)
+    def resolve_signer_public_keys_for_records(records_list)
+      pk_resolver = current_resolver
+      return nil if pk_resolver.nil? || records_list.empty?
+
+      missing = conversation_key_fetch_plan("kind" => "for_records", "records" => records_list)
+      return nil if missing.nil? || missing.empty?
+
+      resolved = pk_resolver.call(missing)
+      add_public_keys(resolved) unless resolved.nil?
+      nil
+    end
+
+    def build_recover_send_doc(params, resolved_keys, resolved_public_keys)
       doc = {
         "conversation_id" => params.conversation_id,
         "problem" => params.problem
@@ -1356,20 +1260,18 @@ module ChatXdk
       doc["member_ids"] = params.member_ids unless params.member_ids.nil?
       keys = resolved_keys.nil? ? params.conversation_keys : resolved_keys
       unless keys.nil?
-        doc["conversation_keys"] = JSON.parse(serialize_conversation_keys_input(keys))
+        doc["conversation_keys"] = normalize_conversation_key_records(keys)
       end
-      if !params.public_keys.nil?
+      pks = resolved_public_keys.nil? ? params.public_keys : resolved_public_keys
+      unless pks.nil?
         pk = {}
-        params.public_keys.each do |uid, list|
+        pks.each do |uid, list|
           pk[uid.to_s] = list.nil? ? nil : list.map { |r| r.is_a?(PublicKeyRecord) ? r.to_h : r }
         end
         doc["public_keys"] = pk
-      elsif public_keys_refreshed
-        doc["public_keys"] = {}
       end
       doc["sender_id"] = params.sender_id unless params.sender_id.nil?
       doc["signing_key_version"] = params.signing_key_version unless params.signing_key_version.nil?
-      doc["conversation_key_version"] = params.conversation_key_version unless params.conversation_key_version.nil?
       doc
     end
 
@@ -1377,23 +1279,10 @@ module ChatXdk
       resolver = current_conversation_key_resolver
       return nil if resolver.nil? || conversation_id.nil? || conversation_id.empty?
 
-      raw = with_handle { |h| Native.consume(Native.chat_xdk_needs_conversation_key(h, Native.utf8_ptr(conversation_id.to_s), FFI::Pointer::NULL)) }
-      rest_id = JSON.parse(raw)
-      return nil if rest_id.nil?
+      canonical_id = conversation_key_fetch_plan("kind" => "for_send", "conversation_id" => conversation_id.to_s)
+      return nil if canonical_id.nil?
 
-      add_conversation_keys(resolver.call(rest_id, []))
-      nil
-    end
-
-    def resolve_conversation_key_for_event(event_b64)
-      resolver = current_conversation_key_resolver
-      return nil if resolver.nil? || event_b64.nil? || event_b64.empty?
-
-      raw = with_handle { |h| Native.consume(Native.chat_xdk_needs_conversation_key_for_event(h, Native.utf8_ptr(event_b64.to_s))) }
-      need = JSON.parse(raw)
-      return nil if need.nil?
-
-      add_conversation_keys(resolver.call(need["conversation_id"], [need["conversation_key_version"]]))
+      add_conversation_keys(resolver.call(canonical_id, []))
       nil
     end
 

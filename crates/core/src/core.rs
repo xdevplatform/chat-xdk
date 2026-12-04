@@ -38,10 +38,9 @@ use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 pub(crate) use conversation_key_store::{
     parse_conversation_key_records, parse_conversation_key_records_value,
 };
-pub use conversation_key_store::{
-    ConversationKeysRefreshPlan, ResolveConversationKeys, SendRecoveryPlan,
-    CONVERSATION_KEYS_MAX_VERSIONS, CONVERSATION_KEYS_RETRY_MS,
-};
+#[cfg(feature = "bindings")]
+pub use conversation_key_store::SendRecoveryFetchPlan;
+pub use conversation_key_store::{ResolveConversationKeys, CONVERSATION_KEYS_RETRY_MS};
 pub use public_keys::{KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
 
 /// Sequence number at or above which a conversation key change with an

@@ -2633,21 +2633,20 @@ impl std::fmt::Debug for DecryptFileWithKeyParams {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RecoverSendParams {
-    /// Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`).
+    /// Conversation id (`A:B`, `A-B`, bare recipient id, or `g…`).
     pub conversation_id: String,
-    /// Send problem returned by `POST /2/chat/conversations/:id/messages`.
+    /// Send problem to recover from.
     pub problem: SendProblem,
-    /// Group member ids, used when recovering from `recipient-key-changed` in
-    /// a group conversation (optional for one-to-one conversations, where the
+    /// Group member ids, used when recovering from [`SendProblem::RecipientKeyChanged`]
+    /// in a group conversation (optional for one-to-one conversations, where the
     /// two participants are derived from `conversation_id`).
     pub member_ids: Option<Vec<String>>,
-    /// Records from `GET /2/chat/conversations/:id/keys` for
-    /// `conversation-key-out-of-date`. When unset, the SDK fetches the latest
-    /// key through the `resolve_conversation_keys` hook.
+    /// Conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
+    /// When unset, the SDK fetches the latest key through the
+    /// `resolve_conversation_keys` hook.
     pub conversation_keys: Option<Vec<ConversationKeyRecord>>,
-    /// Records from `GET /2/users/:id/public_keys`, keyed by user id, for
-    /// `recipient-key-changed`. When unset, the SDK forces a fresh fetch
-    /// through the `resolve_public_keys` hook.
+    /// Public key records keyed by user id for [`SendProblem::RecipientKeyChanged`].
+    /// When unset, the SDK forces a fresh fetch through the `resolve_public_keys` hook.
     pub public_keys: Option<HashMap<String, Vec<PublicKeyRecord>>>,
     /// Optional sender user id override (defaults to session identity).
     pub sender_id: Option<String>,
@@ -2669,7 +2668,7 @@ impl RecoverSendParams {
         }
     }
 
-    /// Set the group member ids for `recipient-key-changed`.
+    /// Set the group member ids for [`SendProblem::RecipientKeyChanged`].
     pub fn with_member_ids(mut self, member_ids: Vec<String>) -> Self {
         if !member_ids.is_empty() {
             self.member_ids = Some(member_ids);
@@ -2677,15 +2676,13 @@ impl RecoverSendParams {
         self
     }
 
-    /// Supply the conversation key records from
-    /// `GET /2/chat/conversations/:id/keys` for `conversation-key-out-of-date`.
+    /// Supply conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
     pub fn with_conversation_keys(mut self, records: Vec<ConversationKeyRecord>) -> Self {
         self.conversation_keys = Some(records);
         self
     }
 
-    /// Supply the refreshed public keys from `GET /2/users/:id/public_keys`
-    /// for `recipient-key-changed`.
+    /// Supply refreshed public keys for [`SendProblem::RecipientKeyChanged`].
     pub fn with_public_keys(mut self, records: HashMap<String, Vec<PublicKeyRecord>>) -> Self {
         self.public_keys = Some(records);
         self

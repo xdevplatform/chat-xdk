@@ -88,188 +88,151 @@ namespace ChatXdk.Tests
 
         private static (ConversationKeyRecord Record, string Version) MakeKeyRecord(
             TestParty signer,
-            TestParty[] members,
+            IReadOnlyList<TestParty> members,
             string conversationId)
         {
-            var prepared = signer.Chat.PrepareConversationKeyChange(new ConversationKeyChangeParams(
-                members.Select(m => m.PublicKey).ToArray())
+            var prepared = signer.Chat.PrepareConversationKeyChange(new ConversationKeyChangeParams
             {
                 ConversationId = conversationId,
+                PublicKeys = members.Select(m => m.PublicKey).ToList(),
                 SenderId = signer.UserId,
                 SigningKeyVersion = signer.Version,
             });
             var ev = DeliveredAction(prepared.ActionSignatures[0], signer.UserId, conversationId, EnforcedSequence);
-            return (
-                new ConversationKeyRecord
-                {
-                    KeyVersion = prepared.ConversationKeyVersion,
-                    ConversationId = conversationId.Replace(':', '-'),
-                    EncodedEvent = ev,
-                },
-                prepared.ConversationKeyVersion
-            );
+            return (new ConversationKeyRecord
+            {
+                KeyVersion = prepared.ConversationKeyVersion,
+                ConversationId = conversationId,
+                EncodedEvent = ev,
+            }, prepared.ConversationKeyVersion);
         }
 
         [Fact]
-        public async Task HappyPathColdCacheSendAndDecrypt()
+        public async Task ColdCacheHookCanonicalIdAndDecryptAutoFetch()
         {
             using var alice = new TestParty("100", "1");
             using var bob = new TestParty("200", "1");
             bob.Chat.SetCacheKeys(true);
-            var (rec, ver) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
 
-            var calls = new List<string>();
+            var (rec, kv) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
+
+            var aliceCalls = new List<string>();
             alice.Chat.ResolvePublicKeys = _ => Task.FromResult(PkMap(bob));
             alice.Chat.ResolveConversationKeys = (convId, versions) =>
             {
-                calls.Add($"{convId}:{versions.Count}");
+                aliceCalls.Add($"{convId}|{string.Join(",", versions)}");
                 return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { rec });
             };
 
-            var sent1 = await alice.Chat.EncryptMessageAsync(
-                new EncryptMessageParams("100:200", "hello from dotnet"));
-            Assert.Equal(ver, sent1.ConversationKeyVersion);
-            Assert.Equal(new[] { "100-200:0" }, calls);
+            var sent1 = await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "hello from dotnet"));
+            Assert.Equal(kv, sent1.ConversationKeyVersion);
+            Assert.Equal(new[] { "100:200|" }, aliceCalls);
 
-            var sent2 = await alice.Chat.EncryptMessageAsync(
-                new EncryptMessageParams("100-200", "cached"));
-            Assert.Equal(ver, sent2.ConversationKeyVersion);
-            Assert.Single(calls);
+            await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "second hits cache"));
+            Assert.Single(aliceCalls);
 
-            bob.Chat.AddPublicKeys(PkMap(alice));
-            var dec = bob.Chat.DecryptEvents(new DecryptEventsParams(new[] { sent1.EventB64 }));
-            Assert.Empty(dec.Errors);
-            Assert.Single(dec.Events);
-        }
-
-        [Fact]
-        public async Task KeyVersionsChunkingAnd200WithErrors()
-        {
-            using var alice = new TestParty("100", "1");
-            var batches = new List<int>();
-            alice.Chat.ResolveConversationKeys = (convId, versions) =>
+            var bobCalls = new List<string>();
+            bob.Chat.ResolvePublicKeys = _ => Task.FromResult(PkMap(alice, bob));
+            bob.Chat.ResolveConversationKeys = (convId, versions) =>
             {
-                Assert.Equal("100-200", convId);
-                batches.Add(versions.Count);
-                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+                bobCalls.Add($"{convId}|{string.Join(",", versions)}");
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { rec });
             };
-
-            var versions = Enumerable.Range(1001, 22).Select(i => i.ToString()).ToArray();
-            var res = await alice.Chat.RefreshConversationKeysAsync("100:200", versions);
-            Assert.Empty(res.Errors);
-            Assert.Null(res.ConversationKeys.LatestVersion);
-            Assert.Equal(new[] { 20, 2 }, batches);
-
-            var ex = await Assert.ThrowsAsync<ChatXdkException>(
-                () => alice.Chat.RefreshConversationKeysAsync("100-200", new[] { "0" }));
-            Assert.Equal(ChatXdkErrorKind.InvalidInput, ex.Kind);
-
-            var empty = alice.Chat.AddConversationKeysJson(
-                "{\"errors\":[{\"type\":\"https://api.x.com/2/problems/resource-not-found\"}]}");
-            Assert.Empty(empty.Errors);
-            Assert.Null(empty.ConversationKeys.LatestVersion);
+            var dec = await bob.Chat.DecryptEventsAsync(new DecryptEventsParams(new[] { sent1.EventB64 }));
+            Assert.Single(dec.Events);
+            Assert.Equal("hello from dotnet", dec.Events[0].Event.GetProperty("Message").GetProperty("text").GetString());
+            Assert.Equal(new[] { $"100:200|{kv}" }, bobCalls);
         }
 
         [Fact]
-        public void TamperedOrMismatchedEncodedEventRejected()
+        public void RejectsTamperedConversationKeyEvent()
         {
             using var alice = new TestParty("100", "1");
             using var bob = new TestParty("200", "1");
-            alice.Chat.AddPublicKeys(PkMap(bob));
-            var (rec, _) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
+            bob.Chat.SetCacheKeys(true);
+            bob.Chat.AddPublicKeys(PkMap(alice));
 
+            var (rec, kv) = MakeKeyRecord(alice, new[] { alice, bob }, "100:200");
             var raw = Convert.FromBase64String(rec.EncodedEvent);
-            raw[raw.Length - 5] ^= 0xFF;
+            raw[raw.Length - 1] ^= 0xff;
             var tampered = new ConversationKeyRecord
             {
-                KeyVersion = rec.KeyVersion,
-                ConversationId = rec.ConversationId,
+                KeyVersion = kv,
+                ConversationId = "100:200",
                 EncodedEvent = Convert.ToBase64String(raw),
             };
-            var wrongVer = new ConversationKeyRecord
-            {
-                KeyVersion = "999999",
-                ConversationId = rec.ConversationId,
-                EncodedEvent = rec.EncodedEvent,
-            };
-            var wrongConv = new ConversationKeyRecord
-            {
-                KeyVersion = rec.KeyVersion,
-                ConversationId = "100-300",
-                EncodedEvent = rec.EncodedEvent,
-            };
 
-            var added = alice.Chat.AddConversationKeys(new[] { tampered, wrongVer, wrongConv });
-            Assert.Equal(3, added.Errors.Count);
-            Assert.Null(added.ConversationKeys.LatestVersion);
-
-            var ex = Assert.Throws<ChatXdkException>(
-                () => alice.Chat.EncryptMessage(new EncryptMessageParams("100-200", "blocked")));
-            Assert.Equal(ChatXdkErrorKind.InvalidState, ex.Kind);
+            Assert.Throws<ChatXdkException>(() => bob.Chat.AddConversationKeys(new[] { tampered }));
+            Assert.Throws<ChatXdkException>(() => bob.Chat.EncryptMessage(new EncryptMessageParams("100:200", "must not use tampered key")));
         }
 
         [Fact]
-        public async Task RecoverSendBothProblemsAndDecryptMissingKeyHook()
+        public async Task RecoverSendOutOfDateAndDowngradeRejection()
+        {
+            using var alice = new TestParty("100", "1");
+            using var bob = new TestParty("200", "1");
+            alice.Chat.SetCacheKeys(true);
+            alice.Chat.AddPublicKeys(PkMap(alice, bob));
+
+            var (rec1, _) = MakeKeyRecord(alice, new[] { alice, bob }, "100:200");
+            var (rec2, kv2) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
+            alice.Chat.AddConversationKeys(new[] { rec1 });
+
+            var latest = rec1;
+            alice.Chat.ResolveConversationKeys = (_, _) =>
+                Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { latest });
+
+            await Assert.ThrowsAsync<ChatXdkException>(() => alice.Chat.RecoverSendAsync(
+                new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate)));
+
+            latest = rec2;
+            var recovery = await alice.Chat.RecoverSendAsync(
+                new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate));
+            Assert.Equal(SendRecoveryAction.Reencrypt, recovery.Action);
+            Assert.Equal(kv2, recovery.ConversationKeyVersion);
+            Assert.Null(recovery.KeyChange);
+
+            var resent = alice.Chat.EncryptMessage(new EncryptMessageParams("100:200", "reencrypted"));
+            Assert.Equal(kv2, resent.ConversationKeyVersion);
+        }
+
+        [Fact]
+        public async Task RecoverSendRecipientKeyChanged()
         {
             using var alice = new TestParty("100", "1");
             using var bobV1 = new TestParty("200", "1");
             using var bobV2 = new TestParty("200", "2");
-            alice.Chat.AddPublicKeys(PkMap(bobV1));
+            alice.Chat.SetCacheKeys(true);
+            alice.Chat.AddPublicKeys(PkMap(alice, bobV1));
 
-            var (rec1, _) = MakeKeyRecord(bobV1, new[] { alice, bobV1 }, "100:200");
-            await Task.Delay(5);
-            var (rec2, ver2) = MakeKeyRecord(bobV1, new[] { alice, bobV1 }, "100:200");
-
+            var (rec1, _) = MakeKeyRecord(alice, new[] { alice, bobV1 }, "100:200");
             alice.Chat.AddConversationKeys(new[] { rec1 });
-            alice.Chat.ResolveConversationKeys = (_, _) =>
-                Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { rec2 });
 
-            var recov1 = await alice.Chat.RecoverSendAsync(new RecoverSendParams(
-                "100-200", "https://api.x.com/2/problems/conversation-key-out-of-date"));
-            Assert.Equal(SendRecoveryAction.Reencrypt, recov1.Action);
-            Assert.Equal(ver2, recov1.ConversationKeyVersion);
-
-            var retried = alice.Chat.EncryptMessage(new EncryptMessageParams("100-200", "retried"));
-            Assert.Equal(ver2, retried.ConversationKeyVersion);
-
-            alice.Chat.ResolvePublicKeys = _ => Task.FromResult(PkMap(alice, bobV2));
-            var recov2 = await alice.Chat.RecoverSendAsync(new RecoverSendParams(
-                "100-200", "https://api.x.com/2/problems/recipient-key-changed")
+            var pkCalls = 0;
+            alice.Chat.ResolvePublicKeys = _ =>
             {
-                ConversationKeyVersion = "9000000000002",
-            });
-            Assert.Equal(SendRecoveryAction.RotateKey, recov2.Action);
-            Assert.NotNull(recov2.KeyChange);
-            Assert.Equal("9000000000002", recov2.ConversationKeyVersion);
-            Assert.Equal(32, recov2.KeyChange!.ConversationKey.Length);
-
-            var after = alice.Chat.EncryptMessage(new EncryptMessageParams("100-200", "after rotate"));
-            Assert.Equal("9000000000002", after.ConversationKeyVersion);
-
-            bobV2.Chat.AddPublicKeys(PkMap(alice));
-            var kcEvent = DeliveredAction(
-                recov2.KeyChange.ActionSignatures[0], "100", "100:200", EnforcedSequence);
-            bobV2.Chat.ResolveConversationKeys = (cid, vers) =>
-            {
-                if (vers.Count == 1 && vers[0] == "9000000000002")
-                {
-                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[]
-                    {
-                        new ConversationKeyRecord
-                        {
-                            KeyVersion = "9000000000002",
-                            ConversationId = cid,
-                            EncodedEvent = kcEvent,
-                        },
-                    });
-                }
-                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(
-                    Array.Empty<ConversationKeyRecord>());
+                pkCalls++;
+                return Task.FromResult(PkMap(alice, bobV2));
             };
 
-            var dec = await bobV2.Chat.DecryptEventsAsync(new DecryptEventsParams(new[] { after.EventB64 }));
-            Assert.Empty(dec.Errors);
-            Assert.Single(dec.Events);
+            var recovery = await alice.Chat.RecoverSendAsync(
+                new RecoverSendParams("100:200", SendProblem.RecipientKeyChanged)
+                {
+                    MemberIds = new[] { "100", "200" },
+                });
+            Assert.Equal(SendRecoveryAction.RotateKey, recovery.Action);
+            Assert.NotNull(recovery.KeyChange);
+            Assert.Equal(1, pkCalls);
+
+            var afterRotation = alice.Chat.EncryptMessage(new EncryptMessageParams("100:200", "after rotation"));
+            Assert.Equal(recovery.ConversationKeyVersion, afterRotation.ConversationKeyVersion);
+
+            bobV2.Chat.SetCacheKeys(true);
+            bobV2.Chat.AddPublicKeys(PkMap(alice));
+            var changeEv = DeliveredAction(recovery.KeyChange!.ActionSignatures[0], alice.UserId, "100:200", EnforcedSequence);
+            var dec = bobV2.Chat.DecryptEvents(new DecryptEventsParams(new[] { changeEv, afterRotation.EventB64 }));
+            Assert.Equal(2, dec.Events.Count);
+            Assert.Equal("after rotation", dec.Events[1].Event.GetProperty("Message").GetProperty("text").GetString());
         }
     }
 }

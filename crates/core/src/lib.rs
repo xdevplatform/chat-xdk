@@ -196,8 +196,7 @@ pub mod keys;
 #[cfg(feature = "juicebox")]
 pub use chat::Chat;
 pub use core::{
-    ChatCore, ConversationKeysRefreshPlan, KeyChangeCall, ResolveConversationKeys,
-    ResolvePublicKeys, SendRecoveryPlan, CONVERSATION_KEYS_MAX_VERSIONS,
+    ChatCore, KeyChangeCall, ResolveConversationKeys, ResolvePublicKeys,
     CONVERSATION_KEYS_RETRY_MS, PUBLIC_KEYS_RETRY_MS,
 };
 pub use crypto::encryption::{FileDecryptor, FileEncryptor};
@@ -225,7 +224,6 @@ pub use types::*;
 pub mod js {
     pub use crate::signatures::{JsActionSignature, JsMessageEventSignature};
     pub use crate::types::{
-        JsAddConversationKeysResult,
         JsAttachmentInfo,
         JsConversationDeletedEvent,
         JsConversationKeyResult,
@@ -250,7 +248,6 @@ pub mod js {
         JsMessage,
         JsMessageContent,
         JsMessageDeletedEvent,
-        JsMissingConversationKey,
         JsMissingSigningKey,
         JsMoneyAttachmentInfo,
         JsPostAttachmentInfo,

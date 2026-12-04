@@ -622,18 +622,9 @@ namespace ChatXdk
         /// <see cref="Chat.MissingPublicKeys"/> reads the users to fetch keys for from this map.
         /// </summary>
         public Dictionary<string, MissingSigningKey> MissingSigningKeys { get; init; } = new();
-
-        /// <summary>
-        /// String indices into the input batch for events that could not decrypt because their
-        /// conversation key was missing. <see cref="Chat.MissingConversationKeys"/> groups them for
-        /// <c>GET /2/chat/conversations/:id/keys</c>.
-        /// </summary>
-        public Dictionary<string, MissingConversationKey> MissingConversationKeys { get; init; } = new();
     }
 
-    /// <summary>
-    /// One item of <c>GET /2/chat/conversations/:id/keys</c>'s <c>data</c> array.
-    /// </summary>
+    /// <summary>One conversation key record.</summary>
     public sealed class ConversationKeyRecord
     {
         [JsonPropertyName("key_version")]
@@ -647,25 +638,11 @@ namespace ChatXdk
         public string EncodedEvent { get; init; } = "";
     }
 
-    /// <summary>A conversation key missing from a <see cref="Chat.DecryptEvents"/> batch.</summary>
-    public sealed class MissingConversationKey
+    /// <summary>Send problem passed to <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendProblem
     {
-        public string ConversationId { get; init; } = "";
-        public string ConversationKeyVersion { get; init; } = "";
-    }
-
-    /// <summary>
-    /// Result of <see cref="Chat.AddConversationKeys"/>, <see cref="Chat.AddConversationKeysAsync"/>,
-    /// and <see cref="Chat.RefreshConversationKeysAsync"/>.
-    /// </summary>
-    public sealed class AddConversationKeysResult
-    {
-        public ConversationKeyBundle ConversationKeys { get; init; } = new();
-        public Dictionary<string, string> Errors { get; init; } = new();
-        public Dictionary<string, UnverifiedKeyChange> UnverifiedKeyChanges { get; init; } = new();
-        public Dictionary<string, UndecryptableKeyChange> UndecryptableKeyChanges { get; init; } = new();
-        public Dictionary<string, RejectedSigningKey> RejectedSigningKeys { get; init; } = new();
-        public Dictionary<string, MissingSigningKey> MissingSigningKeys { get; init; } = new();
+        ConversationKeyOutOfDate,
+        RecipientKeyChanged,
     }
 
     /// <summary>Action returned by <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
@@ -675,30 +652,22 @@ namespace ChatXdk
         RotateKey,
     }
 
-    /// <summary>Send problem types returned by <c>POST /2/chat/conversations/:id/messages</c>.</summary>
-    public static class SendProblems
-    {
-        public const string ConversationKeyOutOfDate = "conversation-key-out-of-date";
-        public const string RecipientKeyChanged = "recipient-key-changed";
-    }
-
     /// <summary>Parameters for <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
     public sealed class RecoverSendParams
     {
-        public RecoverSendParams(string conversationId, string problem)
+        public RecoverSendParams(string conversationId, SendProblem problem)
         {
             ConversationId = conversationId;
             Problem = problem;
         }
 
         public string ConversationId { get; }
-        public string Problem { get; }
+        public SendProblem Problem { get; }
         public IReadOnlyList<string>? MemberIds { get; init; }
         public IReadOnlyList<ConversationKeyRecord>? ConversationKeys { get; init; }
         public IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? PublicKeys { get; init; }
         public string? SenderId { get; init; }
         public string? SigningKeyVersion { get; init; }
-        public string? ConversationKeyVersion { get; init; }
     }
 
     /// <summary>Result of <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
@@ -706,7 +675,6 @@ namespace ChatXdk
     {
         public SendRecoveryAction Action { get; init; }
         public string ConversationKeyVersion { get; init; } = "";
-        public AddConversationKeysResult? ConversationKeys { get; init; }
         public PreparedConversationChange? KeyChange { get; init; }
     }
 

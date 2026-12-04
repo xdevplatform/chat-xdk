@@ -256,14 +256,11 @@ hook](#public-keys-and-the-hook).
 | 23b | **add_public_keys** | `add_public_keys(&HashMap<String, Vec<PublicKeyRecord>>)` | `addPublicKeys(records: PublicKeyRecords)` | `add_public_keys(dict[str, list[dict]])` | `AddPublicKeys(records map[string][]PublicKeyRecord) error` | `addPublicKeys(Map<String, List<PublicKeyRecord>>)` | `AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>)` | `add_public_keys(records)` |
 | 23c | **missing_public_keys** | `missing_public_keys(&DecryptEventsResult) → Vec<String>` | `missingPublicKeys(result) → string[]` | `missing_public_keys(result) → list[str]` | `MissingPublicKeys(*DecryptEventsResult) ([]string, error)` | `missingPublicKeys(DecryptEventsResult)` → `List<String>` | `MissingPublicKeys(DecryptEventsResult)` → `IReadOnlyList<string>` | `missing_public_keys(result)` → `Array<String>` |
 | 23d | **set_resolve_public_keys** | `set_resolve_public_keys(Option<ResolvePublicKeys>)` | `createChat({ resolvePublicKeys })`, `setResolvePublicKeys(hook)` | `set_resolve_public_keys(hook)` | `SetResolvePublicKeys(hook)` | `setResolvePublicKeys(PublicKeyResolver)` | `ResolvePublicKeys` property | `set_resolve_public_keys(resolver = nil, &block)` |
-| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → AddConversationKeysResult` | `addConversationKeys(input)` / `addConversationKeysAsync(input)` | `add_conversation_keys(input) → AddConversationKeysResult` | `AddConversationKeys([]ConversationKeyRecord)` / `AddConversationKeysJSON([]byte)` | `addConversationKeys(List<ConversationKeyRecord>)` / `addConversationKeysJson(String)` | `AddConversationKeys(records)` / `AddConversationKeysJson(json)` / `AddConversationKeysAsync(records)` | `add_conversation_keys(input)` |
-| 23f | **missing_conversation_keys** | `missing_conversation_keys(&DecryptEventsResult) → BTreeMap<String, Vec<String>>` | `missingConversationKeys(result)` | `missing_conversation_keys(result) → dict[str, list[str]]` | `MissingConversationKeys(*DecryptEventsResult)` | `missingConversationKeys(DecryptEventsResult)` | `MissingConversationKeys(DecryptEventsResult)` | `missing_conversation_keys(result)` |
-| 23g | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` |
-| 23h | **refresh_conversation_keys** | `refresh_conversation_keys(&str, Option<&[&str]>)` | `refreshConversationKeysAsync(conversationId, keyVersions?)` | `refresh_conversation_keys(conversation_id, key_versions=None)` | `RefreshConversationKeys(conversationID, keyVersions)` | `refreshConversationKeys(conversationId, keyVersions)` | `RefreshConversationKeysAsync(conversationId, keyVersions?)` | `refresh_conversation_keys(conversation_id, key_versions = nil)` |
-| 23i | **refresh_public_keys** | `refresh_public_keys(&[&str])` | `refreshPublicKeysAsync(userIds)` | `refresh_public_keys(user_ids)` | `RefreshPublicKeys(userIDs)` | `refreshPublicKeys(userIds)` | `RefreshPublicKeysAsync(userIds)` | `refresh_public_keys(user_ids)` |
-| 23j | **recover_send** | `recover_send(RecoverSendParams) → SendRecovery` | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` | `recoverSend(RecoverSendParams)` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams)` |
+| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → Result<()>` | `addConversationKeys(records: ConversationKeyRecord[])` | `add_conversation_keys(records) → None` | `AddConversationKeys([]ConversationKeyRecord) error` | `addConversationKeys(List<ConversationKeyRecord>)` | `AddConversationKeys(IReadOnlyList<ConversationKeyRecord>?)` | `add_conversation_keys(records)` |
+| 23f | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` |
+| 23g | **recover_send** | `recover_send(&RecoverSendParams) → SendRecovery` (+ `recover_send_with_version`) | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams) (*SendRecovery, error)` | `recoverSend(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams) → SendRecovery` |
 | 24 | **decrypt_events** | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `decryptEvents(params: DecryptEventsParams) → DecryptEventsResult` | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `DecryptEvents(DecryptEventsParams) (*DecryptEventsResult, error)` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `DecryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `decrypt_events(DecryptEventsParams)` → `DecryptEventsResult` |
-| 24a | **decrypt_events**, fetching missing public keys through the hook | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
+| 24a | **decrypt_events**, fetching missing public keys and conversation keys through the hooks | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
 | 25 | **decrypt_event** | `decrypt_event(DecryptEventParams) → Event` | `decryptEvent(params: DecryptEventParams) → Event` | `decrypt_event(DecryptEventParams) → dict` | `DecryptEvent(DecryptEventParams) (*Event, error)` | `decryptEvent(DecryptEventParams)` → `JsonNode` | `DecryptEvent(DecryptEventParams)` → `JsonElement` | `decrypt_event(DecryptEventParams)` → `Hash` |
 
 **Session stores for the decrypt/encrypt paths.** Both decrypt methods accept
@@ -1613,33 +1610,45 @@ Without a hook, nothing changes: the methods behave as they did.
 ### Conversation keys (`GET /2/chat/conversations/:id/keys`) and send recovery
 
 Apps that send without pulling full message history — or recover after a key
-rotation — can hand `GET /2/chat/conversations/:id/keys` responses to the SDK
-directly via `add_conversation_keys`, or register a fetch hook via
+rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`,
+`encoded_event`) into `add_conversation_keys`, or register a fetch hook via
 `set_resolve_conversation_keys` (`ResolveConversationKeys` in .NET,
 `createChat({ resolveConversationKeys })` in JS):
 
 - The hook receives `(conversation_id, key_versions)` where `conversation_id`
-  is normalized to REST form (`A-B` for 1:1, `g…` for groups) and
-  `key_versions` is empty for the latest key or up to 20 positive integer
-  version strings for targeted lookups (the SDK deduplicates and chunks >20
-  versions automatically).
-- `add_conversation_keys` verifies every `encoded_event` (decryption +
-  plaintext-key signature verification + outer `key_version` and
-  `conversation_id` consistency), resolves missing signer public keys through
-  the public-keys hook when configured, tolerates 200-with-errors responses
-  that omit `data`, and maintains a monotonic high-water mark per conversation
-  so stale/replayed records cannot downgrade the active send key.
-- With a conversation-keys hook set, cold-cache encrypt/metadata/file calls
-  fetch the latest key automatically, and `decrypt_events` resolves missing
-  conversation keys automatically (`missing_conversation_keys`).
-- `recover_send(RecoverSendParams)` handles both send problems from
-  `POST /2/chat/conversations/:id/messages`:
-  - `conversation-key-out-of-date`: fetches/verifies the latest conversation
-    key, updates the cache, and returns `action: "Reencrypt"` so the app can
+  is canonical (`A:B` for 1:1, `g…` for groups) and `key_versions` is empty
+  for the latest key or lists specific missing key versions. Callers whose
+  HTTP URL path uses hyphens (such as `GET /2/chat/conversations/:id/keys`)
+  rehyphenate `:` to `-` in their HTTP layer. Setting the hook turns the key
+  cache on (`set_cache_keys(true)`).
+- `add_conversation_keys(records)` returns `()` / `void` / `None` / `nil` /
+  `error` and validates every record atomically: every `encoded_event` is
+  parsed, checked against any outer `key_version` and `conversation_id`,
+  decrypted with this chat's identity key, and strictly verified against a
+  plaintext-key signature (v6+) from an identity-bound stored signing key. Any
+  tampered, mismatched, unsigned, or undecryptable record fails the call
+  without caching any key or advancing the monotonic per-conversation
+  high-water mark.
+- With a conversation-keys hook set, cold-cache sends fetch the latest key
+  automatically (via existing send methods in blocking bindings, and via
+  `encryptMessageAsync` / `EncryptMessageAsync` in JS and .NET), and
+  `decrypt_events` (`decryptEventsAsync` / `DecryptEventsAsync` in JS and
+  .NET) resolves missing conversation keys automatically.
+- `recover_send(RecoverSendParams)` (`recoverSendAsync` / `RecoverSendAsync`
+  in JS and .NET for hook-backed async recovery) takes a typed `SendProblem`
+  and returns `SendRecovery { action: SendRecoveryAction, conversation_key_version, key_change? }`:
+  - `SendProblem::ConversationKeyOutOfDate` (`"conversation_key_out_of_date"`,
+    JS `"conversationKeyOutOfDate"`): fetches (or uses supplied
+    `conversation_keys`), verifies a strictly newer conversation key (rejecting
+    stale/downgrade replays), updates the cache, and returns
+    `SendRecoveryAction::Reencrypt` (`"reencrypt"`) so the caller can
     re-encrypt and retry the send.
-  - `recipient-key-changed`: force-refreshes participant public keys,
-    prepares and caches a rotated conversation key change, and returns
-    `action: "RotateKey"` with `key_change` to publish before retrying.
+  - `SendProblem::RecipientKeyChanged` (`"recipient_key_changed"`, JS
+    `"recipientKeyChanged"`): clears public-key lookup cooldowns, fetches (or
+    uses supplied `public_keys`) for all participants, prepares and caches a
+    rotated conversation key change, and returns
+    `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
+    `key_change` to publish before retrying.
 
 **Public keys for prepare calls.** `prepare_conversation_key_change`,
 `prepare_group_create`, `prepare_group_members_change` and
@@ -1996,6 +2005,7 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 | # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
 |---|--------|------|-----|--------|-----|------|------|------|
 | 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params: EncryptMessageParams) → SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
+| 26a | **encrypt_message**, fetching the latest conversation key through the hook on cold cache | `encrypt_message` | `encryptMessageAsync(params) → Promise<SendPayload>` | `encrypt_message` | `EncryptMessage` | `encryptMessage` | `EncryptMessageAsync(EncryptMessageParams)` → `Task<SendPayload>` | `encrypt_message` |
 | 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params: EncryptForwardParams) → SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
 | 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params: EncryptReplyParams) → SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
 | 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params: EncryptReactionParams) → SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |

@@ -1,5 +1,5 @@
-//! Tests for conversation key lookup, verification, caching, and send-problem
-//! recovery (`GET /2/chat/conversations/:id/keys` and send problem types).
+//! Tests for conversation key ingestion, verification, lookup hooks, and
+//! send-problem recovery.
 
 use super::*;
 use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
@@ -64,8 +64,6 @@ fn public_key_input(party: &Party) -> PublicKeyInput {
     )
 }
 
-/// Build an encoded `ConversationKeyChangeEvent` (as `GET /2/chat/conversations/:id/keys`
-/// returns in `encoded_event`) from a `PreparedConversationChange`.
 fn encoded_key_change_event(
     sender_id: &str,
     prepared: &PreparedConversationChange,
@@ -120,9 +118,38 @@ fn key_record(
         .prepare_conversation_key_change_with_version(&params, version)
         .unwrap();
     let encoded = encoded_key_change_event(&sender.user_id, &prepared, Some("1"));
-    let rest_id = conversation_key_store::rest_conversation_id(&prepared.conversation_id);
-    let rec = ConversationKeyRecord::new(version, rest_id, encoded);
+    let rec = ConversationKeyRecord::new(version, prepared.conversation_id.as_str(), encoded);
     (prepared, rec)
+}
+
+fn encoded_message_event(
+    sender: &Party,
+    conversation_id: &str,
+    payload: &EncryptedMessagePayload,
+    sequence_id: &str,
+) -> String {
+    let event = ThriftEvent {
+        sequence_id: Some(sequence_id.to_string()),
+        message_id: Some(payload.message_id.clone()),
+        conversation_id: Some(conversation_id.to_string()),
+        sender_id: Some(sender.user_id.clone()),
+        created_at_msec: Some("1700000000001".to_string()),
+        detail: Some(Detail::MessageCreateEvent(
+            crate::thrift::event::MessageCreateEvent {
+                contents: Some(payload.encoded_message_create_event.clone()),
+                conversation_key_version: Some(payload.conversation_key_version.clone()),
+                ..Default::default()
+            },
+        )),
+        message_event_signature: Some(MessageEventSignature {
+            signature: Some(payload.message_event_signature.signature.clone()),
+            public_key_version: Some(payload.message_event_signature.public_key_version.clone()),
+            signature_version: Some(payload.message_event_signature.signature_version.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    frame(&event)
 }
 
 #[test]
@@ -131,509 +158,324 @@ fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
     let bob = party_with_identity("200");
     bob.core.set_cache_keys(true);
 
-    // Bob initiates key version 1000 for 100:200.
     let (_prepared, rec) = key_record(&bob, &[&alice, &bob], "100-200", "1000");
 
-    // Alice has Bob's public key and ingests the `/keys` record.
     alice.core.add_public_keys(&public_key_map(&[&bob]));
-    let added = alice.core.add_conversation_keys(&[rec]);
-    assert!(added.errors.is_empty());
-    assert!(added.unverified_key_changes.is_empty());
-    assert!(added.undecryptable_key_changes.is_empty());
-    assert_eq!(
-        added.conversation_keys.latest_version.as_deref(),
-        Some("1000")
-    );
-    assert!(added.conversation_keys.get_for("100:200", "1000").is_some());
+    alice.core.add_conversation_keys(&[rec]).unwrap();
 
-    // Alice encrypts without passing explicit conversation key bytes.
+    // Alice encrypts without reading history or passing a conversation key.
     let sent = alice
         .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "hello from sender"))
+        .encrypt_message(&EncryptMessageParams::new("100-200", "hello bob"))
         .unwrap();
     assert_eq!(sent.conversation_key_version, "1000");
 
     // Bob decrypts Alice's message using the same conversation key.
     bob.core.add_public_keys(&public_key_map(&[&alice]));
-    let decrypted = bob
-        .core
-        .decrypt_events(&DecryptEventsParams::new(vec![sent.event_b64]));
-    assert!(decrypted.errors.is_empty());
-    assert_eq!(decrypted.events.len(), 1);
-    match &decrypted.events[0].event {
-        Event::Message(msg) => match &msg.content {
-            MessageContent::Text { text, .. } => assert_eq!(text, "hello from sender"),
-            other => panic!("expected text content, got {other:?}"),
-        },
-        other => panic!("expected message, got {other:?}"),
-    }
+    let ev = encoded_message_event(&alice, "100:200", &sent, "10");
+    let dec = bob.core.decrypt_events(&[ev.as_str()], &[]);
+    assert!(dec.errors.is_empty(), "{:?}", dec.errors);
+    assert_eq!(dec.events.len(), 1);
+    assert_eq!(dec.events[0].text.as_deref(), Some("hello bob"));
 }
 
 #[test]
-fn cold_cache_encrypt_fetches_latest_key_once_and_caches() {
+fn sender_only_cold_cache_fetches_via_hook_with_canonical_id() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
     let (_prepared, rec) = key_record(&bob, &[&alice, &bob], "100-200", "2000");
 
     let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&calls);
+    let calls_ref = calls.clone();
     let rec_clone = rec.clone();
     alice
         .core
         .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
-            seen.lock()
+            calls_ref
+                .lock()
                 .unwrap()
                 .push((conv_id.to_string(), versions.to_vec()));
             vec![rec_clone.clone()]
         })));
-
-    // Also register resolve_public_keys so Bob's signing key is fetched automatically.
-    let dir = public_key_map(&[&bob]);
+    // Missing signer public key is fetched automatically through resolve_public_keys.
+    let bob_pk = public_key_map(&[&bob]);
     alice
         .core
         .set_resolve_public_keys(Some(Arc::new(move |ids| {
             ids.iter()
-                .filter_map(|id| dir.get(id).map(|v| (id.clone(), v.clone())))
+                .filter_map(|id| bob_pk.get(id).map(|v| (id.clone(), v.clone())))
                 .collect()
         })));
 
-    // First send misses cache, calls hook with REST hyphen id "100-200" and empty key_versions.
+    // Cold cache: caller passes hyphenated REST id, hook receives canonical A:B.
     let sent1 = alice
         .core
-        .encrypt_message(&EncryptMessageParams::new("100:200", "first"))
+        .encrypt_message(&EncryptMessageParams::new("100-200", "first"))
         .unwrap();
     assert_eq!(sent1.conversation_key_version, "2000");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("100:200".to_string(), Vec::<String>::new())]
+    );
 
-    // Second send hits cache — hook is NOT called again.
+    // Warm cache: second send does not hit the hook again.
     let sent2 = alice
         .core
         .encrypt_message(&EncryptMessageParams::new("200", "second"))
         .unwrap();
     assert_eq!(sent2.conversation_key_version, "2000");
-
-    let recorded = calls.lock().unwrap();
-    assert_eq!(recorded.as_slice(), &[("100-200".to_string(), Vec::new())]);
+    assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
 #[test]
-fn key_versions_filtering_dedup_and_chunking_over_20() {
+fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_empty_responses() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
-    alice.core.add_public_keys(&public_key_map(&[&bob]));
+    bob.core.set_cache_keys(true);
 
-    // Build 25 distinct key versions.
-    let mut store: HashMap<String, ConversationKeyRecord> = HashMap::new();
-    let mut requested: Vec<String> = Vec::new();
-    for v in 1..=25u64 {
-        let ver = (1000 + v).to_string();
-        let (_prep, rec) = key_record(&bob, &[&alice, &bob], "100-200", &ver);
-        store.insert(ver.clone(), rec);
-        requested.push(ver);
-    }
-    // Include duplicates to verify deduping before chunking.
-    requested.push("1001".to_string());
-    requested.push("1025".to_string());
+    let (p1, rec1) = key_record(&bob, &[&alice, &bob], "100-200", "101");
+    let msg1 = bob
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("100-200", "under v101")
+                .with_conversation_key(p1.conversation_key.unwrap().to_bytes(), "101"),
+        )
+        .unwrap();
+    let (p2, _rec2) = key_record(&bob, &[&alice, &bob], "100-200", "102");
+    let msg2 = bob
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("100-200", "under v102")
+                .with_conversation_key(p2.conversation_key.unwrap().to_bytes(), "102"),
+        )
+        .unwrap();
 
+    let ev1 = encoded_message_event(&bob, "100:200", &msg1, "11");
+    let ev2 = encoded_message_event(&bob, "100:200", &msg2, "12");
+
+    // Empty add_conversation_keys (200-with-errors) is a no-op.
+    alice.core.add_conversation_keys(&[]).unwrap();
+
+    // Hook receives canonical id + deduplicated missing versions ["101", "102"]
+    // and returns only partial records ([rec1], simulating missing v102).
     let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&calls);
+    let calls_ref = calls.clone();
+    alice.core.add_public_keys(&public_key_map(&[&bob]));
     alice
         .core
         .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
-            seen.lock()
+            calls_ref
+                .lock()
                 .unwrap()
                 .push((conv_id.to_string(), versions.to_vec()));
-            versions
-                .iter()
-                .filter_map(|v| store.get(v).cloned())
-                .collect()
+            vec![rec1.clone()]
         })));
 
     let res = alice
         .core
-        .refresh_conversation_keys("100:200", &requested)
-        .unwrap();
-    assert!(res.errors.is_empty());
+        .decrypt_events(&[ev1.as_str(), ev2.as_str()], &[]);
     assert_eq!(
-        res.conversation_keys.latest_version.as_deref(),
-        Some("1025")
-    );
-    assert_eq!(res.conversation_keys.len(), 25);
-
-    let recorded = calls.lock().unwrap();
-    assert_eq!(recorded.len(), 2);
-    assert_eq!(recorded[0].0, "100-200");
-    assert_eq!(recorded[0].1.len(), 20);
-    assert_eq!(recorded[1].0, "100-200");
-    assert_eq!(recorded[1].1.len(), 5);
-
-    // Invalid key_versions are rejected before calling the hook.
-    for bad in ["0", "-1", "01", "abc", "9223372036854775808"] {
-        assert!(alice
-            .core
-            .refresh_conversation_keys("100-200", &[bad.to_string()])
-            .is_err());
-    }
-}
-
-#[test]
-fn decrypt_events_fetches_missing_conversation_key_versions_and_handles_partial_misses() {
-    let alice = party_with_identity("100");
-    let bob = party_with_identity("200");
-    alice.core.add_public_keys(&public_key_map(&[&bob]));
-
-    let (prep_v1, rec_v1) = key_record(&bob, &[&alice, &bob], "100-200", "101");
-    let (prep_v2, _rec_v2) = key_record(&bob, &[&alice, &bob], "100-200", "102");
-
-    let msg_v1 = bob
-        .core
-        .encrypt_message(
-            &EncryptMessageParams::new("100-200", "msg under v101")
-                .with_conversation_key(prep_v1.conversation_key.unwrap().to_bytes(), "101"),
-        )
-        .unwrap();
-    let msg_v2 = bob
-        .core
-        .encrypt_message(
-            &EncryptMessageParams::new("100-200", "msg under v102")
-                .with_conversation_key(prep_v2.conversation_key.unwrap().to_bytes(), "102"),
-        )
-        .unwrap();
-
-    // Hook simulates 200-with-errors partial miss: returns only v101, omits v102.
-    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&calls);
-    let rec_v1_clone = rec_v1.clone();
-    alice
-        .core
-        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
-            seen.lock()
-                .unwrap()
-                .push((conv_id.to_string(), versions.to_vec()));
-            versions
-                .iter()
-                .filter(|v| v.as_str() == "101")
-                .map(|_| rec_v1_clone.clone())
-                .collect()
-        })));
-
-    let res = alice.core.decrypt_events(&DecryptEventsParams::new(vec![
-        msg_v1.event_b64.clone(),
-        msg_v2.event_b64.clone(),
-    ]));
-    assert_eq!(res.events.len(), 1);
-    assert_eq!(res.errors.len(), 1);
-    assert!(res.errors.contains_key(&1));
-    assert_eq!(
-        res.missing_conversation_keys,
-        [(1, MissingConversationKey::new("100:200", "102"))].into()
-    );
-    assert_eq!(calls.lock().unwrap().len(), 1);
-    assert_eq!(
-        calls.lock().unwrap()[0],
-        (
-            "100-200".to_string(),
+        *calls.lock().unwrap(),
+        vec![(
+            "100:200".to_string(),
             vec!["101".to_string(), "102".to_string()]
-        )
+        )]
     );
+    assert_eq!(res.events.len(), 1);
+    assert_eq!(res.events[0].text.as_deref(), Some("under v101"));
+    assert!(res.errors.contains_key(&1));
 
-    // Second decrypt within cooldown does NOT re-call the hook for v102.
-    let _res2 = alice
+    // Cooldown prevents re-fetching missing v102 immediately on the next call.
+    let res2 = alice
         .core
-        .decrypt_events(&DecryptEventsParams::new(vec![msg_v2.event_b64]));
+        .decrypt_events(&[ev1.as_str(), ev2.as_str()], &[]);
     assert_eq!(calls.lock().unwrap().len(), 1);
+    assert_eq!(res2.events.len(), 1);
+    assert!(res2.errors.contains_key(&1));
 }
 
 #[test]
-fn two_hundred_with_errors_empty_data_respects_cooldown_and_parse_helper() {
-    let alice = party_with_identity("100");
-
-    // 200-with-errors omitting `data` parses to an empty record list.
-    let parsed = conversation_key_store::parse_conversation_key_records(
-        r#"{"errors":[{"type":"https://api.x.com/2/problems/resource-not-found","detail":"Conversation not found"}]}"#,
-    )
-    .unwrap();
-    assert!(parsed.is_empty());
-
-    let added = alice.core.add_conversation_keys(&parsed);
-    assert!(added.errors.is_empty());
-    assert!(added.conversation_keys.is_empty());
-
-    // Cold-cache send when hook returns empty (200-with-errors) fails cleanly
-    // and caches negative lookup so the hook is not hammered.
-    let call_count = Arc::new(Mutex::new(0usize));
-    let count_clone = Arc::clone(&call_count);
-    alice
-        .core
-        .set_resolve_conversation_keys(Some(Arc::new(move |_, _| {
-            *count_clone.lock().unwrap() += 1;
-            Vec::new()
-        })));
-
-    assert!(alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "hi"))
-        .is_err());
-    assert!(alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "hi again"))
-        .is_err());
-    assert_eq!(*call_count.lock().unwrap(), 1);
-
-    // Explicit refresh_conversation_keys bypasses cooldown.
-    let refreshed = alice
-        .core
-        .refresh_conversation_keys("100-200", &[])
-        .unwrap();
-    assert!(refreshed.conversation_keys.is_empty());
-    assert_eq!(*call_count.lock().unwrap(), 2);
-}
-
-#[test]
-fn invalid_tampered_and_mismatched_encoded_events_are_rejected() {
+fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atomically() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
-    let charlie = party_with_identity("300");
-    alice
+    let mallory = party_with_identity("300");
+
+    let (_p_good, good_rec) = key_record(&bob, &[&alice, &bob], "100-200", "3000");
+
+    // 1. Missing signer public key → error, nothing cached.
+    assert!(alice
         .core
-        .add_public_keys(&public_key_map(&[&bob, &charlie]));
+        .add_conversation_keys(&[good_rec.clone()])
+        .is_err());
+    assert!(alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("100-200", "nope"))
+        .is_err());
 
-    let (prep, valid_rec) = key_record(&bob, &[&alice, &bob], "100-200", "500");
+    alice.core.add_public_keys(&public_key_map(&[&bob, &mallory]));
 
-    // 1. Tampered signature in encoded_event.
-    let mut tampered_event = ChatCore::parse_event_b64(&valid_rec.encoded_event).unwrap();
-    let sig_mut = tampered_event.message_event_signature.as_mut().unwrap();
-    let mut sig_bytes = base64_decode(sig_mut.signature.as_deref().unwrap()).unwrap();
-    sig_bytes[0] ^= 0xff;
-    sig_mut.signature = Some(STANDARD_NO_PAD.encode(&sig_bytes));
-    let tampered_sig_rec = ConversationKeyRecord::new("500", "100-200", frame(&tampered_event));
+    // 2. Outer key_version mismatch → error, nothing cached (even if paired with good record).
+    let bad_version = ConversationKeyRecord::new("9999", "100:200", good_rec.encoded_event.clone());
+    assert!(alice
+        .core
+        .add_conversation_keys(&[good_rec.clone(), bad_version])
+        .is_err());
+    assert!(alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("100-200", "still nope"))
+        .is_err());
 
-    // 2. Downgraded / unsigned signature version (< v6).
-    let mut old_sig_event = ChatCore::parse_event_b64(&valid_rec.encoded_event).unwrap();
-    old_sig_event
-        .message_event_signature
-        .as_mut()
-        .unwrap()
-        .signature_version = Some("5".to_string());
-    let old_sig_rec = ConversationKeyRecord::new("500", "100-200", frame(&old_sig_event));
+    // 3. Outer conversation_id mismatch → error.
+    let bad_conv = ConversationKeyRecord::new("3000", "100:999", good_rec.encoded_event.clone());
+    assert!(alice.core.add_conversation_keys(&[bad_conv]).is_err());
 
-    // 3. Mismatched outer key_version.
-    let wrong_ver_rec =
-        ConversationKeyRecord::new("999", "100-200", valid_rec.encoded_event.clone());
+    // 4. Tampered bytes in encoded_event → error.
+    let mut raw = crate::crypto::base64_decode(&good_rec.encoded_event).unwrap();
+    let mid = raw.len() / 2;
+    raw[mid] ^= 0xff;
+    let tampered = ConversationKeyRecord::new("3000", "100:200", crate::crypto::base64_encode(&raw));
+    assert!(alice.core.add_conversation_keys(&[tampered]).is_err());
 
-    // 4. Mismatched outer conversation_id.
-    let wrong_conv_rec =
-        ConversationKeyRecord::new("500", "100-300", valid_rec.encoded_event.clone());
+    // 5. Not a recipient (encrypted only for bob and mallory) → error.
+    let (_p_other, not_for_alice) = key_record(&bob, &[&bob, &mallory], "200-300", "3001");
+    assert!(alice.core.add_conversation_keys(&[not_for_alice]).is_err());
 
-    // 5. Undecryptable (encrypted only for Bob and Charlie, not Alice).
-    let (_prep_other, not_recipient_rec) = key_record(&bob, &[&bob, &charlie], "200-300", "501");
+    // 6. Malformed base64 / empty encoded_event → error.
+    let empty = ConversationKeyRecord::new("3000", "100:200", "");
+    assert!(alice.core.add_conversation_keys(&[empty]).is_err());
 
-    // 6. Non-KeyChange event (a MessageCreateEvent).
-    let msg = bob
+    // 7. Non-key-change event (MessageCreateEvent) → error.
+    let msg_payload = bob
         .core
         .encrypt_message(
-            &EncryptMessageParams::new("100-200", "not a key change")
-                .with_conversation_key(prep.conversation_key.unwrap().to_bytes(), "500"),
+            &EncryptMessageParams::new("100-200", "not a key")
+                .with_conversation_key(_p_good.conversation_key.unwrap().to_bytes(), "3000"),
         )
         .unwrap();
-    let wrong_type_rec = ConversationKeyRecord::new("500", "100-200", msg.event_b64);
-
-    // 7. Corrupt base64 / Thrift payload.
-    let garbage_rec = ConversationKeyRecord::new("500", "100-200", "!!!not-base64!!!");
-
-    let res = alice.core.add_conversation_keys(&[
-        tampered_sig_rec,
-        old_sig_rec,
-        wrong_ver_rec,
-        wrong_conv_rec,
-        not_recipient_rec,
-        wrong_type_rec,
-        garbage_rec,
-    ]);
-
-    assert!(res.conversation_keys.is_empty());
-    assert_eq!(res.errors.len(), 7);
-    assert_eq!(
-        res.unverified_key_changes
-            .get(&0)
-            .map(|u| (u.reason, u.key_dropped)),
-        Some((UnverifiedKeyChangeReason::InvalidSignature, true))
-    );
-    assert_eq!(
-        res.unverified_key_changes
-            .get(&1)
-            .map(|u| (u.reason, u.key_dropped)),
-        Some((UnverifiedKeyChangeReason::Unverifiable, true))
-    );
-    assert_eq!(
-        res.undecryptable_key_changes.get(&4).map(|u| u.reason),
-        Some(UndecryptableKeyChangeReason::NotARecipient)
-    );
-
-    // Nothing was cached: encrypting still fails.
-    assert!(alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "should fail"))
-        .is_err());
+    let msg_ev = encoded_message_event(&bob, "100:200", &msg_payload, "99");
+    let wrong_kind = ConversationKeyRecord::new("3000", "100:200", msg_ev);
+    assert!(alice.core.add_conversation_keys(&[wrong_kind]).is_err());
 }
 
 #[test]
-fn recover_send_conversation_key_out_of_date_with_records_and_hook() {
+fn recover_send_conversation_key_out_of_date_fetches_newer_key_and_rejects_stale_downgrade() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
-    bob.core.set_cache_keys(true);
     alice.core.add_public_keys(&public_key_map(&[&bob]));
-    bob.core.add_public_keys(&public_key_map(&[&alice]));
 
-    let (_prep1, rec1) = key_record(&bob, &[&alice, &bob], "100-200", "1000");
-    let (_prep2, rec2) = key_record(&bob, &[&alice, &bob], "100-200", "2000");
-    let (_prep3, rec3) = key_record(&bob, &[&alice, &bob], "100-200", "3000");
+    let (_p1, rec1) = key_record(&bob, &[&alice, &bob], "100-200", "4000");
+    let (_p2, rec2) = key_record(&bob, &[&alice, &bob], "100-200", "5000");
 
-    // Alice starts on key v1000.
-    let _ = alice
-        .core
-        .add_conversation_keys(std::slice::from_ref(&rec1));
-    let stale_send = alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "msg"))
-        .unwrap();
-    assert_eq!(stale_send.conversation_key_version, "1000");
+    // Alice caches v4000.
+    alice.core.add_conversation_keys(&[rec1.clone()]).unwrap();
 
-    // 1. Recovery by handing explicit records from GET /2/chat/conversations/:id/keys.
-    let problem =
-        SendProblem::parse("https://api.x.com/2/problems/conversation-key-out-of-date").unwrap();
-    let recovery = alice
-        .core
-        .recover_send(
-            &RecoverSendParams::new("100-200", problem).with_conversation_keys(vec![rec2]),
-        )
-        .unwrap();
-    assert_eq!(recovery.action, SendRecoveryAction::Reencrypt);
-    assert_eq!(recovery.conversation_key_version, "2000");
-    assert!(recovery.key_change.is_none());
-
-    // Re-encrypted message uses v2000 and Bob decrypts it.
-    let reencrypted = alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "msg retried"))
-        .unwrap();
-    assert_eq!(reencrypted.conversation_key_version, "2000");
-    let dec = bob
-        .core
-        .decrypt_events(&DecryptEventsParams::new(vec![reencrypted.event_b64]));
-    assert!(dec.errors.is_empty());
-    assert_eq!(dec.events.len(), 1);
-
-    // 2. Replay downgrade (handing old v1000 when v2000 was already verified) is rejected.
-    let downgrade = alice.core.recover_send(
+    // Stale replay of v4000 during ConversationKeyOutOfDate recovery is rejected.
+    let stale_err = alice.core.recover_send(
         &RecoverSendParams::new("100-200", SendProblem::ConversationKeyOutOfDate)
             .with_conversation_keys(vec![rec1]),
     );
-    assert!(downgrade.is_err());
+    assert!(stale_err.is_err());
 
-    // 3. Recovery via resolve_conversation_keys hook to v3000.
-    let rec3_clone = rec3.clone();
+    // Hook supplies newer v5000 → recovery succeeds with Reencrypt.
+    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
+    let calls_ref = calls.clone();
     alice
         .core
         .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
-            assert_eq!(conv_id, "100-200");
-            assert!(versions.is_empty());
-            vec![rec3_clone.clone()]
+            calls_ref
+                .lock()
+                .unwrap()
+                .push((conv_id.to_string(), versions.to_vec()));
+            vec![rec2.clone()]
         })));
-    let recovery3 = alice
+
+    let recovery = alice
         .core
         .recover_send(&RecoverSendParams::new(
             "100-200",
             SendProblem::ConversationKeyOutOfDate,
         ))
         .unwrap();
-    assert_eq!(recovery3.action, SendRecoveryAction::Reencrypt);
-    assert_eq!(recovery3.conversation_key_version, "3000");
-
-    let reencrypted3 = alice
-        .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "msg on v3000"))
-        .unwrap();
-    assert_eq!(reencrypted3.conversation_key_version, "3000");
-
-    // 4. Empty (200-with-errors) response fails recovery cleanly.
-    let empty_err = alice.core.recover_send(
-        &RecoverSendParams::new("100-200", SendProblem::ConversationKeyOutOfDate)
-            .with_conversation_keys(Vec::new()),
+    assert_eq!(recovery.action, SendRecoveryAction::Reencrypt);
+    assert_eq!(recovery.conversation_key_version, "5000");
+    assert!(recovery.key_change.is_none());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("100:200".to_string(), Vec::<String>::new())]
     );
-    assert!(empty_err.is_err());
+
+    // Subsequent send uses the new v5000 key.
+    let sent = alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("100-200", "retry"))
+        .unwrap();
+    assert_eq!(sent.conversation_key_version, "5000");
 }
 
 #[test]
-fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key() {
+fn recover_send_recipient_key_changed_refreshes_public_keys_and_rotates() {
     let alice = party_with_identity("100");
     let bob_v1 = party_with_version("200", "1");
     let bob_v2 = party_with_version("200", "2");
 
-    // Alice initially knows Bob's v1 key (and did NOT add her own public key to store).
-    alice.core.add_public_keys(&public_key_map(&[&bob_v1]));
+    // Alice starts with Bob's v1 public key.
+    alice
+        .core
+        .add_public_keys(&public_key_map(&[&alice, &bob_v1]));
 
-    // Register hook that now serves Bob's rotated v2 key (plus Alice's key).
-    let refreshed_dir = public_key_map(&[&alice, &bob_v2]);
-    let hook_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
-    let seen = Arc::clone(&hook_calls);
+    let fetched_users: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let fetched_ref = fetched_users.clone();
+    let fresh_pks = public_key_map(&[&alice, &bob_v2]);
     alice
         .core
         .set_resolve_public_keys(Some(Arc::new(move |ids| {
-            seen.lock().unwrap().push(ids.to_vec());
+            fetched_ref.lock().unwrap().push(ids.to_vec());
             ids.iter()
-                .filter_map(|id| refreshed_dir.get(id).map(|v| (id.clone(), v.clone())))
+                .filter_map(|id| fresh_pks.get(id).map(|v| (id.clone(), v.clone())))
                 .collect()
         })));
 
-    let problem = SendProblem::parse("https://api.x.com/2/problems/recipient-key-changed").unwrap();
     let recovery = alice
         .core
-        .recover_send_with_version(&RecoverSendParams::new("100-200", problem), "4000")
+        .recover_send_with_version(
+            &RecoverSendParams::new("100-200", SendProblem::RecipientKeyChanged),
+            "6000",
+        )
         .unwrap();
     assert_eq!(recovery.action, SendRecoveryAction::RotateKey);
-    assert_eq!(recovery.conversation_key_version, "4000");
-    assert!(recovery.conversation_keys.is_none());
-    let key_change = recovery.key_change.as_ref().unwrap();
-    assert_eq!(key_change.conversation_id, "100:200");
-    assert_eq!(key_change.conversation_key_version, "4000");
-    let bob_entry = key_change
+    assert_eq!(recovery.conversation_key_version, "6000");
+    let kc = recovery.key_change.expect("expected rotated key_change");
+    assert_eq!(kc.conversation_id, "100:200");
+    assert_eq!(kc.conversation_key_version, "6000");
+    assert!(kc
         .conversation_participant_keys
         .iter()
-        .find(|pk| pk.user_id == "200")
-        .unwrap();
-    assert_eq!(bob_entry.public_key_version, "2");
-    assert_eq!(hook_calls.lock().unwrap().len(), 1);
+        .any(|pk| pk.user_id == "200" && pk.public_key_version == "2"));
+    assert_eq!(fetched_users.lock().unwrap().len(), 1);
 
-    // Alice re-encrypts the message using the cached rotated key.
-    let reencrypted = alice
+    // Alice's cache now holds v6000 and Bob v2 can decrypt the rotated key.
+    let sent = alice
         .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "after bob rotated"))
+        .encrypt_message(&EncryptMessageParams::new("100-200", "after rotation"))
         .unwrap();
-    assert_eq!(reencrypted.conversation_key_version, "4000");
+    assert_eq!(sent.conversation_key_version, "6000");
 
-    // Bob (with v2 keypair) decrypts the rotated key change + re-encrypted message.
+    let kc_event = encoded_key_change_event(&alice.user_id, &kc, Some("20"));
+    let msg_event = encoded_message_event(&alice, "100:200", &sent, "21");
     bob_v2.core.add_public_keys(&public_key_map(&[&alice]));
-    let kc_event = encoded_key_change_event("100", key_change, Some("10"));
-    let dec = bob_v2.core.decrypt_events(&DecryptEventsParams::new(vec![
-        kc_event,
-        reencrypted.event_b64,
-    ]));
-    assert!(dec.errors.is_empty());
+    let dec = bob_v2
+        .core
+        .decrypt_events(&[kc_event.as_str(), msg_event.as_str()], &[]);
+    assert!(dec.errors.is_empty(), "{:?}", dec.errors);
     assert_eq!(dec.events.len(), 2);
-    match &dec.events[1].event {
-        Event::Message(msg) => match &msg.content {
-            MessageContent::Text { text, .. } => assert_eq!(text, "after bob rotated"),
-            other => panic!("expected text content, got {other:?}"),
-        },
-        other => panic!("expected message, got {other:?}"),
-    }
+    assert_eq!(dec.events[1].text.as_deref(), Some("after rotation"));
 
-    // Group conversation requires member_ids (unless public_keys is explicitly provided).
+    // Group recovery requires member_ids.
     assert!(alice
         .core
         .recover_send_with_version(
             &RecoverSendParams::new("g999", SendProblem::RecipientKeyChanged),
-            "4001",
+            "6001",
         )
         .is_err());
 
@@ -641,10 +483,14 @@ fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key
         .core
         .recover_send_with_version(
             &RecoverSendParams::new("g999", SendProblem::RecipientKeyChanged)
-                .with_member_ids(vec!["100".to_string(), "200".to_string()]),
-            "4001",
+                .with_member_ids(vec!["100".into(), "200".into()]),
+            "6001",
         )
         .unwrap();
     assert_eq!(group_recovery.action, SendRecoveryAction::RotateKey);
-    assert_eq!(group_recovery.key_change.unwrap().conversation_id, "g999");
+    assert_eq!(group_recovery.conversation_key_version, "6001");
+    assert_eq!(
+        group_recovery.key_change.unwrap().conversation_id,
+        "g999"
+    );
 }

@@ -4,25 +4,26 @@
 
 ### Added
 
-- Conversation key fetch (`GET /2/chat/conversations/:id/keys`) and sender-only
-  send-problem recovery across Rust, JS/WASM (browser and server), Python, Go,
-  JVM, .NET, and Ruby:
-  - `add_conversation_keys` / `set_resolve_conversation_keys` /
-    `missing_conversation_keys` / `refresh_conversation_keys` /
-    `refresh_public_keys`: verifies and decrypts signed `encoded_event`
-    payloads (checking outer `key_version` and `conversation_id` against the
-    signed payload, resolving missing signer public keys automatically,
-    tolerating 200-with-errors envelopes, deduplicating and chunking
-    `key_versions` in batches of 20, and enforcing monotonic conversation-key
-    high-water marks).
-  - `recover_send` (`RecoverSendParams` → `SendRecovery`): handles both
-    `conversation-key-out-of-date` (fetches/verifies newer conversation keys
-    and updates the store for re-encryption) and `recipient-key-changed`
-    (force-refreshes participant public keys and prepares + caches a rotated
-    conversation key change).
-  - Cold-cache conversation-key resolution on encrypt/metadata/file calls and
-    missing-key resolution in `decrypt_events` when a conversation-keys hook is
-    configured.
+- Conversation key fetch and sender-only send-problem recovery across Rust,
+  JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
+  - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
+    in JS, `ResolveConversationKeys` in .NET) and `add_conversation_keys`:
+    hook receives canonical conversation ids (`A:B` or `g…`) and requested key
+    versions (`[]` for latest); `add_conversation_keys` atomically parses,
+    decrypts, and verifies v6+ plaintext-key signatures on every
+    `ConversationKeyRecord`, rejecting tampered/mismatched records and
+    enforcing monotonic per-conversation high-water marks.
+  - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
+    with typed `SendProblem` (`conversation_key_out_of_date`,
+    `recipient_key_changed`; camelCase in JS) and `SendRecoveryAction`
+    (`reencrypt`, `rotate_key`; camelCase in JS): verifies a strictly newer
+    key on out-of-date errors (rejecting stale/downgrade replays) and
+    refreshes participant public keys + prepares/caches a rotated key change
+    on recipient-key-changed errors.
+  - Cold-cache conversation-key lookup on send (existing send methods in
+    blocking bindings; `encryptMessageAsync` / `EncryptMessageAsync` in JS
+    and .NET) and automatic missing-key resolution in `decrypt_events`
+    (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
 
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
   (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)

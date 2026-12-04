@@ -1555,8 +1555,8 @@ async function main() {
   // createChat makes, so these run on that chat.
   await publicKeyTests((options) => createChat(options));
 
-  // 10. Conversation keys (GET /2/chat/conversations/:id/keys) and send-problem
-  // recovery (conversation-key-out-of-date, recipient-key-changed).
+  // 10. Conversation keys and send-problem recovery
+  // (conversationKeyOutOfDate, recipientKeyChanged).
   await conversationKeyTests((options) => createChat(options));
 
   console.log("api.test.mjs: all assertions passed");

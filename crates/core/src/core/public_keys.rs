@@ -332,9 +332,9 @@ impl ChatCore {
     }
 
     /// Clear any remembered negative-lookup cooldown entries for `user_ids`
-    /// so subsequent lookups (such as `refresh_public_keys` or
-    /// `recover_send(RecipientKeyChanged)`) fetch fresh keys immediately.
-    pub fn clear_public_key_lookups(&self, user_ids: &[String]) {
+    /// so subsequent lookups (such as `recover_send(RecipientKeyChanged)`)
+    /// fetch fresh keys immediately.
+    pub(super) fn clear_public_key_lookups(&self, user_ids: &[String]) {
         if user_ids.is_empty() {
             return;
         }

@@ -333,10 +333,9 @@ type DecryptEventsResult struct {
 	UndecryptableKeyChanges map[string]UndecryptableKeyChange `json:"undecryptable_key_changes"`
 	RejectedSigningKeys     map[string]RejectedSigningKey     `json:"rejected_signing_keys"`
 	MissingSigningKeys      map[string]MissingSigningKey      `json:"missing_signing_keys"`
-	MissingConversationKeys map[string]MissingConversationKey `json:"missing_conversation_keys"`
 }
 
-// ConversationKeyRecord is one item of GET /2/chat/conversations/:id/keys's data array.
+// ConversationKeyRecord is one conversation key record.
 type ConversationKeyRecord struct {
 	KeyVersion     string `json:"key_version"`
 	ConversationID string `json:"conversation_id,omitempty"`
@@ -361,53 +360,37 @@ func (r *ConversationKeyRecord) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// MissingConversationKey names a conversation and key version a DecryptEvents batch lacked.
-type MissingConversationKey struct {
-	ConversationID         string `json:"conversation_id"`
-	ConversationKeyVersion string `json:"conversation_key_version"`
-}
+// SendProblem names the send problem passed to RecoverSend.
+type SendProblem string
 
-// AddConversationKeysResult is returned by AddConversationKeys and RefreshConversationKeys.
-type AddConversationKeysResult struct {
-	ConversationKeys        ConversationKeyBundle             `json:"conversation_keys"`
-	Errors                  map[string]string                 `json:"errors"`
-	UnverifiedKeyChanges    map[string]UnverifiedKeyChange    `json:"unverified_key_changes"`
-	UndecryptableKeyChanges map[string]UndecryptableKeyChange `json:"undecryptable_key_changes"`
-	RejectedSigningKeys     map[string]RejectedSigningKey     `json:"rejected_signing_keys"`
-	MissingSigningKeys      map[string]MissingSigningKey      `json:"missing_signing_keys"`
-}
-
-// Send problem types returned by POST /2/chat/conversations/:id/messages.
 const (
-	SendProblemConversationKeyOutOfDate = "conversation-key-out-of-date"
-	SendProblemRecipientKeyChanged      = "recipient-key-changed"
+	SendProblemConversationKeyOutOfDate SendProblem = "conversation_key_out_of_date"
+	SendProblemRecipientKeyChanged      SendProblem = "recipient_key_changed"
 )
 
 // SendRecoveryAction describes what the caller should do after RecoverSend.
 type SendRecoveryAction string
 
 const (
-	SendRecoveryActionReencrypt SendRecoveryAction = "Reencrypt"
-	SendRecoveryActionRotateKey SendRecoveryAction = "RotateKey"
+	SendRecoveryActionReencrypt SendRecoveryAction = "reencrypt"
+	SendRecoveryActionRotateKey SendRecoveryAction = "rotate_key"
 )
 
 // RecoverSendParams are the parameters for RecoverSend.
 type RecoverSendParams struct {
-	ConversationID         string                       `json:"conversation_id"`
-	Problem                string                       `json:"problem"`
-	MemberIDs              []string                     `json:"member_ids,omitempty"`
-	ConversationKeys       []ConversationKeyRecord      `json:"conversation_keys,omitempty"`
-	PublicKeys             map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
-	SenderID               string                       `json:"sender_id,omitempty"`
-	SigningKeyVersion      string                       `json:"signing_key_version,omitempty"`
-	ConversationKeyVersion string                       `json:"conversation_key_version,omitempty"`
+	ConversationID    string                       `json:"conversation_id"`
+	Problem           SendProblem                  `json:"problem"`
+	MemberIDs         []string                     `json:"member_ids,omitempty"`
+	ConversationKeys  []ConversationKeyRecord      `json:"conversation_keys,omitempty"`
+	PublicKeys        map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
+	SenderID          string                       `json:"sender_id,omitempty"`
+	SigningKeyVersion string                       `json:"signing_key_version,omitempty"`
 }
 
 // SendRecovery is returned by RecoverSend.
 type SendRecovery struct {
 	Action                 SendRecoveryAction          `json:"action"`
 	ConversationKeyVersion string                      `json:"conversation_key_version"`
-	ConversationKeys       *AddConversationKeysResult  `json:"conversation_keys,omitempty"`
 	KeyChange              *PreparedConversationChange `json:"key_change,omitempty"`
 }
 

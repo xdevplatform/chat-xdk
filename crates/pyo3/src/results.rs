@@ -217,50 +217,6 @@ pub struct SendPayload {
     pub xdk_version: String,
 }
 
-/// Build the Python dict for `AddConversationKeysResult`.
-pub(crate) fn add_conversation_keys_result_to_pydict(
-    py: Python<'_>,
-    result: chat_xdk_core::AddConversationKeysResult,
-) -> PyResult<Py<PyAny>> {
-    let outer = pyo3::types::PyDict::new(py);
-    let json_module = py.import("json")?;
-
-    outer.set_item(
-        "conversation_keys",
-        crate::chat::conversation_keys_dict(py, result.conversation_keys)?,
-    )?;
-
-    let errors_dict = pyo3::types::PyDict::new(py);
-    for (idx, err) in result.errors {
-        errors_dict.set_item(idx.to_string(), err)?;
-    }
-    outer.set_item("errors", errors_dict)?;
-
-    for (name, json) in [
-        (
-            "unverified_key_changes",
-            serde_json::to_string(&result.unverified_key_changes),
-        ),
-        (
-            "undecryptable_key_changes",
-            serde_json::to_string(&result.undecryptable_key_changes),
-        ),
-        (
-            "rejected_signing_keys",
-            serde_json::to_string(&result.rejected_signing_keys),
-        ),
-        (
-            "missing_signing_keys",
-            serde_json::to_string(&result.missing_signing_keys),
-        ),
-    ] {
-        let json = json.map_err(internal_err)?;
-        outer.set_item(name, json_module.call_method1("loads", (json,))?)?;
-    }
-
-    Ok(outer.into())
-}
-
 /// Build the Python dict for `SendRecovery`.
 pub(crate) fn send_recovery_to_pydict(
     py: Python<'_>,
@@ -268,21 +224,15 @@ pub(crate) fn send_recovery_to_pydict(
 ) -> PyResult<Py<PyAny>> {
     let outer = pyo3::types::PyDict::new(py);
     let action = match recovery.action {
-        chat_xdk_core::SendRecoveryAction::Reencrypt => "Reencrypt",
-        chat_xdk_core::SendRecoveryAction::RotateKey => "RotateKey",
-        _ => "Unknown",
+        chat_xdk_core::SendRecoveryAction::Reencrypt => "reencrypt",
+        chat_xdk_core::SendRecoveryAction::RotateKey => "rotate_key",
+        _ => "unknown",
     };
     outer.set_item("action", action)?;
     outer.set_item(
         "conversation_key_version",
         &recovery.conversation_key_version,
     )?;
-    if let Some(ckeys) = recovery.conversation_keys {
-        outer.set_item(
-            "conversation_keys",
-            add_conversation_keys_result_to_pydict(py, ckeys)?,
-        )?;
-    }
     if let Some(kc) = recovery.key_change {
         outer.set_item("key_change", prepared_change_to_pydict(py, &kc)?)?;
     }

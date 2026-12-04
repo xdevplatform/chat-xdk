@@ -1,12 +1,12 @@
-//! Conversation key lookup, verification, caching, and send-problem recovery
-//! for `GET /2/chat/conversations/:id/keys` and `POST /2/chat/conversations/:id/messages`.
+//! Conversation key ingestion, verification, lookup hooks, and send-problem
+//! recovery.
 //!
-//! `encoded_event` in every [`ConversationKeyRecord`] is treated as untrusted
-//! input: it is parsed with the bounded Thrift decoder, matched against any
-//! outer `conversation_id` / `key_version`, decrypted with this instance's
-//! loaded identity key, and strictly verified against a plaintext-key
-//! signature (v6+) from a verified, identity-bound sender signing key before
-//! entering the store or advancing the monotonic high-water mark.
+//! Every `encoded_event` in a [`ConversationKeyRecord`] is treated as untrusted
+//! input: parsed with the bounded Thrift decoder, matched against any outer
+//! `conversation_id` / `key_version`, decrypted with this instance's loaded
+//! identity key, and strictly verified against a plaintext-key signature (v6+)
+//! from an identity-bound stored signing key before entering the cache or
+//! advancing the monotonic high-water mark.
 
 use super::*;
 use crate::params::RecoverSendParams;
@@ -14,20 +14,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// How long a conversation-key lookup that did not bring the requested key is
-/// remembered, in milliseconds. Until then
-/// [`ChatCore::missing_conversation_keys`] and cold-cache encrypt hooks skip
-/// repeating the lookup.
+/// remembered, in milliseconds.
 pub const CONVERSATION_KEYS_RETRY_MS: u64 = 60_000;
 
-/// Maximum number of `key_versions` entries accepted per request by
-/// `GET /2/chat/conversations/:id/keys`.
-pub const CONVERSATION_KEYS_MAX_VERSIONS: usize = 20;
-
-/// A hook that fetches conversation keys: given a conversation id in X API
-/// REST form (`A-B` for one-to-one, `g…` for groups) and an optional slice of
-/// `key_versions` (empty for the latest key, or at most
-/// [`CONVERSATION_KEYS_MAX_VERSIONS`] positive integer strings), it returns
-/// the records from `GET /2/chat/conversations/:id/keys`.
+/// A hook that fetches conversation keys: given a canonical conversation id
+/// (`A:B` for one-to-one, `g…` for groups) and a slice of requested key
+/// versions (empty for the latest key), it returns the matching
+/// [`ConversationKeyRecord`]s.
 pub type ResolveConversationKeys =
     std::sync::Arc<dyn Fn(&str, &[String]) -> Vec<ConversationKeyRecord> + Send + Sync>;
 
@@ -35,84 +28,19 @@ pub type ResolveConversationKeys =
 /// → timestamp on the core's clock until which the lookup is not repeated.
 pub(super) type ConversationKeyLookups = HashMap<(String, Option<String>), u64>;
 
-/// Plan produced by [`ChatCore::prepare_conversation_keys_refresh`] for
-/// language bindings to execute against their own `resolve_conversation_keys`
-/// hook without duplicating validation, canonicalization, or chunking.
+/// Internal binding fetch plan for `recover_send`.
+#[cfg(feature = "bindings")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConversationKeysRefreshPlan {
-    /// Conversation id formatted for `GET /2/chat/conversations/:id/keys`.
-    pub conversation_id: String,
-    /// `key_versions` chunks to fetch (each at most
-    /// [`CONVERSATION_KEYS_MAX_VERSIONS`] items; a single empty chunk means
-    /// fetch the latest key).
-    pub chunks: Vec<Vec<String>>,
-}
-
-/// Plan produced by [`ChatCore::prepare_send_recovery`] for language bindings
-/// to execute their own hooks before calling
-/// [`ChatCore::recover_send_with_version`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SendRecoveryPlan {
-    /// The send problem being recovered from.
+pub struct SendRecoveryFetchPlan {
     pub problem: SendProblem,
-    /// Conversation id formatted for `GET /2/chat/conversations/:id/keys`.
     pub conversation_id: String,
-    /// Whether the binding should fetch the latest conversation key via its
-    /// `resolve_conversation_keys` hook.
     pub fetch_conversation_keys: bool,
-    /// Participant user ids whose public keys the binding should freshly fetch
-    /// via its `resolve_public_keys` hook.
     pub fetch_public_keys: Vec<String>,
 }
 
-/// Format a canonical conversation id (`A:B` or `g…`) for REST paths such as
-/// `GET /2/chat/conversations/:id/keys` (`A-B` or `g…`).
-pub(crate) fn rest_conversation_id(id: &str) -> String {
-    let is_user_id = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    match id.split_once(':') {
-        Some((a, b)) if is_user_id(a) && is_user_id(b) => format!("{a}-{b}"),
-        _ => id.to_string(),
-    }
-}
-
-/// Whether `version` is a canonical positive 64-bit signed integer string
-/// (`1..=i64::MAX`, no leading zeros or sign), as `key_versions` requires.
-pub(crate) fn is_valid_api_key_version(version: &str) -> bool {
-    version
-        .parse::<i64>()
-        .is_ok_and(|n| n >= 1 && n.to_string() == version)
-}
-
-/// Validate `key_versions`, deduplicate preserving order, and split into
-/// chunks of at most [`CONVERSATION_KEYS_MAX_VERSIONS`]. An empty slice
-/// produces a single empty chunk (fetch the latest key).
-pub(crate) fn validate_and_chunk_key_versions(
-    versions: &[String],
-) -> Result<Vec<Vec<String>>, SdkError> {
-    if versions.is_empty() {
-        return Ok(vec![Vec::new()]);
-    }
-    let mut unique: Vec<String> = Vec::with_capacity(versions.len());
-    for version in versions {
-        if !is_valid_api_key_version(version) {
-            return Err(SdkError::InvalidInput(format!(
-                "Invalid key_version '{version}': expected a positive 64-bit integer string"
-            )));
-        }
-        if !unique.contains(version) {
-            unique.push(version.clone());
-        }
-    }
-    Ok(unique
-        .chunks(CONVERSATION_KEYS_MAX_VERSIONS)
-        .map(<[String]>::to_vec)
-        .collect())
-}
-
-/// Deserialize conversation key records from either a JSON array of
-/// [`ConversationKeyRecord`], a full X API response envelope
-/// (`{ "data": [...], "errors": [...], "meta": ... }` where `data` may be
-/// absent or `null` for 200-with-errors), or `null`.
+/// Deserialize conversation key records from a JSON array of
+/// [`ConversationKeyRecord`] or `null`.
+#[cfg(feature = "bindings")]
 pub(crate) fn parse_conversation_key_records(
     json: &str,
 ) -> Result<Vec<ConversationKeyRecord>, SdkError> {
@@ -126,52 +54,24 @@ pub(crate) fn parse_conversation_key_records(
 }
 
 /// [`parse_conversation_key_records`] over an already-parsed JSON value.
+#[cfg(feature = "bindings")]
 pub(crate) fn parse_conversation_key_records_value(
     value: serde_json::Value,
 ) -> Result<Vec<ConversationKeyRecord>, SdkError> {
     match value {
         serde_json::Value::Null => Ok(Vec::new()),
-        serde_json::Value::Array(items) => items
-            .into_iter()
-            .map(|item| {
-                serde_json::from_value::<ConversationKeyRecord>(item).map_err(|e| {
+        serde_json::Value::Array(items) => {
+            let mut records = Vec::with_capacity(items.len());
+            for item in items {
+                let rec: ConversationKeyRecord = serde_json::from_value(item).map_err(|e| {
                     SdkError::InvalidInput(format!("Invalid conversation key record: {e}"))
-                })
-            })
-            .collect(),
-        serde_json::Value::Object(mut map) => {
-            if let Some(data) = map.remove("data") {
-                match data {
-                    serde_json::Value::Null => Ok(Vec::new()),
-                    serde_json::Value::Array(items) => items
-                        .into_iter()
-                        .map(|item| {
-                            serde_json::from_value::<ConversationKeyRecord>(item).map_err(|e| {
-                                SdkError::InvalidInput(format!(
-                                    "Invalid conversation key record: {e}"
-                                ))
-                            })
-                        })
-                        .collect(),
-                    _ => Err(SdkError::InvalidInput(
-                        "Expected 'data' in conversation keys response to be an array or null"
-                            .into(),
-                    )),
-                }
-            } else if map.contains_key("encoded_event") || map.contains_key("encodedEvent") {
-                let record =
-                    serde_json::from_value::<ConversationKeyRecord>(serde_json::Value::Object(map))
-                        .map_err(|e| {
-                            SdkError::InvalidInput(format!("Invalid conversation key record: {e}"))
-                        })?;
-                Ok(vec![record])
-            } else {
-                // 200-with-errors envelope omitting `data` (e.g. missing/hidden conversation).
-                Ok(Vec::new())
+                })?;
+                records.push(rec);
             }
+            Ok(records)
         }
         _ => Err(SdkError::InvalidInput(
-            "Expected an array of conversation key records or an API response object".into(),
+            "Invalid conversation keys input: expected an array of records".into(),
         )),
     }
 }
@@ -181,18 +81,13 @@ fn is_numeric_user_id(id: &str) -> bool {
 }
 
 impl ChatCore {
-    /// Set the hook that fetches conversation keys from
-    /// `GET /2/chat/conversations/:id/keys`, or remove it with `None`.
+    /// Set the hook that fetches conversation keys, or remove it with `None`.
     ///
-    /// Setting a hook turns the key cache on ([`Self::set_cache_keys`]).
-    /// With a hook set:
-    ///
-    /// - Encrypt calls that omit explicit conversation key bytes fetch the
-    ///   latest conversation key when the cache has none for the conversation.
-    /// - [`Self::decrypt_events`] fetches missing conversation key versions
-    ///   and re-runs decryption once.
-    /// - [`Self::refresh_conversation_keys`] and [`Self::recover_send`] use
-    ///   it to fetch fresh keys on demand.
+    /// Setting a hook turns the key cache on ([`Self::set_cache_keys`]). The
+    /// hook receives the canonical conversation id (`A:B` or `g…`) and any
+    /// specific key versions needed (empty for the latest key). Callers that
+    /// call a REST endpoint whose URL path uses hyphens rehyphenate `:` to `-`
+    /// in their HTTP layer.
     pub fn set_resolve_conversation_keys(&self, hook: Option<ResolveConversationKeys>) {
         let set = hook.is_some();
         *self
@@ -204,7 +99,6 @@ impl ChatCore {
         }
     }
 
-    /// The hook [`Self::set_resolve_conversation_keys`] set.
     pub(super) fn conversation_keys_hook(&self) -> Option<ResolveConversationKeys> {
         self.resolve_conversation_keys
             .read()
@@ -212,444 +106,372 @@ impl ChatCore {
             .clone()
     }
 
-    /// Canonicalize a conversation id supplied by a caller (`A-B`, `A:B`,
-    /// bare recipient id, or `g…`) into the form the key cache uses.
+    /// Resolve a caller-supplied conversation id (`A-B`, `A:B`, bare recipient
+    /// id, or `g…`) to its canonical form (`A:B` or `g…`).
     pub(super) fn canonicalize_conversation_id_for_lookup(
         &self,
         conversation_id: &str,
         sender_id: Option<&str>,
     ) -> String {
         let trimmed = conversation_id.trim();
-        if trimmed.is_empty() {
-            return String::new();
-        }
-        if let Ok(sender) = self.resolve_sender_id(sender_id) {
+        let sender = sender_id
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.session_identity().map(|(id, _)| id));
+        if let Some(sender) = sender {
             crate::pipeline::canonical_conversation_id(trimmed, &sender).into_owned()
         } else {
             canonical_event_conversation_id(trimmed).into_owned()
         }
     }
 
-    /// Verify and store conversation keys returned by
-    /// `GET /2/chat/conversations/:id/keys`.
+    /// Verify, decrypt, and store conversation key records.
     ///
-    /// Enables the key cache (`set_cache_keys(true)`). Every record's
-    /// `encoded_event` is decoded with the bounded Thrift parser, checked
-    /// against any outer `conversation_id` and `key_version`, decrypted with
-    /// this instance's loaded identity key, and strictly verified against a
-    /// plaintext-key (v6+) signature from an identity-bound sender signing
-    /// key. Tampered, unverified, undecryptable, or mismatched records are
-    /// rejected, never stored, and reported in the returned result.
-    ///
-    /// When a `resolve_public_keys` hook is set and any record failed only
-    /// because its signer's public key was missing, the hook is invoked once
-    /// and verification is retried.
+    /// An empty slice is a no-op (`Ok(())`). Otherwise every record's
+    /// `encoded_event` is parsed with the bounded Thrift decoder, checked
+    /// against any outer `conversation_id` / `key_version`, decrypted with
+    /// this identity's private key, and verified against a stored
+    /// identity-bound signing key (fetching missing signer public keys through
+    /// `resolve_public_keys` when set). If any record fails validation,
+    /// decryption, or signature verification, an error is returned and no
+    /// record from the call is cached.
     pub fn add_conversation_keys(
         &self,
         records: &[ConversationKeyRecord],
-    ) -> AddConversationKeysResult {
-        let result = self.add_conversation_keys_once(records);
-        let Some(resolve) = self.public_keys_hook() else {
-            return result;
-        };
-        let missing = self.missing_public_keys_from_conversation_keys(&result);
-        if missing.is_empty() {
-            return result;
+    ) -> Result<(), SdkError> {
+        if records.is_empty() {
+            return Ok(());
         }
-        self.add_public_keys(&resolve(&missing));
-        self.add_conversation_keys_once(records)
+        if let Some(resolve_pk) = self.public_keys_hook() {
+            let missing_signers = self.missing_public_keys_for_conversation_key_records(records);
+            if !missing_signers.is_empty() {
+                self.add_public_keys(&resolve_pk(&missing_signers));
+            }
+        }
+        let verified = self.verify_conversation_key_records(records)?;
+        self.set_cache_keys(true);
+        for (canonical_conv_id, event_version, key) in verified {
+            self.record_verified_key(&canonical_conv_id, &event_version, &key);
+            self.clear_conversation_key_lookup(&canonical_conv_id, Some(&event_version));
+            self.clear_conversation_key_lookup(&canonical_conv_id, None);
+        }
+        Ok(())
     }
 
-    /// Single-pass verification and ingestion of conversation key records
-    /// without invoking the `resolve_public_keys` hook.
-    pub(crate) fn add_conversation_keys_once(
+    /// Return the sender user ids whose public keys are not yet in the store
+    /// for the key-change events carried in `records`.
+    pub(crate) fn missing_public_keys_for_conversation_key_records(
         &self,
         records: &[ConversationKeyRecord],
-    ) -> AddConversationKeysResult {
-        self.set_cache_keys(true);
+    ) -> Vec<String> {
         let signing_keys = self.checked_signing_keys(&[]);
+        let mut missing = Vec::new();
+        for record in records {
+            if record.encoded_event.trim().is_empty() {
+                continue;
+            }
+            let Ok(parsed) = Self::parse_event_b64(&record.encoded_event) else {
+                continue;
+            };
+            let Some(MessageEventDetail::ConversationKeyChangeEvent(_)) = parsed.detail.as_ref()
+            else {
+                continue;
+            };
+            let Some(sender) = parsed.sender_id.as_deref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if let Some(ver) = signature_key_version(&parsed).filter(|v| !v.is_empty()) {
+                let has_key = signing_keys
+                    .verified
+                    .iter()
+                    .any(|k| k.user_id == sender && k.public_key_version == ver);
+                let rejected = signing_keys
+                    .rejected
+                    .values()
+                    .any(|r| r.user_id == sender && r.public_key_version == ver);
+                if !has_key && !rejected {
+                    missing.push(MissingSigningKey::new(sender, ver));
+                }
+            }
+        }
+        self.missing_public_keys_among(&missing)
+    }
 
-        let mut verified_by_conversation: HashMap<String, HashMap<String, XChatConversationKey>> =
-            HashMap::new();
-        let mut verified_conversations: Vec<String> = Vec::new();
-        let mut errors: HashMap<usize, String> = HashMap::new();
-        let mut unverified_key_changes: HashMap<usize, UnverifiedKeyChange> = HashMap::new();
-        let mut undecryptable_key_changes: HashMap<usize, UndecryptableKeyChange> = HashMap::new();
-        let mut missing_signing_keys: HashMap<usize, MissingSigningKey> = HashMap::new();
+    /// Strictly validate, decrypt, and verify every record in `records` without
+    /// mutating the key cache or high-water marks.
+    fn verify_conversation_key_records(
+        &self,
+        records: &[ConversationKeyRecord],
+    ) -> Result<Vec<(String, String, XChatConversationKey)>, SdkError> {
+        let signing_keys = self.checked_signing_keys(&[]);
+        let mut verified = Vec::with_capacity(records.len());
 
         for (index, record) in records.iter().enumerate() {
             if record.encoded_event.trim().is_empty() {
-                errors.insert(index, "Empty encoded_event".to_string());
-                continue;
+                return Err(SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: encoded_event is empty"
+                )));
             }
-            let parsed = match Self::parse_event_b64(&record.encoded_event) {
-                Ok(event) => event,
-                Err(err) => {
-                    errors.insert(index, format!("Invalid encoded_event: {err}"));
-                    continue;
-                }
+
+            let parsed = Self::parse_event_b64(&record.encoded_event).map_err(|e| {
+                SdkError::Parse(format!(
+                    "Conversation key record {index}: failed to parse encoded_event: {e}"
+                ))
+            })?;
+
+            let Some(detail) = parsed.detail.as_ref() else {
+                return Err(SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: encoded_event is missing event detail"
+                )));
             };
-            let Some(detail) = &parsed.detail else {
-                errors.insert(index, "encoded_event carries no event detail".to_string());
-                continue;
+            let MessageEventDetail::ConversationKeyChangeEvent(kc) = detail else {
+                return Err(SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: encoded_event is not a ConversationKeyChangeEvent"
+                )));
             };
-            let MessageEventDetail::ConversationKeyChangeEvent(kce) = detail else {
-                errors.insert(
-                    index,
-                    "encoded_event is not a ConversationKeyChangeEvent".to_string(),
-                );
-                continue;
-            };
-            let Some(raw_event_conv_id) = parsed
+
+            let raw_event_conv_id = parsed
                 .conversation_id
                 .as_deref()
-                .filter(|id| !id.trim().is_empty())
-            else {
-                errors.insert(
-                    index,
-                    "ConversationKeyChangeEvent is missing conversation_id".to_string(),
-                );
-                continue;
-            };
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    SdkError::InvalidInput(format!(
+                        "Conversation key record {index}: ConversationKeyChangeEvent is missing conversation_id"
+                    ))
+                })?;
             let canonical_conv_id = canonical_event_conversation_id(raw_event_conv_id).into_owned();
-            let version = kce.conversation_key_version.as_deref().unwrap_or_default();
-            if !is_valid_api_key_version(version) {
-                errors.insert(
-                    index,
-                    format!("Invalid conversation_key_version '{version}' in encoded_event"),
-                );
-                continue;
+
+            let event_version = kc
+                .conversation_key_version
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    SdkError::InvalidInput(format!(
+                        "Conversation key record {index}: ConversationKeyChangeEvent is missing conversation_key_version"
+                    ))
+                })?;
+            let ver_num = event_version.parse::<u64>().map_err(|_| {
+                SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: invalid conversation_key_version '{event_version}'"
+                ))
+            })?;
+            if ver_num.to_string() != event_version {
+                return Err(SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: non-canonical conversation_key_version '{event_version}'"
+                )));
             }
-            if !record.key_version.is_empty() && record.key_version != version {
-                errors.insert(
-                    index,
-                    format!(
-                        "Record key_version '{}' does not match encoded_event key_version '{}'",
-                        record.key_version, version
-                    ),
-                );
-                continue;
+
+            if !record.key_version.is_empty() && record.key_version != event_version {
+                return Err(SdkError::InvalidInput(format!(
+                    "Conversation key record {index}: key_version '{}' does not match encoded_event key_version '{event_version}'",
+                    record.key_version
+                )));
             }
+
             if !record.conversation_id.is_empty() {
                 let record_canonical =
                     canonical_event_conversation_id(&record.conversation_id).into_owned();
                 if record_canonical != canonical_conv_id {
-                    errors.insert(
-                        index,
-                        format!(
-                            "Record conversation_id '{}' does not match encoded_event conversation_id '{}'",
-                            record.conversation_id, raw_event_conv_id
-                        ),
-                    );
-                    continue;
+                    return Err(SdkError::InvalidInput(format!(
+                        "Conversation key record {index}: conversation_id '{}' does not match encoded_event conversation_id '{raw_event_conv_id}'",
+                        record.conversation_id
+                    )));
                 }
             }
 
-            let Some(ckey) = self.decrypt_key_change_ckey(kce) else {
-                let reason = self.undecryptable_reason(kce);
-                undecryptable_key_changes.insert(
-                    index,
-                    UndecryptableKeyChange {
-                        reason,
-                        conversation_id: parsed.conversation_id.clone(),
-                        conversation_key_version: version.to_string(),
-                        sender_id: parsed.sender_id.clone(),
-                    },
-                );
-                errors.insert(
-                    index,
-                    format!(
-                        "Unable to decrypt conversation key version '{version}' for '{canonical_conv_id}'"
-                    ),
-                );
-                continue;
+            let Some(ckey) = self.decrypt_key_change_ckey(kc) else {
+                let reason = self.undecryptable_reason(kc);
+                return Err(SdkError::InvalidState(format!(
+                    "Conversation key record {index}: could not decrypt conversation key version '{event_version}' ({reason:?})"
+                )));
             };
 
-            let sig_version_ok = signature_version(&parsed)
-                .is_some_and(|v| v >= crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION);
-            if !sig_version_ok {
-                unverified_key_changes.insert(
-                    index,
-                    UnverifiedKeyChange {
-                        reason: UnverifiedKeyChangeReason::Unverifiable,
-                        key_dropped: true,
-                        conversation_id: parsed.conversation_id.clone(),
-                        conversation_key_version: version.to_string(),
-                        sender_id: parsed.sender_id.clone(),
-                        public_key_version: signature_key_version(&parsed).map(str::to_string),
-                    },
-                );
-                errors.insert(
-                    index,
-                    format!(
-                        "Conversation key version '{version}' lacks a verifiable plaintext-key signature"
-                    ),
-                );
-                continue;
+            // Enforce v6+ plaintext-key signature verification.
+            let sig_version = signature_version(&parsed);
+            if sig_version.is_none_or(|v| v < crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION) {
+                return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                    "Conversation key record {index}: signature version {sig_version:?} is below minimum required version {}",
+                    crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION
+                ))));
             }
 
             let ckey_b64 = zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(ckey.encoded()));
-            let check =
-                self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64));
-            match check {
+            match self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64)) {
                 SignatureCheck::Verified => {
-                    self.raise_key_change_signature_floor_for(&parsed);
-                    self.record_verified_key(&canonical_conv_id, version, &ckey);
-                    self.clear_conversation_key_lookup(&canonical_conv_id, Some(version));
-                    self.clear_conversation_key_lookup(&canonical_conv_id, None);
-                    if !verified_conversations
-                        .iter()
-                        .any(|c| c == &canonical_conv_id)
-                    {
-                        verified_conversations.push(canonical_conv_id.clone());
-                    }
-                    verified_by_conversation
-                        .entry(canonical_conv_id)
-                        .or_default()
-                        .insert(version.to_string(), ckey);
+                    verified.push((canonical_conv_id, event_version.to_string(), ckey));
                 }
                 SignatureCheck::MissingSigningKey => {
-                    if let Some(sender_id) = parsed.sender_id.as_deref() {
-                        missing_signing_keys.insert(
-                            index,
-                            MissingSigningKey::new(
-                                sender_id,
-                                signature_key_version(&parsed).unwrap_or_default(),
-                            ),
-                        );
-                    }
-                    unverified_key_changes.insert(
-                        index,
-                        UnverifiedKeyChange {
-                            reason: UnverifiedKeyChangeReason::MissingSigningKey,
-                            key_dropped: true,
-                            conversation_id: parsed.conversation_id.clone(),
-                            conversation_key_version: version.to_string(),
-                            sender_id: parsed.sender_id.clone(),
-                            public_key_version: signature_key_version(&parsed).map(str::to_string),
-                        },
-                    );
-                    errors.insert(
-                        index,
-                        format!(
-                            "Missing sender signing key to verify conversation key version '{version}'"
-                        ),
-                    );
+                    let sender_id = parsed.sender_id.as_deref().unwrap_or("");
+                    let key_version = signature_key_version(&parsed).unwrap_or("");
+                    return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                        "Conversation key record {index}: no signing key for sender '{sender_id}' at public_key_version '{key_version}'"
+                    ))));
                 }
                 SignatureCheck::RejectedSigningKey => {
-                    unverified_key_changes.insert(
-                        index,
-                        UnverifiedKeyChange {
-                            reason: UnverifiedKeyChangeReason::RejectedSigningKey,
-                            key_dropped: true,
-                            conversation_id: parsed.conversation_id.clone(),
-                            conversation_key_version: version.to_string(),
-                            sender_id: parsed.sender_id.clone(),
-                            public_key_version: signature_key_version(&parsed).map(str::to_string),
-                        },
-                    );
-                    errors.insert(
-                        index,
-                        format!(
-                            "Sender signing key for conversation key version '{version}' was rejected"
-                        ),
-                    );
+                    let sender_id = parsed.sender_id.as_deref().unwrap_or("");
+                    let key_version = signature_key_version(&parsed).unwrap_or("");
+                    return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                        "Conversation key record {index}: signing key for sender '{sender_id}' at public_key_version '{key_version}' was rejected (invalid identity binding)"
+                    ))));
                 }
-                SignatureCheck::Mismatch(msg) => {
-                    unverified_key_changes.insert(
-                        index,
-                        UnverifiedKeyChange {
-                            reason: UnverifiedKeyChangeReason::InvalidSignature,
-                            key_dropped: true,
-                            conversation_id: parsed.conversation_id.clone(),
-                            conversation_key_version: version.to_string(),
-                            sender_id: parsed.sender_id.clone(),
-                            public_key_version: signature_key_version(&parsed).map(str::to_string),
-                        },
-                    );
-                    errors.insert(
-                        index,
-                        format!("Invalid signature on conversation key version '{version}': {msg}"),
-                    );
+                SignatureCheck::Mismatch(err) => {
+                    return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                        "Conversation key record {index}: invalid signature: {err}"
+                    ))));
                 }
                 SignatureCheck::Unsigned
                 | SignatureCheck::UnacceptedVersion(_)
                 | SignatureCheck::NoConversationKey
                 | SignatureCheck::NoPayload => {
-                    unverified_key_changes.insert(
-                        index,
-                        UnverifiedKeyChange {
-                            reason: UnverifiedKeyChangeReason::Unverifiable,
-                            key_dropped: true,
-                            conversation_id: parsed.conversation_id.clone(),
-                            conversation_key_version: version.to_string(),
-                            sender_id: parsed.sender_id.clone(),
-                            public_key_version: signature_key_version(&parsed).map(str::to_string),
-                        },
-                    );
-                    errors.insert(
-                        index,
-                        format!(
-                            "Conversation key version '{version}' has an unverifiable signature"
-                        ),
-                    );
+                    return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                        "Conversation key record {index}: key change is unverifiable"
+                    ))));
                 }
             }
         }
 
-        // Build by-version map (omitting versions shared across multiple conversations).
-        let mut keys_by_version: HashMap<String, XChatConversationKey> = HashMap::new();
-        let mut shared_versions: Vec<String> = Vec::new();
-        for versions in verified_by_conversation.values() {
-            for (ver, key) in versions {
-                if keys_by_version.insert(ver.clone(), key.clone()).is_some() {
-                    shared_versions.push(ver.clone());
+        Ok(verified)
+    }
+
+    /// Conversation keys that `events` need which are neither in the batch nor
+    /// in the key cache, grouped by canonical conversation id and filtered by
+    /// the negative-lookup cooldown.
+    pub(crate) fn missing_conversation_keys_in_events(
+        &self,
+        events: &[&str],
+    ) -> BTreeMap<String, Vec<String>> {
+        let mut by_conv: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let now = crate::features::shared::now_ms();
+
+        // Collect versions already carried by KeyChange events in this batch so
+        // we don't ask the hook for keys the batch already contains.
+        let mut in_batch: HashMap<String, Vec<String>> = HashMap::new();
+        for event_b64 in events {
+            let Ok(parsed) = Self::parse_event_b64(event_b64) else {
+                continue;
+            };
+            if let (
+                Some(conv),
+                Some(MessageEventDetail::ConversationKeyChangeEvent(kc)),
+            ) = (conversation_of(&parsed), parsed.detail.as_ref())
+            {
+                if let Some(ver) = kc.conversation_key_version.as_deref().filter(|v| !v.is_empty())
+                {
+                    in_batch
+                        .entry(conv.into_owned())
+                        .or_default()
+                        .push(ver.to_string());
                 }
             }
         }
-        for ver in shared_versions {
-            keys_by_version.remove(&ver);
-        }
 
-        let high_water = self
-            .conversation_key_high_water
-            .read()
-            .unwrap_or_else(|e| e.into_inner());
-        let latest_versions: HashMap<String, String> = verified_conversations
-            .iter()
-            .filter_map(|c| high_water.get(c).map(|ver| (c.clone(), ver.to_string())))
-            .collect();
-        let latest_version = match verified_conversations.as_slice() {
-            [conv] => latest_versions.get(conv).cloned(),
-            _ => None,
-        };
-
-        AddConversationKeysResult {
-            conversation_keys: ConversationKeyResult {
-                keys: keys_by_version,
-                keys_by_conversation: verified_by_conversation,
-                latest_version,
-                latest_versions,
-            },
-            errors,
-            unverified_key_changes,
-            undecryptable_key_changes,
-            rejected_signing_keys: signing_keys.rejected,
-            missing_signing_keys,
-        }
-    }
-
-    /// The users whose public keys `result` from [`Self::add_conversation_keys`]
-    /// was missing, respecting [`PUBLIC_KEYS_RETRY_MS`].
-    pub fn missing_public_keys_from_conversation_keys(
-        &self,
-        result: &AddConversationKeysResult,
-    ) -> Vec<String> {
-        let mut by_index: Vec<(&usize, &MissingSigningKey)> =
-            result.missing_signing_keys.iter().collect();
-        by_index.sort_by_key(|(index, _)| **index);
-        let missing: Vec<MissingSigningKey> =
-            by_index.into_iter().map(|(_, key)| key.clone()).collect();
-        self.missing_public_keys_among(&missing)
-    }
-
-    /// The conversation keys `result` from [`Self::decrypt_events`] was
-    /// missing, grouped by REST-format conversation id (`A-B` or `g…`) to
-    /// deduplicated valid positive-integer `key_versions`, respecting
-    /// [`CONVERSATION_KEYS_RETRY_MS`].
-    pub fn missing_conversation_keys(
-        &self,
-        result: &DecryptEventsResult,
-    ) -> BTreeMap<String, Vec<String>> {
-        let mut by_index: Vec<(&usize, &MissingConversationKey)> =
-            result.missing_conversation_keys.iter().collect();
-        by_index.sort_by_key(|(index, _)| **index);
-        let missing: Vec<MissingConversationKey> =
-            by_index.into_iter().map(|(_, key)| key.clone()).collect();
-        self.missing_conversation_keys_among(&missing)
-    }
-
-    /// [`Self::missing_conversation_keys`] over a slice of
-    /// [`MissingConversationKey`] entries in batch order.
-    pub fn missing_conversation_keys_among(
-        &self,
-        missing: &[MissingConversationKey],
-    ) -> BTreeMap<String, Vec<String>> {
-        self.missing_conversation_keys_among_at(missing, crate::clock::now_ms())
-    }
-
-    pub(super) fn missing_conversation_keys_among_at(
-        &self,
-        missing: &[MissingConversationKey],
-        now: u64,
-    ) -> BTreeMap<String, Vec<String>> {
         let mut lookups = self
             .conversation_key_lookups
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        lookups.retain(|_, until| *until > now);
 
-        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for item in missing {
-            if item.conversation_id.trim().is_empty()
-                || !is_valid_api_key_version(&item.conversation_key_version)
+        for event_b64 in events {
+            let Ok(parsed) = Self::parse_event_b64(event_b64) else {
+                continue;
+            };
+            let Some(conversation) = conversation_of(&parsed) else {
+                continue;
+            };
+            let Some(version) = Self::event_needed_key_version(&parsed) else {
+                continue;
+            };
+            let canonical = conversation.as_ref();
+            if in_batch
+                .get(canonical)
+                .is_some_and(|vers| vers.iter().any(|v| v == version))
             {
                 continue;
             }
-            let canonical = canonical_event_conversation_id(&item.conversation_id).into_owned();
-            let key = (
-                canonical.clone(),
-                Some(item.conversation_key_version.clone()),
-            );
-            if lookups.contains_key(&key) {
+            if self.cached_key_for(canonical, version).is_some() {
+                continue;
+            }
+            let key = (canonical.to_string(), Some(version.to_string()));
+            if lookups.get(&key).is_some_and(|&until| until > now) {
                 continue;
             }
             lookups.insert(key, now.saturating_add(CONVERSATION_KEYS_RETRY_MS));
-            let rest_id = rest_conversation_id(&canonical);
-            let versions = grouped.entry(rest_id).or_default();
-            if !versions.contains(&item.conversation_key_version) {
-                versions.push(item.conversation_key_version.clone());
+            let versions = by_conv.entry(canonical.to_string()).or_default();
+            if !versions.iter().any(|v| v == version) {
+                versions.push(version.to_string());
             }
         }
-        grouped
+        by_conv
     }
 
-    /// Whether a lookup for `(canonical_conv_id, version_or_latest)` is
-    /// currently outside its negative-lookup cooldown.
+    fn event_needed_key_version(parsed: &MessageEvent) -> Option<&str> {
+        match parsed.detail.as_ref() {
+            Some(MessageEventDetail::MessageCreateEvent(mce)) if mce.contents.is_some() => mce
+                .conversation_key_version
+                .as_deref()
+                .filter(|v| !v.is_empty()),
+            Some(MessageEventDetail::GroupChangeEvent(gce)) => {
+                use crate::thrift::event::GroupChange as GenGC;
+                match gce.group_change.as_ref() {
+                    Some(GenGC::GroupCreate(c))
+                        if c.title.as_deref().is_some_and(|t| !t.is_empty()) =>
+                    {
+                        c.conversation_key_version
+                            .as_deref()
+                            .filter(|v| !v.is_empty())
+                    }
+                    Some(GenGC::GroupTitleChange(c))
+                        if c.custom_title.as_deref().is_some_and(|t| !t.is_empty()) =>
+                    {
+                        c.conversation_key_version
+                            .as_deref()
+                            .filter(|v| !v.is_empty())
+                    }
+                    Some(GenGC::GroupDescriptionChange(c))
+                        if c.custom_description
+                            .as_deref()
+                            .is_some_and(|t| !t.is_empty()) =>
+                    {
+                        c.conversation_key_version
+                            .as_deref()
+                            .filter(|v| !v.is_empty())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn conversation_key_lookup_allowed(
         &self,
         canonical_conv_id: &str,
         version: Option<&str>,
     ) -> bool {
-        let now = crate::clock::now_ms();
-        let mut lookups = self
+        let now = crate::features::shared::now_ms();
+        let lookups = self
             .conversation_key_lookups
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        lookups.retain(|_, until| *until > now);
-        !lookups.contains_key(&(canonical_conv_id.to_string(), version.map(str::to_string)))
+        let key = (canonical_conv_id.to_string(), version.map(str::to_string));
+        !lookups.get(&key).is_some_and(|&until| until > now)
     }
 
-    /// Remember a lookup for `(canonical_conv_id, version_or_latest)` for
-    /// [`CONVERSATION_KEYS_RETRY_MS`].
     pub(super) fn record_conversation_key_lookup(
         &self,
         canonical_conv_id: &str,
         version: Option<&str>,
     ) {
-        let until = crate::clock::now_ms().saturating_add(CONVERSATION_KEYS_RETRY_MS);
+        let now = crate::features::shared::now_ms();
         let mut lookups = self
             .conversation_key_lookups
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         lookups.insert(
             (canonical_conv_id.to_string(), version.map(str::to_string)),
-            until,
+            now.saturating_add(CONVERSATION_KEYS_RETRY_MS),
         );
     }
 
-    /// Clear any remembered negative lookup for
-    /// `(canonical_conv_id, version_or_latest)`.
     pub(super) fn clear_conversation_key_lookup(
         &self,
         canonical_conv_id: &str,
@@ -662,9 +484,9 @@ impl ChatCore {
         lookups.remove(&(canonical_conv_id.to_string(), version.map(str::to_string)));
     }
 
-    /// Look up the newest cached conversation key for `canonical`, or fetch it
-    /// once through the `resolve_conversation_keys` hook if registered and
-    /// outside cooldown.
+    /// Return the newest cached conversation key for `canonical`, or fetch it
+    /// through the `resolve_conversation_keys` hook on a cold cache (respecting
+    /// the negative-lookup cooldown).
     pub(super) fn resolve_or_fetch_newest_key(
         &self,
         canonical: &str,
@@ -676,193 +498,77 @@ impl ChatCore {
         if !self.conversation_key_lookup_allowed(canonical, None) {
             return None;
         }
-        let rest_id = rest_conversation_id(canonical);
         self.record_conversation_key_lookup(canonical, None);
-        let records = resolve(&rest_id, &[]);
-        let _ = self.add_conversation_keys(&records);
+        let records = resolve(canonical, &[]);
+        if !records.is_empty() {
+            let _ = self.add_conversation_keys(&records);
+        }
         self.newest_cached_key(canonical)
     }
 
-    /// Helper for language bindings: if `conversation_id` currently has no
-    /// cached newest key and is outside cooldown, records the lookup cooldown
-    /// and returns the REST-format conversation id (`A-B` or `g…`) to fetch
-    /// through the binding's `resolve_conversation_keys` hook. Returns `None`
-    /// when a cached key is already present or the lookup is in cooldown.
-    pub fn needs_conversation_key(
+    /// Internal helper for bindings: if `conversation_id` has no cached key and
+    /// is not on cooldown, record the lookup and return the canonical
+    /// conversation id to pass to the binding's `resolve_conversation_keys`
+    /// hook.
+    pub(crate) fn needs_conversation_key(
         &self,
         conversation_id: &str,
         sender_id: Option<&str>,
     ) -> Option<String> {
         let canonical = self.canonicalize_conversation_id_for_lookup(conversation_id, sender_id);
-        if canonical.is_empty() {
-            return None;
-        }
-        if self.newest_cached_key(&canonical).is_some() {
+        if canonical.is_empty() || self.newest_cached_key(&canonical).is_some() {
             return None;
         }
         if !self.conversation_key_lookup_allowed(&canonical, None) {
             return None;
         }
         self.record_conversation_key_lookup(&canonical, None);
-        Some(rest_conversation_id(&canonical))
+        Some(canonical)
     }
 
-    /// Helper for language bindings: like [`Self::needs_conversation_key`]
-    /// for an outgoing file whose message is in `event_b64`.
-    pub fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
-        let parsed = Self::parse_event_b64(event_b64).ok()?;
-        let MessageEventDetail::MessageCreateEvent(_) = parsed.detail.as_ref()? else {
-            return None;
-        };
-        self.needs_conversation_key(
-            parsed.conversation_id.as_deref().unwrap_or_default(),
-            parsed.sender_id.as_deref(),
-        )
-    }
-
-    /// Validate `conversation_id` and `key_versions`, clear negative-lookup
-    /// cooldowns for the requested keys, and return a chunked refresh plan.
-    pub fn prepare_conversation_keys_refresh(
-        &self,
-        conversation_id: &str,
-        key_versions: &[String],
-    ) -> Result<ConversationKeysRefreshPlan, SdkError> {
-        let canonical = self.canonicalize_conversation_id_for_lookup(conversation_id, None);
-        if canonical.is_empty() {
-            return Err(SdkError::InvalidInput(
-                "conversation_id cannot be empty".into(),
-            ));
-        }
-        let chunks = validate_and_chunk_key_versions(key_versions)?;
-        if key_versions.is_empty() {
-            self.clear_conversation_key_lookup(&canonical, None);
-        } else {
-            for chunk in &chunks {
-                for ver in chunk {
-                    self.clear_conversation_key_lookup(&canonical, Some(ver));
-                }
-            }
-        }
-        Ok(ConversationKeysRefreshPlan {
-            conversation_id: rest_conversation_id(&canonical),
-            chunks,
-        })
-    }
-
-    /// Force-fetch conversation keys for `conversation_id` through the
-    /// registered `resolve_conversation_keys` hook, verify them, and update
-    /// the store.
-    ///
-    /// Pass an empty `key_versions` slice to fetch the latest key, or specific
-    /// positive integer key versions (automatically validated, deduplicated,
-    /// and chunked into requests of at most
-    /// [`CONVERSATION_KEYS_MAX_VERSIONS`]).
-    pub fn refresh_conversation_keys(
-        &self,
-        conversation_id: &str,
-        key_versions: &[String],
-    ) -> Result<AddConversationKeysResult, SdkError> {
-        let resolve = self.conversation_keys_hook().ok_or_else(|| {
-            SdkError::InvalidState(
-                "no resolve_conversation_keys hook is set: register one with \
-                 set_resolve_conversation_keys before calling refresh_conversation_keys"
-                    .into(),
-            )
-        })?;
-        let plan = self.prepare_conversation_keys_refresh(conversation_id, key_versions)?;
-        let canonical = self.canonicalize_conversation_id_for_lookup(conversation_id, None);
-        let mut all_records = Vec::new();
-        for chunk in &plan.chunks {
-            if chunk.is_empty() {
-                self.record_conversation_key_lookup(&canonical, None);
-            } else {
-                for ver in chunk {
-                    self.record_conversation_key_lookup(&canonical, Some(ver));
-                }
-            }
-            all_records.extend(resolve(&plan.conversation_id, chunk));
-        }
-        Ok(self.add_conversation_keys(&all_records))
-    }
-
-    /// Force-fetch public keys for `user_ids` through the registered
-    /// `resolve_public_keys` hook (bypassing cooldown) and add them to the
-    /// store.
-    pub fn refresh_public_keys(&self, user_ids: &[String]) -> Result<(), SdkError> {
-        let mut unique: Vec<String> = Vec::with_capacity(user_ids.len());
-        for user_id in user_ids {
-            if !user_id.is_empty() && !unique.contains(user_id) {
-                unique.push(user_id.clone());
-            }
-        }
-        if unique.is_empty() {
-            return Ok(());
-        }
-        let resolve = self.public_keys_hook().ok_or_else(|| {
-            SdkError::InvalidState(
-                "no resolve_public_keys hook is set: register one with \
-                 set_resolve_public_keys before calling refresh_public_keys"
-                    .into(),
-            )
-        })?;
-        self.clear_public_key_lookups(&unique);
-        self.add_public_keys(&resolve(&unique));
-        Ok(())
-    }
-
-    /// Resolve the participant user ids for recovering from
-    /// `recipient-key-changed` on `canonical`.
     fn recovery_participants(
         &self,
-        canonical: &str,
+        canonical_conv_id: &str,
         sender_id: &str,
         params: &RecoverSendParams,
     ) -> Result<Vec<String>, SdkError> {
-        let mut participants: Vec<String> = Vec::new();
-        let mut push_unique = |id: &str| {
-            if !id.is_empty() && !participants.iter().any(|p| p == id) {
-                participants.push(id.to_string());
+        let mut participants: Vec<String> = if let Some(ids) = params.member_ids.as_ref() {
+            ids.clone()
+        } else if let Some((a, b)) = canonical_conv_id.split_once(':') {
+            if is_numeric_user_id(a) && is_numeric_user_id(b) {
+                vec![a.to_string(), b.to_string()]
+            } else {
+                Vec::new()
             }
+        } else {
+            Vec::new()
         };
 
-        if let Some(member_ids) = params.member_ids.as_deref().filter(|ids| !ids.is_empty()) {
-            for id in member_ids {
-                push_unique(id);
-            }
-            push_unique(sender_id);
-            return Ok(participants);
+        if participants.is_empty() {
+            return Err(SdkError::InvalidInput(format!(
+                "member_ids is required to recover from recipient_key_changed in group conversation '{canonical_conv_id}'"
+            )));
         }
-
-        if let Some((a, b)) = canonical.split_once(':') {
-            if is_numeric_user_id(a) && is_numeric_user_id(b) {
-                push_unique(a);
-                push_unique(b);
-                push_unique(sender_id);
-                return Ok(participants);
+        if !participants.iter().any(|id| id == sender_id) {
+            participants.push(sender_id.to_string());
+        }
+        let mut dedup = Vec::with_capacity(participants.len());
+        for id in participants {
+            if !dedup.contains(&id) {
+                dedup.push(id);
             }
         }
-
-        if let Some(public_keys) = params.public_keys.as_ref().filter(|m| !m.is_empty()) {
-            let mut ids: Vec<&String> = public_keys.keys().collect();
-            ids.sort();
-            for id in ids {
-                push_unique(id);
-            }
-            push_unique(sender_id);
-            return Ok(participants);
-        }
-
-        Err(SdkError::InvalidInput(format!(
-            "member_ids is required to recover from recipient-key-changed for group conversation '{canonical}'"
-        )))
+        Ok(dedup)
     }
 
-    /// Compute the fetch plan for [`Self::recover_send`] and clear any
-    /// negative-lookup cooldowns for the keys that will be fetched.
-    pub fn prepare_send_recovery(
+    /// Internal helper for bindings: compute what the binding's hooks need to
+    /// fetch for `recover_send`, clearing negative-lookup cooldowns for those
+    /// keys.
+    #[cfg(feature = "bindings")]
+    pub(crate) fn send_recovery_fetch_plan(
         &self,
         params: &RecoverSendParams,
-    ) -> Result<SendRecoveryPlan, SdkError> {
+    ) -> Result<SendRecoveryFetchPlan, SdkError> {
         let trimmed = params.conversation_id.trim();
         if trimmed.is_empty() {
             return Err(SdkError::InvalidInput(
@@ -875,9 +581,9 @@ impl ChatCore {
                 let canonical = self
                     .canonicalize_conversation_id_for_lookup(trimmed, params.sender_id.as_deref());
                 self.clear_conversation_key_lookup(&canonical, None);
-                Ok(SendRecoveryPlan {
+                Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
-                    conversation_id: rest_conversation_id(&canonical),
+                    conversation_id: canonical,
                     fetch_conversation_keys: params.conversation_keys.is_none(),
                     fetch_public_keys: Vec::new(),
                 })
@@ -893,9 +599,9 @@ impl ChatCore {
                 } else {
                     Vec::new()
                 };
-                Ok(SendRecoveryPlan {
+                Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
-                    conversation_id: rest_conversation_id(&canonical),
+                    conversation_id: canonical,
                     fetch_conversation_keys: false,
                     fetch_public_keys,
                 })
@@ -903,184 +609,180 @@ impl ChatCore {
         }
     }
 
-    /// Recover from a `POST /2/chat/conversations/:id/messages` send problem
-    /// (`conversation-key-out-of-date` or `recipient-key-changed`).
-    ///
-    /// - For `conversation-key-out-of-date`: verifies and stores the supplied
-    ///   `conversation_keys` (or fetches the latest key via
-    ///   `resolve_conversation_keys`), rejects tampered, undecryptable, or
-    ///   downgraded keys, and returns [`SendRecoveryAction::Reencrypt`].
-    /// - For `recipient-key-changed`: ingests the supplied `public_keys` (or
-    ///   forces a fresh fetch via `resolve_public_keys`), prepares and caches
-    ///   a new conversation key change encrypted to every participant's latest
-    ///   verified identity key, and returns [`SendRecoveryAction::RotateKey`].
+    /// Recover from a send problem ([`SendProblem::ConversationKeyOutOfDate`]
+    /// or [`SendProblem::RecipientKeyChanged`]).
     pub fn recover_send(&self, params: &RecoverSendParams) -> Result<SendRecovery, SdkError> {
         self.recover_send_with_version(params, &now_millis())
     }
 
-    /// Like [`Self::recover_send`] but uses the caller-supplied
-    /// `conversation_key_version` when rotating keys for
-    /// `recipient-key-changed` (required in WebAssembly where there is no
-    /// system clock).
+    /// Like [`Self::recover_send`] with a caller-supplied conversation key
+    /// version for [`SendProblem::RecipientKeyChanged`] (deterministic /
+    /// WebAssembly-safe).
     pub fn recover_send_with_version(
         &self,
         params: &RecoverSendParams,
         conversation_key_version: &str,
     ) -> Result<SendRecovery, SdkError> {
-        let plan = self.prepare_send_recovery(params)?;
+        let trimmed = params.conversation_id.trim();
+        if trimmed.is_empty() {
+            return Err(SdkError::InvalidInput(
+                "conversation_id cannot be empty".into(),
+            ));
+        }
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
-                let canonical = self.canonicalize_conversation_id_for_lookup(
-                    &params.conversation_id,
-                    params.sender_id.as_deref(),
-                );
+                let canonical = self
+                    .canonicalize_conversation_id_for_lookup(trimmed, params.sender_id.as_deref());
+                self.clear_conversation_key_lookup(&canonical, None);
+
                 let records = match params.conversation_keys.as_ref() {
                     Some(records) => records.clone(),
                     None => {
                         let resolve = self.conversation_keys_hook().ok_or_else(|| {
                             SdkError::InvalidState(
-                                "no conversation_keys provided and no resolve_conversation_keys \
-                                 hook is set"
+                                "no conversation_keys provided and no resolve_conversation_keys hook is set"
                                     .into(),
                             )
                         })?;
                         self.record_conversation_key_lookup(&canonical, None);
-                        resolve(&plan.conversation_id, &[])
+                        resolve(&canonical, &[])
                     }
                 };
 
-                let add_result = self.add_conversation_keys(&records);
-
-                // Match the verified conversation in add_result. When the
-                // caller passed a bare recipient id without owner_user_id set,
-                // accept a single verified 1:1 conversation that includes it.
-                let target_conv = if add_result
-                    .conversation_keys
-                    .keys_by_conversation
-                    .contains_key(&canonical)
-                {
-                    Some(canonical.clone())
-                } else if is_numeric_user_id(&canonical)
-                    && add_result.conversation_keys.keys_by_conversation.len() == 1
-                {
-                    add_result
-                        .conversation_keys
-                        .keys_by_conversation
-                        .keys()
-                        .next()
-                        .filter(|cid| cid.split(':').any(|part| part == canonical))
-                        .cloned()
-                } else {
-                    None
-                };
-
-                let Some(target_conv) = target_conv else {
-                    let detail = add_result
-                        .errors
-                        .iter()
-                        .min_by_key(|(idx, _)| **idx)
-                        .map(|(_, msg)| msg.as_str())
-                        .unwrap_or("no verified conversation key was returned");
+                if records.is_empty() {
                     return Err(SdkError::InvalidState(format!(
-                        "Failed to recover conversation key for '{canonical}': {detail}"
+                        "no conversation keys available for conversation '{canonical}'"
+                    )));
+                }
+
+                // Verify records first so we know which conversation(s) and
+                // versions were freshly supplied.
+                if let Some(resolve_pk) = self.public_keys_hook() {
+                    let missing_signers =
+                        self.missing_public_keys_for_conversation_key_records(&records);
+                    if !missing_signers.is_empty() {
+                        self.add_public_keys(&resolve_pk(&missing_signers));
+                    }
+                }
+                let verified = self.verify_conversation_key_records(&records)?;
+
+                // Find the highest verified version matching `canonical` (or a
+                // single 1:1 conversation containing a bare recipient id).
+                let matching_ver = verified
+                    .iter()
+                    .filter(|(cid, _, _)| {
+                        cid == &canonical
+                            || (is_numeric_user_id(&canonical)
+                                && cid.split(':').any(|part| part == canonical))
+                    })
+                    .filter_map(|(cid, ver, _)| ver.parse::<u64>().ok().map(|n| (cid.clone(), n)))
+                    .max_by_key(|(_, ver)| *ver);
+
+                let Some((target_conv, max_supplied_ver)) = matching_ver else {
+                    return Err(SdkError::InvalidState(format!(
+                        "no verified conversation key matched conversation '{canonical}'"
                     )));
                 };
 
-                let fetched_max = add_result
-                    .conversation_keys
-                    .keys_by_conversation
-                    .get(&target_conv)
-                    .and_then(|versions| {
-                        versions.keys().filter_map(|v| v.parse::<u64>().ok()).max()
-                    })
-                    .ok_or_else(|| {
-                        SdkError::InvalidState(format!(
-                            "No valid conversation key version verified for '{target_conv}'"
-                        ))
-                    })?;
-
-                let current_high_water = self
+                let prev_high_water = self
                     .conversation_key_high_water
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
                     .get(&target_conv)
-                    .copied()
-                    .unwrap_or(0);
+                    .copied();
 
-                if fetched_max < current_high_water {
-                    return Err(SdkError::InvalidState(format!(
-                        "Refusing to downgrade conversation key for '{target_conv}': fetched \
-                         version '{fetched_max}' is older than verified version '{current_high_water}'"
-                    )));
+                // Commit all verified records to the cache/high-water store.
+                self.set_cache_keys(true);
+                for (cid, ver, key) in verified {
+                    self.record_verified_key(&cid, &ver, &key);
+                    self.clear_conversation_key_lookup(&cid, Some(&ver));
+                    self.clear_conversation_key_lookup(&cid, None);
                 }
+
+                // Reject stale/downgrade replays when we already held a key at
+                // or above what was returned.
+                if let Some(prev_hw) = prev_high_water {
+                    if max_supplied_ver <= prev_hw {
+                        return Err(SdkError::InvalidState(format!(
+                            "conversation key for '{target_conv}' is still out of date (latest verified version {max_supplied_ver} is not newer than {prev_hw})"
+                        )));
+                    }
+                }
+
+                let active_version = self
+                    .newest_cached_key(&target_conv)
+                    .map(|c| c.version.to_string())
+                    .unwrap_or_else(|| max_supplied_ver.to_string());
 
                 Ok(SendRecovery {
                     action: SendRecoveryAction::Reencrypt,
-                    conversation_key_version: fetched_max.to_string(),
-                    conversation_keys: Some(add_result),
+                    conversation_key_version: active_version,
                     key_change: None,
                 })
             }
             SendProblem::RecipientKeyChanged => {
-                self.set_cache_keys(true);
                 let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
                 let canonical =
-                    crate::pipeline::canonical_conversation_id(&params.conversation_id, &sender_id)
-                        .into_owned();
+                    crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
                 let participants = self.recovery_participants(&canonical, &sender_id, params)?;
 
-                if let Some(public_keys) = params.public_keys.as_ref() {
-                    self.add_public_keys(public_keys);
+                if let Some(records) = params.public_keys.as_ref() {
+                    if !records.is_empty() {
+                        self.add_public_keys(records);
+                    }
                 } else {
                     let resolve = self.public_keys_hook().ok_or_else(|| {
                         SdkError::InvalidState(
                             "no public_keys provided and no resolve_public_keys hook is set".into(),
                         )
                     })?;
-                    self.add_public_keys(&resolve(&participants));
+                    self.clear_public_key_lookups(&participants);
+                    let fetched = resolve(&participants);
+                    self.add_public_keys(&fetched);
                 }
 
-                let (mut verified_keys, mut missing_users) = self.stored_public_keys(&participants);
-
-                // A sender-only app may have loaded its own keys without adding
-                // its own public key record to the signing-key store. Fill in
-                // the sender's own identity key from the loaded keypair if needed.
-                if missing_users.iter().any(|u| u == &sender_id) {
-                    if let Ok(identity) = self.keypair_manager.get_identity_keypair() {
-                        let own_pub = STANDARD_NO_PAD.encode(identity.public.encoded());
-                        verified_keys.push(PublicKeyInput::new(
-                            sender_id.as_str(),
-                            own_pub,
-                            signing_key_version.as_str(),
+                // Build recipient PublicKeyInput list using the newest verified
+                // stored public key per participant (falling back to our own
+                // loaded identity public key for sender-only setups).
+                let (mut stored, mut missing) = self.stored_public_keys(&participants);
+                if missing.iter().any(|id| id == &sender_id) {
+                    if let Ok(own_pks) = self.get_public_keys() {
+                        stored.push(PublicKeyInput::new(
+                            &sender_id,
+                            &own_pks.identity,
+                            &signing_key_version,
                         ));
-                        missing_users.retain(|u| u != &sender_id);
+                        missing.retain(|id| id != &sender_id);
                     }
                 }
-
-                if !missing_users.is_empty() {
-                    return Err(SdkError::InvalidState(format!(
-                        "Missing verified public keys for participant(s) {} while recovering from \
-                         recipient-key-changed",
-                        missing_users.join(", ")
+                if !missing.is_empty() {
+                    return Err(SdkError::InvalidInput(format!(
+                        "no verified public keys stored for user(s): {}",
+                        missing.join(", ")
                     )));
                 }
 
-                let mut kc_params = ConversationKeyChangeParams::new(verified_keys)
-                    .with_conversation_id(&canonical)
-                    .with_identity(&sender_id, &signing_key_version);
-                kc_params.member_ids = participants;
+                let mut kc_params = ConversationKeyChangeParams::new(stored)
+                    .with_conversation_id(canonical)
+                    .with_identity(sender_id, signing_key_version);
+                if let Some(ids) = params.member_ids.as_ref() {
+                    kc_params = kc_params.with_member_ids(ids.clone());
+                }
 
-                let key_change = self.prepare_conversation_key_change_with_version(
-                    &kc_params,
-                    conversation_key_version,
-                )?;
+                self.set_cache_keys(true);
+                let key_change = self
+                    .prepare_conversation_key_change_with_version(
+                        &kc_params,
+                        conversation_key_version,
+                    )?;
+                let version = key_change.conversation_key_version.clone();
+
                 Ok(SendRecovery {
                     action: SendRecoveryAction::RotateKey,
-                    conversation_key_version: key_change.conversation_key_version.clone(),
-                    conversation_keys: None,
+                    conversation_key_version: version,
                     key_change: Some(key_change),
                 })
             }

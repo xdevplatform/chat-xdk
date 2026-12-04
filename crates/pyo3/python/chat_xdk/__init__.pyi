@@ -279,61 +279,48 @@ class DecryptEventsResult(TypedDict):
     undecryptable_key_changes: dict[str, UndecryptableKeyChange]
     rejected_signing_keys: dict[str, RejectedSigningKey]
     missing_signing_keys: dict[str, MissingSigningKey]
-    missing_conversation_keys: dict[str, "MissingConversationKey"]
+
+class SendProblem(str, Enum):
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
+
+class SendRecoveryAction(str, Enum):
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
 
 class ConversationKeyRecord(TypedDict, total=False):
     key_version: Union[str, int, None]
     conversation_id: Optional[str]
     encoded_event: Optional[str]
 
-class MissingConversationKey(TypedDict):
-    conversation_id: str
-    conversation_key_version: str
-
-class AddConversationKeysResult(TypedDict):
-    conversation_keys: ConversationKeyResult
-    errors: dict[str, str]
-    unverified_key_changes: dict[str, UnverifiedKeyChange]
-    undecryptable_key_changes: dict[str, UndecryptableKeyChange]
-    rejected_signing_keys: dict[str, RejectedSigningKey]
-    missing_signing_keys: dict[str, MissingSigningKey]
-
 class SendRecovery(TypedDict, total=False):
-    action: Literal["Reencrypt", "RotateKey"]
+    action: SendRecoveryAction
     conversation_key_version: str
-    conversation_keys: AddConversationKeysResult
     key_change: PreparedConversationChange
 
 ResolveConversationKeys = Callable[
     [str, list[str]],
-    Optional[
-        Union[
-            Sequence[Union[ConversationKeyRecord, Mapping[str, Any]]],
-            Mapping[str, Any],
-        ]
-    ],
+    Optional[Sequence[ConversationKeyRecord]],
 ]
 
 class RecoverSendParams:
     conversation_id: str
-    problem: str
+    problem: SendProblem
     member_ids: Optional[list[str]]
-    conversation_keys: Optional[Any]
-    public_keys: Optional[Any]
+    conversation_keys: Optional[Sequence[ConversationKeyRecord]]
+    public_keys: Optional[Mapping[str, Sequence[PublicKeyRecord]]]
     sender_id: Optional[str]
     signing_key_version: Optional[str]
-    conversation_key_version: Optional[str]
     def __init__(
         self,
         conversation_id: str,
-        problem: str,
+        problem: SendProblem,
         *,
         member_ids: Optional[Sequence[str]] = None,
-        conversation_keys: Optional[Any] = None,
-        public_keys: Optional[Any] = None,
+        conversation_keys: Optional[Sequence[ConversationKeyRecord]] = None,
+        public_keys: Optional[Mapping[str, Sequence[PublicKeyRecord]]] = None,
         sender_id: Optional[str] = None,
         signing_key_version: Optional[str] = None,
-        conversation_key_version: Optional[str] = None,
     ) -> None: ...
 
 class MessageEventSignature(TypedDict):
@@ -1099,33 +1086,15 @@ class Chat:
         whose lookup brought no key is not asked for again for a minute.
         Setting a hook turns the key cache on (``set_cache_keys``)."""
     def set_resolve_conversation_keys(self, hook: Optional[ResolveConversationKeys]) -> None:
-        """Set the hook that fetches conversation keys from
-        ``GET /2/chat/conversations/:id/keys``, or remove it with ``None``."""
+        """Set the hook that fetches conversation keys, or remove it with ``None``.
+        Setting a hook turns the key cache on (``set_cache_keys``)."""
     def add_conversation_keys(
         self,
-        records: Optional[
-            Union[
-                Sequence[Union[ConversationKeyRecord, Mapping[str, Any]]],
-                Mapping[str, Any],
-            ]
-        ],
-    ) -> AddConversationKeysResult:
-        """Verify and store conversation keys from ``GET /2/chat/conversations/:id/keys``."""
-    def missing_conversation_keys(
-        self, result: Union[DecryptEventsResult, Mapping[str, MissingConversationKey]]
-    ) -> dict[str, list[str]]:
-        """Conversation keys missing from a ``decrypt_events`` result, grouped by
-        REST-format conversation id to deduplicated valid key versions."""
-    def refresh_conversation_keys(
-        self,
-        conversation_id: str,
-        key_versions: Optional[Sequence[str]] = None,
-    ) -> AddConversationKeysResult:
-        """Force-fetch conversation keys via the registered hook, verify, and store."""
-    def refresh_public_keys(self, user_ids: Sequence[str]) -> None:
-        """Force-fetch public keys via the registered hook, bypassing cooldown."""
+        records: Optional[Sequence[ConversationKeyRecord]],
+    ) -> None:
+        """Verify and store conversation key records."""
     def recover_send(self, params: RecoverSendParams) -> SendRecovery:
-        """Recover from a ``POST /2/chat/conversations/:id/messages`` send problem."""
+        """Recover from a send problem."""
 
     # Juicebox Key Storage
     def setup(self, pin: Union[str, bytes, bytearray]) -> PublicKeys: ...

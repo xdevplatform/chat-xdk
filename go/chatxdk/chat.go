@@ -366,11 +366,12 @@ func (c *Chat) resolvePublicKeysFor(call string, params any, passesPublicKeys bo
 	return c.runPublicKeysHook(hook, missing)
 }
 
-// SetResolveConversationKeys sets the hook that fetches conversation keys from
-// GET /2/chat/conversations/:id/keys, or removes it with nil.
+// SetResolveConversationKeys sets the hook that fetches conversation keys, or
+// removes it with nil.
 //
 // Setting a hook turns the key cache on (SetCacheKeys); removing it leaves the
-// cache as it is.
+// cache as it is. The hook receives canonical conversation ids (`A:B` or `g…`);
+// callers whose REST URL uses hyphens rehyphenate `:` to `-` in their HTTP layer.
 func (c *Chat) SetResolveConversationKeys(
 	hook func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error),
 ) {
@@ -388,188 +389,77 @@ func (c *Chat) conversationKeysHook() func(conversationID string, keyVersions []
 	return c.resolveConversationKeys
 }
 
-func (c *Chat) addConversationKeysJSON(recordsJSON string) (*AddConversationKeysResult, error) {
-	defer runtime.KeepAlive(c)
-	data, err := ffiAddConversationKeys(c.h, recordsJSON)
-	if err != nil {
-		return nil, err
-	}
-	var out AddConversationKeysResult
-	if err := json.Unmarshal([]byte(data), &out); err != nil {
-		return nil, err
-	}
+func (c *Chat) resolveSignerPublicKeysForRecords(records []ConversationKeyRecord) error {
 	pkHook := c.publicKeysHook()
-	if pkHook != nil && len(out.MissingSigningKeys) > 0 {
-		b, err := json.Marshal(out.MissingSigningKeys)
-		if err != nil {
-			return nil, err
-		}
-		missingData, err := ffiMissingPublicKeys(c.h, string(b))
-		if err != nil {
-			return nil, err
-		}
-		missing, err := decodeUserIDs(missingData)
-		if err != nil {
-			return nil, err
-		}
-		if len(missing) > 0 {
-			if err := c.runPublicKeysHook(pkHook, missing); err != nil {
-				return nil, err
-			}
-			data, err = ffiAddConversationKeys(c.h, recordsJSON)
-			if err != nil {
-				return nil, err
-			}
-			out = AddConversationKeysResult{}
-			if err := json.Unmarshal([]byte(data), &out); err != nil {
-				return nil, err
-			}
-		}
+	if pkHook == nil || len(records) == 0 {
+		return nil
 	}
-	return &out, nil
+	reqJSON, err := json.Marshal(struct {
+		Kind    string                  `json:"kind"`
+		Records []ConversationKeyRecord `json:"records"`
+	}{Kind: "for_records", Records: records})
+	if err != nil {
+		return err
+	}
+	data, err := ffiConversationKeyFetchPlan(c.h, string(reqJSON))
+	if err != nil {
+		return err
+	}
+	missing, err := decodeUserIDs(data)
+	if err != nil {
+		return err
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return c.runPublicKeysHook(pkHook, missing)
 }
 
-// AddConversationKeys verifies and stores conversation key records from
-// GET /2/chat/conversations/:id/keys.
-func (c *Chat) AddConversationKeys(records []ConversationKeyRecord) (*AddConversationKeysResult, error) {
+// AddConversationKeys verifies and stores conversation key records.
+func (c *Chat) AddConversationKeys(records []ConversationKeyRecord) error {
+	defer runtime.KeepAlive(c)
 	if len(records) == 0 {
-		return c.addConversationKeysJSON("[]")
+		return nil
+	}
+	if err := c.resolveSignerPublicKeysForRecords(records); err != nil {
+		return err
 	}
 	b, err := json.Marshal(records)
 	if err != nil {
-		return nil, err
-	}
-	return c.addConversationKeysJSON(string(b))
-}
-
-// AddConversationKeysJSON verifies and stores conversation keys directly from a
-// raw GET /2/chat/conversations/:id/keys JSON response body (including
-// 200-with-errors responses where data is omitted) or JSON array of records.
-func (c *Chat) AddConversationKeysJSON(responseJSON []byte) (*AddConversationKeysResult, error) {
-	if len(responseJSON) == 0 {
-		return c.addConversationKeysJSON("[]")
-	}
-	return c.addConversationKeysJSON(string(responseJSON))
-}
-
-// MissingConversationKeys returns the conversation keys a DecryptEvents result
-// was missing, grouped by REST-format conversation id to deduplicated valid key
-// versions.
-func (c *Chat) MissingConversationKeys(result *DecryptEventsResult) (map[string][]string, error) {
-	defer runtime.KeepAlive(c)
-	if result == nil || len(result.MissingConversationKeys) == 0 {
-		return map[string][]string{}, nil
-	}
-	b, err := json.Marshal(result.MissingConversationKeys)
-	if err != nil {
-		return nil, err
-	}
-	data, err := ffiMissingConversationKeys(c.h, string(b))
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]string{}
-	if err := json.Unmarshal([]byte(data), &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-type conversationKeysRefreshPlan struct {
-	ConversationID string     `json:"conversation_id"`
-	Chunks         [][]string `json:"chunks"`
-}
-
-// RefreshConversationKeys force-fetches conversation keys via the registered
-// SetResolveConversationKeys hook (bypassing cooldown, chunking keyVersions in
-// batches of 20), verifies them, and updates the key cache.
-func (c *Chat) RefreshConversationKeys(conversationID string, keyVersions []string) (*AddConversationKeysResult, error) {
-	defer runtime.KeepAlive(c)
-	hook := c.conversationKeysHook()
-	if hook == nil {
-		return nil, &Error{
-			Kind:    ErrorKindInvalidState,
-			Message: "cannot refresh conversation keys without a resolve_conversation_keys hook; pass keys directly or call SetResolveConversationKeys",
-		}
-	}
-	var versJSON *string
-	if keyVersions != nil {
-		b, err := json.Marshal(keyVersions)
-		if err != nil {
-			return nil, err
-		}
-		s := string(b)
-		versJSON = &s
-	}
-	planData, err := ffiPrepareConversationKeysRefresh(c.h, conversationID, versJSON)
-	if err != nil {
-		return nil, err
-	}
-	var plan conversationKeysRefreshPlan
-	if err := json.Unmarshal([]byte(planData), &plan); err != nil {
-		return nil, err
-	}
-	var allRecords []ConversationKeyRecord
-	for _, batch := range plan.Chunks {
-		records, err := hook(plan.ConversationID, batch)
-		if err != nil {
-			return nil, err
-		}
-		allRecords = append(allRecords, records...)
-	}
-	return c.AddConversationKeys(allRecords)
-}
-
-// RefreshPublicKeys force-fetches public keys via the registered
-// SetResolvePublicKeys hook, bypassing lookup cooldown.
-func (c *Chat) RefreshPublicKeys(userIDs []string) error {
-	defer runtime.KeepAlive(c)
-	if len(userIDs) == 0 {
-		return nil
-	}
-	hook := c.publicKeysHook()
-	if hook == nil {
-		return &Error{
-			Kind:    ErrorKindInvalidState,
-			Message: "cannot refresh public keys without a resolve_public_keys hook; call AddPublicKeys or SetResolvePublicKeys",
-		}
-	}
-	b, err := json.Marshal(userIDs)
-	if err != nil {
 		return err
 	}
-	if err := ffiClearPublicKeyLookups(c.h, string(b)); err != nil {
-		return err
-	}
-	return c.runPublicKeysHook(hook, userIDs)
+	return ffiAddConversationKeys(c.h, string(b))
 }
 
-type sendRecoveryPlan struct {
-	ConversationID        string   `json:"conversation_id"`
-	FetchConversationKeys bool     `json:"fetch_conversation_keys"`
-	FetchPublicKeys       []string `json:"fetch_public_keys"`
+type sendRecoveryFetchPlan struct {
+	Problem               SendProblem `json:"problem"`
+	ConversationID        string      `json:"conversation_id"`
+	FetchConversationKeys bool        `json:"fetch_conversation_keys"`
+	FetchPublicKeys       []string    `json:"fetch_public_keys"`
 }
 
 type sendRecoveryWire struct {
-	Action                 SendRecoveryAction            `json:"action"`
-	ConversationKeyVersion string                        `json:"conversation_key_version"`
-	ConversationKeys       *AddConversationKeysResult    `json:"conversation_keys,omitempty"`
+	Action                 SendRecoveryAction              `json:"action"`
+	ConversationKeyVersion string                          `json:"conversation_key_version"`
 	KeyChange              *preparedConversationChangeWire `json:"key_change,omitempty"`
 }
 
-// RecoverSend recovers from a POST /2/chat/conversations/:id/messages send
-// problem (conversation-key-out-of-date or recipient-key-changed).
+// RecoverSend recovers from a send problem (SendProblemConversationKeyOutOfDate
+// or SendProblemRecipientKeyChanged).
 func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	defer runtime.KeepAlive(c)
-	j, err := json.Marshal(params)
+	planReq, err := json.Marshal(struct {
+		Kind   string            `json:"kind"`
+		Params RecoverSendParams `json:"params"`
+	}{Kind: "for_recovery", Params: params})
 	if err != nil {
 		return nil, err
 	}
-	planData, err := ffiPrepareSendRecovery(c.h, string(j))
+	planData, err := ffiConversationKeyFetchPlan(c.h, string(planReq))
 	if err != nil {
 		return nil, err
 	}
-	var plan sendRecoveryPlan
+	var plan sendRecoveryFetchPlan
 	if err := json.Unmarshal([]byte(planData), &plan); err != nil {
 		return nil, err
 	}
@@ -579,7 +469,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 		if hook == nil {
 			return nil, &Error{
 				Kind:    ErrorKindInvalidState,
-				Message: "cannot recover from conversation-key-out-of-date without ConversationKeys or a SetResolveConversationKeys hook",
+				Message: "cannot recover from conversation_key_out_of_date without ConversationKeys or a SetResolveConversationKeys hook",
 			}
 		}
 		records, err := hook(plan.ConversationID, []string{})
@@ -592,43 +482,43 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 		params.ConversationKeys = records
 		fetchedCK = true
 	}
-	refreshedPK := false
+	if plan.Problem == SendProblemConversationKeyOutOfDate && len(params.ConversationKeys) > 0 {
+		if err := c.resolveSignerPublicKeysForRecords(params.ConversationKeys); err != nil {
+			return nil, err
+		}
+	}
 	if len(plan.FetchPublicKeys) > 0 {
 		hook := c.publicKeysHook()
 		if hook == nil {
 			return nil, &Error{
 				Kind:    ErrorKindInvalidState,
-				Message: "cannot recover from recipient-key-changed without PublicKeys or a SetResolvePublicKeys hook",
+				Message: "cannot recover from recipient_key_changed without PublicKeys or a SetResolvePublicKeys hook",
 			}
 		}
-		if err := c.RefreshPublicKeys(plan.FetchPublicKeys); err != nil {
+		pks, err := hook(plan.FetchPublicKeys)
+		if err != nil {
 			return nil, err
 		}
-		refreshedPK = true
-	}
-	// Resolve missing signer public keys for supplied conversation keys if needed.
-	if len(params.ConversationKeys) > 0 && c.publicKeysHook() != nil {
-		if _, err := c.AddConversationKeys(params.ConversationKeys); err != nil {
-			return nil, err
+		if pks == nil {
+			pks = map[string][]PublicKeyRecord{}
 		}
+		params.PublicKeys = pks
 	}
 	type recoverSendWire struct {
-		ConversationID         string                        `json:"conversation_id"`
-		Problem                string                        `json:"problem"`
-		MemberIDs              []string                      `json:"member_ids,omitempty"`
-		ConversationKeys       *[]ConversationKeyRecord      `json:"conversation_keys,omitempty"`
-		PublicKeys             *map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
-		SenderID               string                        `json:"sender_id,omitempty"`
-		SigningKeyVersion      string                        `json:"signing_key_version,omitempty"`
-		ConversationKeyVersion string                        `json:"conversation_key_version,omitempty"`
+		ConversationID    string                        `json:"conversation_id"`
+		Problem           SendProblem                   `json:"problem"`
+		MemberIDs         []string                      `json:"member_ids,omitempty"`
+		ConversationKeys  *[]ConversationKeyRecord      `json:"conversation_keys,omitempty"`
+		PublicKeys        *map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
+		SenderID          string                        `json:"sender_id,omitempty"`
+		SigningKeyVersion string                        `json:"signing_key_version,omitempty"`
 	}
 	wireParams := recoverSendWire{
-		ConversationID:         params.ConversationID,
-		Problem:                params.Problem,
-		MemberIDs:              params.MemberIDs,
-		SenderID:               params.SenderID,
-		SigningKeyVersion:      params.SigningKeyVersion,
-		ConversationKeyVersion: params.ConversationKeyVersion,
+		ConversationID:    params.ConversationID,
+		Problem:           params.Problem,
+		MemberIDs:         params.MemberIDs,
+		SenderID:          params.SenderID,
+		SigningKeyVersion: params.SigningKeyVersion,
 	}
 	if fetchedCK || params.ConversationKeys != nil {
 		ck := params.ConversationKeys
@@ -640,9 +530,6 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	if params.PublicKeys != nil {
 		pk := params.PublicKeys
 		wireParams.PublicKeys = &pk
-	} else if refreshedPK {
-		empty := map[string][]PublicKeyRecord{}
-		wireParams.PublicKeys = &empty
 	}
 	finalJSON, err := json.Marshal(wireParams)
 	if err != nil {
@@ -659,7 +546,6 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	out := &SendRecovery{
 		Action:                 wire.Action,
 		ConversationKeyVersion: wire.ConversationKeyVersion,
-		ConversationKeys:       wire.ConversationKeys,
 	}
 	if wire.KeyChange != nil {
 		kc := wire.KeyChange.PreparedConversationChange
@@ -674,47 +560,29 @@ func (c *Chat) resolveConversationKeyFor(conversationID string) error {
 	if hook == nil || conversationID == "" {
 		return nil
 	}
-	data, err := ffiNeedsConversationKey(c.h, conversationID)
+	reqJSON, err := json.Marshal(struct {
+		Kind           string `json:"kind"`
+		ConversationID string `json:"conversation_id"`
+	}{Kind: "for_send", ConversationID: conversationID})
 	if err != nil {
 		return err
 	}
-	var restID *string
-	if err := json.Unmarshal([]byte(data), &restID); err != nil {
+	data, err := ffiConversationKeyFetchPlan(c.h, string(reqJSON))
+	if err != nil {
 		return err
 	}
-	if restID == nil {
+	var canonicalID *string
+	if err := json.Unmarshal([]byte(data), &canonicalID); err != nil {
+		return err
+	}
+	if canonicalID == nil {
 		return nil
 	}
-	records, err := hook(*restID, []string{})
+	records, err := hook(*canonicalID, []string{})
 	if err != nil {
 		return err
 	}
-	_, err = c.AddConversationKeys(records)
-	return err
-}
-
-func (c *Chat) resolveConversationKeyForEvent(eventB64 string) error {
-	hook := c.conversationKeysHook()
-	if hook == nil || eventB64 == "" {
-		return nil
-	}
-	data, err := ffiNeedsConversationKeyForEvent(c.h, eventB64)
-	if err != nil {
-		return err
-	}
-	var need *MissingConversationKey
-	if err := json.Unmarshal([]byte(data), &need); err != nil {
-		return err
-	}
-	if need == nil {
-		return nil
-	}
-	records, err := hook(need.ConversationID, []string{need.ConversationKeyVersion})
-	if err != nil {
-		return err
-	}
-	_, err = c.AddConversationKeys(records)
-	return err
+	return c.AddConversationKeys(records)
 }
 
 // Lock clears keys from memory.
@@ -873,24 +741,32 @@ func (c *Chat) DecryptEvents(params DecryptEventsParams) (*DecryptEventsResult, 
 				fetched = true
 			}
 		}
-		if ckHook != nil {
-			missingKeys, err := c.MissingConversationKeys(result)
+		if ckHook != nil && len(params.Events) > 0 {
+			planReq, err := json.Marshal(struct {
+				Kind   string   `json:"kind"`
+				Events []string `json:"events"`
+			}{Kind: "for_events", Events: params.Events})
 			if err != nil {
 				return nil, err
 			}
+			planData, err := ffiConversationKeyFetchPlan(c.h, string(planReq))
+			if err != nil {
+				return nil, err
+			}
+			missingKeys := map[string][]string{}
+			if err := json.Unmarshal([]byte(planData), &missingKeys); err != nil {
+				return nil, err
+			}
+			var allRecords []ConversationKeyRecord
 			for convID, versions := range missingKeys {
-				for i := 0; i < len(versions); i += 20 {
-					end := i + 20
-					if end > len(versions) {
-						end = len(versions)
-					}
-					records, err := ckHook(convID, versions[i:end])
-					if err != nil {
-						return nil, err
-					}
-					if _, err := c.AddConversationKeys(records); err != nil {
-						return nil, err
-					}
+				records, err := ckHook(convID, versions)
+				if err != nil {
+					return nil, err
+				}
+				allRecords = append(allRecords, records...)
+			}
+			if len(allRecords) > 0 {
+				if err := c.AddConversationKeys(allRecords); err == nil {
 					fetched = true
 				}
 			}
@@ -1409,15 +1285,9 @@ func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 // EncryptAddReaction encrypts a reaction-add for the X API.
 func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-				return nil, err
-			}
-		} else if params.TargetEvent != "" {
-			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
-				return nil, err
-			}
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
+		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+			return nil, err
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1438,15 +1308,9 @@ func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, e
 // EncryptRemoveReaction encrypts a reaction-remove for the X API.
 func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-				return nil, err
-			}
-		} else if params.TargetEvent != "" {
-			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
-				return nil, err
-			}
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
+		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+			return nil, err
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1467,15 +1331,9 @@ func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload
 // EncryptEdit encrypts a message edit for the X API.
 func (c *Chat) EncryptEdit(params EncryptEditParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-				return nil, err
-			}
-		} else if params.TargetEvent != "" {
-			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
-				return nil, err
-			}
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
+		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+			return nil, err
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1523,11 +1381,6 @@ func (c *Chat) Decrypt(ciphertextB64 string, conversationKey []byte) (string, er
 // in, raw bytes out; the FFI transports base64 internally.
 func (c *Chat) EncryptFile(params EncryptFileParams) ([]byte, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyForEvent(params.EventB64); err != nil {
-			return nil, err
-		}
-	}
 	params.File = orEmptyBytes(params.File)
 	j, err := json.Marshal(params)
 	if err != nil {
@@ -1624,11 +1477,6 @@ type FileEncryptor struct {
 // which is fed to Push.
 func (c *Chat) FileEncryptor(params FileEncryptorParams) (*FileEncryptor, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyForEvent(params.EventB64); err != nil {
-			return nil, err
-		}
-	}
 	j, err := json.Marshal(params)
 	if err != nil {
 		return nil, err

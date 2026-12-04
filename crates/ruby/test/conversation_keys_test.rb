@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "base64"
 require_relative "test_helper"
 
 class ConversationKeysTest < Minitest::Test
@@ -45,106 +46,73 @@ class ConversationKeysTest < Minitest::Test
     [
       ChatXdk::ConversationKeyRecord.new(
         key_version: prepared.conversation_key_version,
-        conversation_id: conversation_id.tr(":", "-"),
+        conversation_id: conversation_id,
         encoded_event: ev
       ),
       prepared.conversation_key_version
     ]
   end
 
-  def test_happy_path_cold_cache_send_and_decrypt
+  def test_cold_cache_hook_canonical_id_and_decrypt_auto_fetch
     alice = make_party("100")
     bob = make_party("200")
     bob[:chat].set_cache_keys(true)
     rec, ver = make_key_record(bob, [alice, bob], "100:200")
 
-    calls = []
+    alice_calls = []
     alice[:chat].set_resolve_public_keys { |_ids| pk_map(bob) }
     alice[:chat].set_resolve_conversation_keys do |conv_id, versions|
-      calls << [conv_id, versions]
-      { "data" => [rec], "meta" => { "result_count" => 1 } }
+      alice_calls << [conv_id, versions]
+      [rec]
     end
 
     sent1 = alice[:chat].encrypt_message(
       ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "hello from ruby")
     )
     assert_equal ver, sent1.conversation_key_version
-    assert_equal [["100-200", []]], calls
+    assert_equal [["100:200", []]], alice_calls
 
     sent2 = alice[:chat].encrypt_message(
-      ChatXdk::EncryptMessageParams.new(conversation_id: "100-200", text: "cached")
+      ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "cached")
     )
     assert_equal ver, sent2.conversation_key_version
-    assert_equal 1, calls.length
+    assert_equal 1, alice_calls.length
 
-    bob[:chat].add_public_keys(pk_map(alice))
+    bob_calls = []
+    bob[:chat].set_resolve_public_keys { |_ids| pk_map(alice, bob) }
+    bob[:chat].set_resolve_conversation_keys do |conv_id, versions|
+      bob_calls << [conv_id, versions]
+      [rec]
+    end
     dec = bob[:chat].decrypt_events(ChatXdk::DecryptEventsParams.new(events: [sent1.event_b64]))
     assert_empty dec.errors
     assert_equal 1, dec.events.length
+    assert_equal "hello from ruby", dec.events.first.event["Message"]["text"]
+    assert_equal [["100:200", [ver]]], bob_calls
   ensure
     alice[:chat]&.close if alice
     bob[:chat]&.close if bob
   end
 
-  def test_key_versions_chunking_and_200_with_errors
-    alice = make_party("100")
-    batches = []
-    alice[:chat].set_resolve_conversation_keys do |conv_id, versions|
-      assert_equal "100-200", conv_id
-      batches << versions.length
-      { "errors" => [{ "type" => "https://api.x.com/2/problems/resource-not-found" }] }
-    end
-
-    versions = (1001..1022).map(&:to_s)
-    res = alice[:chat].refresh_conversation_keys("100:200", versions)
-    assert_empty res.errors
-    assert_nil res.conversation_keys.latest_version
-    assert_equal [20, 2], batches
-
-    assert_raises(ChatXdk::InvalidInputError) do
-      alice[:chat].refresh_conversation_keys("100-200", ["0"])
-    end
-
-    empty = alice[:chat].add_conversation_keys(
-      { "errors" => [{ "type" => "https://api.x.com/2/problems/resource-not-found" }] }
-    )
-    assert_empty empty.errors
-    assert_nil empty.conversation_keys.latest_version
-  ensure
-    alice[:chat]&.close if alice
-  end
-
-  def test_tampered_or_mismatched_encoded_event_rejected
+  def test_rejects_tampered_conversation_key_event
     alice = make_party("100")
     bob = make_party("200")
-    alice[:chat].add_public_keys(pk_map(bob))
-    rec, _ver = make_key_record(bob, [alice, bob], "100:200")
+    bob[:chat].set_cache_keys(true)
+    bob[:chat].add_public_keys(pk_map(alice))
 
-    raw = TestHelpers.b64_decode(rec.encoded_event).bytes
-    raw[-5] ^= 0xFF
+    rec, ver = make_key_record(alice, [alice, bob], "100:200")
+    raw = Base64.strict_decode64(rec.encoded_event).bytes
+    raw[-1] ^= 0xff
     tampered = ChatXdk::ConversationKeyRecord.new(
-      key_version: rec.key_version,
-      conversation_id: rec.conversation_id,
-      encoded_event: TestHelpers.b64_encode(raw.pack("C*"))
-    )
-    wrong_ver = ChatXdk::ConversationKeyRecord.new(
-      key_version: "999999",
-      conversation_id: rec.conversation_id,
-      encoded_event: rec.encoded_event
-    )
-    wrong_conv = ChatXdk::ConversationKeyRecord.new(
-      key_version: rec.key_version,
-      conversation_id: "100-300",
-      encoded_event: rec.encoded_event
+      key_version: ver,
+      conversation_id: "100:200",
+      encoded_event: Base64.strict_encode64(raw.pack("C*"))
     )
 
-    added = alice[:chat].add_conversation_keys([tampered, wrong_ver, wrong_conv])
-    assert_equal 3, added.errors.length
-    assert_nil added.conversation_keys.latest_version
-
-    assert_raises(ChatXdk::InvalidStateError) do
-      alice[:chat].encrypt_message(
-        ChatXdk::EncryptMessageParams.new(conversation_id: "100-200", text: "blocked")
+    assert_raises(ChatXdk::Error) { bob[:chat].add_conversation_keys([tampered]) }
+    assert_raises(ChatXdk::Error) do
+      bob[:chat].encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "must not use tampered")
       )
     end
   ensure
@@ -152,74 +120,93 @@ class ConversationKeysTest < Minitest::Test
     bob[:chat]&.close if bob
   end
 
-  def test_recover_send_both_problems_and_decrypt_missing_key_hook
-    alice = make_party("100", "1")
+  def test_recover_send_out_of_date_and_downgrade_rejection
+    alice = make_party("100")
+    bob = make_party("200")
+    alice[:chat].set_cache_keys(true)
+    alice[:chat].add_public_keys(pk_map(alice, bob))
+
+    rec1, _ver1 = make_key_record(alice, [alice, bob], "100:200")
+    rec2, ver2 = make_key_record(bob, [alice, bob], "100:200")
+    alice[:chat].add_conversation_keys([rec1])
+
+    latest = rec1
+    alice[:chat].set_resolve_conversation_keys { |_cid, _vers| [latest] }
+
+    assert_raises(ChatXdk::Error) do
+      alice[:chat].recover_send(
+        ChatXdk::RecoverSendParams.new(
+          conversation_id: "100:200",
+          problem: ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+        )
+      )
+    end
+
+    latest = rec2
+    recovery = alice[:chat].recover_send(
+      ChatXdk::RecoverSendParams.new(
+        conversation_id: "100:200",
+        problem: ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+      )
+    )
+    assert_equal ChatXdk::SendRecoveryAction::REENCRYPT, recovery.action
+    assert_equal ver2, recovery.conversation_key_version
+    assert_nil recovery.key_change
+
+    resent = alice[:chat].encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "reencrypted")
+    )
+    assert_equal ver2, resent.conversation_key_version
+  ensure
+    alice[:chat]&.close if alice
+    bob[:chat]&.close if bob
+  end
+
+  def test_recover_send_recipient_key_changed
+    alice = make_party("100")
     bob_v1 = make_party("200", "1")
     bob_v2 = make_party("200", "2")
-    alice[:chat].add_public_keys(pk_map(bob_v1))
+    alice[:chat].set_cache_keys(true)
+    alice[:chat].add_public_keys(pk_map(alice, bob_v1))
 
-    rec1, _ver1 = make_key_record(bob_v1, [alice, bob_v1], "100:200")
-    sleep(0.005)
-    rec2, ver2 = make_key_record(bob_v1, [alice, bob_v1], "100:200")
-
+    rec1, _ver1 = make_key_record(alice, [alice, bob_v1], "100:200")
     alice[:chat].add_conversation_keys([rec1])
-    alice[:chat].set_resolve_conversation_keys { |_cid, _vers| { "data" => [rec2] } }
 
-    recov1 = alice[:chat].recover_send(
+    pk_calls = 0
+    alice[:chat].set_resolve_public_keys do |_ids|
+      pk_calls += 1
+      pk_map(alice, bob_v2)
+    end
+
+    recovery = alice[:chat].recover_send(
       ChatXdk::RecoverSendParams.new(
-        conversation_id: "100-200",
-        problem: "https://api.x.com/2/problems/conversation-key-out-of-date"
+        conversation_id: "100:200",
+        problem: ChatXdk::SendProblem::RECIPIENT_KEY_CHANGED,
+        member_ids: ["100", "200"]
       )
     )
-    assert_equal ChatXdk::SendRecoveryAction::REENCRYPT, recov1.action
-    assert_equal ver2, recov1.conversation_key_version
+    assert_equal ChatXdk::SendRecoveryAction::ROTATE_KEY, recovery.action
+    refute_nil recovery.key_change
+    assert_equal 1, pk_calls
 
-    retried = alice[:chat].encrypt_message(
-      ChatXdk::EncryptMessageParams.new(conversation_id: "100-200", text: "retried")
+    after_rotation = alice[:chat].encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "after rotation")
     )
-    assert_equal ver2, retried.conversation_key_version
+    assert_equal recovery.conversation_key_version, after_rotation.conversation_key_version
 
-    alice[:chat].set_resolve_public_keys { |_ids| pk_map(alice, bob_v2) }
-    recov2 = alice[:chat].recover_send(
-      ChatXdk::RecoverSendParams.new(
-        conversation_id: "100-200",
-        problem: "https://api.x.com/2/problems/recipient-key-changed",
-        conversation_key_version: "9000000000002"
-      )
-    )
-    assert_equal ChatXdk::SendRecoveryAction::ROTATE_KEY, recov2.action
-    refute_nil recov2.key_change
-    assert_equal "9000000000002", recov2.conversation_key_version
-    assert_equal 32, recov2.key_change.conversation_key.bytesize
-
-    after = alice[:chat].encrypt_message(
-      ChatXdk::EncryptMessageParams.new(conversation_id: "100-200", text: "after rotate")
-    )
-    assert_equal "9000000000002", after.conversation_key_version
-
+    bob_v2[:chat].set_cache_keys(true)
     bob_v2[:chat].add_public_keys(pk_map(alice))
-    kc_event = TestHelpers.delivered_action(
-      recov2.key_change.action_signatures.first,
-      "100",
+    change_ev = TestHelpers.delivered_action(
+      recovery.key_change.action_signatures.first,
+      alice[:user_id],
       "100:200",
       ENFORCED_SEQUENCE
     )
-    bob_v2[:chat].set_resolve_conversation_keys do |cid, vers|
-      if vers == ["9000000000002"]
-        [
-          ChatXdk::ConversationKeyRecord.new(
-            key_version: "9000000000002",
-            conversation_id: cid,
-            encoded_event: kc_event
-          )
-        ]
-      else
-        []
-      end
-    end
-    dec = bob_v2[:chat].decrypt_events(ChatXdk::DecryptEventsParams.new(events: [after.event_b64]))
-    assert_empty dec.errors
-    assert_equal 1, dec.events.length
+    dec = bob_v2[:chat].decrypt_events(
+      ChatXdk::DecryptEventsParams.new(events: [change_ev, after_rotation.event_b64])
+    )
+    assert_equal 2, dec.events.length
+    assert_equal "after rotation", dec.events[1].event["Message"]["text"]
   ensure
     alice[:chat]&.close if alice
     bob_v1[:chat]&.close if bob_v1

@@ -3,10 +3,8 @@ package chatxdk
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func newIdentityParty(t *testing.T, userID, keyVersion string) *signerParty {
@@ -41,7 +39,7 @@ func keyRecordFrom(t *testing.T, signer *signerParty, members []*signerParty, co
 	eventB64 := deliveredAction(t, prepared.ActionSignatures[0], signer.userID, conversationID, signerEnforcedSequence)
 	return ConversationKeyRecord{
 		KeyVersion:     prepared.ConversationKeyVersion,
-		ConversationID: strings.ReplaceAll(conversationID, ":", "-"),
+		ConversationID: conversationID,
 		EncodedEvent:   eventB64,
 	}, prepared.ConversationKeyVersion
 }
@@ -59,210 +57,254 @@ func publicKeyMapFor(parties ...*signerParty) map[string][]PublicKeyRecord {
 	return out
 }
 
-func TestConversationKeysHappyPathAndColdCacheHook(t *testing.T) {
+func TestConversationKeysColdCacheHookAndCanonicalID(t *testing.T) {
 	alice := newIdentityParty(t, "100", "1")
 	bob := newIdentityParty(t, "200", "1")
 	bob.chat.SetCacheKeys(true)
-	rec, ver := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
 
-	alice.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
-		return publicKeyMapFor(bob), nil
-	})
+	rec, kv := keyRecordFrom(t, alice, []*signerParty{alice, bob}, "100:200")
+	if err := bob.chat.AddPublicKeys(publicKeyMapFor(alice)); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+	if err := bob.chat.AddConversationKeys([]ConversationKeyRecord{rec}); err != nil {
+		t.Fatalf("AddConversationKeys failed: %v", err)
+	}
+
 	var calls [][2]string
-	alice.chat.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
-		calls = append(calls, [2]string{convID, strings.Join(versions, ",")})
+	alice.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		return publicKeyMapFor(alice, bob), nil
+	})
+	alice.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		calls = append(calls, [2]string{conversationID, strings.Join(keyVersions, ",")})
 		return []ConversationKeyRecord{rec}, nil
 	})
 
-	sent1, err := alice.chat.EncryptMessage(EncryptMessageParams{
+	enc, err := alice.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "hello from cold cache",
 		ConversationID: "100:200",
-		Text:           "hello from go",
 	})
 	if err != nil {
 		t.Fatalf("EncryptMessage failed: %v", err)
 	}
-	if sent1.ConversationKeyVersion != ver {
-		t.Fatalf("got version %q, want %q", sent1.ConversationKeyVersion, ver)
+	if enc.ConversationKeyVersion != kv {
+		t.Fatalf("expected version %q, got %q", kv, enc.ConversationKeyVersion)
 	}
-	if len(calls) != 1 || calls[0][0] != "100-200" || calls[0][1] != "" {
-		t.Fatalf("unexpected hook calls: %#v", calls)
+	if len(calls) != 1 || calls[0][0] != "100:200" || calls[0][1] != "" {
+		t.Fatalf("expected canonical id call [100:200, ''], got %#v", calls)
 	}
 
-	sent2, err := alice.chat.EncryptMessage(EncryptMessageParams{
-		ConversationID: "100-200",
-		Text:           "cached",
-	})
-	if err != nil {
+	if _, err := alice.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "second message hits cache",
+		ConversationID: "100:200",
+	}); err != nil {
 		t.Fatalf("second EncryptMessage failed: %v", err)
 	}
-	if sent2.ConversationKeyVersion != ver || len(calls) != 1 {
-		t.Fatalf("expected cache hit; calls=%d", len(calls))
+	if len(calls) != 1 {
+		t.Fatalf("expected second send to hit cache, got %d calls", len(calls))
 	}
 
-	if err := bob.chat.AddPublicKeys(publicKeyMapFor(alice)); err != nil {
-		t.Fatalf("AddPublicKeys failed: %v", err)
-	}
-	dec, err := bob.chat.DecryptEvents(DecryptEventsParams{Events: []string{sent1.EventB64}})
+	dec, err := bob.chat.DecryptEvents(DecryptEventsParams{
+		Events: []string{enc.EventB64},
+	})
 	if err != nil {
 		t.Fatalf("DecryptEvents failed: %v", err)
 	}
-	if len(dec.Errors) != 0 || len(dec.Events) != 1 {
-		t.Fatalf("unexpected decrypt result: errors=%v events=%d", dec.Errors, len(dec.Events))
+	if len(dec.Events) != 1 || dec.Events[0].Event.Message == nil || dec.Events[0].Event.Message.Text != "hello from cold cache" {
+		t.Fatalf("unexpected decrypted result %#v", dec)
 	}
 }
 
-func TestConversationKeysChunkingAnd200WithErrors(t *testing.T) {
-	alice := newIdentityParty(t, "100", "1")
-	var batches [][]string
-	alice.chat.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
-		if convID != "100-200" {
-			t.Fatalf("expected REST id 100-200, got %q", convID)
-		}
-		batches = append(batches, append([]string(nil), versions...))
-		return nil, nil
-	})
-
-	versions := make([]string, 22)
-	for i := range versions {
-		versions[i] = fmt.Sprintf("%d", 1001+i)
-	}
-	res, err := alice.chat.RefreshConversationKeys("100:200", versions)
-	if err != nil {
-		t.Fatalf("RefreshConversationKeys failed: %v", err)
-	}
-	if len(res.Errors) != 0 || res.ConversationKeys.LatestVersion != nil {
-		t.Fatalf("expected empty result, got %#v", res)
-	}
-	if len(batches) != 2 || len(batches[0]) != 20 || len(batches[1]) != 2 {
-		t.Fatalf("expected 20 + 2 chunks, got %#v", batches)
-	}
-
-	if _, err := alice.chat.RefreshConversationKeys("100-200", []string{"0"}); err == nil {
-		t.Fatalf("expected invalid version error")
-	}
-
-	// Raw 200-with-errors envelope omitting data.
-	emptyRes, err := alice.chat.AddConversationKeysJSON([]byte(`{"errors":[{"type":"https://api.x.com/2/problems/resource-not-found"}]}`))
-	if err != nil {
-		t.Fatalf("AddConversationKeysJSON failed: %v", err)
-	}
-	if len(emptyRes.Errors) != 0 || emptyRes.ConversationKeys.LatestVersion != nil {
-		t.Fatalf("expected empty 200-with-errors result, got %#v", emptyRes)
-	}
-}
-
-func TestConversationKeysRejectsTamperedOrMismatchedEvent(t *testing.T) {
+func TestDecryptEventsAutoFetchesMissingConversationKeys(t *testing.T) {
 	alice := newIdentityParty(t, "100", "1")
 	bob := newIdentityParty(t, "200", "1")
-	if err := alice.chat.AddPublicKeys(publicKeyMapFor(bob)); err != nil {
+
+	rec, kv := keyRecordFrom(t, alice, []*signerParty{alice, bob}, "100:200")
+	if err := alice.chat.AddPublicKeys(publicKeyMapFor(alice)); err != nil {
 		t.Fatalf("AddPublicKeys failed: %v", err)
 	}
-	rec, _ := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
-
-	raw, err := base64.StdEncoding.DecodeString(rec.EncodedEvent)
-	if err != nil {
-		t.Fatalf("base64 decode failed: %v", err)
-	}
-	raw[len(raw)-5] ^= 0xff
-	tampered := rec
-	tampered.EncodedEvent = base64.StdEncoding.EncodeToString(raw)
-
-	wrongVer := rec
-	wrongVer.KeyVersion = "999999"
-
-	wrongConv := rec
-	wrongConv.ConversationID = "100-300"
-
-	added, err := alice.chat.AddConversationKeys([]ConversationKeyRecord{tampered, wrongVer, wrongConv})
-	if err != nil {
+	if err := alice.chat.AddConversationKeys([]ConversationKeyRecord{rec}); err != nil {
 		t.Fatalf("AddConversationKeys failed: %v", err)
 	}
-	if len(added.Errors) != 3 || added.ConversationKeys.LatestVersion != nil {
-		t.Fatalf("expected 3 rejected records and no stored key, got %#v", added)
+	enc, err := alice.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "need key for decrypt",
+		ConversationID: "100:200",
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage failed: %v", err)
 	}
-	_, err = alice.chat.EncryptMessage(EncryptMessageParams{ConversationID: "100-200", Text: "blocked"})
-	var sdkErr *Error
-	if !errors.As(err, &sdkErr) || sdkErr.Kind != ErrorKindInvalidState {
-		t.Fatalf("expected InvalidState error, got %v", err)
+
+	var calls [][2]string
+	bob.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		return publicKeyMapFor(alice, bob), nil
+	})
+	bob.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		calls = append(calls, [2]string{conversationID, strings.Join(keyVersions, ",")})
+		return []ConversationKeyRecord{rec}, nil
+	})
+
+	res, err := bob.chat.DecryptEvents(DecryptEventsParams{Events: []string{enc.EventB64}})
+	if err != nil {
+		t.Fatalf("DecryptEvents failed: %v", err)
+	}
+	if len(res.Events) != 1 || res.Events[0].Event.Message == nil || res.Events[0].Event.Message.Text != "need key for decrypt" {
+		t.Fatalf("unexpected decrypt result: %#v", res)
+	}
+	if len(calls) != 1 || calls[0][0] != "100:200" || calls[0][1] != kv {
+		t.Fatalf("expected hook call [100:200, %s], got %#v", kv, calls)
 	}
 }
 
-func TestRecoverSendBothProblemsAndDecryptMissingKeyHook(t *testing.T) {
+func TestConversationKeysRejectsTamperedEvent(t *testing.T) {
+	alice := newIdentityParty(t, "100", "1")
+	bob := newIdentityParty(t, "200", "1")
+	bob.chat.SetCacheKeys(true)
+	if err := bob.chat.AddPublicKeys(publicKeyMapFor(alice)); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+
+	rec, kv := keyRecordFrom(t, alice, []*signerParty{alice, bob}, "100:200")
+	raw, err := base64.StdEncoding.DecodeString(rec.EncodedEvent)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	tampered := ConversationKeyRecord{
+		KeyVersion:     kv,
+		ConversationID: "100:200",
+		EncodedEvent:   base64.StdEncoding.EncodeToString(raw),
+	}
+
+	if err := bob.chat.AddConversationKeys([]ConversationKeyRecord{tampered}); err == nil {
+		t.Fatalf("expected AddConversationKeys to reject tampered event")
+	}
+	if _, err := bob.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "should not use tampered key",
+		ConversationID: "100:200",
+	}); err == nil {
+		t.Fatalf("expected tampered key not to be cached")
+	}
+}
+
+func TestRecoverSendConversationKeyOutOfDateAndDowngradeRejected(t *testing.T) {
+	alice := newIdentityParty(t, "100", "1")
+	bob := newIdentityParty(t, "200", "1")
+	alice.chat.SetCacheKeys(true)
+
+	rec1, kv1 := keyRecordFrom(t, alice, []*signerParty{alice, bob}, "100:200")
+	rec2, kv2 := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
+	if kv1 == kv2 {
+		t.Fatalf("expected distinct versions, got %q", kv1)
+	}
+	if err := alice.chat.AddPublicKeys(publicKeyMapFor(alice, bob)); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+	if err := alice.chat.AddConversationKeys([]ConversationKeyRecord{rec1}); err != nil {
+		t.Fatalf("AddConversationKeys(rec1) failed: %v", err)
+	}
+
+	latest := rec1
+	alice.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		return []ConversationKeyRecord{latest}, nil
+	})
+
+	if _, err := alice.chat.RecoverSend(RecoverSendParams{
+		ConversationID: "100:200",
+		Problem:        SendProblemConversationKeyOutOfDate,
+	}); err == nil {
+		t.Fatalf("expected stale replay to fail RecoverSend")
+	}
+
+	latest = rec2
+	rec, err := alice.chat.RecoverSend(RecoverSendParams{
+		ConversationID: "100:200",
+		Problem:        SendProblemConversationKeyOutOfDate,
+	})
+	if err != nil {
+		t.Fatalf("RecoverSend failed: %v", err)
+	}
+	if rec.Action != SendRecoveryActionReencrypt || rec.ConversationKeyVersion != kv2 || rec.KeyChange != nil {
+		t.Fatalf("unexpected recovery: %#v", rec)
+	}
+	enc, err := alice.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "re-encrypted with latest",
+		ConversationID: "100:200",
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage failed: %v", err)
+	}
+	if enc.ConversationKeyVersion != kv2 {
+		t.Fatalf("expected version %q, got %q", kv2, enc.ConversationKeyVersion)
+	}
+}
+
+func TestRecoverSendRecipientKeyChanged(t *testing.T) {
 	alice := newIdentityParty(t, "100", "1")
 	bobV1 := newIdentityParty(t, "200", "1")
 	bobV2 := newIdentityParty(t, "200", "2")
-	if err := alice.chat.AddPublicKeys(publicKeyMapFor(bobV1)); err != nil {
+	alice.chat.SetCacheKeys(true)
+
+	rec1, _ := keyRecordFrom(t, alice, []*signerParty{alice, bobV1}, "100:200")
+	if err := alice.chat.AddPublicKeys(publicKeyMapFor(alice, bobV1)); err != nil {
 		t.Fatalf("AddPublicKeys failed: %v", err)
 	}
-
-	rec1, _ := keyRecordFrom(t, bobV1, []*signerParty{alice, bobV1}, "100:200")
-	time.Sleep(5 * time.Millisecond)
-	rec2, ver2 := keyRecordFrom(t, bobV1, []*signerParty{alice, bobV1}, "100:200")
-
-	if _, err := alice.chat.AddConversationKeys([]ConversationKeyRecord{rec1}); err != nil {
+	if err := alice.chat.AddConversationKeys([]ConversationKeyRecord{rec1}); err != nil {
 		t.Fatalf("AddConversationKeys failed: %v", err)
 	}
-	alice.chat.SetResolveConversationKeys(func(_ string, _ []string) ([]ConversationKeyRecord, error) {
-		return []ConversationKeyRecord{rec2}, nil
-	})
 
-	recov1, err := alice.chat.RecoverSend(RecoverSendParams{
-		ConversationID: "100-200",
-		Problem:        "https://api.x.com/2/problems/conversation-key-out-of-date",
-	})
-	if err != nil {
-		t.Fatalf("RecoverSend out-of-date failed: %v", err)
-	}
-	if recov1.Action != SendRecoveryActionReencrypt || recov1.ConversationKeyVersion != ver2 {
-		t.Fatalf("unexpected recovery1: %#v", recov1)
-	}
-
-	retried, err := alice.chat.EncryptMessage(EncryptMessageParams{ConversationID: "100-200", Text: "retried"})
-	if err != nil || retried.ConversationKeyVersion != ver2 {
-		t.Fatalf("expected retried send on %s, got %v / %v", ver2, retried, err)
-	}
-
-	// Recipient rotated to v2 -> recipient-key-changed.
-	alice.chat.SetResolvePublicKeys(func(_ []string) (map[string][]PublicKeyRecord, error) {
+	pkCalls := 0
+	alice.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		pkCalls++
 		return publicKeyMapFor(alice, bobV2), nil
 	})
-	recov2, err := alice.chat.RecoverSend(RecoverSendParams{
-		ConversationID:         "100-200",
-		Problem:                "https://api.x.com/2/problems/recipient-key-changed",
-		ConversationKeyVersion: "9000000000002",
+
+	rec, err := alice.chat.RecoverSend(RecoverSendParams{
+		ConversationID: "100:200",
+		Problem:        SendProblemRecipientKeyChanged,
+		MemberIDs:      []string{"100", "200"},
 	})
 	if err != nil {
-		t.Fatalf("RecoverSend recipient-key-changed failed: %v", err)
+		t.Fatalf("RecoverSend(recipient_key_changed) failed: %v", err)
 	}
-	if recov2.Action != SendRecoveryActionRotateKey || recov2.KeyChange == nil || len(recov2.KeyChange.ConversationKey) != 32 {
-		t.Fatalf("unexpected recovery2: %#v", recov2)
+	if rec.Action != SendRecoveryActionRotateKey || rec.KeyChange == nil {
+		t.Fatalf("expected rotate_key with KeyChange, got %#v", rec)
+	}
+	if pkCalls != 1 {
+		t.Fatalf("expected 1 public-key hook call, got %d", pkCalls)
+	}
+	enc, err := alice.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "after rotation",
+		ConversationID: "100:200",
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage after rotation failed: %v", err)
+	}
+	if enc.ConversationKeyVersion != rec.ConversationKeyVersion {
+		t.Fatalf("expected rotated version %q, got %q", rec.ConversationKeyVersion, enc.ConversationKeyVersion)
 	}
 
-	after, err := alice.chat.EncryptMessage(EncryptMessageParams{ConversationID: "100-200", Text: "after rotate"})
-	if err != nil || after.ConversationKeyVersion != "9000000000002" {
-		t.Fatalf("expected send under rotated key, got %v / %v", after, err)
-	}
-
-	// Bob v2 decrypts via DecryptEvents + resolveConversationKeys hook.
+	bobV2.chat.SetCacheKeys(true)
 	if err := bobV2.chat.AddPublicKeys(publicKeyMapFor(alice)); err != nil {
-		t.Fatalf("bob AddPublicKeys failed: %v", err)
+		t.Fatalf("bobV2 AddPublicKeys failed: %v", err)
 	}
-	kcEvent := deliveredAction(t, recov2.KeyChange.ActionSignatures[0], "100", "100:200", signerEnforcedSequence)
-	bobV2.chat.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
-		if len(versions) == 1 && versions[0] == "9000000000002" {
-			return []ConversationKeyRecord{{
-				KeyVersion:     "9000000000002",
-				ConversationID: convID,
-				EncodedEvent:   kcEvent,
-			}}, nil
-		}
-		return nil, nil
-	})
-	dec, err := bobV2.chat.DecryptEvents(DecryptEventsParams{Events: []string{after.EventB64}})
+	changeEvent := deliveredAction(t, rec.KeyChange.ActionSignatures[0], alice.userID, "100:200", signerEnforcedSequence)
+	res, err := bobV2.chat.DecryptEvents(DecryptEventsParams{Events: []string{changeEvent, enc.EventB64}})
 	if err != nil {
-		t.Fatalf("bob DecryptEvents failed: %v", err)
+		t.Fatalf("bobV2 DecryptEvents failed: %v", err)
 	}
-	if len(dec.Errors) != 0 || len(dec.Events) != 1 {
-		t.Fatalf("unexpected bob decrypt result: errors=%v events=%d", dec.Errors, len(dec.Events))
+	if len(res.Events) != 2 || res.Events[1].Event.Message == nil || res.Events[1].Event.Message.Text != "after rotation" {
+		t.Fatalf("unexpected bobV2 decrypt result: %#v", res)
+	}
+
+	// Hook error propagates on cold cache.
+	charlie := newIdentityParty(t, "300", "1")
+	boom := errors.New("network boom")
+	charlie.chat.SetResolveConversationKeys(func(string, []string) ([]ConversationKeyRecord, error) {
+		return nil, boom
+	})
+	if _, err := charlie.chat.EncryptMessage(EncryptMessageParams{
+		Text:           "fail",
+		ConversationID: "100:300",
+	}); !errors.Is(err, boom) {
+		t.Fatalf("expected hook error %v, got %v", boom, err)
 	}
 }

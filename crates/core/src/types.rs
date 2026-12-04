@@ -1946,18 +1946,16 @@ impl<'de> Deserialize<'de> for RecordValue {
     }
 }
 
-/// A conversation key record as returned in `data[]` by the X API
-/// `GET /2/chat/conversations/:id/keys` endpoint.
+/// A conversation key record carrying a signed `ConversationKeyChangeEvent`.
 ///
-/// Deserializes under the API's snake_case names or their camelCase
-/// equivalents, accepts whole numbers for `key_version`, and ignores other
-/// fields the response carries.
+/// Deserializes under snake_case names or their camelCase equivalents, accepts
+/// whole numbers for `key_version`, and ignores unknown fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct ConversationKeyRecord {
     /// The conversation key version (positive 64-bit integer string).
     pub key_version: String,
-    /// The conversation id (e.g. `A-B`, `A:B`, or `g…`).
+    /// The conversation id (e.g. `A:B`, `A-B`, or `g…`).
     pub conversation_id: String,
     /// Base64-encoded Thrift `MessageEvent` wrapping the signed
     /// `ConversationKeyChangeEvent` payload.
@@ -1965,8 +1963,7 @@ pub struct ConversationKeyRecord {
 }
 
 impl ConversationKeyRecord {
-    /// A record of the three values `GET /2/chat/conversations/:id/keys`
-    /// returns.
+    /// Construct a conversation key record.
     pub fn new(
         key_version: impl Into<String>,
         conversation_id: impl Into<String>,
@@ -1988,7 +1985,7 @@ impl<'de> Deserialize<'de> for ConversationKeyRecord {
             type Value = ConversationKeyRecord;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a conversation key record from GET /2/chat/conversations/:id/keys")
+                f.write_str("a conversation key record")
             }
 
             fn visit_map<A: serde::de::MapAccess<'de>>(
@@ -2019,113 +2016,25 @@ impl<'de> Deserialize<'de> for ConversationKeyRecord {
     }
 }
 
-/// A conversation key version an event of a batch needed that was neither in
-/// the batch nor in the key cache.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Send failure problem types that [`crate::ChatCore::recover_send`] can
+/// recover from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
-#[non_exhaustive]
-pub struct MissingConversationKey {
-    /// The conversation id the event belongs to (canonical `A:B` or `g…`).
-    pub conversation_id: String,
-    /// The conversation key version the event was encrypted under.
-    pub conversation_key_version: String,
-}
-
-impl MissingConversationKey {
-    /// A missing conversation key at `conversation_key_version` of
-    /// `conversation_id`.
-    pub fn new(
-        conversation_id: impl Into<String>,
-        conversation_key_version: impl Into<String>,
-    ) -> Self {
-        Self {
-            conversation_id: conversation_id.into(),
-            conversation_key_version: conversation_key_version.into(),
-        }
-    }
-}
-
-/// Result from [`crate::ChatCore::add_conversation_keys`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
-#[non_exhaustive]
-pub struct AddConversationKeysResult {
-    /// Verified conversation keys extracted and stored from the records.
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub conversation_keys: ConversationKeyResult,
-    /// Record index → error message for each record that failed validation,
-    /// decryption, or signature verification and was not stored.
-    pub errors: std::collections::HashMap<usize, String>,
-    /// Record index → key change whose signature did not verify.
-    #[serde(default)]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub unverified_key_changes: std::collections::HashMap<usize, UnverifiedKeyChange>,
-    /// Record index → key change whose conversation key this identity could
-    /// not decrypt.
-    #[serde(default)]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub undecryptable_key_changes: std::collections::HashMap<usize, UndecryptableKeyChange>,
-    /// Index → signing key left out because its identity binding does not
-    /// verify.
-    #[serde(default)]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub rejected_signing_keys: std::collections::HashMap<usize, RejectedSigningKey>,
-    /// Record index → sender signing key needed to verify the key change
-    /// that was not among the stored signing keys.
-    #[serde(default)]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub missing_signing_keys: std::collections::HashMap<usize, MissingSigningKey>,
-}
-
-/// Send failure problem types returned by `POST /2/chat/conversations/:id/messages`
-/// that the SDK can recover from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SendProblem {
     /// The conversation key used to encrypt the message is older than the
-    /// conversation's latest key (`conversation-key-out-of-date`).
+    /// conversation's latest key.
     ConversationKeyOutOfDate,
     /// A recipient registered a newer public key that the current
-    /// conversation key is not encrypted to (`recipient-key-changed`).
+    /// conversation key is not encrypted to.
     RecipientKeyChanged,
-}
-
-impl SendProblem {
-    /// Parse a send problem from an RFC 7807 `type` URI
-    /// (`https://api.x.com/2/problems/...`), slug (`conversation-key-out-of-date`),
-    /// snake_case, camelCase, or PascalCase name.
-    pub fn parse(value: &str) -> Result<Self, crate::error::SdkError> {
-        let trimmed = value.trim();
-        let slug = trimmed
-            .strip_prefix("https://api.x.com/2/problems/")
-            .unwrap_or(trimmed);
-        match slug {
-            "conversation-key-out-of-date"
-            | "conversation_key_out_of_date"
-            | "conversationKeyOutOfDate"
-            | "ConversationKeyOutOfDate" => Ok(Self::ConversationKeyOutOfDate),
-            "recipient-key-changed"
-            | "recipient_key_changed"
-            | "recipientKeyChanged"
-            | "RecipientKeyChanged" => Ok(Self::RecipientKeyChanged),
-            other => Err(crate::error::SdkError::InvalidInput(format!(
-                "Invalid send problem: '{other}'"
-            ))),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for SendProblem {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).map_err(serde::de::Error::custom)
-    }
 }
 
 /// What the app should do after [`crate::ChatCore::recover_send`] succeeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SendRecoveryAction {
     /// Re-encrypt the message (the store now holds the latest verified
@@ -2147,12 +2056,8 @@ pub struct SendRecovery {
     /// The conversation key version now active in the store for this
     /// conversation.
     pub conversation_key_version: String,
-    /// Verification details when recovering from `conversation-key-out-of-date`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub conversation_keys: Option<AddConversationKeysResult>,
     /// The signed key rotation to publish when recovering from
-    /// `recipient-key-changed`.
+    /// [`SendProblem::RecipientKeyChanged`].
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub key_change: Option<PreparedConversationChange>,
@@ -2206,13 +2111,6 @@ pub struct DecryptEventsResult {
     #[serde(default)]
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub missing_signing_keys: std::collections::HashMap<usize, MissingSigningKey>,
-    /// Index → the conversation key the event at that index of the batch
-    /// needed that was neither in the batch nor in the key cache.
-    /// [`crate::ChatCore::missing_conversation_keys`] reads the conversations
-    /// and key versions to fetch from this map.
-    #[serde(default)]
-    #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub missing_conversation_keys: std::collections::HashMap<usize, MissingConversationKey>,
 }
 
 /// A public key input entry for `prepare_conversation_key_change`,
@@ -3096,36 +2994,77 @@ mod tests {
     }
 
     #[test]
-    fn test_send_problem_parses_uris_slugs_and_variant_names() {
-        for raw in [
-            "conversation-key-out-of-date",
-            "https://api.x.com/2/problems/conversation-key-out-of-date",
-            "conversation_key_out_of_date",
-            "conversationKeyOutOfDate",
-            "ConversationKeyOutOfDate",
-        ] {
-            assert_eq!(
-                SendProblem::parse(raw).unwrap(),
-                SendProblem::ConversationKeyOutOfDate
-            );
-            let parsed: SendProblem = serde_json::from_value(serde_json::json!(raw)).unwrap();
-            assert_eq!(parsed, SendProblem::ConversationKeyOutOfDate);
-        }
-        for raw in [
-            "recipient-key-changed",
-            "https://api.x.com/2/problems/recipient-key-changed",
-            "recipient_key_changed",
-            "recipientKeyChanged",
-            "RecipientKeyChanged",
-        ] {
-            assert_eq!(
-                SendProblem::parse(raw).unwrap(),
-                SendProblem::RecipientKeyChanged
-            );
-            let parsed: SendProblem = serde_json::from_value(serde_json::json!(raw)).unwrap();
-            assert_eq!(parsed, SendProblem::RecipientKeyChanged);
-        }
-        assert!(SendProblem::parse("something-else").is_err());
+    fn test_send_problem_and_recovery_action_use_snake_case() {
+        assert_eq!(
+            serde_json::to_value(SendProblem::ConversationKeyOutOfDate).unwrap(),
+            serde_json::json!("conversation_key_out_of_date")
+        );
+        assert_eq!(
+            serde_json::to_value(SendProblem::RecipientKeyChanged).unwrap(),
+            serde_json::json!("recipient_key_changed")
+        );
+        assert_eq!(
+            serde_json::from_value::<SendProblem>(serde_json::json!(
+                "conversation_key_out_of_date"
+            ))
+            .unwrap(),
+            SendProblem::ConversationKeyOutOfDate
+        );
+        assert_eq!(
+            serde_json::from_value::<SendProblem>(serde_json::json!("recipient_key_changed"))
+                .unwrap(),
+            SendProblem::RecipientKeyChanged
+        );
+        assert!(serde_json::from_value::<SendProblem>(serde_json::json!("something_else")).is_err());
+
+        assert_eq!(
+            serde_json::to_value(SendRecoveryAction::Reencrypt).unwrap(),
+            serde_json::json!("reencrypt")
+        );
+        assert_eq!(
+            serde_json::to_value(SendRecoveryAction::RotateKey).unwrap(),
+            serde_json::json!("rotate_key")
+        );
+        assert_eq!(
+            serde_json::from_value::<SendRecoveryAction>(serde_json::json!("rotate_key")).unwrap(),
+            SendRecoveryAction::RotateKey
+        );
+    }
+
+    #[cfg(feature = "js")]
+    #[test]
+    fn test_js_send_problem_and_send_recovery_use_camel_case() {
+        assert_eq!(
+            serde_json::to_value(JsSendProblem::from(SendProblem::ConversationKeyOutOfDate))
+                .unwrap(),
+            serde_json::json!("conversationKeyOutOfDate")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendProblem::from(SendProblem::RecipientKeyChanged)).unwrap(),
+            serde_json::json!("recipientKeyChanged")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendRecoveryAction::from(SendRecoveryAction::Reencrypt))
+                .unwrap(),
+            serde_json::json!("reencrypt")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendRecoveryAction::from(SendRecoveryAction::RotateKey))
+                .unwrap(),
+            serde_json::json!("rotateKey")
+        );
+        let recovery = SendRecovery {
+            action: SendRecoveryAction::Reencrypt,
+            conversation_key_version: "42".to_string(),
+            key_change: None,
+        };
+        assert_eq!(
+            serde_json::to_value(JsSendRecovery::from(recovery)).unwrap(),
+            serde_json::json!({
+                "action": "reencrypt",
+                "conversationKeyVersion": "42",
+            })
+        );
     }
 
     #[cfg(feature = "js")]
@@ -3144,7 +3083,6 @@ mod tests {
             undecryptable_key_changes: [(4, undecryptable_key_change())].into(),
             rejected_signing_keys: [(0, rejected_signing_key())].into(),
             missing_signing_keys: [(5, MissingSigningKey::new("9", "3"))].into(),
-            missing_conversation_keys: [(6, MissingConversationKey::new("g1", "5"))].into(),
         };
         let json = serde_json::to_value(JsDecryptEventsResult::from(result)).unwrap();
         assert_eq!(
@@ -3179,9 +3117,6 @@ mod tests {
                 },
                 "missingSigningKeys": {
                     "5": { "userId": "9", "publicKeyVersion": "3" },
-                },
-                "missingConversationKeys": {
-                    "6": { "conversationId": "g1", "conversationKeyVersion": "5" },
                 },
             })
         );

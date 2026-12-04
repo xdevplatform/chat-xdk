@@ -43,20 +43,34 @@ namespace ChatXdk
                         fetched = true;
                     }
                 }
-                if (ckResolve != null)
+                if (ckResolve != null && parameters.Events != null && parameters.Events.Count > 0)
                 {
-                    var missingKeys = MissingConversationKeys(result);
+                    var missingKeys = MissingConversationKeysInEvents(parameters.Events);
+                    var allRecords = new List<ConversationKeyRecord>();
                     foreach (var entry in missingKeys)
                     {
-                        var versions = entry.Value;
-                        for (var i = 0; i < versions.Count; i += 20)
+                        var pending = ckResolve(entry.Key, entry.Value);
+                        var fetchedRecords = pending == null ? null : await pending.ConfigureAwait(false);
+                        if (fetchedRecords != null)
                         {
-                            var count = Math.Min(20, versions.Count - i);
-                            var batch = versions.GetRange(i, count);
-                            var pending = ckResolve(entry.Key, batch);
-                            var fetchedRecords = pending == null ? null : await pending.ConfigureAwait(false);
-                            await AddConversationKeysAsync(fetchedRecords).ConfigureAwait(false);
+                            foreach (var rec in fetchedRecords)
+                            {
+                                if (rec != null)
+                                    allRecords.Add(rec);
+                            }
+                        }
+                    }
+                    if (allRecords.Count > 0)
+                    {
+                        await ResolveSignerPublicKeysForRecordsAsync(allRecords).ConfigureAwait(false);
+                        try
+                        {
+                            AddConversationKeys(allRecords);
                             fetched = true;
+                        }
+                        catch (ChatXdkException)
+                        {
+                            // Invalid/tampered key records leave the batch errors intact.
                         }
                     }
                 }

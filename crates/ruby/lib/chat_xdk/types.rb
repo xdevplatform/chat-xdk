@@ -703,8 +703,7 @@ module ChatXdk
   # Result of {Chat#decrypt_events}.
   class DecryptEventsResult
     attr_reader :events, :conversation_keys, :errors, :unverified_key_changes,
-                :undecryptable_key_changes, :rejected_signing_keys, :missing_signing_keys,
-                :missing_conversation_keys
+                :undecryptable_key_changes, :rejected_signing_keys, :missing_signing_keys
 
     def initialize(
       events:,
@@ -713,8 +712,7 @@ module ChatXdk
       unverified_key_changes:,
       undecryptable_key_changes:,
       rejected_signing_keys:,
-      missing_signing_keys:,
-      missing_conversation_keys: {}
+      missing_signing_keys:
     )
       @events = events
       @conversation_keys = conversation_keys
@@ -723,7 +721,6 @@ module ChatXdk
       @undecryptable_key_changes = undecryptable_key_changes
       @rejected_signing_keys = rejected_signing_keys
       @missing_signing_keys = missing_signing_keys
-      @missing_conversation_keys = missing_conversation_keys
     end
 
     def self.from_h(hash)
@@ -735,7 +732,6 @@ module ChatXdk
       undecryptable = parse_indexed(hash["undecryptable_key_changes"], UndecryptableKeyChange)
       rejected = parse_indexed(hash["rejected_signing_keys"], RejectedSigningKey)
       missing = parse_indexed(hash["missing_signing_keys"], MissingSigningKey)
-      missing_conv = parse_indexed(hash["missing_conversation_keys"], MissingConversationKey)
 
       new(
         events: events,
@@ -744,8 +740,7 @@ module ChatXdk
         unverified_key_changes: unverified,
         undecryptable_key_changes: undecryptable,
         rejected_signing_keys: rejected,
-        missing_signing_keys: missing,
-        missing_conversation_keys: missing_conv
+        missing_signing_keys: missing
       )
     end
 
@@ -759,7 +754,7 @@ module ChatXdk
     private_class_method :parse_indexed
   end
 
-  # One item of GET /2/chat/conversations/:id/keys's data array.
+  # One conversation key record.
   class ConversationKeyRecord
     attr_reader :key_version, :conversation_id, :encoded_event
 
@@ -791,88 +786,22 @@ module ChatXdk
     end
   end
 
-  # A conversation key missing from a {Chat#decrypt_events} batch.
-  class MissingConversationKey
-    attr_reader :conversation_id, :conversation_key_version
-
-    def initialize(conversation_id:, conversation_key_version:)
-      @conversation_id = conversation_id
-      @conversation_key_version = conversation_key_version
-    end
-
-    def self.from_h(hash)
-      h = hash || {}
-      new(
-        conversation_id: h["conversation_id"].to_s,
-        conversation_key_version: h["conversation_key_version"].to_s
-      )
-    end
-
-    def to_h
-      {
-        "conversation_id" => @conversation_id,
-        "conversation_key_version" => @conversation_key_version
-      }
-    end
-  end
-
-  # Result of {Chat#add_conversation_keys} and {Chat#refresh_conversation_keys}.
-  class AddConversationKeysResult
-    attr_reader :conversation_keys, :errors, :unverified_key_changes,
-                :undecryptable_key_changes, :rejected_signing_keys, :missing_signing_keys
-
-    def initialize(
-      conversation_keys:,
-      errors:,
-      unverified_key_changes:,
-      undecryptable_key_changes:,
-      rejected_signing_keys:,
-      missing_signing_keys:
-    )
-      @conversation_keys = conversation_keys
-      @errors = errors
-      @unverified_key_changes = unverified_key_changes
-      @undecryptable_key_changes = undecryptable_key_changes
-      @rejected_signing_keys = rejected_signing_keys
-      @missing_signing_keys = missing_signing_keys
-    end
-
-    def self.from_h(hash)
-      h = hash || {}
-      errors = {}
-      (h["errors"] || {}).each { |k, v| errors[k.to_s] = v.to_s }
-      parse_map = lambda do |raw, klass|
-        out = {}
-        raw.each { |k, v| out[k.to_s] = klass.from_h(v) } if raw.is_a?(Hash)
-        out
-      end
-      new(
-        conversation_keys: ConversationKeyResult.from_h(h["conversation_keys"]),
-        errors: errors,
-        unverified_key_changes: parse_map.call(h["unverified_key_changes"], UnverifiedKeyChange),
-        undecryptable_key_changes: parse_map.call(h["undecryptable_key_changes"], UndecryptableKeyChange),
-        rejected_signing_keys: parse_map.call(h["rejected_signing_keys"], RejectedSigningKey),
-        missing_signing_keys: parse_map.call(h["missing_signing_keys"], MissingSigningKey)
-      )
-    end
-  end
-
-  # Send problem types returned by POST /2/chat/conversations/:id/messages.
+  # Send problem passed to {Chat#recover_send}.
   module SendProblem
-    CONVERSATION_KEY_OUT_OF_DATE = "conversation-key-out-of-date"
-    RECIPIENT_KEY_CHANGED = "recipient-key-changed"
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
   end
 
   # Action returned by {Chat#recover_send}.
   module SendRecoveryAction
-    REENCRYPT = "Reencrypt"
-    ROTATE_KEY = "RotateKey"
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
   end
 
   # Parameters for {Chat#recover_send}.
   class RecoverSendParams
     attr_reader :conversation_id, :problem, :member_ids, :conversation_keys,
-                :public_keys, :sender_id, :signing_key_version, :conversation_key_version
+                :public_keys, :sender_id, :signing_key_version
 
     def initialize(
       conversation_id:,
@@ -881,8 +810,7 @@ module ChatXdk
       conversation_keys: nil,
       public_keys: nil,
       sender_id: nil,
-      signing_key_version: nil,
-      conversation_key_version: nil
+      signing_key_version: nil
     )
       @conversation_id = conversation_id
       @problem = problem
@@ -891,18 +819,16 @@ module ChatXdk
       @public_keys = public_keys
       @sender_id = sender_id
       @signing_key_version = signing_key_version
-      @conversation_key_version = conversation_key_version
     end
   end
 
   # Result of {Chat#recover_send}.
   class SendRecovery
-    attr_reader :action, :conversation_key_version, :conversation_keys, :key_change
+    attr_reader :action, :conversation_key_version, :key_change
 
-    def initialize(action:, conversation_key_version:, conversation_keys: nil, key_change: nil)
+    def initialize(action:, conversation_key_version:, key_change: nil)
       @action = action
       @conversation_key_version = conversation_key_version
-      @conversation_keys = conversation_keys
       @key_change = key_change
     end
 
@@ -911,7 +837,6 @@ module ChatXdk
       new(
         action: h["action"].to_s,
         conversation_key_version: h["conversation_key_version"].to_s,
-        conversation_keys: h["conversation_keys"].nil? ? nil : AddConversationKeysResult.from_h(h["conversation_keys"]),
         key_change: h["key_change"].nil? ? nil : PreparedConversationChange.from_h(h["key_change"])
       )
     end
