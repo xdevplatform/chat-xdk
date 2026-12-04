@@ -294,7 +294,7 @@ module ChatXdk
       plan = JSON.parse(plan_raw)
       rest_id = plan["conversation_id"]
       collected = []
-      (plan["batches"] || []).each do |batch|
+      (plan["chunks"] || []).each do |batch|
         fetched = resolver.call(rest_id, batch)
         collected.concat(extract_records_list(fetched))
       end
@@ -337,7 +337,7 @@ module ChatXdk
       plan = JSON.parse(plan_raw)
 
       resolved_keys = nil
-      if plan["need_conversation_keys"]
+      if plan["fetch_conversation_keys"]
         ck_resolver = current_conversation_key_resolver
         if ck_resolver.nil?
           raise InvalidStateError.new(
@@ -345,11 +345,11 @@ module ChatXdk
             kind: :invalid_state
           )
         end
-        fetched = ck_resolver.call(plan["need_conversation_keys"], [])
+        fetched = ck_resolver.call(plan["conversation_id"], [])
         resolved_keys = extract_records_list(fetched)
       end
 
-      need_pk = plan["need_public_keys"] || []
+      need_pk = plan["fetch_public_keys"] || []
       unless need_pk.empty?
         if current_resolver.nil?
           raise InvalidStateError.new(

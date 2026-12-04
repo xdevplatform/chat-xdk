@@ -477,7 +477,7 @@ func (c *Chat) MissingConversationKeys(result *DecryptEventsResult) (map[string]
 
 type conversationKeysRefreshPlan struct {
 	ConversationID string     `json:"conversation_id"`
-	Batches        [][]string `json:"batches"`
+	Chunks         [][]string `json:"chunks"`
 }
 
 // RefreshConversationKeys force-fetches conversation keys via the registered
@@ -510,7 +510,7 @@ func (c *Chat) RefreshConversationKeys(conversationID string, keyVersions []stri
 		return nil, err
 	}
 	var allRecords []ConversationKeyRecord
-	for _, batch := range plan.Batches {
+	for _, batch := range plan.Chunks {
 		records, err := hook(plan.ConversationID, batch)
 		if err != nil {
 			return nil, err
@@ -545,8 +545,9 @@ func (c *Chat) RefreshPublicKeys(userIDs []string) error {
 }
 
 type sendRecoveryPlan struct {
-	NeedConversationKeys *string  `json:"need_conversation_keys"`
-	NeedPublicKeys       []string `json:"need_public_keys"`
+	ConversationID        string   `json:"conversation_id"`
+	FetchConversationKeys bool     `json:"fetch_conversation_keys"`
+	FetchPublicKeys       []string `json:"fetch_public_keys"`
 }
 
 type sendRecoveryWire struct {
@@ -572,7 +573,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	if err := json.Unmarshal([]byte(planData), &plan); err != nil {
 		return nil, err
 	}
-	if plan.NeedConversationKeys != nil {
+	if plan.FetchConversationKeys {
 		hook := c.conversationKeysHook()
 		if hook == nil {
 			return nil, &Error{
@@ -580,13 +581,13 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 				Message: "cannot recover from conversation-key-out-of-date without ConversationKeys or a SetResolveConversationKeys hook",
 			}
 		}
-		records, err := hook(*plan.NeedConversationKeys, []string{})
+		records, err := hook(plan.ConversationID, []string{})
 		if err != nil {
 			return nil, err
 		}
 		params.ConversationKeys = records
 	}
-	if len(plan.NeedPublicKeys) > 0 {
+	if len(plan.FetchPublicKeys) > 0 {
 		hook := c.publicKeysHook()
 		if hook == nil {
 			return nil, &Error{
@@ -594,7 +595,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 				Message: "cannot recover from recipient-key-changed without PublicKeys or a SetResolvePublicKeys hook",
 			}
 		}
-		if err := c.RefreshPublicKeys(plan.NeedPublicKeys); err != nil {
+		if err := c.RefreshPublicKeys(plan.FetchPublicKeys); err != nil {
 			return nil, err
 		}
 	}

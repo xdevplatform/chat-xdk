@@ -338,27 +338,70 @@ namespace ChatXdk
         [DllImport(__DllName, EntryPoint = "chat_xdk_missing_public_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_missing_public_keys(ChatHandle* handle, byte* missing_signing_keys_json);
 
+        /// <summary>
+        ///  Verify and store conversation keys returned by
+        ///  `GET /2/chat/conversations/:id/keys`.
+        ///
+        ///  `records_json` may be a JSON array of conversation key records, a full
+        ///  X API response envelope (`{"data":[...],"errors":[...],"meta":{...}}`),
+        ///  or empty / `null`. Returns `AddConversationKeysResult` JSON in `data`.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_add_conversation_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_add_conversation_keys(ChatHandle* handle, byte* records_json);
 
+        /// <summary>
+        ///  The conversation keys a `chat_xdk_decrypt_events` result was missing.
+        ///
+        ///  `missing_conversation_keys_json` is the result's `missing_conversation_keys`
+        ///  object, keyed by event index. Returns a JSON object mapping each REST-format
+        ///  conversation id (`A-B` or `g…`) to its deduplicated valid key versions.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_missing_conversation_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_missing_conversation_keys(ChatHandle* handle, byte* missing_conversation_keys_json);
 
+        /// <summary>
+        ///  Returns in `data` a JSON string of the REST-format conversation id to fetch
+        ///  when `conversation_id` has no cached newest key and is outside cooldown, or
+        ///  `"null"` when cached / in cooldown.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_needs_conversation_key", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_needs_conversation_key(ChatHandle* handle, byte* conversation_id, byte* sender_id);
 
+        /// <summary>
+        ///  Like `chat_xdk_needs_conversation_key` for an outgoing file's message
+        ///  `event_b64`.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_needs_conversation_key_for_event", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_needs_conversation_key_for_event(ChatHandle* handle, byte* event_b64);
 
+        /// <summary>
+        ///  Validate `conversation_id` and `key_versions_json` (JSON array of version
+        ///  strings, empty or `null` for latest), clear cooldowns, and return a chunked
+        ///  refresh plan JSON `{"conversation_id":"...","chunks":[[...],...]}`.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_prepare_conversation_keys_refresh", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_prepare_conversation_keys_refresh(ChatHandle* handle, byte* conversation_id, byte* key_versions_json);
 
+        /// <summary>
+        ///  Clear negative-lookup cooldown entries for `user_ids_json` (JSON array of
+        ///  user id strings).
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_clear_public_key_lookups", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_clear_public_key_lookups(ChatHandle* handle, byte* user_ids_json);
 
+        /// <summary>
+        ///  Plan a send-problem recovery for `params_json` (`FfiRecoverSendParams`),
+        ///  clearing cooldowns for the keys to be fetched and returning
+        ///  `SendRecoveryPlan` JSON.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_prepare_send_recovery", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_prepare_send_recovery(ChatHandle* handle, byte* params_json);
 
+        /// <summary>
+        ///  Recover from a `POST /2/chat/conversations/:id/messages` send problem
+        ///  (`conversation-key-out-of-date` or `recipient-key-changed`). Returns
+        ///  `SendRecovery` JSON in `data`.
+        /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_recover_send", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_recover_send(ChatHandle* handle, byte* params_json);
 

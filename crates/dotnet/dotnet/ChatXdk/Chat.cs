@@ -675,7 +675,7 @@ namespace ChatXdk
             var root = doc.RootElement;
             var restId = root.GetProperty("conversation_id").GetString() ?? "";
             var batches = new List<List<string>>();
-            foreach (var b in root.GetProperty("batches").EnumerateArray())
+            foreach (var b in root.GetProperty("chunks").EnumerateArray())
             {
                 var batch = new List<string>();
                 foreach (var v in b.EnumerateArray())
@@ -730,10 +730,13 @@ namespace ChatXdk
             using var doc = JsonDocument.Parse(outJson);
             var root = doc.RootElement;
             string? needCk = null;
-            if (root.TryGetProperty("need_conversation_keys", out var nck) && nck.ValueKind == JsonValueKind.String)
-                needCk = nck.GetString();
+            if (root.TryGetProperty("fetch_conversation_keys", out var fck)
+                && fck.ValueKind == JsonValueKind.True)
+            {
+                needCk = root.GetProperty("conversation_id").GetString();
+            }
             var needPk = new List<string>();
-            if (root.TryGetProperty("need_public_keys", out var npk) && npk.ValueKind == JsonValueKind.Array)
+            if (root.TryGetProperty("fetch_public_keys", out var npk) && npk.ValueKind == JsonValueKind.Array)
             {
                 foreach (var uid in npk.EnumerateArray())
                     needPk.Add(uid.GetString() ?? "");

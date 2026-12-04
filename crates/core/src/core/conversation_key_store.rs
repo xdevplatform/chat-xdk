@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::params::RecoverSendParams;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// How long a conversation-key lookup that did not bring the requested key is

@@ -2081,7 +2081,7 @@ impl RecoverSendParams {
         &self,
         py: Python<'_>,
     ) -> PyResult<(chat_xdk_core::RecoverSendParams, Option<String>)> {
-        let problem = chat_xdk_core::SendProblem::parse(&self.problem).map_err(sdk_err_to_py)?;
+        let problem = chat_xdk_core::SendProblem::parse(&self.problem).map_err(to_py_err)?;
         let mut params = chat_xdk_core::RecoverSendParams::new(&self.conversation_id, problem);
         if let Some(ref member_ids) = self.member_ids {
             params = params.with_member_ids(member_ids.clone());
@@ -2090,7 +2090,7 @@ impl RecoverSendParams {
             if !raw_ckeys.is_none(py) {
                 let val: serde_json::Value = json_field(py, raw_ckeys, "conversation_keys")?;
                 let records = bindings::parse_conversation_key_records_value(val)
-                    .map_err(sdk_err_to_py)?;
+                    .map_err(to_py_err)?;
                 params = params.with_conversation_keys(records);
             }
         }

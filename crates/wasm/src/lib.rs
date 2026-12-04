@@ -604,7 +604,7 @@ impl Chat {
         let plan = self
             .inner
             .prepare_conversation_keys_refresh(conversation_id, &versions)
-            .map_err(sdk_err_to_js)?;
+            .map_err(sdk_error)?;
         let out = js_sys::Object::new();
         js_sys::Reflect::set(
             &out,
@@ -643,7 +643,7 @@ impl Chat {
         let plan = self
             .inner
             .prepare_send_recovery(&core_params)
-            .map_err(sdk_err_to_js)?;
+            .map_err(sdk_error)?;
         let out = js_sys::Object::new();
         let problem_tag = match plan.problem {
             chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversationKeyOutOfDate",
@@ -683,7 +683,7 @@ impl Chat {
         let recovery = self
             .inner
             .recover_send_with_version(&core_params, &version)
-            .map_err(sdk_err_to_js)?;
+            .map_err(sdk_error)?;
         send_recovery_to_js(recovery)
     }
 
@@ -2653,7 +2653,7 @@ fn parse_js_conversation_key_records(
     }
     let val: serde_json::Value = serde_wasm_bindgen::from_value(records)
         .map_err(|e| invalid_input(format!("Invalid conversation key records: {e}")))?;
-    bindings::parse_conversation_key_records_value(val).map_err(sdk_err_to_js)
+    bindings::parse_conversation_key_records_value(val).map_err(sdk_error)
 }
 
 fn add_conversation_keys_result_to_js(

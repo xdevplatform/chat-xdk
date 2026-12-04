@@ -556,7 +556,7 @@ public final class Chat implements AutoCloseable {
         JsonNode plan = ChatJson.MAPPER.readTree(planJson);
         String restId = plan.path("conversation_id").asText();
         List<ConversationKeyRecord> allRecords = new ArrayList<>();
-        JsonNode batches = plan.get("batches");
+        JsonNode batches = plan.get("chunks");
         if (batches != null && batches.isArray()) {
             for (JsonNode batchNode : batches) {
                 List<String> batch = new ArrayList<>();
@@ -641,7 +641,7 @@ public final class Chat implements AutoCloseable {
         }
         JsonNode plan = ChatJson.MAPPER.readTree(planJson);
         List<ConversationKeyRecord> resolvedKeys = null;
-        if (plan.hasNonNull("need_conversation_keys")) {
+        if (plan.path("fetch_conversation_keys").asBoolean(false)) {
             ConversationKeyResolver resolver = conversationKeyResolver;
             if (resolver == null) {
                 throw new ChatXdkException(
@@ -649,12 +649,12 @@ public final class Chat implements AutoCloseable {
                         "cannot recover from conversation-key-out-of-date without conversationKeys or a setResolveConversationKeys resolver");
             }
             resolvedKeys = resolver.resolve(
-                    plan.get("need_conversation_keys").asText(), Collections.<String>emptyList());
+                    plan.path("conversation_id").asText(), Collections.<String>emptyList());
             if (resolvedKeys == null) {
                 resolvedKeys = Collections.emptyList();
             }
         }
-        JsonNode needPk = plan.get("need_public_keys");
+        JsonNode needPk = plan.get("fetch_public_keys");
         if (needPk != null && needPk.isArray() && needPk.size() > 0) {
             if (publicKeyResolver == null) {
                 throw new ChatXdkException(

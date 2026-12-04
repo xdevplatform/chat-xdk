@@ -262,7 +262,7 @@ impl Chat {
             Vec::new()
         } else {
             let val: serde_json::Value = json_field(py, &records, "records")?;
-            bindings::parse_conversation_key_records_value(val).map_err(sdk_err_to_py)?
+            bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?
         };
         let result = py.detach(|| self.inner.add_conversation_keys(&parsed));
         add_conversation_keys_result_to_pydict(py, result)
@@ -316,7 +316,7 @@ impl Chat {
         let plan = self
             .inner
             .prepare_conversation_keys_refresh(conversation_id, &versions)
-            .map_err(sdk_err_to_py)?;
+            .map_err(to_py_err)?;
         let out = pyo3::types::PyDict::new(py);
         out.set_item("conversation_id", plan.conversation_id)?;
         out.set_item("chunks", plan.chunks)?;
@@ -338,7 +338,7 @@ impl Chat {
         let plan = self
             .inner
             .prepare_send_recovery(&core_params)
-            .map_err(sdk_err_to_py)?;
+            .map_err(to_py_err)?;
         let out = pyo3::types::PyDict::new(py);
         let problem_name = match plan.problem {
             chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "ConversationKeyOutOfDate",
@@ -365,7 +365,7 @@ impl Chat {
                 Some(ver) => self.inner.recover_send_with_version(&core_params, ver),
                 None => self.inner.recover_send(&core_params),
             })
-            .map_err(sdk_err_to_py)?;
+            .map_err(to_py_err)?;
         send_recovery_to_pydict(py, result)
     }
 
@@ -1603,7 +1603,7 @@ impl Chat {
 
 /// A `ConversationKeyResult` as the dict `extract_conversation_keys` returns
 /// and `decrypt_events` returns as `conversation_keys`.
-fn conversation_keys_dict(
+pub(crate) fn conversation_keys_dict(
     py: Python<'_>,
     result: chat_xdk_core::ConversationKeyResult,
 ) -> PyResult<Bound<'_, pyo3::types::PyDict>> {

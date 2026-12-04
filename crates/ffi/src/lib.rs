@@ -1040,7 +1040,11 @@ pub extern "C" fn chat_xdk_prepare_conversation_keys_refresh(
         }
         let h = unsafe { &*handle };
         let conv_id = try_str!(conversation_id);
-        let raw_versions = try_str!(key_versions_json).trim();
+        let raw_versions = if key_versions_json.is_null() {
+            ""
+        } else {
+            try_str!(key_versions_json).trim()
+        };
         let versions: Vec<String> = if raw_versions.is_empty() || raw_versions == "null" {
             Vec::new()
         } else {

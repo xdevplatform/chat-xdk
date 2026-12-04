@@ -227,7 +227,7 @@ pub(crate) fn add_conversation_keys_result_to_pydict(
 
     outer.set_item(
         "conversation_keys",
-        conversation_keys_dict(py, result.conversation_keys)?,
+        crate::chat::conversation_keys_dict(py, result.conversation_keys)?,
     )?;
 
     let errors_dict = pyo3::types::PyDict::new(py);

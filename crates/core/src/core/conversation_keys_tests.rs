@@ -72,9 +72,10 @@ fn encoded_key_change_event(
     let sig = &prepared.action_signatures[0];
     let event = ThriftEvent {
         sequence_id: sequence_id.map(str::to_string),
+        message_id: Some(sig.message_id.clone()),
         conversation_id: Some(prepared.conversation_id.clone()),
         sender_id: Some(sender_id.to_string()),
-        timestamp_millis: Some(1_700_000_000_000),
+        created_at_msec: Some("1700000000000".to_string()),
         detail: Some(Detail::ConversationKeyChangeEvent(
             ConversationKeyChangeEvent {
                 conversation_key_version: Some(prepared.conversation_key_version.clone()),
@@ -89,14 +90,14 @@ fn encoded_key_change_event(
                         })
                         .collect(),
                 ),
+                for_key_rotation: None,
+                ratchet_tree_change: None,
             },
         )),
         message_event_signature: Some(MessageEventSignature {
-            signature: Some(sig.signature.clone()),
-            public_key_version: Some(sig.public_key_version.clone()),
-            signature_version: Some(sig.signature_version.clone()),
-            signing_event_type: Some(sig.signing_event_type.clone()),
-            message_id: Some(sig.message_id.clone()),
+            signature: Some(sig.message_event_signature.signature.clone()),
+            public_key_version: Some(sig.message_event_signature.public_key_version.clone()),
+            signature_version: Some(sig.message_event_signature.signature_version.clone()),
             ..Default::default()
         }),
         ..Default::default()
@@ -157,7 +158,10 @@ fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
     assert!(decrypted.errors.is_empty());
     assert_eq!(decrypted.events.len(), 1);
     match &decrypted.events[0].event {
-        Event::Message(msg) => assert_eq!(msg.content.text(), Some("hello from sender")),
+        Event::Message(msg) => match &msg.content {
+            MessageContent::Text { text, .. } => assert_eq!(text, "hello from sender"),
+            other => panic!("expected text content, got {other:?}"),
+        },
         other => panic!("expected message, got {other:?}"),
     }
 }
@@ -606,7 +610,10 @@ fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key
     assert!(dec.errors.is_empty());
     assert_eq!(dec.events.len(), 2);
     match &dec.events[1].event {
-        Event::Message(msg) => assert_eq!(msg.content.text(), Some("after bob rotated")),
+        Event::Message(msg) => match &msg.content {
+            MessageContent::Text { text, .. } => assert_eq!(text, "after bob rotated"),
+            other => panic!("expected text content, got {other:?}"),
+        },
         other => panic!("expected message, got {other:?}"),
     }
 
