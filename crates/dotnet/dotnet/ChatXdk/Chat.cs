@@ -696,7 +696,8 @@ namespace ChatXdk
 
         internal static string BuildRecoverSendJson(
             RecoverSendParams parameters,
-            IReadOnlyList<ConversationKeyRecord>? resolvedKeys = null)
+            IReadOnlyList<ConversationKeyRecord>? resolvedKeys = null,
+            bool publicKeysRefreshed = false)
         {
             var payload = new Dictionary<string, object?>
             {
@@ -710,6 +711,8 @@ namespace ChatXdk
                 payload["conversation_keys"] = keys;
             if (parameters.PublicKeys != null)
                 payload["public_keys"] = parameters.PublicKeys;
+            else if (publicKeysRefreshed)
+                payload["public_keys"] = new Dictionary<string, object?>();
             if (parameters.SenderId != null)
                 payload["sender_id"] = parameters.SenderId;
             if (parameters.SigningKeyVersion != null)

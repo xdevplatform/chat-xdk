@@ -71,6 +71,7 @@ class ConversationKeysTests(unittest.TestCase):
     def test_happy_path_cold_cache_send_and_decrypt(self):
         alice = _with_identity("100")
         bob = _with_identity("200")
+        bob.chat.set_cache_keys(True)
         kc, rec = _key_record(bob, [alice, bob], "100:200")
 
         calls = []

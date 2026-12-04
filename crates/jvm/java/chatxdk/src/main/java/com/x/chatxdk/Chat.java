@@ -598,7 +598,9 @@ public final class Chat implements AutoCloseable {
     }
 
     private ObjectNode buildRecoverSendJson(
-            RecoverSendParams parameters, List<ConversationKeyRecord> resolvedKeys) {
+            RecoverSendParams parameters,
+            List<ConversationKeyRecord> resolvedKeys,
+            boolean publicKeysRefreshed) {
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("conversation_id", parameters.conversationId);
         n.put("problem", parameters.problem);
@@ -612,6 +614,8 @@ public final class Chat implements AutoCloseable {
         }
         if (parameters.publicKeys != null) {
             n.set("public_keys", ChatJson.MAPPER.valueToTree(parameters.publicKeys));
+        } else if (publicKeysRefreshed) {
+            n.set("public_keys", ChatJson.MAPPER.createObjectNode());
         }
         if (parameters.senderId != null) {
             n.put("sender_id", parameters.senderId);
@@ -632,7 +636,8 @@ public final class Chat implements AutoCloseable {
     public SendRecovery recoverSend(RecoverSendParams parameters) throws Exception {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
-        String initialJson = ChatJson.MAPPER.writeValueAsString(buildRecoverSendJson(parameters, null));
+        String initialJson = ChatJson.MAPPER.writeValueAsString(
+                buildRecoverSendJson(parameters, null, false));
         String planJson;
         try (Memory j = FfiStrings.utf8(initialJson)) {
             planJson = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_prepare_send_recovery(handle, j));
@@ -654,6 +659,7 @@ public final class Chat implements AutoCloseable {
                 resolvedKeys = Collections.emptyList();
             }
         }
+        boolean publicKeysRefreshed = false;
         JsonNode needPk = plan.get("fetch_public_keys");
         if (needPk != null && needPk.isArray() && needPk.size() > 0) {
             if (publicKeyResolver == null) {
@@ -666,6 +672,7 @@ public final class Chat implements AutoCloseable {
                 uids.add(uid.asText());
             }
             refreshPublicKeys(uids);
+            publicKeysRefreshed = true;
         }
         List<ConversationKeyRecord> effectiveKeys =
                 resolvedKeys != null ? resolvedKeys : parameters.conversationKeys;
@@ -673,7 +680,7 @@ public final class Chat implements AutoCloseable {
             addConversationKeys(effectiveKeys);
         }
         String finalJson = ChatJson.MAPPER.writeValueAsString(
-                buildRecoverSendJson(parameters, resolvedKeys));
+                buildRecoverSendJson(parameters, resolvedKeys, publicKeysRefreshed));
         String outJson;
         try (Memory j = FfiStrings.utf8(finalJson)) {
             outJson = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_recover_send(handle, j));

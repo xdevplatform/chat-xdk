@@ -330,7 +330,7 @@ module ChatXdk
     # @return [SendRecovery]
     def recover_send(params)
       require_params!(params, RecoverSendParams)
-      initial_doc = build_recover_send_doc(params, nil)
+      initial_doc = build_recover_send_doc(params, nil, false)
       plan_raw = with_handle do |h|
         Native.consume(Native.chat_xdk_prepare_send_recovery(h, Native.utf8_ptr(JSON.generate(initial_doc))))
       end
@@ -349,6 +349,7 @@ module ChatXdk
         resolved_keys = extract_records_list(fetched)
       end
 
+      public_keys_refreshed = false
       need_pk = plan["fetch_public_keys"] || []
       unless need_pk.empty?
         if current_resolver.nil?
@@ -358,6 +359,7 @@ module ChatXdk
           )
         end
         refresh_public_keys(need_pk)
+        public_keys_refreshed = true
       end
 
       effective_keys = resolved_keys.nil? ? params.conversation_keys : resolved_keys
@@ -365,7 +367,7 @@ module ChatXdk
         add_conversation_keys(effective_keys)
       end
 
-      final_doc = build_recover_send_doc(params, resolved_keys)
+      final_doc = build_recover_send_doc(params, resolved_keys, public_keys_refreshed)
       raw = with_handle do |h|
         Native.consume(Native.chat_xdk_recover_send(h, Native.utf8_ptr(JSON.generate(final_doc))))
       end
@@ -1346,7 +1348,7 @@ module ChatXdk
       []
     end
 
-    def build_recover_send_doc(params, resolved_keys)
+    def build_recover_send_doc(params, resolved_keys, public_keys_refreshed = false)
       doc = {
         "conversation_id" => params.conversation_id,
         "problem" => params.problem
@@ -1356,12 +1358,14 @@ module ChatXdk
       unless keys.nil?
         doc["conversation_keys"] = JSON.parse(serialize_conversation_keys_input(keys))
       end
-      unless params.public_keys.nil?
+      if !params.public_keys.nil?
         pk = {}
         params.public_keys.each do |uid, list|
           pk[uid.to_s] = list.nil? ? nil : list.map { |r| r.is_a?(PublicKeyRecord) ? r.to_h : r }
         end
         doc["public_keys"] = pk
+      elsif public_keys_refreshed
+        doc["public_keys"] = {}
       end
       doc["sender_id"] = params.sender_id unless params.sender_id.nil?
       doc["signing_key_version"] = params.signing_key_version unless params.signing_key_version.nil?

@@ -573,6 +573,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	if err := json.Unmarshal([]byte(planData), &plan); err != nil {
 		return nil, err
 	}
+	fetchedCK := false
 	if plan.FetchConversationKeys {
 		hook := c.conversationKeysHook()
 		if hook == nil {
@@ -585,8 +586,13 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 		if err != nil {
 			return nil, err
 		}
+		if records == nil {
+			records = []ConversationKeyRecord{}
+		}
 		params.ConversationKeys = records
+		fetchedCK = true
 	}
+	refreshedPK := false
 	if len(plan.FetchPublicKeys) > 0 {
 		hook := c.publicKeysHook()
 		if hook == nil {
@@ -598,6 +604,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 		if err := c.RefreshPublicKeys(plan.FetchPublicKeys); err != nil {
 			return nil, err
 		}
+		refreshedPK = true
 	}
 	// Resolve missing signer public keys for supplied conversation keys if needed.
 	if len(params.ConversationKeys) > 0 && c.publicKeysHook() != nil {
@@ -605,7 +612,39 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 			return nil, err
 		}
 	}
-	finalJSON, err := json.Marshal(params)
+	type recoverSendWire struct {
+		ConversationID         string                        `json:"conversation_id"`
+		Problem                string                        `json:"problem"`
+		MemberIDs              []string                      `json:"member_ids,omitempty"`
+		ConversationKeys       *[]ConversationKeyRecord      `json:"conversation_keys,omitempty"`
+		PublicKeys             *map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
+		SenderID               string                        `json:"sender_id,omitempty"`
+		SigningKeyVersion      string                        `json:"signing_key_version,omitempty"`
+		ConversationKeyVersion string                        `json:"conversation_key_version,omitempty"`
+	}
+	wireParams := recoverSendWire{
+		ConversationID:         params.ConversationID,
+		Problem:                params.Problem,
+		MemberIDs:              params.MemberIDs,
+		SenderID:               params.SenderID,
+		SigningKeyVersion:      params.SigningKeyVersion,
+		ConversationKeyVersion: params.ConversationKeyVersion,
+	}
+	if fetchedCK || params.ConversationKeys != nil {
+		ck := params.ConversationKeys
+		if ck == nil {
+			ck = []ConversationKeyRecord{}
+		}
+		wireParams.ConversationKeys = &ck
+	}
+	if params.PublicKeys != nil {
+		pk := params.PublicKeys
+		wireParams.PublicKeys = &pk
+	} else if refreshedPK {
+		empty := map[string][]PublicKeyRecord{}
+		wireParams.PublicKeys = &empty
+	}
+	finalJSON, err := json.Marshal(wireParams)
 	if err != nil {
 		return nil, err
 	}

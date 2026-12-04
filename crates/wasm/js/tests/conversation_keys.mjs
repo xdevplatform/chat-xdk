@@ -45,6 +45,7 @@ export async function conversationKeyTests(newChat) {
   {
     const alice = await withIdentity(newChat, "100");
     const bob = await withIdentity(newChat, "200");
+    bob.chat.setCacheKeys(true);
     const { kc, record } = makeKeyRecord(bob, [alice, bob], "100:200");
     const calls = [];
     alice.chat.setResolvePublicKeys(async (ids) => {

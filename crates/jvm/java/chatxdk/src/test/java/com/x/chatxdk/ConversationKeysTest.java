@@ -99,6 +99,7 @@ class ConversationKeysTest {
     void happyPathColdCacheSendAndDecrypt() throws Exception {
         try (Party alice = partyWithIdentity("100", "1");
                 Party bob = partyWithIdentity("200", "1")) {
+            bob.chat.setCacheKeys(true);
             KeyChange kc = new KeyChange(bob, Arrays.asList(alice, bob), "100:200");
             ConversationKeyRecord rec = recordFrom(kc);
 

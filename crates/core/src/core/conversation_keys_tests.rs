@@ -10,6 +10,8 @@ use crate::thrift::event::{
 };
 use std::sync::{Arc, Mutex};
 
+type KeyFetchCalls = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
 fn party_with_identity(user_id: &str) -> Party {
     let party = Party::new(user_id);
     party
@@ -172,7 +174,7 @@ fn cold_cache_encrypt_fetches_latest_key_once_and_caches() {
     let bob = party_with_identity("200");
     let (_prepared, rec) = key_record(&bob, &[&alice, &bob], "100-200", "2000");
 
-    let calls: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
     let rec_clone = rec.clone();
     alice
@@ -231,7 +233,7 @@ fn key_versions_filtering_dedup_and_chunking_over_20() {
     requested.push("1001".to_string());
     requested.push("1025".to_string());
 
-    let calls: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
     alice
         .core
@@ -297,7 +299,7 @@ fn decrypt_events_fetches_missing_conversation_key_versions_and_handles_partial_
         .unwrap();
 
     // Hook simulates 200-with-errors partial miss: returns only v101, omits v102.
-    let calls: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&calls);
     let rec_v1_clone = rec_v1.clone();
     alice
@@ -485,7 +487,7 @@ fn recover_send_conversation_key_out_of_date_with_records_and_hook() {
     let (_prep3, rec3) = key_record(&bob, &[&alice, &bob], "100-200", "3000");
 
     // Alice starts on key v1000.
-    let _ = alice.core.add_conversation_keys(&[rec1.clone()]);
+    let _ = alice.core.add_conversation_keys(std::slice::from_ref(&rec1));
     let stale_send = alice
         .core
         .encrypt_message(&EncryptMessageParams::new("100-200", "msg"))

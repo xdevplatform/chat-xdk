@@ -62,6 +62,7 @@ func publicKeyMapFor(parties ...*signerParty) map[string][]PublicKeyRecord {
 func TestConversationKeysHappyPathAndColdCacheHook(t *testing.T) {
 	alice := newIdentityParty(t, "100", "1")
 	bob := newIdentityParty(t, "200", "1")
+	bob.chat.SetCacheKeys(true)
 	rec, ver := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
 
 	alice.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {

@@ -105,6 +105,7 @@ namespace ChatXdk
                 resolvedKeys = (pending == null ? null : await pending.ConfigureAwait(false))
                     ?? Array.Empty<ConversationKeyRecord>();
             }
+            var publicKeysRefreshed = false;
             if (needPk.Count > 0)
             {
                 if (_resolvePublicKeys == null)
@@ -114,11 +115,12 @@ namespace ChatXdk
                         "cannot recover from recipient-key-changed without PublicKeys or a ResolvePublicKeys hook");
                 }
                 await RefreshPublicKeysAsync(needPk).ConfigureAwait(false);
+                publicKeysRefreshed = true;
             }
             var effectiveKeys = resolvedKeys ?? parameters.ConversationKeys;
             if (effectiveKeys != null && effectiveKeys.Count > 0 && _resolvePublicKeys != null)
                 await AddConversationKeysAsync(effectiveKeys).ConfigureAwait(false);
-            return RecoverSendFromJson(BuildRecoverSendJson(parameters, resolvedKeys));
+            return RecoverSendFromJson(BuildRecoverSendJson(parameters, resolvedKeys, publicKeysRefreshed));
         }
 
         private async Task ResolveConversationKeyForAsync(string? conversationId)

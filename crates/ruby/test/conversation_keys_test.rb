@@ -55,6 +55,7 @@ class ConversationKeysTest < Minitest::Test
   def test_happy_path_cold_cache_send_and_decrypt
     alice = make_party("100")
     bob = make_party("200")
+    bob[:chat].set_cache_keys(true)
     rec, ver = make_key_record(bob, [alice, bob], "100:200")
 
     calls = []
