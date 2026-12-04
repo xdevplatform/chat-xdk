@@ -74,6 +74,9 @@ public final class Chat implements AutoCloseable {
     /** The resolver {@link #setResolvePublicKeys} set, or null. */
     private volatile PublicKeyResolver publicKeyResolver;
 
+    /** The resolver {@link #setResolveConversationKeys} set, or null. */
+    private volatile ConversationKeyResolver conversationKeyResolver;
+
     /**
      * Create a Chat SDK instance without a Juicebox config, which manages its keys with
      * {@link #importKeys} and {@link #generateKeypairs} alone or takes its config later from
@@ -391,6 +394,354 @@ public final class Chat implements AutoCloseable {
         List<String> missing = missingPublicKeysFor(call, paramsJson);
         if (!missing.isEmpty()) {
             addPublicKeys(resolver.resolve(missing));
+        }
+    }
+
+    /**
+     * Set the resolver that fetches conversation keys from
+     * {@code GET /2/chat/conversations/:id/keys}, or remove it with null.
+     * Setting a resolver turns the key cache on ({@link #setCacheKeys}).
+     */
+    public void setResolveConversationKeys(ConversationKeyResolver resolver) {
+        throwIfDisposed();
+        if (resolver != null) {
+            setCacheKeys(true);
+        }
+        conversationKeyResolver = resolver;
+    }
+
+    private AddConversationKeysResult parseAddConversationKeysResult(String resultJson) throws Exception {
+        JsonNode root = ChatJson.MAPPER.readTree(resultJson);
+        AddConversationKeysResult out = new AddConversationKeysResult();
+        out.conversationKeys = parseConversationKeyBundle(root.get("conversation_keys"));
+        Map<String, String> errors = new HashMap<>();
+        JsonNode errNode = root.get("errors");
+        if (errNode != null && errNode.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = errNode.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> e = fields.next();
+                errors.put(e.getKey(), e.getValue().asText(""));
+            }
+        }
+        out.errors = errors;
+        out.unverifiedKeyChanges =
+                parseIndexed(root.get("unverified_key_changes"), UnverifiedKeyChange.class);
+        out.undecryptableKeyChanges =
+                parseIndexed(root.get("undecryptable_key_changes"), UndecryptableKeyChange.class);
+        out.rejectedSigningKeys = parseIndexed(root.get("rejected_signing_keys"), RejectedSigningKey.class);
+        out.missingSigningKeys = parseIndexed(root.get("missing_signing_keys"), MissingSigningKey.class);
+        return out;
+    }
+
+    private AddConversationKeysResult addConversationKeysJsonInternal(String json) throws Exception {
+        throwIfDisposed();
+        AddConversationKeysResult out;
+        try (Memory j = FfiStrings.utf8(json)) {
+            out = parseAddConversationKeysResult(
+                    FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_add_conversation_keys(handle, j)));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        PublicKeyResolver pkResolver = publicKeyResolver;
+        if (pkResolver != null && out.missingSigningKeys != null && !out.missingSigningKeys.isEmpty()) {
+            String missingJson = ChatJson.MAPPER.writeValueAsString(out.missingSigningKeys);
+            List<String> missing;
+            try (Memory mj = FfiStrings.utf8(missingJson)) {
+                missing = parseUserIds(FfiStrings.consume(
+                        ChatNative.INSTANCE.chat_xdk_missing_public_keys(handle, mj)));
+            } finally {
+                NativeCleaner.reachabilityFence(this);
+            }
+            if (!missing.isEmpty()) {
+                addPublicKeys(pkResolver.resolve(missing));
+                try (Memory j = FfiStrings.utf8(json)) {
+                    out = parseAddConversationKeysResult(FfiStrings.consume(
+                            ChatNative.INSTANCE.chat_xdk_add_conversation_keys(handle, j)));
+                } finally {
+                    NativeCleaner.reachabilityFence(this);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Verify and store conversation key records from {@code GET /2/chat/conversations/:id/keys}.
+     */
+    public AddConversationKeysResult addConversationKeys(List<ConversationKeyRecord> records)
+            throws Exception {
+        String json = records == null ? "[]" : ChatJson.MAPPER.writeValueAsString(records);
+        return addConversationKeysJsonInternal(json);
+    }
+
+    /**
+     * Verify and store conversation keys directly from a raw
+     * {@code GET /2/chat/conversations/:id/keys} JSON response body (including 200-with-errors
+     * responses omitting {@code data}) or JSON array of records.
+     */
+    public AddConversationKeysResult addConversationKeysJson(String responseJson) throws Exception {
+        String json = (responseJson == null || responseJson.isEmpty()) ? "[]" : responseJson;
+        return addConversationKeysJsonInternal(json);
+    }
+
+    /**
+     * Conversation keys missing from a {@link #decryptEvents} result, grouped by REST-format
+     * conversation id to deduplicated valid key versions.
+     */
+    public Map<String, List<String>> missingConversationKeys(DecryptEventsResult result)
+            throws Exception {
+        throwIfDisposed();
+        Objects.requireNonNull(result, "result");
+        String json = ChatJson.MAPPER.writeValueAsString(
+                result.missingConversationKeys == null
+                        ? Collections.emptyMap()
+                        : result.missingConversationKeys);
+        String outJson;
+        try (Memory j = FfiStrings.utf8(json)) {
+            outJson = FfiStrings.consume(
+                    ChatNative.INSTANCE.chat_xdk_missing_conversation_keys(handle, j));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        JsonNode root = ChatJson.MAPPER.readTree(outJson);
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        if (root != null && root.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> e = fields.next();
+                List<String> versions = new ArrayList<>();
+                if (e.getValue() != null && e.getValue().isArray()) {
+                    for (JsonNode v : e.getValue()) {
+                        versions.add(v.asText());
+                    }
+                }
+                out.put(e.getKey(), versions);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Force-fetch conversation keys via the registered {@link ConversationKeyResolver} (bypassing
+     * cooldown and chunking {@code keyVersions} in batches of 20), verify them, and store them.
+     */
+    public AddConversationKeysResult refreshConversationKeys(
+            String conversationId, List<String> keyVersions) throws Exception {
+        throwIfDisposed();
+        Objects.requireNonNull(conversationId, "conversationId");
+        ConversationKeyResolver resolver = conversationKeyResolver;
+        if (resolver == null) {
+            throw new ChatXdkException(
+                    ChatXdkException.Kind.INVALID_STATE,
+                    "cannot refresh conversation keys without a resolve_conversation_keys hook; pass keys directly or call setResolveConversationKeys");
+        }
+        String planJson;
+        if (keyVersions == null) {
+            try (Memory cid = FfiStrings.utf8(conversationId)) {
+                planJson = FfiStrings.consume(
+                        ChatNative.INSTANCE.chat_xdk_prepare_conversation_keys_refresh(handle, cid, null));
+            } finally {
+                NativeCleaner.reachabilityFence(this);
+            }
+        } else {
+            String versJson = ChatJson.MAPPER.writeValueAsString(keyVersions);
+            try (Memory cid = FfiStrings.utf8(conversationId);
+                    Memory vj = FfiStrings.utf8(versJson)) {
+                planJson = FfiStrings.consume(
+                        ChatNative.INSTANCE.chat_xdk_prepare_conversation_keys_refresh(handle, cid, vj));
+            } finally {
+                NativeCleaner.reachabilityFence(this);
+            }
+        }
+        JsonNode plan = ChatJson.MAPPER.readTree(planJson);
+        String restId = plan.path("conversation_id").asText();
+        List<ConversationKeyRecord> allRecords = new ArrayList<>();
+        JsonNode batches = plan.get("batches");
+        if (batches != null && batches.isArray()) {
+            for (JsonNode batchNode : batches) {
+                List<String> batch = new ArrayList<>();
+                if (batchNode != null && batchNode.isArray()) {
+                    for (JsonNode v : batchNode) {
+                        batch.add(v.asText());
+                    }
+                }
+                List<ConversationKeyRecord> fetched = resolver.resolve(restId, batch);
+                if (fetched != null) {
+                    allRecords.addAll(fetched);
+                }
+            }
+        }
+        return addConversationKeys(allRecords);
+    }
+
+    /**
+     * Force-fetch public keys via the registered {@link PublicKeyResolver}, bypassing cooldown.
+     */
+    public void refreshPublicKeys(List<String> userIds) throws Exception {
+        throwIfDisposed();
+        if (userIds == null || userIds.isEmpty()) {
+            return;
+        }
+        PublicKeyResolver resolver = publicKeyResolver;
+        if (resolver == null) {
+            throw new ChatXdkException(
+                    ChatXdkException.Kind.INVALID_STATE,
+                    "cannot refresh public keys without a resolve_public_keys hook; call addPublicKeys or setResolvePublicKeys");
+        }
+        String json = ChatJson.MAPPER.writeValueAsString(userIds);
+        try (Memory j = FfiStrings.utf8(json)) {
+            FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_clear_public_key_lookups(handle, j));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        addPublicKeys(resolver.resolve(userIds));
+    }
+
+    private ObjectNode buildRecoverSendJson(
+            RecoverSendParams parameters, List<ConversationKeyRecord> resolvedKeys) {
+        ObjectNode n = ChatJson.MAPPER.createObjectNode();
+        n.put("conversation_id", parameters.conversationId);
+        n.put("problem", parameters.problem);
+        if (parameters.memberIds != null) {
+            n.set("member_ids", ChatJson.MAPPER.valueToTree(parameters.memberIds));
+        }
+        List<ConversationKeyRecord> keys =
+                resolvedKeys != null ? resolvedKeys : parameters.conversationKeys;
+        if (keys != null) {
+            n.set("conversation_keys", ChatJson.MAPPER.valueToTree(keys));
+        }
+        if (parameters.publicKeys != null) {
+            n.set("public_keys", ChatJson.MAPPER.valueToTree(parameters.publicKeys));
+        }
+        if (parameters.senderId != null) {
+            n.put("sender_id", parameters.senderId);
+        }
+        if (parameters.signingKeyVersion != null) {
+            n.put("signing_key_version", parameters.signingKeyVersion);
+        }
+        if (parameters.conversationKeyVersion != null) {
+            n.put("conversation_key_version", parameters.conversationKeyVersion);
+        }
+        return n;
+    }
+
+    /**
+     * Recover from a {@code POST /2/chat/conversations/:id/messages} send problem
+     * ({@code conversation-key-out-of-date} or {@code recipient-key-changed}).
+     */
+    public SendRecovery recoverSend(RecoverSendParams parameters) throws Exception {
+        throwIfDisposed();
+        Objects.requireNonNull(parameters, "parameters");
+        String initialJson = ChatJson.MAPPER.writeValueAsString(buildRecoverSendJson(parameters, null));
+        String planJson;
+        try (Memory j = FfiStrings.utf8(initialJson)) {
+            planJson = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_prepare_send_recovery(handle, j));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        JsonNode plan = ChatJson.MAPPER.readTree(planJson);
+        List<ConversationKeyRecord> resolvedKeys = null;
+        if (plan.hasNonNull("need_conversation_keys")) {
+            ConversationKeyResolver resolver = conversationKeyResolver;
+            if (resolver == null) {
+                throw new ChatXdkException(
+                        ChatXdkException.Kind.INVALID_STATE,
+                        "cannot recover from conversation-key-out-of-date without conversationKeys or a setResolveConversationKeys resolver");
+            }
+            resolvedKeys = resolver.resolve(
+                    plan.get("need_conversation_keys").asText(), Collections.<String>emptyList());
+            if (resolvedKeys == null) {
+                resolvedKeys = Collections.emptyList();
+            }
+        }
+        JsonNode needPk = plan.get("need_public_keys");
+        if (needPk != null && needPk.isArray() && needPk.size() > 0) {
+            if (publicKeyResolver == null) {
+                throw new ChatXdkException(
+                        ChatXdkException.Kind.INVALID_STATE,
+                        "cannot recover from recipient-key-changed without publicKeys or a setResolvePublicKeys resolver");
+            }
+            List<String> uids = new ArrayList<>();
+            for (JsonNode uid : needPk) {
+                uids.add(uid.asText());
+            }
+            refreshPublicKeys(uids);
+        }
+        List<ConversationKeyRecord> effectiveKeys =
+                resolvedKeys != null ? resolvedKeys : parameters.conversationKeys;
+        if (effectiveKeys != null && !effectiveKeys.isEmpty() && publicKeyResolver != null) {
+            addConversationKeys(effectiveKeys);
+        }
+        String finalJson = ChatJson.MAPPER.writeValueAsString(
+                buildRecoverSendJson(parameters, resolvedKeys));
+        String outJson;
+        try (Memory j = FfiStrings.utf8(finalJson)) {
+            outJson = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_recover_send(handle, j));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        JsonNode root = ChatJson.MAPPER.readTree(outJson);
+        SendRecovery out = new SendRecovery();
+        out.action = root.path("action").asText("");
+        out.conversationKeyVersion = root.path("conversation_key_version").asText("");
+        if (root.hasNonNull("conversation_keys")) {
+            out.conversationKeys = parseAddConversationKeysResult(
+                    ChatJson.MAPPER.writeValueAsString(root.get("conversation_keys")));
+        }
+        if (root.hasNonNull("key_change")) {
+            out.keyChange = ChatJson.MAPPER.treeToValue(
+                    root.get("key_change"), PreparedConversationChange.class);
+        }
+        return out;
+    }
+
+    private void resolveConversationKeyFor(String conversationId) throws Exception {
+        ConversationKeyResolver resolver = conversationKeyResolver;
+        if (resolver == null || conversationId == null || conversationId.isEmpty()) {
+            return;
+        }
+        String restJson;
+        try (Memory cid = FfiStrings.utf8(conversationId)) {
+            restJson = FfiStrings.consume(
+                    ChatNative.INSTANCE.chat_xdk_needs_conversation_key(handle, cid));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        JsonNode restNode = ChatJson.MAPPER.readTree(restJson);
+        if (restNode == null || restNode.isNull()) {
+            return;
+        }
+        addConversationKeys(resolver.resolve(restNode.asText(), Collections.<String>emptyList()));
+    }
+
+    private void resolveConversationKeyForEvent(String eventB64) throws Exception {
+        ConversationKeyResolver resolver = conversationKeyResolver;
+        if (resolver == null || eventB64 == null || eventB64.isEmpty()) {
+            return;
+        }
+        String needJson;
+        try (Memory ev = FfiStrings.utf8(eventB64)) {
+            needJson = FfiStrings.consume(
+                    ChatNative.INSTANCE.chat_xdk_needs_conversation_key_for_event(handle, ev));
+        } finally {
+            NativeCleaner.reachabilityFence(this);
+        }
+        JsonNode needNode = ChatJson.MAPPER.readTree(needJson);
+        if (needNode == null || needNode.isNull()) {
+            return;
+        }
+        String restId = needNode.path("conversation_id").asText();
+        String ver = needNode.path("conversation_key_version").asText();
+        addConversationKeys(resolver.resolve(restId, Collections.singletonList(ver)));
+    }
+
+    private void resolveConversationKeyForEventUnchecked(String eventB64) {
+        try {
+            resolveConversationKeyForEvent(eventB64);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
         }
     }
 
@@ -718,16 +1069,36 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
         DecryptEventsResult result = decryptEventsOnce(parameters);
-        PublicKeyResolver resolver = publicKeyResolver;
-        if (resolver == null || (parameters.signingKeys != null && !parameters.signingKeys.isEmpty())) {
-            return result;
+        PublicKeyResolver pkResolver = publicKeyResolver;
+        ConversationKeyResolver ckResolver = conversationKeyResolver;
+        for (int pass = 0; pass < 2; pass++) {
+            boolean fetched = false;
+            if (pkResolver != null
+                    && (parameters.signingKeys == null || parameters.signingKeys.isEmpty())) {
+                List<String> missing = missingPublicKeys(result);
+                if (!missing.isEmpty()) {
+                    addPublicKeys(pkResolver.resolve(missing));
+                    fetched = true;
+                }
+            }
+            if (ckResolver != null) {
+                Map<String, List<String>> missingKeys = missingConversationKeys(result);
+                for (Map.Entry<String, List<String>> entry : missingKeys.entrySet()) {
+                    List<String> versions = entry.getValue();
+                    for (int i = 0; i < versions.size(); i += 20) {
+                        int end = Math.min(i + 20, versions.size());
+                        addConversationKeys(
+                                ckResolver.resolve(entry.getKey(), versions.subList(i, end)));
+                        fetched = true;
+                    }
+                }
+            }
+            if (!fetched) {
+                break;
+            }
+            result = decryptEventsOnce(parameters);
         }
-        List<String> missing = missingPublicKeys(result);
-        if (missing.isEmpty()) {
-            return result;
-        }
-        addPublicKeys(resolver.resolve(missing));
-        return decryptEventsOnce(parameters);
+        return result;
     }
 
     /** Decrypt a batch with the signing keys the params pass, or the stored ones when they pass none. */
@@ -767,6 +1138,8 @@ public final class Chat implements AutoCloseable {
                     parseIndexed(root.get("undecryptable_key_changes"), UndecryptableKeyChange.class);
             out.rejectedSigningKeys = parseIndexed(root.get("rejected_signing_keys"), RejectedSigningKey.class);
             out.missingSigningKeys = parseIndexed(root.get("missing_signing_keys"), MissingSigningKey.class);
+            out.missingConversationKeys =
+                    parseIndexed(root.get("missing_conversation_keys"), MissingConversationKey.class);
             return out;
         } finally {
             NativeCleaner.reachabilityFence(this);
@@ -937,6 +1310,10 @@ public final class Chat implements AutoCloseable {
     public PreparedGroupMetadataChange prepareGroupTitleChange(GroupTitleChangeParams parameters)
             throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callMetadataChange(
                 buildPrepareGroupTitleChangeJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_title_change);
@@ -955,6 +1332,9 @@ public final class Chat implements AutoCloseable {
     public PreparedAction prepareGroupAvatarChange(GroupAvatarChangeParams parameters)
             throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty()) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callAction(
                 buildPrepareGroupAvatarChangeJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_avatar_change);
@@ -964,6 +1344,10 @@ public final class Chat implements AutoCloseable {
     public PreparedGroupMetadataChange prepareGroupDescriptionChange(
             GroupDescriptionChangeParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callMetadataChange(
                 buildPrepareGroupDescriptionChangeJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_description_change);
@@ -1126,6 +1510,10 @@ public final class Chat implements AutoCloseable {
      */
     public SendPayload encryptMessage(EncryptMessageParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callEncrypt(buildEncryptMessageJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_message);
     }
 
@@ -1136,6 +1524,10 @@ public final class Chat implements AutoCloseable {
      */
     public SendPayload encryptForward(EncryptForwardParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callEncrypt(buildEncryptForwardJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_forward);
     }
 
@@ -1146,24 +1538,52 @@ public final class Chat implements AutoCloseable {
      */
     public SendPayload encryptReply(EncryptReplyParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyFor(parameters.conversationId);
+        }
         return callEncrypt(buildEncryptReplyJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_reply);
     }
 
     /** Encrypt a reaction-add for the X API. */
     public SendPayload encryptAddReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
+        }
         return callEncrypt(buildReactionJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_add_reaction);
     }
 
     /** Encrypt a reaction-remove for the X API. */
     public SendPayload encryptRemoveReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
+        }
         return callEncrypt(buildReactionJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_remove_reaction);
     }
 
     /** Encrypt a message edit for the X API. */
     public SendPayload encryptEdit(EncryptEditParams parameters) throws Exception {
         throwIfDisposed();
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
+        }
         return callEncrypt(buildEncryptEditJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_edit);
     }
 
@@ -1253,6 +1673,10 @@ public final class Chat implements AutoCloseable {
     public byte[] encryptFile(EncryptFileParams parameters) {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyForEventUnchecked(parameters.eventB64);
+        }
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("file", Base64.getEncoder().encodeToString(parameters.file == null ? new byte[0] : parameters.file));
         n.put("event_b64", parameters.eventB64);
@@ -1294,6 +1718,10 @@ public final class Chat implements AutoCloseable {
     public FileEncryptor fileEncryptor(FileEncryptorParams parameters) {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            resolveConversationKeyForEventUnchecked(parameters.eventB64);
+        }
         try {
             ObjectNode n = ChatJson.MAPPER.createObjectNode();
             n.put("event_b64", parameters.eventB64);

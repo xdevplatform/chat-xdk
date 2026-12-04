@@ -251,6 +251,124 @@ impl Chat {
         Ok(self.inner.missing_public_keys_among(&missing))
     }
 
+    /// Verify and store conversation keys returned by
+    /// ``GET /2/chat/conversations/:id/keys``.
+    pub(crate) fn add_conversation_keys(
+        &self,
+        py: Python<'_>,
+        records: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let parsed = if records.is_none(py) {
+            Vec::new()
+        } else {
+            let val: serde_json::Value = json_field(py, &records, "records")?;
+            bindings::parse_conversation_key_records_value(val).map_err(sdk_err_to_py)?
+        };
+        let result = py.detach(|| self.inner.add_conversation_keys(&parsed));
+        add_conversation_keys_result_to_pydict(py, result)
+    }
+
+    /// Conversation keys missing from a ``decrypt_events`` result, grouped by
+    /// REST-format conversation id (``A-B`` or ``g…``) to deduplicated valid
+    /// key versions.
+    pub(crate) fn missing_conversation_keys(
+        &self,
+        py: Python<'_>,
+        result: &Bound<'_, PyAny>,
+    ) -> PyResult<HashMap<String, Vec<String>>> {
+        let from_result = match result.cast::<pyo3::types::PyDict>() {
+            Ok(result) => result.get_item("missing_conversation_keys")?,
+            Err(_) => None,
+        };
+        let missing = from_result.unwrap_or_else(|| result.clone()).unbind();
+        let missing: Option<HashMap<String, chat_xdk_core::MissingConversationKey>> =
+            json_field(py, &missing, "missing_conversation_keys")?;
+        let missing = bindings::missing_conversation_keys_in_order(missing.unwrap_or_default());
+        Ok(self
+            .inner
+            .missing_conversation_keys_among(&missing)
+            .into_iter()
+            .collect())
+    }
+
+    #[pyo3(name = "_needs_conversation_key", signature = (conversation_id, sender_id=None))]
+    pub(crate) fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String> {
+        self.inner.needs_conversation_key(conversation_id, sender_id)
+    }
+
+    #[pyo3(name = "_needs_conversation_key_for_event")]
+    pub(crate) fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
+    #[pyo3(name = "_prepare_conversation_keys_refresh", signature = (conversation_id, key_versions=None))]
+    pub(crate) fn prepare_conversation_keys_refresh(
+        &self,
+        py: Python<'_>,
+        conversation_id: &str,
+        key_versions: Option<Vec<String>>,
+    ) -> PyResult<Py<PyAny>> {
+        let versions = key_versions.unwrap_or_default();
+        let plan = self
+            .inner
+            .prepare_conversation_keys_refresh(conversation_id, &versions)
+            .map_err(sdk_err_to_py)?;
+        let out = pyo3::types::PyDict::new(py);
+        out.set_item("conversation_id", plan.conversation_id)?;
+        out.set_item("chunks", plan.chunks)?;
+        Ok(out.into())
+    }
+
+    #[pyo3(name = "_clear_public_key_lookups")]
+    pub(crate) fn clear_public_key_lookups(&self, user_ids: Vec<String>) {
+        self.inner.clear_public_key_lookups(&user_ids);
+    }
+
+    #[pyo3(name = "_prepare_send_recovery")]
+    pub(crate) fn prepare_send_recovery(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let (core_params, _) = params.to_core(py)?;
+        let plan = self
+            .inner
+            .prepare_send_recovery(&core_params)
+            .map_err(sdk_err_to_py)?;
+        let out = pyo3::types::PyDict::new(py);
+        let problem_name = match plan.problem {
+            chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "ConversationKeyOutOfDate",
+            chat_xdk_core::SendProblem::RecipientKeyChanged => "RecipientKeyChanged",
+            _ => "Unknown",
+        };
+        out.set_item("problem", problem_name)?;
+        out.set_item("conversation_id", plan.conversation_id)?;
+        out.set_item("fetch_conversation_keys", plan.fetch_conversation_keys)?;
+        out.set_item("fetch_public_keys", plan.fetch_public_keys)?;
+        Ok(out.into())
+    }
+
+    /// Recover from a ``POST /2/chat/conversations/:id/messages`` send problem
+    /// (``conversation-key-out-of-date`` or ``recipient-key-changed``).
+    pub(crate) fn recover_send(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let (core_params, ckey_ver) = params.to_core(py)?;
+        let result = py
+            .detach(|| match ckey_ver.as_deref() {
+                Some(ver) => self.inner.recover_send_with_version(&core_params, ver),
+                None => self.inner.recover_send(&core_params),
+            })
+            .map_err(sdk_err_to_py)?;
+        send_recovery_to_pydict(py, result)
+    }
+
     /// The users whose public keys the prepare call ``call`` would be
     /// missing with ``params``: the members it encrypts its key to who have
     /// no stored public key. Empty when ``params`` passes ``public_keys``.
@@ -551,6 +669,10 @@ impl Chat {
             (
                 "missing_signing_keys",
                 serde_json::to_string(&result.missing_signing_keys),
+            ),
+            (
+                "missing_conversation_keys",
+                serde_json::to_string(&result.missing_conversation_keys),
             ),
         ] {
             let json = json.map_err(internal_err)?;

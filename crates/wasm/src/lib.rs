@@ -38,10 +38,10 @@ use chat_xdk_core::error::{ErrorKind, SdkError};
 
 // Import generated camelCase JS types from core
 use chat_xdk_core::js::{
-    JsEvent, JsMissingSigningKey, JsPreparedAction, JsPreparedConversationChange,
-    JsPreparedGroupMetadataChange, JsPublicKeyInput, JsPublicKeyRegistrationPayload,
-    JsRejectedSigningKey, JsSendPayload, JsSigningKeyEntry, JsUndecryptableKeyChange,
-    JsUnverifiedKeyChange,
+    JsEvent, JsMissingConversationKey, JsMissingSigningKey, JsPreparedAction,
+    JsPreparedConversationChange, JsPreparedGroupMetadataChange, JsPublicKeyInput,
+    JsPublicKeyRegistrationPayload, JsRejectedSigningKey, JsSendPayload, JsSendRecoveryAction,
+    JsSigningKeyEntry, JsUndecryptableKeyChange, JsUnverifiedKeyChange,
 };
 use chat_xdk_core::KeyChangeCall;
 
@@ -535,6 +535,158 @@ impl Chat {
         Ok(missing)
     }
 
+    /// Verify and store conversation keys returned by
+    /// `GET /2/chat/conversations/:id/keys`.
+    ///
+    /// Accepts an array of conversation key records, a full X API response
+    /// envelope (`{ data?, errors?, meta? }`), or `null` / `undefined`.
+    #[wasm_bindgen(js_name = addConversationKeys)]
+    pub fn add_conversation_keys(&self, records: JsValue) -> Result<JsValue, JsValue> {
+        let parsed = parse_js_conversation_key_records(records)?;
+        let result = self.inner.add_conversation_keys(&parsed);
+        add_conversation_keys_result_to_js(result)
+    }
+
+    /// The conversation keys a `decryptEvents` result was missing, grouped by
+    /// REST-format conversation id (`A-B` or `g…`) to deduplicated valid key
+    /// versions.
+    #[wasm_bindgen(js_name = missingConversationKeys)]
+    pub fn missing_conversation_keys(&self, result: JsValue) -> Result<JsValue, JsValue> {
+        let missing_field = js_sys::Reflect::get(&result, &"missingConversationKeys".into())
+            .map_err(|_| invalid_input("Invalid result: pass the result decryptEvents returned"))?;
+        if missing_field.is_null() || missing_field.is_undefined() {
+            return Ok(js_sys::Object::new().into());
+        }
+        let by_index: HashMap<String, JsMissingConversationKey> =
+            serde_wasm_bindgen::from_value(missing_field)
+                .map_err(|e| invalid_input(format!("Invalid missingConversationKeys: {}", e)))?;
+        let missing = bindings::missing_conversation_keys_in_order(by_index);
+        let grouped = self.inner.missing_conversation_keys_among(&missing);
+        let out = js_sys::Object::new();
+        for (conv_id, versions) in grouped {
+            let arr = js_sys::Array::new();
+            for ver in versions {
+                arr.push(&JsValue::from_str(&ver));
+            }
+            js_sys::Reflect::set(&out, &JsValue::from_str(&conv_id), &arr.into())
+                .map_err(|_| internal_error("Failed to set missingConversationKeys entry"))?;
+        }
+        Ok(out.into())
+    }
+
+    #[wasm_bindgen(js_name = needsConversationKey, skip_typescript)]
+    pub fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<String>,
+    ) -> Option<String> {
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id.as_deref())
+    }
+
+    #[wasm_bindgen(js_name = needsConversationKeyForEvent, skip_typescript)]
+    pub fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
+    #[wasm_bindgen(js_name = prepareConversationKeysRefresh, skip_typescript)]
+    pub fn prepare_conversation_keys_refresh(
+        &self,
+        conversation_id: &str,
+        key_versions: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let versions: Vec<String> = if key_versions.is_null() || key_versions.is_undefined() {
+            Vec::new()
+        } else {
+            serde_wasm_bindgen::from_value(key_versions)
+                .map_err(|e| invalid_input(format!("Invalid keyVersions: {e}")))?
+        };
+        let plan = self
+            .inner
+            .prepare_conversation_keys_refresh(conversation_id, &versions)
+            .map_err(sdk_err_to_js)?;
+        let out = js_sys::Object::new();
+        js_sys::Reflect::set(
+            &out,
+            &"conversationId".into(),
+            &JsValue::from_str(&plan.conversation_id),
+        )
+        .map_err(|_| internal_error("Failed to set conversationId"))?;
+        let chunks = js_sys::Array::new();
+        for chunk in plan.chunks {
+            let arr = js_sys::Array::new();
+            for ver in chunk {
+                arr.push(&JsValue::from_str(&ver));
+            }
+            chunks.push(&arr.into());
+        }
+        js_sys::Reflect::set(&out, &"chunks".into(), &chunks.into())
+            .map_err(|_| internal_error("Failed to set chunks"))?;
+        Ok(out.into())
+    }
+
+    #[wasm_bindgen(js_name = clearPublicKeyLookups, skip_typescript)]
+    pub fn clear_public_key_lookups(&self, user_ids: JsValue) -> Result<(), JsValue> {
+        if user_ids.is_null() || user_ids.is_undefined() {
+            return Ok(());
+        }
+        let ids: Vec<String> = serde_wasm_bindgen::from_value(user_ids)
+            .map_err(|e| invalid_input(format!("Invalid userIds: {e}")))?;
+        self.inner.clear_public_key_lookups(&ids);
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = prepareSendRecovery, skip_typescript)]
+    pub fn prepare_send_recovery(&self, params: JsValue) -> Result<JsValue, JsValue> {
+        let p: JsRecoverSendParams = from_js_params("recoverSend", params)?;
+        let (core_params, _) = p.into_core()?;
+        let plan = self
+            .inner
+            .prepare_send_recovery(&core_params)
+            .map_err(sdk_err_to_js)?;
+        let out = js_sys::Object::new();
+        let problem_tag = match plan.problem {
+            chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversationKeyOutOfDate",
+            chat_xdk_core::SendProblem::RecipientKeyChanged => "recipientKeyChanged",
+            _ => "unknown",
+        };
+        js_sys::Reflect::set(&out, &"problem".into(), &JsValue::from_str(problem_tag))
+            .map_err(|_| internal_error("Failed to set problem"))?;
+        js_sys::Reflect::set(
+            &out,
+            &"conversationId".into(),
+            &JsValue::from_str(&plan.conversation_id),
+        )
+        .map_err(|_| internal_error("Failed to set conversationId"))?;
+        js_sys::Reflect::set(
+            &out,
+            &"fetchConversationKeys".into(),
+            &JsValue::from_bool(plan.fetch_conversation_keys),
+        )
+        .map_err(|_| internal_error("Failed to set fetchConversationKeys"))?;
+        let fetch_pks = js_sys::Array::new();
+        for uid in plan.fetch_public_keys {
+            fetch_pks.push(&JsValue::from_str(&uid));
+        }
+        js_sys::Reflect::set(&out, &"fetchPublicKeys".into(), &fetch_pks.into())
+            .map_err(|_| internal_error("Failed to set fetchPublicKeys"))?;
+        Ok(out.into())
+    }
+
+    /// Recover from a `POST /2/chat/conversations/:id/messages` send problem
+    /// (`conversation-key-out-of-date` or `recipient-key-changed`).
+    #[wasm_bindgen(js_name = recoverSend)]
+    pub fn recover_send(&self, params: JsValue) -> Result<JsValue, JsValue> {
+        let p: JsRecoverSendParams = from_js_params("recoverSend", params)?;
+        let (core_params, ckey_ver) = p.into_core()?;
+        let version = ckey_ver.unwrap_or_else(now_millis);
+        let recovery = self
+            .inner
+            .recover_send_with_version(&core_params, &version)
+            .map_err(sdk_err_to_js)?;
+        send_recovery_to_js(recovery)
+    }
+
     /// Get current public keys.
     #[wasm_bindgen(js_name = getPublicKeys)]
     pub fn get_public_keys(&self) -> Result<JsValue, JsValue> {
@@ -723,6 +875,17 @@ impl Chat {
             &indexed_object(missing)?,
         )
         .map_err(|_| internal_error("Failed to set missingSigningKeys"))?;
+
+        let missing_ckeys = result
+            .missing_conversation_keys
+            .into_iter()
+            .map(|(index, key)| (index, JsMissingConversationKey::from(key)));
+        js_sys::Reflect::set(
+            &obj,
+            &"missingConversationKeys".into(),
+            &indexed_object(missing_ckeys)?,
+        )
+        .map_err(|_| internal_error("Failed to set missingConversationKeys"))?;
 
         Ok(obj.into())
     }
@@ -2438,6 +2601,151 @@ struct JsDecryptEventParams {
 struct JsDecryptEventsParams {
     events: Vec<String>,
     signing_keys: Option<Vec<JsSigningKeyEntry>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsRecoverSendParams {
+    conversation_id: String,
+    problem: chat_xdk_core::SendProblem,
+    member_ids: Option<Vec<String>>,
+    #[serde(default, with = "serde_wasm_bindgen::preserve")]
+    conversation_keys: JsValue,
+    #[serde(default, with = "serde_wasm_bindgen::preserve")]
+    public_keys: JsValue,
+    sender_id: Option<String>,
+    signing_key_version: Option<String>,
+    conversation_key_version: Option<String>,
+}
+
+impl JsRecoverSendParams {
+    fn into_core(self) -> Result<(chat_xdk_core::RecoverSendParams, Option<String>), JsValue> {
+        let mut params = chat_xdk_core::RecoverSendParams::new(self.conversation_id, self.problem);
+        if let Some(member_ids) = self.member_ids {
+            params = params.with_member_ids(member_ids);
+        }
+        if !self.conversation_keys.is_null() && !self.conversation_keys.is_undefined() {
+            let records = parse_js_conversation_key_records(self.conversation_keys)?;
+            params = params.with_conversation_keys(records);
+        }
+        if !self.public_keys.is_null() && !self.public_keys.is_undefined() {
+            let pks: HashMap<String, Vec<chat_xdk_core::PublicKeyRecord>> =
+                serde_wasm_bindgen::from_value(self.public_keys)
+                    .map_err(|e| invalid_input(format!("Invalid publicKeys: {e}")))?;
+            params = params.with_public_keys(pks);
+        }
+        if let Some(sender_id) = self.sender_id.filter(|s| !s.is_empty()) {
+            params.sender_id = Some(sender_id);
+        }
+        if let Some(ver) = self.signing_key_version.filter(|s| !s.is_empty()) {
+            params.signing_key_version = Some(ver);
+        }
+        let ckey_ver = self.conversation_key_version.filter(|s| !s.is_empty());
+        Ok((params, ckey_ver))
+    }
+}
+
+fn parse_js_conversation_key_records(
+    records: JsValue,
+) -> Result<Vec<chat_xdk_core::ConversationKeyRecord>, JsValue> {
+    if records.is_null() || records.is_undefined() {
+        return Ok(Vec::new());
+    }
+    let val: serde_json::Value = serde_wasm_bindgen::from_value(records)
+        .map_err(|e| invalid_input(format!("Invalid conversation key records: {e}")))?;
+    bindings::parse_conversation_key_records_value(val).map_err(sdk_err_to_js)
+}
+
+fn add_conversation_keys_result_to_js(
+    result: chat_xdk_core::AddConversationKeysResult,
+) -> Result<JsValue, JsValue> {
+    let obj = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &obj,
+        &"conversationKeys".into(),
+        &conversation_keys_object(&result.conversation_keys)?,
+    )
+    .map_err(|_| internal_error("Failed to set conversationKeys"))?;
+
+    let errors_obj = js_sys::Object::new();
+    for (idx, err) in result.errors {
+        js_sys::Reflect::set(
+            &errors_obj,
+            &JsValue::from_f64(idx as f64),
+            &JsValue::from_str(&err),
+        )
+        .map_err(|_| internal_error("Failed to set error"))?;
+    }
+    js_sys::Reflect::set(&obj, &"errors".into(), &errors_obj.into())
+        .map_err(|_| internal_error("Failed to set errors"))?;
+
+    let unverified = result
+        .unverified_key_changes
+        .into_iter()
+        .map(|(index, change)| (index, JsUnverifiedKeyChange::from(change)));
+    js_sys::Reflect::set(
+        &obj,
+        &"unverifiedKeyChanges".into(),
+        &indexed_object(unverified)?,
+    )
+    .map_err(|_| internal_error("Failed to set unverifiedKeyChanges"))?;
+
+    let undecryptable = result
+        .undecryptable_key_changes
+        .into_iter()
+        .map(|(index, change)| (index, JsUndecryptableKeyChange::from(change)));
+    js_sys::Reflect::set(
+        &obj,
+        &"undecryptableKeyChanges".into(),
+        &indexed_object(undecryptable)?,
+    )
+    .map_err(|_| internal_error("Failed to set undecryptableKeyChanges"))?;
+
+    let rejected = result
+        .rejected_signing_keys
+        .into_iter()
+        .map(|(index, key)| (index, JsRejectedSigningKey::from(key)));
+    js_sys::Reflect::set(
+        &obj,
+        &"rejectedSigningKeys".into(),
+        &indexed_object(rejected)?,
+    )
+    .map_err(|_| internal_error("Failed to set rejectedSigningKeys"))?;
+
+    let missing = result
+        .missing_signing_keys
+        .into_iter()
+        .map(|(index, key)| (index, JsMissingSigningKey::from(key)));
+    js_sys::Reflect::set(&obj, &"missingSigningKeys".into(), &indexed_object(missing)?)
+        .map_err(|_| internal_error("Failed to set missingSigningKeys"))?;
+
+    Ok(obj.into())
+}
+
+fn send_recovery_to_js(recovery: chat_xdk_core::SendRecovery) -> Result<JsValue, JsValue> {
+    let obj = js_sys::Object::new();
+    let action_val = to_js_value(&JsSendRecoveryAction::from(recovery.action))?;
+    js_sys::Reflect::set(&obj, &"action".into(), &action_val)
+        .map_err(|_| internal_error("Failed to set action"))?;
+    js_sys::Reflect::set(
+        &obj,
+        &"conversationKeyVersion".into(),
+        &JsValue::from_str(&recovery.conversation_key_version),
+    )
+    .map_err(|_| internal_error("Failed to set conversationKeyVersion"))?;
+    if let Some(ckeys) = recovery.conversation_keys {
+        js_sys::Reflect::set(
+            &obj,
+            &"conversationKeys".into(),
+            &add_conversation_keys_result_to_js(ckeys)?,
+        )
+        .map_err(|_| internal_error("Failed to set conversationKeys"))?;
+    }
+    if let Some(kc) = recovery.key_change {
+        js_sys::Reflect::set(&obj, &"keyChange".into(), &prepared_change_to_js(kc)?)
+            .map_err(|_| internal_error("Failed to set keyChange"))?;
+    }
+    Ok(obj.into())
 }
 
 // Byte fields stay JS values so they are copied in one step rather than

@@ -344,7 +344,118 @@ export interface DecryptEventsResult {
    * keys for from this map.
    */
   missingSigningKeys: { [index: string]: MissingSigningKey };
+  /**
+   * Event index → conversation key version needed by the event that was
+   * neither in the batch nor in the key cache. missingConversationKeys reads
+   * the conversations and key versions to fetch from this map.
+   */
+  missingConversationKeys: { [index: string]: MissingConversationKey };
 }
+
+/**
+ * A conversation key version an event of a batch needed that was neither in
+ * the batch nor in the key cache.
+ */
+export interface MissingConversationKey {
+  /** Conversation id (canonical `A:B` or `g…`). */
+  conversationId: string;
+  /** Conversation key version the event was encrypted under. */
+  conversationKeyVersion: string;
+}
+
+/**
+ * One conversation key record as returned in `data[]` by
+ * `GET /2/chat/conversations/:id/keys`.
+ */
+export interface ConversationKeyRecord {
+  key_version?: string | number | null;
+  conversation_id?: string | null;
+  encoded_event?: string | null;
+  keyVersion?: string | number | null;
+  conversationId?: string | null;
+  encodedEvent?: string | null;
+  [field: string]: any;
+}
+
+/**
+ * Input accepted by `addConversationKeys` and `resolveConversationKeys`:
+ * either an array of records or a full X API response envelope
+ * (`{ data?, errors?, meta? }`, including 200-with-errors responses omitting
+ * `data`).
+ */
+export type ConversationKeyRecordsInput =
+  | ConversationKeyRecord[]
+  | { data?: ConversationKeyRecord[] | null; errors?: unknown[]; meta?: unknown }
+  | null
+  | undefined;
+
+/**
+ * Result from `addConversationKeys` / `addConversationKeysAsync` /
+ * `refreshConversationKeysAsync`.
+ */
+export interface AddConversationKeysResult {
+  conversationKeys: ConversationKeyResult;
+  errors: { [index: string]: string };
+  unverifiedKeyChanges: { [index: string]: UnverifiedKeyChange };
+  undecryptableKeyChanges: { [index: string]: UndecryptableKeyChange };
+  rejectedSigningKeys: { [index: string]: RejectedSigningKey };
+  missingSigningKeys: { [index: string]: MissingSigningKey };
+}
+
+/**
+ * Send failure problem type from `POST /2/chat/conversations/:id/messages`
+ * (accepts the full `https://api.x.com/2/problems/...` URI, kebab-case slug,
+ * snake_case, camelCase, or PascalCase).
+ */
+export type SendProblem =
+  | "conversation-key-out-of-date"
+  | "https://api.x.com/2/problems/conversation-key-out-of-date"
+  | "conversationKeyOutOfDate"
+  | "recipient-key-changed"
+  | "https://api.x.com/2/problems/recipient-key-changed"
+  | "recipientKeyChanged";
+
+/** Next step after `recoverSend` / `recoverSendAsync` succeeds. */
+export type SendRecoveryAction = "reencrypt" | "rotateKey";
+
+/** Params for `recoverSend` and `recoverSendAsync`. */
+export interface RecoverSendParams {
+  /** Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`). */
+  conversationId: string;
+  /** Problem type returned by `POST /2/chat/conversations/:id/messages`. */
+  problem: SendProblem;
+  /** Group member ids for `recipient-key-changed` in a group conversation. */
+  memberIds?: string[];
+  /** Explicit records or response from `GET /2/chat/conversations/:id/keys`. */
+  conversationKeys?: ConversationKeyRecordsInput;
+  /** Explicit records from `GET /2/users/:id/public_keys`, keyed by user id. */
+  publicKeys?: PublicKeyRecords;
+  /** Optional sender user id override. */
+  senderId?: string | null;
+  /** Optional signing key version override. */
+  signingKeyVersion?: string | null;
+  /** Optional deterministic conversation key version for `recipient-key-changed`. */
+  conversationKeyVersion?: string | null;
+}
+
+/** Outcome of `recoverSend` / `recoverSendAsync`. */
+export interface SendRecovery {
+  action: SendRecoveryAction;
+  conversationKeyVersion: string;
+  conversationKeys?: AddConversationKeysResult;
+  keyChange?: PreparedConversationChange;
+}
+
+/**
+ * A hook that fetches conversation keys from
+ * `GET /2/chat/conversations/:id/keys`. `conversationId` is in REST form
+ * (`A-B` or `g…`); `keyVersions` is empty for the latest key, or at most 20
+ * positive integer strings.
+ */
+export type ResolveConversationKeys = (
+  conversationId: string,
+  keyVersions: string[],
+) => ConversationKeyRecordsInput | Promise<ConversationKeyRecordsInput>;
 
 /**
  * One of a user's public keys, as the X API returns it in the `data` of
@@ -1621,6 +1732,13 @@ export interface CreateChatOptions {
    * }
    */
   resolvePublicKeys?: ResolvePublicKeys | null;
+  /**
+   * Hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, as passed to
+   * `setResolveConversationKeys`. Setting it turns the key cache on
+   * (`setCacheKeys`).
+   */
+  resolveConversationKeys?: ResolveConversationKeys | null;
 }
 
 /**
@@ -1736,6 +1854,26 @@ interface ChatCrypto {
    * members' identity keys from them when they are passed no `publicKeys`.
    */
   addPublicKeys(records: PublicKeyRecords | null | undefined): void;
+
+  /**
+   * Verify and store conversation keys returned by
+   * `GET /2/chat/conversations/:id/keys` (array of records or full API
+   * response envelope).
+   */
+  addConversationKeys(records: ConversationKeyRecordsInput): AddConversationKeysResult;
+
+  /**
+   * Conversation keys missing from a `decryptEvents` result, grouped by
+   * REST-format conversation id (`A-B` or `g…`) to deduplicated valid key
+   * versions.
+   */
+  missingConversationKeys(result: DecryptEventsResult): { [conversationId: string]: string[] };
+
+  /**
+   * Recover from a `POST /2/chat/conversations/:id/messages` send problem
+   * (`conversation-key-out-of-date` or `recipient-key-changed`).
+   */
+  recoverSend(params: RecoverSendParams): SendRecovery;
 
   /** Get current public keys. */
   getPublicKeys(): PublicKeys;
@@ -2208,6 +2346,61 @@ export declare class ChatWithJuicebox implements ChatCrypto {
    * function or `null`.
    */
   setResolvePublicKeys(resolvePublicKeys: ResolvePublicKeys | null): void;
+
+  /**
+   * Set the hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, or remove it with `null`.
+   * Setting a hook turns the key cache on (`setCacheKeys`).
+   */
+  setResolveConversationKeys(resolveConversationKeys: ResolveConversationKeys | null): void;
+
+  /**
+   * Verify and store conversation keys from `GET /2/chat/conversations/:id/keys`,
+   * resolving missing signer public keys through `resolvePublicKeys` when set.
+   */
+  addConversationKeysAsync(records: ConversationKeyRecordsInput): Promise<AddConversationKeysResult>;
+
+  /**
+   * Force-fetch conversation keys through `resolveConversationKeys` (empty
+   * `keyVersions` for latest, or specific versions chunked to at most 20),
+   * verify them, and store them.
+   */
+  refreshConversationKeysAsync(
+    conversationId: string,
+    keyVersions?: string[],
+  ): Promise<AddConversationKeysResult>;
+
+  /**
+   * Force-fetch users' public keys through `resolvePublicKeys` (bypassing
+   * cooldown) and add them to the store.
+   */
+  refreshPublicKeysAsync(userIds: string[]): Promise<void>;
+
+  /**
+   * Recover from a `POST /2/chat/conversations/:id/messages` send problem
+   * (`conversation-key-out-of-date` or `recipient-key-changed`), invoking
+   * `resolveConversationKeys` / `resolvePublicKeys` when explicit keys are
+   * not supplied.
+   */
+  recoverSendAsync(params: RecoverSendParams): Promise<SendRecovery>;
+
+  encryptMessageAsync(params: EncryptMessageParams): Promise<SendPayload>;
+  encryptForwardAsync(params: EncryptForwardParams): Promise<SendPayload>;
+  encryptReplyAsync(params: EncryptReplyParams): Promise<SendPayload>;
+  encryptAddReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+  encryptRemoveReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+  encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
+  encryptFileAsync(params: EncryptFileParams): Promise<Uint8Array>;
+  fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
+  prepareGroupTitleChangeAsync(params: GroupTitleChangeParams): Promise<PreparedGroupMetadataChange>;
+  prepareGroupDescriptionChangeAsync(
+    params: GroupDescriptionChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+  prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
+
+  missingConversationKeys(result: DecryptEventsResult): { [conversationId: string]: string[] };
+  addConversationKeys(records: ConversationKeyRecordsInput): AddConversationKeysResult;
+  recoverSend(params: RecoverSendParams): SendRecovery;
 
   /**
    * The users whose public keys a decryptEvents result was missing: the

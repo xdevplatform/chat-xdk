@@ -333,6 +333,82 @@ type DecryptEventsResult struct {
 	UndecryptableKeyChanges map[string]UndecryptableKeyChange `json:"undecryptable_key_changes"`
 	RejectedSigningKeys     map[string]RejectedSigningKey     `json:"rejected_signing_keys"`
 	MissingSigningKeys      map[string]MissingSigningKey      `json:"missing_signing_keys"`
+	MissingConversationKeys map[string]MissingConversationKey `json:"missing_conversation_keys"`
+}
+
+// ConversationKeyRecord is one item of GET /2/chat/conversations/:id/keys's data array.
+type ConversationKeyRecord struct {
+	KeyVersion     string `json:"key_version"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	EncodedEvent   string `json:"encoded_event"`
+}
+
+// UnmarshalJSON accepts key_version as a JSON string or integer and ignores extra fields.
+func (r *ConversationKeyRecord) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		KeyVersion     keyVersion `json:"key_version"`
+		ConversationID string     `json:"conversation_id"`
+		EncodedEvent   string     `json:"encoded_event"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*r = ConversationKeyRecord{
+		KeyVersion:     string(wire.KeyVersion),
+		ConversationID: wire.ConversationID,
+		EncodedEvent:   wire.EncodedEvent,
+	}
+	return nil
+}
+
+// MissingConversationKey names a conversation and key version a DecryptEvents batch lacked.
+type MissingConversationKey struct {
+	ConversationID         string `json:"conversation_id"`
+	ConversationKeyVersion string `json:"conversation_key_version"`
+}
+
+// AddConversationKeysResult is returned by AddConversationKeys and RefreshConversationKeys.
+type AddConversationKeysResult struct {
+	ConversationKeys        ConversationKeyBundle             `json:"conversation_keys"`
+	Errors                  map[string]string                 `json:"errors"`
+	UnverifiedKeyChanges    map[string]UnverifiedKeyChange    `json:"unverified_key_changes"`
+	UndecryptableKeyChanges map[string]UndecryptableKeyChange `json:"undecryptable_key_changes"`
+	RejectedSigningKeys     map[string]RejectedSigningKey     `json:"rejected_signing_keys"`
+	MissingSigningKeys      map[string]MissingSigningKey      `json:"missing_signing_keys"`
+}
+
+// Send problem types returned by POST /2/chat/conversations/:id/messages.
+const (
+	SendProblemConversationKeyOutOfDate = "conversation-key-out-of-date"
+	SendProblemRecipientKeyChanged      = "recipient-key-changed"
+)
+
+// SendRecoveryAction describes what the caller should do after RecoverSend.
+type SendRecoveryAction string
+
+const (
+	SendRecoveryActionReencrypt SendRecoveryAction = "Reencrypt"
+	SendRecoveryActionRotateKey SendRecoveryAction = "RotateKey"
+)
+
+// RecoverSendParams are the parameters for RecoverSend.
+type RecoverSendParams struct {
+	ConversationID         string                       `json:"conversation_id"`
+	Problem                string                       `json:"problem"`
+	MemberIDs              []string                     `json:"member_ids,omitempty"`
+	ConversationKeys       []ConversationKeyRecord      `json:"conversation_keys,omitempty"`
+	PublicKeys             map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
+	SenderID               string                       `json:"sender_id,omitempty"`
+	SigningKeyVersion      string                       `json:"signing_key_version,omitempty"`
+	ConversationKeyVersion string                       `json:"conversation_key_version,omitempty"`
+}
+
+// SendRecovery is returned by RecoverSend.
+type SendRecovery struct {
+	Action                 SendRecoveryAction          `json:"action"`
+	ConversationKeyVersion string                      `json:"conversation_key_version"`
+	ConversationKeys       *AddConversationKeysResult  `json:"conversation_keys,omitempty"`
+	KeyChange              *PreparedConversationChange `json:"key_change,omitempty"`
 }
 
 // PreparedConversationChange is returned by PrepareConversationKeyChange,

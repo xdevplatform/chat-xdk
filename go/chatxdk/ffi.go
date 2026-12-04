@@ -588,3 +588,59 @@ func ffiMatchesRegisteredKey(h handle, publicKeyB64 string) (bool, error) {
 	defer C.free(unsafe.Pointer(cPK))
 	return ffiBool(C.chat_xdk_matches_registered_key(h, cPK))
 }
+
+// conversation keys & send recovery
+
+func ffiAddConversationKeys(h handle, recordsJSON string) (string, error) {
+	c := C.CString(recordsJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_add_conversation_keys(h, c))
+}
+
+func ffiMissingConversationKeys(h handle, missingJSON string) (string, error) {
+	c := C.CString(missingJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_missing_conversation_keys(h, c))
+}
+
+func ffiNeedsConversationKey(h handle, conversationID string) (string, error) {
+	c := C.CString(conversationID)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_needs_conversation_key(h, c))
+}
+
+func ffiNeedsConversationKeyForEvent(h handle, eventB64 string) (string, error) {
+	c := C.CString(eventB64)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_needs_conversation_key_for_event(h, c))
+}
+
+func ffiPrepareConversationKeysRefresh(h handle, conversationID string, keyVersionsJSON *string) (string, error) {
+	cID := C.CString(conversationID)
+	defer C.free(unsafe.Pointer(cID))
+	var cVers *C.char
+	if keyVersionsJSON != nil {
+		cVers = C.CString(*keyVersionsJSON)
+		defer C.free(unsafe.Pointer(cVers))
+	}
+	return ffiResult(C.chat_xdk_prepare_conversation_keys_refresh(h, cID, cVers))
+}
+
+func ffiClearPublicKeyLookups(h handle, userIDsJSON string) error {
+	c := C.CString(userIDsJSON)
+	defer C.free(unsafe.Pointer(c))
+	_, err := ffiResult(C.chat_xdk_clear_public_key_lookups(h, c))
+	return err
+}
+
+func ffiPrepareSendRecovery(h handle, paramsJSON string) (string, error) {
+	c := C.CString(paramsJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_prepare_send_recovery(h, c))
+}
+
+func ffiRecoverSend(h handle, paramsJSON string) (string, error) {
+	c := C.CString(paramsJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_recover_send(h, c))
+}

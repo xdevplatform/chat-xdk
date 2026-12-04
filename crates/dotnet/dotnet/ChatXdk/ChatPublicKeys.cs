@@ -29,14 +29,42 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var result = DecryptEvents(parameters);
-            var resolve = _resolvePublicKeys;
-            if (resolve == null || parameters.SigningKeys is { Count: > 0 })
-                return result;
-            var missing = MissingPublicKeys(result);
-            if (missing.Count == 0)
-                return result;
-            await ResolveAsync(resolve, missing).ConfigureAwait(false);
-            return DecryptEvents(parameters);
+            var pkResolve = _resolvePublicKeys;
+            var ckResolve = _resolveConversationKeys;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var fetched = false;
+                if (pkResolve != null && !(parameters.SigningKeys is { Count: > 0 }))
+                {
+                    var missing = MissingPublicKeys(result);
+                    if (missing.Count > 0)
+                    {
+                        await ResolveAsync(pkResolve, missing).ConfigureAwait(false);
+                        fetched = true;
+                    }
+                }
+                if (ckResolve != null)
+                {
+                    var missingKeys = MissingConversationKeys(result);
+                    foreach (var entry in missingKeys)
+                    {
+                        var versions = entry.Value;
+                        for (var i = 0; i < versions.Count; i += 20)
+                        {
+                            var count = Math.Min(20, versions.Count - i);
+                            var batch = versions.GetRange(i, count);
+                            var pending = ckResolve(entry.Key, batch);
+                            var fetchedRecords = pending == null ? null : await pending.ConfigureAwait(false);
+                            await AddConversationKeysAsync(fetchedRecords).ConfigureAwait(false);
+                            fetched = true;
+                        }
+                    }
+                }
+                if (!fetched)
+                    break;
+                result = DecryptEvents(parameters);
+            }
+            return result;
         }
 
         /// <summary>

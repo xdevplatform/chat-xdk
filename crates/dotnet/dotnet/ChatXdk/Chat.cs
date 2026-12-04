@@ -58,6 +58,7 @@ namespace ChatXdk
         // The hook ResolvePublicKeys holds. Volatile: a call on one thread reads the hook
         // another thread set.
         private volatile Func<IReadOnlyList<string>, Task<IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>>>? _resolvePublicKeys;
+        private volatile Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>>? _resolveConversationKeys;
 
         // Shared JSON options: ignore nulls on write. Property names are
         // snake_case via explicit [JsonPropertyName] attributes on each DTO,
@@ -377,6 +378,21 @@ namespace ChatXdk
         }
 
         /// <summary>
+        /// Async hook that fetches conversation keys from <c>GET /2/chat/conversations/:id/keys</c>.
+        /// Setting a non-null hook turns the key cache on (<see cref="SetCacheKeys"/>).
+        /// </summary>
+        public Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>>? ResolveConversationKeys
+        {
+            get => _resolveConversationKeys;
+            set
+            {
+                if (value != null)
+                    SetCacheKeys(true);
+                _resolveConversationKeys = value;
+            }
+        }
+
+        /// <summary>
         /// Add users' public keys to the stored signing keys, as <see cref="AddSigningKeys"/>
         /// adds entries: <paramref name="records"/> holds, by user id, the records
         /// <c>GET /2/users/{id}/public_keys</c> returns for that user.
@@ -447,6 +463,322 @@ namespace ChatXdk
                 usersJson = ConsumeResult(NativeMethods.chat_xdk_missing_public_keys(_handle, jsonPtr));
             GC.KeepAlive(this);
             return ParseUserIds(usersJson);
+        }
+
+        internal IReadOnlyList<string> MissingPublicKeysFromMap(IReadOnlyDictionary<string, MissingSigningKey> missingSigningKeys)
+        {
+            ThrowIfDisposed();
+            if (missingSigningKeys.Count == 0)
+                return Array.Empty<string>();
+            var missing = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var entry in missingSigningKeys)
+            {
+                missing[entry.Key] = new Dictionary<string, string>
+                {
+                    ["user_id"] = entry.Value.UserId,
+                    ["public_key_version"] = entry.Value.PublicKeyVersion,
+                };
+            }
+            var jsonBytes = Utf8Z(JsonSerializer.Serialize(missing, JsonOpts));
+            string usersJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                usersJson = ConsumeResult(NativeMethods.chat_xdk_missing_public_keys(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            return ParseUserIds(usersJson);
+        }
+
+        private static AddConversationKeysResult ParseAddConversationKeysResult(JsonElement root)
+        {
+            var bundle = ParseConversationKeyBundle(root.GetProperty("conversation_keys"));
+
+            var errors = new Dictionary<string, string>();
+            foreach (var prop in root.GetProperty("errors").EnumerateObject())
+                errors[prop.Name] = prop.Value.GetString() ?? "";
+
+            var unverifiedKeyChanges = new Dictionary<string, UnverifiedKeyChange>();
+            foreach (var prop in root.GetProperty("unverified_key_changes").EnumerateObject())
+            {
+                var el = prop.Value;
+                unverifiedKeyChanges[prop.Name] = new UnverifiedKeyChange
+                {
+                    Reason = (UnverifiedKeyChangeReason)Enum.Parse(
+                        typeof(UnverifiedKeyChangeReason), el.GetProperty("reason").GetString()!),
+                    KeyDropped = el.GetProperty("key_dropped").GetBoolean(),
+                    ConversationId = el.GetProperty("conversation_id").GetString(),
+                    ConversationKeyVersion = el.GetProperty("conversation_key_version").GetString()!,
+                    SenderId = el.GetProperty("sender_id").GetString(),
+                    PublicKeyVersion = el.GetProperty("public_key_version").GetString(),
+                };
+            }
+
+            var undecryptableKeyChanges = new Dictionary<string, UndecryptableKeyChange>();
+            foreach (var prop in root.GetProperty("undecryptable_key_changes").EnumerateObject())
+            {
+                var el = prop.Value;
+                undecryptableKeyChanges[prop.Name] = new UndecryptableKeyChange
+                {
+                    Reason = (UndecryptableKeyChangeReason)Enum.Parse(
+                        typeof(UndecryptableKeyChangeReason), el.GetProperty("reason").GetString()!),
+                    ConversationId = el.GetProperty("conversation_id").GetString(),
+                    ConversationKeyVersion = el.GetProperty("conversation_key_version").GetString()!,
+                    SenderId = el.GetProperty("sender_id").GetString(),
+                };
+            }
+
+            var rejectedSigningKeys = new Dictionary<string, RejectedSigningKey>();
+            foreach (var prop in root.GetProperty("rejected_signing_keys").EnumerateObject())
+            {
+                var el = prop.Value;
+                rejectedSigningKeys[prop.Name] = new RejectedSigningKey
+                {
+                    UserId = el.GetProperty("user_id").GetString()!,
+                    PublicKeyVersion = el.GetProperty("public_key_version").GetString()!,
+                };
+            }
+
+            var missingSigningKeys = new Dictionary<string, MissingSigningKey>();
+            foreach (var prop in root.GetProperty("missing_signing_keys").EnumerateObject())
+            {
+                var el = prop.Value;
+                missingSigningKeys[prop.Name] = new MissingSigningKey
+                {
+                    UserId = el.GetProperty("user_id").GetString()!,
+                    PublicKeyVersion = el.GetProperty("public_key_version").GetString()!,
+                };
+            }
+
+            return new AddConversationKeysResult
+            {
+                ConversationKeys = bundle,
+                Errors = errors,
+                UnverifiedKeyChanges = unverifiedKeyChanges,
+                UndecryptableKeyChanges = undecryptableKeyChanges,
+                RejectedSigningKeys = rejectedSigningKeys,
+                MissingSigningKeys = missingSigningKeys,
+            };
+        }
+
+        /// <summary>
+        /// Verify and store conversation key records from <c>GET /2/chat/conversations/:id/keys</c>.
+        /// </summary>
+        public AddConversationKeysResult AddConversationKeys(IReadOnlyList<ConversationKeyRecord>? records)
+        {
+            var json = records == null ? "[]" : JsonSerializer.Serialize(records, JsonOpts);
+            return AddConversationKeysJson(json);
+        }
+
+        /// <summary>
+        /// Verify and store conversation keys directly from a raw
+        /// <c>GET /2/chat/conversations/:id/keys</c> JSON response body (including 200-with-errors
+        /// responses omitting <c>data</c>) or JSON array of records.
+        /// </summary>
+        public AddConversationKeysResult AddConversationKeysJson(string responseJson)
+        {
+            ThrowIfDisposed();
+            var json = string.IsNullOrEmpty(responseJson) ? "[]" : responseJson;
+            var jsonBytes = Utf8Z(json);
+            string resultJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                resultJson = ConsumeResult(NativeMethods.chat_xdk_add_conversation_keys(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(resultJson);
+            return ParseAddConversationKeysResult(doc.RootElement);
+        }
+
+        /// <summary>
+        /// Conversation keys missing from a <see cref="DecryptEvents"/> result, grouped by
+        /// REST-format conversation id to deduplicated valid key versions.
+        /// </summary>
+        public Dictionary<string, List<string>> MissingConversationKeys(DecryptEventsResult result)
+        {
+            ThrowIfDisposed();
+            Compat.ThrowIfNull(result);
+            if (result.MissingConversationKeys.Count == 0)
+                return new Dictionary<string, List<string>>();
+            var payload = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var entry in result.MissingConversationKeys)
+            {
+                payload[entry.Key] = new Dictionary<string, string>
+                {
+                    ["conversation_id"] = entry.Value.ConversationId,
+                    ["conversation_key_version"] = entry.Value.ConversationKeyVersion,
+                };
+            }
+            var jsonBytes = Utf8Z(JsonSerializer.Serialize(payload, JsonOpts));
+            string outJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                outJson = ConsumeResult(NativeMethods.chat_xdk_missing_conversation_keys(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(outJson);
+            var outMap = new Dictionary<string, List<string>>();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                var list = new List<string>();
+                foreach (var v in prop.Value.EnumerateArray())
+                    list.Add(v.GetString() ?? "");
+                outMap[prop.Name] = list;
+            }
+            return outMap;
+        }
+
+        internal string? NeedsConversationKey(string conversationId)
+        {
+            ThrowIfDisposed();
+            var cidBytes = Utf8Z(conversationId);
+            string outJson;
+            fixed (byte* cidPtr = cidBytes)
+                outJson = ConsumeResult(NativeMethods.chat_xdk_needs_conversation_key(_handle, cidPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(outJson);
+            return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
+        }
+
+        internal MissingConversationKey? NeedsConversationKeyForEvent(string eventB64)
+        {
+            ThrowIfDisposed();
+            var evBytes = Utf8Z(eventB64);
+            string outJson;
+            fixed (byte* evPtr = evBytes)
+                outJson = ConsumeResult(NativeMethods.chat_xdk_needs_conversation_key_for_event(_handle, evPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(outJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            return new MissingConversationKey
+            {
+                ConversationId = doc.RootElement.GetProperty("conversation_id").GetString() ?? "",
+                ConversationKeyVersion = doc.RootElement.GetProperty("conversation_key_version").GetString() ?? "",
+            };
+        }
+
+        internal (string ConversationId, List<List<string>> Batches) PrepareConversationKeysRefresh(
+            string conversationId,
+            IReadOnlyList<string>? keyVersions)
+        {
+            ThrowIfDisposed();
+            var cidBytes = Utf8Z(conversationId);
+            string outJson;
+            if (keyVersions == null)
+            {
+                fixed (byte* cidPtr = cidBytes)
+                    outJson = ConsumeResult(NativeMethods.chat_xdk_prepare_conversation_keys_refresh(_handle, cidPtr, null));
+            }
+            else
+            {
+                var versBytes = Utf8Z(JsonSerializer.Serialize(keyVersions, JsonOpts));
+                fixed (byte* cidPtr = cidBytes)
+                fixed (byte* versPtr = versBytes)
+                    outJson = ConsumeResult(NativeMethods.chat_xdk_prepare_conversation_keys_refresh(_handle, cidPtr, versPtr));
+            }
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(outJson);
+            var root = doc.RootElement;
+            var restId = root.GetProperty("conversation_id").GetString() ?? "";
+            var batches = new List<List<string>>();
+            foreach (var b in root.GetProperty("batches").EnumerateArray())
+            {
+                var batch = new List<string>();
+                foreach (var v in b.EnumerateArray())
+                    batch.Add(v.GetString() ?? "");
+                batches.Add(batch);
+            }
+            return (restId, batches);
+        }
+
+        internal void ClearPublicKeyLookups(IReadOnlyList<string> userIds)
+        {
+            ThrowIfDisposed();
+            var jsonBytes = Utf8Z(JsonSerializer.Serialize(userIds, JsonOpts));
+            fixed (byte* jsonPtr = jsonBytes)
+                ConsumeResult(NativeMethods.chat_xdk_clear_public_key_lookups(_handle, jsonPtr));
+            GC.KeepAlive(this);
+        }
+
+        internal static string BuildRecoverSendJson(
+            RecoverSendParams parameters,
+            IReadOnlyList<ConversationKeyRecord>? resolvedKeys = null)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["conversation_id"] = parameters.ConversationId,
+                ["problem"] = parameters.Problem,
+            };
+            if (parameters.MemberIds != null)
+                payload["member_ids"] = parameters.MemberIds;
+            var keys = resolvedKeys ?? parameters.ConversationKeys;
+            if (keys != null)
+                payload["conversation_keys"] = keys;
+            if (parameters.PublicKeys != null)
+                payload["public_keys"] = parameters.PublicKeys;
+            if (parameters.SenderId != null)
+                payload["sender_id"] = parameters.SenderId;
+            if (parameters.SigningKeyVersion != null)
+                payload["signing_key_version"] = parameters.SigningKeyVersion;
+            if (parameters.ConversationKeyVersion != null)
+                payload["conversation_key_version"] = parameters.ConversationKeyVersion;
+            return JsonSerializer.Serialize(payload, JsonOpts);
+        }
+
+        internal (string? NeedConversationKeys, List<string> NeedPublicKeys) PrepareSendRecovery(string paramsJson)
+        {
+            ThrowIfDisposed();
+            var jsonBytes = Utf8Z(paramsJson);
+            string outJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                outJson = ConsumeResult(NativeMethods.chat_xdk_prepare_send_recovery(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(outJson);
+            var root = doc.RootElement;
+            string? needCk = null;
+            if (root.TryGetProperty("need_conversation_keys", out var nck) && nck.ValueKind == JsonValueKind.String)
+                needCk = nck.GetString();
+            var needPk = new List<string>();
+            if (root.TryGetProperty("need_public_keys", out var npk) && npk.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var uid in npk.EnumerateArray())
+                    needPk.Add(uid.GetString() ?? "");
+            }
+            return (needCk, needPk);
+        }
+
+        internal SendRecovery RecoverSendFromJson(string paramsJson)
+        {
+            ThrowIfDisposed();
+            var jsonBytes = Utf8Z(paramsJson);
+            string resultJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                resultJson = ConsumeResult(NativeMethods.chat_xdk_recover_send(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(resultJson);
+            var root = doc.RootElement;
+            var action = (SendRecoveryAction)Enum.Parse(
+                typeof(SendRecoveryAction), root.GetProperty("action").GetString()!);
+            var version = root.GetProperty("conversation_key_version").GetString() ?? "";
+            AddConversationKeysResult? convKeys = null;
+            if (root.TryGetProperty("conversation_keys", out var ckEl) && ckEl.ValueKind == JsonValueKind.Object)
+                convKeys = ParseAddConversationKeysResult(ckEl);
+            PreparedConversationChange? keyChange = null;
+            if (root.TryGetProperty("key_change", out var kcEl) && kcEl.ValueKind == JsonValueKind.Object)
+                keyChange = JsonSerializer.Deserialize<PreparedConversationChange>(kcEl.GetRawText(), JsonOpts);
+            return new SendRecovery
+            {
+                Action = action,
+                ConversationKeyVersion = version,
+                ConversationKeys = convKeys,
+                KeyChange = keyChange,
+            };
+        }
+
+        /// <summary>
+        /// Recover from a <c>POST /2/chat/conversations/:id/messages</c> send problem using
+        /// caller-supplied <see cref="RecoverSendParams.ConversationKeys"/> or
+        /// <see cref="RecoverSendParams.PublicKeys"/>. For hook-based recovery use
+        /// <see cref="RecoverSendAsync"/>.
+        /// </summary>
+        public SendRecovery RecoverSend(RecoverSendParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            return RecoverSendFromJson(BuildRecoverSendJson(parameters));
         }
 
         /// <summary>
@@ -889,6 +1221,20 @@ namespace ChatXdk
                 };
             }
 
+            var missingConversationKeys = new Dictionary<string, MissingConversationKey>();
+            if (root.TryGetProperty("missing_conversation_keys", out var mckEl) && mckEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in mckEl.EnumerateObject())
+                {
+                    var el = prop.Value;
+                    missingConversationKeys[prop.Name] = new MissingConversationKey
+                    {
+                        ConversationId = el.GetProperty("conversation_id").GetString()!,
+                        ConversationKeyVersion = el.GetProperty("conversation_key_version").GetString()!,
+                    };
+                }
+            }
+
             return new DecryptEventsResult
             {
                 Events = events,
@@ -898,6 +1244,7 @@ namespace ChatXdk
                 UndecryptableKeyChanges = undecryptableKeyChanges,
                 RejectedSigningKeys = rejectedSigningKeys,
                 MissingSigningKeys = missingSigningKeys,
+                MissingConversationKeys = missingConversationKeys,
             };
         }
 

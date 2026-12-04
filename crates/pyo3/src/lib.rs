@@ -574,6 +574,7 @@ fn _native(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
     m.add_class::<FileDecryptorParams>()?;
     m.add_class::<EncryptFileWithKeyParams>()?;
     m.add_class::<DecryptFileWithKeyParams>()?;
+    m.add_class::<RecoverSendParams>()?;
 
     // Utility functions
     m.add_function(wrap_pyfunction!(encrypted_file_size, m)?)?;
