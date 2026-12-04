@@ -4,6 +4,26 @@
 
 ### Added
 
+- Conversation key fetch (`GET /2/chat/conversations/:id/keys`) and sender-only
+  send-problem recovery across Rust, JS/WASM (browser and server), Python, Go,
+  JVM, .NET, and Ruby:
+  - `add_conversation_keys` / `set_resolve_conversation_keys` /
+    `missing_conversation_keys` / `refresh_conversation_keys` /
+    `refresh_public_keys`: verifies and decrypts signed `encoded_event`
+    payloads (checking outer `key_version` and `conversation_id` against the
+    signed payload, resolving missing signer public keys automatically,
+    tolerating 200-with-errors envelopes, deduplicating and chunking
+    `key_versions` in batches of 20, and enforcing monotonic conversation-key
+    high-water marks).
+  - `recover_send` (`RecoverSendParams` → `SendRecovery`): handles both
+    `conversation-key-out-of-date` (fetches/verifies newer conversation keys
+    and updates the store for re-encryption) and `recipient-key-changed`
+    (force-refreshes participant public keys and prepares + caches a rotated
+    conversation key change).
+  - Cold-cache conversation-key resolution on encrypt/metadata/file calls and
+    missing-key resolution in `decrypt_events` when a conversation-keys hook is
+    configured.
+
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
   (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
   and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo
