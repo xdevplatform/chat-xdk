@@ -495,6 +495,10 @@ jobs:
             rust_target: x86_64-pc-windows-msvc
             rid: win-x64
             lib: chat_xdk_ffi.dll
+          - runs_on: windows-latest
+            rust_target: i686-pc-windows-msvc
+            rid: win-x86
+            lib: chat_xdk_ffi.dll
     defaults:
       run:
         working-directory: chat-xdk
@@ -551,13 +555,37 @@ jobs:
         run: |
           set -euo pipefail
           base=crates/dotnet/dotnet/ChatXdk/runtimes
-          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64; do
+          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-x86; do
             mkdir -p "$base/$rid/native"
             cp artifacts/dotnet-native-$rid/* "$base/$rid/native/"
           done
           find "$base" -type f
       - name: Pack
         run: dotnet pack crates/dotnet/dotnet/ChatXdk/ChatXdk.csproj -c Release -o nupkg
+      - name: Verify nupkg contents
+        run: |
+          set -euo pipefail
+          pkg="$(ls nupkg/XDevPlatform.ChatXdk.*.nupkg)"
+          contents="$(unzip -Z1 "$pkg")"
+          for entry in \
+            lib/net8.0/ChatXdk.dll \
+            lib/netstandard2.0/ChatXdk.dll \
+            runtimes/osx-arm64/native/libchat_xdk_ffi.dylib \
+            runtimes/osx-x64/native/libchat_xdk_ffi.dylib \
+            runtimes/linux-x64/native/libchat_xdk_ffi.so \
+            runtimes/linux-arm64/native/libchat_xdk_ffi.so \
+            runtimes/win-x64/native/chat_xdk_ffi.dll \
+            runtimes/win-x86/native/chat_xdk_ffi.dll \
+            build/net472/XDevPlatform.ChatXdk.targets \
+            buildTransitive/net472/XDevPlatform.ChatXdk.targets \
+            README.md \
+            THIRD_PARTY_NOTICES.md; do
+            if ! grep -qx "$entry" <<<"$contents"; then
+              echo "::error::$pkg is missing $entry"
+              exit 1
+            fi
+          done
+          echo "Verified $pkg contains both TFMs, all 6 native libraries, and .NET Framework targets"
       - name: NuGet login (OIDC trusted publishing → short-lived key)
         if: ${{ !inputs.dry_run }}
         id: nuget-login

@@ -48,7 +48,7 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | JavaScript / WASM | [`js/`](js) | `@xdevplatform/chat-xdk-server` (WASM) | Node 18+ |
 | Rust | [`rust/`](rust) | `chat-xdk-core` crate | Rust stable |
 | Go | [`go/`](go) | `github.com/xdevplatform/chat-xdk/go/chatxdk` (cgo) | Go 1.21+ |
-| .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ |
+| .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ / .NET Framework 4.7.2+ |
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
 | Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
 

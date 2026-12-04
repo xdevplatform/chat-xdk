@@ -1,5 +1,9 @@
+using System;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ChatXdk
 {
@@ -12,10 +16,17 @@ namespace ChatXdk
     /// </summary>
     internal static class FeatureFetch
     {
-        // The read is anonymous: it stores and sends no cookies, and it follows no redirect, so a
-        // 3xx answer reaches the core as a failed read rather than as a request to another URL.
+        // The read is anonymous: it stores and sends no cookies or credentials, and it follows
+        // no redirect, so a 3xx answer reaches the core as a failed read rather than as a
+        // request to another URL.
         private static readonly HttpClient Http =
-            new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            new(new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseDefaultCredentials = false,
+                PreAuthenticate = false,
+            })
             {
                 Timeout = Timeout.InfiniteTimeSpan,
             };
@@ -77,16 +88,35 @@ namespace ChatXdk
                 using var response = await Http
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
                     .ConfigureAwait(false);
-                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
                 var buffer = new byte[fetch.MaxBytes + 1];
                 var total = 0;
                 int read;
+#if NETSTANDARD2_0
+                // .NET Framework's HttpContent response stream ignores CancellationToken once a
+                // read starts, so dispose the response on cancellation to abort a stalled body.
+                using var cancelRegistration = deadline.Token.Register(() =>
+                {
+                    try { response.Dispose(); } catch (ObjectDisposedException) { }
+                });
+                using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                while (total < buffer.Length
+                    && (read = await stream.ReadAsync(buffer, total, buffer.Length - total, deadline.Token).ConfigureAwait(false)) > 0)
+                {
+                    total += read;
+                }
+                deadline.Token.ThrowIfCancellationRequested();
+                var body = new byte[total];
+                Buffer.BlockCopy(buffer, 0, body, 0, total);
+                return ((int)response.StatusCode, body);
+#else
+                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
                 while (total < buffer.Length
                     && (read = await stream.ReadAsync(buffer.AsMemory(total), deadline.Token).ConfigureAwait(false)) > 0)
                 {
                     total += read;
                 }
                 return ((int)response.StatusCode, buffer[..total]);
+#endif
             }
             catch (Exception)
             {
@@ -107,11 +137,22 @@ namespace ChatXdk
             return json.Length == 0 ? null : JsonSerializer.Deserialize<Fetch>(json);
         }
 
-        private sealed record Fetch(
-            [property: JsonPropertyName("id")] ulong Id,
-            [property: JsonPropertyName("url")] string Url,
-            [property: JsonPropertyName("timeout_ms")] long TimeoutMs,
-            [property: JsonPropertyName("max_bytes")] int MaxBytes,
-            [property: JsonPropertyName("delay_ms")] long DelayMs);
+        private sealed class Fetch
+        {
+            [JsonPropertyName("id")]
+            public ulong Id { get; init; }
+
+            [JsonPropertyName("url")]
+            public string Url { get; init; } = "";
+
+            [JsonPropertyName("timeout_ms")]
+            public long TimeoutMs { get; init; }
+
+            [JsonPropertyName("max_bytes")]
+            public int MaxBytes { get; init; }
+
+            [JsonPropertyName("delay_ms")]
+            public long DelayMs { get; init; }
+        }
     }
 }

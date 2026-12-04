@@ -182,13 +182,13 @@ ruby-test: dotnet-build
 # The native lib must sit next to the test assembly at runtime: build first,
 # stage the lib into the output dir, then run without rebuilding.
 dotnet-test: dotnet-build
-	@NATIVE_LIB=$$(ls target/release/libchat_xdk_ffi.dylib target/release/libchat_xdk_ffi.so target/release/libchat_xdk_ffi.dll 2>/dev/null | head -1); \
+	@NATIVE_LIB=$$(ls target/release/libchat_xdk_ffi.dylib target/release/libchat_xdk_ffi.so target/release/chat_xdk_ffi.dll 2>/dev/null | head -1); \
 	TEST_PROJ=crates/dotnet/dotnet/ChatXdk.Tests/ChatXdk.Tests.csproj; \
 	TEST_DIR=crates/dotnet/dotnet/ChatXdk.Tests/bin/Debug/net8.0; \
 	dotnet build "$$TEST_PROJ" && \
 	mkdir -p "$$TEST_DIR" && \
 	cp "$$NATIVE_LIB" "$$TEST_DIR/" && \
-	dotnet test "$$TEST_PROJ" --no-build
+	dotnet test "$$TEST_PROJ" -f net8.0 --no-build
 
 # Build Python wheel
 wheel:

@@ -688,7 +688,7 @@ namespace ChatXdk
         /// </summary>
         public EntityDescriptor(int start, int end, string entityType)
         {
-            ArgumentNullException.ThrowIfNull(entityType);
+            Compat.ThrowIfNull(entityType);
             Start = start;
             End = end;
             EntityType = entityType;
@@ -833,8 +833,8 @@ namespace ChatXdk
             long? durationMillis,
             string? plaintextSha256)
         {
-            ArgumentNullException.ThrowIfNull(mediaHashKey);
-            ArgumentNullException.ThrowIfNull(filename);
+            Compat.ThrowIfNull(mediaHashKey);
+            Compat.ThrowIfNull(filename);
             return new("media")
             {
                 MediaHashKey = mediaHashKey,
@@ -863,7 +863,7 @@ namespace ChatXdk
             UrlAttachmentImageDescriptor? bannerImage = null,
             UrlAttachmentImageDescriptor? faviconImage = null)
         {
-            ArgumentNullException.ThrowIfNull(url);
+            Compat.ThrowIfNull(url);
             return new("url")
             {
                 Url = url,
@@ -905,8 +905,8 @@ namespace ChatXdk
         /// </summary>
         public UrlAttachmentImageDescriptor(string mediaHashKey, long filesizeBytes, string filename)
         {
-            ArgumentNullException.ThrowIfNull(mediaHashKey);
-            ArgumentNullException.ThrowIfNull(filename);
+            Compat.ThrowIfNull(mediaHashKey);
+            Compat.ThrowIfNull(filename);
             MediaHashKey = mediaHashKey;
             FilesizeBytes = filesizeBytes;
             Filename = filename;

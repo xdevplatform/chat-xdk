@@ -27,7 +27,7 @@ namespace ChatXdk
         /// </summary>
         public async Task<DecryptEventsResult> DecryptEventsAsync(DecryptEventsParams parameters)
         {
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var result = DecryptEvents(parameters);
             var resolve = _resolvePublicKeys;
             if (resolve == null || parameters.SigningKeys is { Count: > 0 })
@@ -55,7 +55,7 @@ namespace ChatXdk
         public async Task<PreparedConversationChange> PrepareConversationKeyChangeAsync(
             ConversationKeyChangeParams parameters)
         {
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
             if (resolve != null && parameters.PublicKeys.Count == 0)
             {
@@ -79,7 +79,7 @@ namespace ChatXdk
         /// </summary>
         public async Task<PreparedConversationChange> PrepareGroupCreateAsync(GroupCreateParams parameters)
         {
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
             if (resolve != null && parameters.PublicKeys.Count == 0)
             {
@@ -103,7 +103,7 @@ namespace ChatXdk
         public async Task<PreparedConversationChange> PrepareGroupMembersChangeAsync(
             GroupMembersChangeParams parameters)
         {
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
             if (resolve != null && parameters.PublicKeys.Count == 0)
             {
@@ -129,7 +129,7 @@ namespace ChatXdk
         public async Task<PreparedConversationChange> PrepareGroupMembersRemoveAsync(
             GroupMembersRemoveParams parameters)
         {
-            ArgumentNullException.ThrowIfNull(parameters);
+            Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
             if (resolve != null && parameters.PublicKeys.Count == 0)
             {
