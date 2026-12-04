@@ -129,6 +129,7 @@ fn key_record(
 fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
+    bob.core.set_cache_keys(true);
 
     // Bob initiates key version 1000 for 100:200.
     let (_prepared, rec) = key_record(&bob, &[&alice, &bob], "100-200", "1000");
@@ -479,6 +480,7 @@ fn invalid_tampered_and_mismatched_encoded_events_are_rejected() {
 fn recover_send_conversation_key_out_of_date_with_records_and_hook() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
+    bob.core.set_cache_keys(true);
     alice.core.add_public_keys(&public_key_map(&[&bob]));
     bob.core.add_public_keys(&public_key_map(&[&alice]));
 
