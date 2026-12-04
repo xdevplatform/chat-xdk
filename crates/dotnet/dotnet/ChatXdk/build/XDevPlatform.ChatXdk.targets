@@ -10,14 +10,14 @@
   -->
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
     <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\chat_xdk_ffi.dll"
-          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\chat_xdk_ffi.dll') And '$(PlatformTarget)' != 'x86'">
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\chat_xdk_ffi.dll')">
       <Link>runtimes\win-x64\native\chat_xdk_ffi.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Pack>false</Pack>
       <Visible>false</Visible>
     </None>
     <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\chat_xdk_ffi.dll"
-          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\chat_xdk_ffi.dll') And '$(PlatformTarget)' != 'x64'">
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\chat_xdk_ffi.dll')">
       <Link>runtimes\win-x86\native\chat_xdk_ffi.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Pack>false</Pack>
