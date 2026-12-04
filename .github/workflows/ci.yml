@@ -604,13 +604,14 @@ jobs:
         if: matrix.role == 'arm64'
         run: |
           set -euo pipefail
+          ARTIFACTS="${GITHUB_WORKSPACE}/interop-artifacts"
           mkdir -p go/chatxdk/libs/linux_arm64
-          cp -f "$(find ../interop-artifacts/interop-go-linux-arm64 -name libchat_xdk_ffi.a -print -quit)" \
+          cp -f "$(find "${ARTIFACTS}/interop-go-linux-arm64" -name libchat_xdk_ffi.a -print -quit)" \
             go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a
-          AMD64_GLIBC="$(find ../interop-artifacts/interop-go-linux-amd64 -name 'bundle-go-linux-amd64.json' -print -quit)"
-          AMD64_MUSL="$(find ../interop-artifacts/interop-go-linux-amd64 -name 'bundle-go-linux-amd64-musl.json' -print -quit)"
-          PY_BUNDLE="$(find ../interop-artifacts/interop-editions -name 'bundle-python.json' -print -quit)"
-          NODE_BUNDLE="$(find ../interop-artifacts/interop-editions -name 'bundle-node.json' -print -quit)"
+          AMD64_GLIBC="$(find "${ARTIFACTS}/interop-go-linux-amd64" -name 'bundle-go-linux-amd64.json' -print -quit)"
+          AMD64_MUSL="$(find "${ARTIFACTS}/interop-go-linux-amd64" -name 'bundle-go-linux-amd64-musl.json' -print -quit)"
+          PY_BUNDLE="$(find "${ARTIFACTS}/interop-editions" -name 'bundle-python.json' -print -quit)"
+          NODE_BUNDLE="$(find "${ARTIFACTS}/interop-editions" -name 'bundle-node.json' -print -quit)"
           cd go/chatxdk
           CGO_ENABLED=1 \
             CHAT_XDK_INTEROP_PRODUCER="go-linux-arm64" \
@@ -635,22 +636,23 @@ jobs:
           CHAT_XDK_API_BASE_URL: http://127.0.0.1:9/
         run: |
           set -euo pipefail
+          ARTIFACTS="${GITHUB_WORKSPACE}/interop-artifacts"
           mkdir -p go/chatxdk/libs/linux_amd64
-          cp -f "$(find ../interop-artifacts/interop-go-linux-amd64 -name libchat_xdk_ffi.a -print -quit)" \
+          cp -f "$(find "${ARTIFACTS}/interop-go-linux-amd64" -name libchat_xdk_ffi.a -print -quit)" \
             go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a
-          ARM64_GLIBC="$(find ../interop-artifacts/interop-go-linux-arm64 -name 'bundle-go-linux-arm64.json' -print -quit)"
-          ARM64_MUSL="$(find ../interop-artifacts/interop-go-linux-arm64 -name 'bundle-go-linux-arm64-musl.json' -print -quit)"
+          ARM64_GLIBC="$(find "${ARTIFACTS}/interop-go-linux-arm64" -name 'bundle-go-linux-arm64.json' -print -quit)"
+          ARM64_MUSL="$(find "${ARTIFACTS}/interop-go-linux-arm64" -name 'bundle-go-linux-arm64-musl.json' -print -quit)"
 
           (cd go/chatxdk && CGO_ENABLED=1 \
             CHAT_XDK_INTEROP_PRODUCER="go-linux-amd64" \
             CHAT_XDK_INTEROP_READ="${ARM64_GLIBC},${ARM64_MUSL}" \
             go test -v -run TestCrossArchAndEditionInterop .)
 
-          PY_EXT="$(find ../interop-artifacts/interop-editions -name '_native*.so' -print -quit)"
+          PY_EXT="$(find "${ARTIFACTS}/interop-editions" -name '_native*.so' -print -quit)"
           cp -f "$PY_EXT" crates/pyo3/python/chat_xdk/
           PYTHONPATH=crates/pyo3/python python tests/interop/interop_bundle.py verify "$ARM64_GLIBC" "$ARM64_MUSL"
 
-          WASM_PKG_DIR="$(dirname "$(find ../interop-artifacts/interop-editions -name 'chat_xdk_wasm_bg.wasm' -print -quit)")"
+          WASM_PKG_DIR="$(dirname "$(find "${ARTIFACTS}/interop-editions" -name 'chat_xdk_wasm_bg.wasm' -print -quit)")"
           rm -rf crates/wasm/js-server/pkg
           mkdir -p crates/wasm/js-server/pkg
           cp -f "$WASM_PKG_DIR"/* crates/wasm/js-server/pkg/
