@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [0.7.11] - 2026-12-03
-
 ### Added
 
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
@@ -14,6 +12,11 @@
   and cross-edition (amd64 / arm64 / Python / Node WASM) interoperability
   tests, and a server-side PIN-unlock / blob export-reimport / decrypt example
   under `examples/go/unlock_export_decrypt/`.
+
+## [0.7.11] - 2026-12-03
+
+### Added
+
 - .NET (`XDevPlatform.ChatXdk`): multi-target `netstandard2.0` alongside
   `net8.0` so `.NET Framework 4.7.2+` applications can consume the SDK with no
   public API changes and zero extra NuGet dependencies on `net8.0`
