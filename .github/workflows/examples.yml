@@ -117,6 +117,7 @@ jobs:
           dotnet build ChatBot.Tests/ChatBot.Tests.csproj
           cp ../../target/release/libchat_xdk_ffi.so ChatBot.Tests/bin/Debug/net8.0/
           dotnet test ChatBot.Tests/ChatBot.Tests.csproj --no-build
+          dotnet build ChatBot.Net472/ChatBot.Net472.csproj
 
       - name: Ruby example
         working-directory: chat-xdk/examples/ruby

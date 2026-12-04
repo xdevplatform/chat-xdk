@@ -214,9 +214,15 @@ jobs:
       - name: Test (.NET / P/Invoke bindings)
         if: runner.os == 'Linux'
         working-directory: chat-xdk/crates/dotnet/dotnet/ChatXdk.Tests
-        run: dotnet test
+        run: |
+          dotnet build
+          dotnet test -f net8.0 --no-build
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
+      - name: Build .NET Framework 4.7.2 sample (compile check)
+        if: runner.os == 'Linux'
+        run: dotnet build examples/dotnet/ChatBot.Net472/ChatBot.Net472.csproj
 
       - name: Setup Ruby (Ruby / FFI bindings)
         if: runner.os == 'Linux'
@@ -469,3 +475,198 @@ jobs:
       # then runs the go/chatxdk suite against it.
       - name: Test (Go SDK)
         run: make test-go
+
+  dotnet-windows:
+    name: test .NET (net8.0 + net472, x64 + x86)
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        working-directory: chat-xdk
+        shell: pwsh
+
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+
+      # Needed for the workspace path dependency `../juicebox-sdk` (see Cargo.toml).
+      - name: Checkout juicebox-sdk (sibling path dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: juicebox-systems/juicebox-sdk
+          ref: "0.3.4"
+          path: juicebox-sdk
+          submodules: false
+
+      - name: Rust toolchain (win-x64 + win-x86)
+        uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: x86_64-pc-windows-msvc,i686-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            chat-xdk -> target
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build chat_xdk_ffi.dll (win-x64 and win-x86)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build -p chat-xdk-ffi --release --target x86_64-pc-windows-msvc
+          cargo build -p chat-xdk-ffi --release --target i686-pc-windows-msvc
+
+      - name: Test net8.0 (x64) and write cross-target bundle
+        env:
+          CHAT_XDK_CROSS_TARGET_WRITE: ${{ runner.temp }}\bundle-from-net8.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $proj = "crates\dotnet\dotnet\ChatXdk.Tests\ChatXdk.Tests.csproj"
+          $outDir = "crates\dotnet\dotnet\ChatXdk.Tests\bin\Debug\net8.0"
+          dotnet build $proj -f net8.0
+          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\chat_xdk_ffi.dll"
+          dotnet test $proj -f net8.0 --no-build
+
+      - name: Test net472 (x64), verify net8.0 bundle, and write net472 bundle
+        env:
+          CHAT_XDK_CROSS_TARGET_READ: ${{ runner.temp }}\bundle-from-net8.json
+          CHAT_XDK_CROSS_TARGET_WRITE: ${{ runner.temp }}\bundle-from-net472.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $proj = "crates\dotnet\dotnet\ChatXdk.Tests\ChatXdk.Tests.csproj"
+          $outDir = "crates\dotnet\dotnet\ChatXdk.Tests\bin\Debug\net472"
+          dotnet build $proj -f net472
+          New-Item -ItemType Directory -Force "$outDir\runtimes\win-x64\native" | Out-Null
+          New-Item -ItemType Directory -Force "$outDir\runtimes\win-x86\native" | Out-Null
+          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x64\native\chat_xdk_ffi.dll"
+          Copy-Item -Force "target\i686-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x86\native\chat_xdk_ffi.dll"
+          dotnet test $proj -f net472 --no-build
+
+      - name: Verify net8.0 decrypts net472 bundle
+        env:
+          CHAT_XDK_CROSS_TARGET_READ: ${{ runner.temp }}\bundle-from-net472.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $proj = "crates\dotnet\dotnet\ChatXdk.Tests\ChatXdk.Tests.csproj"
+          dotnet test $proj -f net8.0 --no-build --filter "FullyQualifiedName~CrossTargetInteropTests"
+
+      - name: Test net472 (32-bit x86) and verify net8.0 bundle
+        env:
+          CHAT_XDK_CROSS_TARGET_READ: ${{ runner.temp }}\bundle-from-net8.json
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $proj = "crates\dotnet\dotnet\ChatXdk.Tests\ChatXdk.Tests.csproj"
+          $outDir = "crates\dotnet\dotnet\ChatXdk.Tests\bin\Debug\net472"
+          dotnet build $proj -f net472 -p:PlatformTarget=x86
+          New-Item -ItemType Directory -Force "$outDir\runtimes\win-x64\native" | Out-Null
+          New-Item -ItemType Directory -Force "$outDir\runtimes\win-x86\native" | Out-Null
+          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x64\native\chat_xdk_ffi.dll"
+          Copy-Item -Force "target\i686-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x86\native\chat_xdk_ffi.dll"
+          dotnet test $proj -f net472 --no-build -- RunConfiguration.TargetPlatform=x86
+
+      - name: Run net472 sample console app (--self-test, x64 and x86)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sample = "examples\dotnet\ChatBot.Net472\ChatBot.Net472.csproj"
+          foreach ($prefer32 in @("false", "true")) {
+            $outDir = Join-Path $env:RUNNER_TEMP "sample-net472-p32-$prefer32"
+            dotnet build $sample -c Release -p:Prefer32Bit=$prefer32 -o $outDir
+            New-Item -ItemType Directory -Force "$outDir\runtimes\win-x64\native" | Out-Null
+            New-Item -ItemType Directory -Force "$outDir\runtimes\win-x86\native" | Out-Null
+            Copy-Item -Force "target\x86_64-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x64\native\chat_xdk_ffi.dll"
+            Copy-Item -Force "target\i686-pc-windows-msvc\release\chat_xdk_ffi.dll" "$outDir\runtimes\win-x86\native\chat_xdk_ffi.dll"
+            & "$outDir\ChatBot.Net472.exe" --self-test
+          }
+
+      - name: Pack NuGet and verify net472 PackageReference consumption (AnyCPU x64 + Prefer32Bit x86)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = "crates\dotnet\dotnet\ChatXdk\runtimes"
+          New-Item -ItemType Directory -Force "$base\win-x64\native" | Out-Null
+          New-Item -ItemType Directory -Force "$base\win-x86\native" | Out-Null
+          Copy-Item -Force "target\x86_64-pc-windows-msvc\release\chat_xdk_ffi.dll" "$base\win-x64\native\chat_xdk_ffi.dll"
+          Copy-Item -Force "target\i686-pc-windows-msvc\release\chat_xdk_ffi.dll" "$base\win-x86\native\chat_xdk_ffi.dll"
+
+          $nupkgDir = Join-Path $env:RUNNER_TEMP "nupkg"
+          dotnet pack "crates\dotnet\dotnet\ChatXdk\ChatXdk.csproj" -c Release -o $nupkgDir
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $pkg = Get-ChildItem "$nupkgDir\XDevPlatform.ChatXdk.*.nupkg" | Select-Object -First 1
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($pkg.FullName)
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName }
+          } finally {
+            $zip.Dispose()
+          }
+          foreach ($req in @(
+            "lib/net8.0/ChatXdk.dll",
+            "lib/netstandard2.0/ChatXdk.dll",
+            "runtimes/win-x64/native/chat_xdk_ffi.dll",
+            "runtimes/win-x86/native/chat_xdk_ffi.dll",
+            "build/net472/XDevPlatform.ChatXdk.targets",
+            "buildTransitive/net472/XDevPlatform.ChatXdk.targets"
+          )) {
+            if ($entries -notcontains $req) {
+              throw "Missing required NuGet entry: $req"
+            }
+          }
+
+          [xml]$csprojXml = Get-Content "crates\dotnet\dotnet\ChatXdk\ChatXdk.csproj"
+          $version = ($csprojXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+
+          $smoke = Join-Path $env:RUNNER_TEMP "nuget-smoke"
+          New-Item -ItemType Directory -Force $smoke | Out-Null
+          @"
+          <configuration>
+            <packageSources>
+              <add key="local" value="$nupkgDir" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+          </configuration>
+          "@ | Set-Content "$smoke\NuGet.Config"
+          @"
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net472</TargetFramework>
+              <LangVersion>latest</LangVersion>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="XDevPlatform.ChatXdk" Version="$version" />
+            </ItemGroup>
+          </Project>
+          "@ | Set-Content "$smoke\Smoke.csproj"
+          @"
+          using System;
+          using System.Text;
+          using ChatXdk;
+          class Program {
+            static void Main() {
+              using var chat = new Chat();
+              var reg = chat.GenerateKeypairs();
+              var sig = chat.Sign(Encoding.UTF8.GetBytes("nuget-smoke"));
+              if (!chat.Verify(reg.PublicKey.SigningPublicKey, sig, Encoding.UTF8.GetBytes("nuget-smoke")))
+                throw new Exception("verify failed");
+              Console.WriteLine("NuGet net472 smoke OK, pointerSize=" + IntPtr.Size);
+            }
+          }
+          "@ | Set-Content "$smoke\Program.cs"
+
+          foreach ($prefer32 in @("false", "true")) {
+            $outDir = Join-Path $env:RUNNER_TEMP "smoke-out-$prefer32"
+            dotnet build "$smoke\Smoke.csproj" -c Release -p:Prefer32Bit=$prefer32 -o $outDir
+            & "$outDir\Smoke.exe"
+          }

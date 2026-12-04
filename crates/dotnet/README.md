@@ -12,8 +12,8 @@ Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are
 
 ## Prerequisites
 
-- **.NET 8+** SDK
-- **Rust** (stable) to build the native `chat_xdk_ffi` library
+- **.NET 8+** (`net8.0`) or **.NET Framework 4.7.2+** (consumes the `netstandard2.0` target)
+- **Rust** (stable) if building the native `chat_xdk_ffi` library from source
 
 ## Setup
 
@@ -30,7 +30,19 @@ cd crates/dotnet/dotnet/ChatXdk
 dotnet build -c Release
 ```
 
-The published `XDevPlatform.ChatXdk` package bundles the native library for macOS (arm64, x64), Linux (x64, arm64) and Windows (x64) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app. `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
+The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
+
+## .NET Framework 4.7.2+ notes
+
+- **Extra NuGet dependencies (`netstandard2.0` only):** Installing `XDevPlatform.ChatXdk` into a `.NET Framework 4.7.2+` project brings in Microsoft's `System.Text.Json` (`8.0.5`) and `System.Memory` (`4.5.5`) packages (plus their standard BCL transitive dependencies). `.NET 8+` consumers keep zero external NuGet dependencies.
+- **C# language version:** `.NET Framework 4.7.2` projects default to C# 7.3 unless overridden. Set `<LangVersion>11</LangVersion>` (or `<LangVersion>latest</LangVersion>`) in your `.csproj` (with Visual Studio 2022 / MSBuild 17+ or the .NET 8 SDK) to instantiate types that use `init` and `required` properties (`SigningKeyEntry`, `PublicKeyInput`, and optional `*Params` properties).
+- **Windows / TLS 1.2 requirement:** Windows 10 / Windows Server 2016+ with an app targeting `net472` negotiates TLS 1.2+ by default. On older Windows versions (such as Windows Server 2012 R2) or applications with legacy `AppContext` TLS overrides, enable TLS 1.2 at startup so both your X API calls and the SDK's background `GET https://api.x.com/2/chat/features` request succeed:
+  ```csharp
+  System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+  ```
+  (Juicebox PIN operations use `rustls` inside `chat_xdk_ffi.dll` and always negotiate TLS 1.2/1.3 independently of `ServicePointManager`.)
+- **Native DLL deployment (`PackageReference` and `packages.config`):** The NuGet package includes `build/net472/XDevPlatform.ChatXdk.targets` (and `buildTransitive/net472/`) which automatically copies `runtimes\win-x64\native\chat_xdk_ffi.dll` and `runtimes\win-x86\native\chat_xdk_ffi.dll` to your output directory, supporting `x64`, `x86`, and `AnyCPU` (with or without **Prefer 32-bit**). At runtime, the SDK pre-loads the DLL matching the process bitness from `runtimes\<rid>\native\` (probing `CHAT_XDK_LIB_PATH`, IIS/ASP.NET `AppDomain.RelativeSearchPath`, `AppContext.BaseDirectory`, and assembly location/CodeBase). Ensure the **Microsoft Visual C++ 2015–2022 Redistributable** matching your process architecture is installed on target Windows hosts.
+- **Sample app:** See [`examples/dotnet/ChatBot.Net472/`](../../examples/dotnet/ChatBot.Net472) for a standalone `.NET Framework 4.7.2` console app covering TLS 1.2 setup, Juicebox PIN unlock, sending, and decrypting messages end to end.
 
 ## Quick Start
 

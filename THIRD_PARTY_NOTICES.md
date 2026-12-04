@@ -558,7 +558,7 @@ Versions are from the repository `Cargo.lock` at generation time.
 | Python (`chatxdk` wheel) | Embeds the Rust core (+ Juicebox when built with default features). No pure-Python runtime deps. |
 | JavaScript/WASM (`@xdevplatform/chat-xdk`) | Embeds the Rust core **without** Juicebox. Optional peer `juicebox-sdk` is separate software. |
 | Go (`go/chatxdk`) | Prebuilt static libraries embed the Rust core (+ Juicebox). No Go module dependencies. |
-| .NET (`XDevPlatform.ChatXdk`) | Native cdylib embeds the Rust core (+ Juicebox). No NuGet runtime package dependencies. |
+| .NET (`XDevPlatform.ChatXdk`) | Native cdylib embeds the Rust core (+ Juicebox). No NuGet runtime dependencies on `net8.0`; `netstandard2.0` depends on Microsoft's MIT-licensed `System.Text.Json` and `System.Memory`. |
 
 ---
 

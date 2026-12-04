@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- .NET (`XDevPlatform.ChatXdk`): multi-target `netstandard2.0` alongside
+  `net8.0` so `.NET Framework 4.7.2+` applications can consume the SDK with no
+  public API changes and zero extra NuGet dependencies on `net8.0`
+  (`netstandard2.0` adds `System.Text.Json` and `System.Memory`). Ships both
+  `win-x64` and `win-x86` native `chat_xdk_ffi.dll` binaries with
+  `build/net472/XDevPlatform.ChatXdk.targets` (and `buildTransitive/net472/`)
+  plus an internal `NativeLibraryLoader` supporting `PackageReference`,
+  `packages.config`, `AnyCPU` (with or without Prefer 32-bit), and IIS/ASP.NET
+  shadow-copied deployments. Includes a Windows CI job testing `net8.0`,
+  `net472` (x64 & x86), cross-target ciphertext interoperability, and a
+  `.NET Framework 4.7.2` console sample under `examples/dotnet/ChatBot.Net472/`.
+
 ## [0.7.10] - 2026-12-03
 
 ### Added
