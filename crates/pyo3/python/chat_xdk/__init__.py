@@ -894,6 +894,8 @@ class Chat(_native.Chat):
 
     @_documented_natively
     def recover_send(self, params):
+        if not isinstance(params, RecoverSendParams):
+            return super().recover_send(params)
         plan = self._prepare_send_recovery(params)
         conversation_keys = params.conversation_keys
         public_keys = params.public_keys
@@ -943,25 +945,41 @@ class Chat(_native.Chat):
 
     @_documented_natively
     def encrypt_message(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptMessageParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_message(params)
 
     @_documented_natively
     def encrypt_forward(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptForwardParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_forward(params)
 
     @_documented_natively
     def encrypt_reply(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptReplyParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_reply(params)
 
     @_documented_natively
     def encrypt_add_reaction(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptReactionParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             if params.conversation_id:
                 self._ensure_conversation_key(params.conversation_id, params.sender_id)
             elif params.target_event:
@@ -970,7 +988,11 @@ class Chat(_native.Chat):
 
     @_documented_natively
     def encrypt_remove_reaction(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptReactionParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             if params.conversation_id:
                 self._ensure_conversation_key(params.conversation_id, params.sender_id)
             elif params.target_event:
@@ -979,7 +1001,11 @@ class Chat(_native.Chat):
 
     @_documented_natively
     def encrypt_edit(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptEditParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             if params.conversation_id:
                 self._ensure_conversation_key(params.conversation_id, params.sender_id)
             elif params.target_event:
@@ -988,31 +1014,47 @@ class Chat(_native.Chat):
 
     @_documented_natively
     def encrypt_file(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, EncryptFileParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key_for_event(params.event_b64)
         return super().encrypt_file(params)
 
     @_documented_natively
     def file_encryptor(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, FileEncryptorParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key_for_event(params.event_b64)
         return super().file_encryptor(params)
 
     @_documented_natively
     def prepare_group_title_change(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, GroupTitleChangeParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_title_change(params)
 
     @_documented_natively
     def prepare_group_description_change(self, params):
-        if not params.conversation_key and not params.conversation_key_version:
+        if (
+            isinstance(params, GroupDescriptionChangeParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_description_change(params)
 
     @_documented_natively
     def prepare_group_avatar_change(self, params):
-        if not params.conversation_key_version:
+        if isinstance(params, GroupAvatarChangeParams) and not params.conversation_key_version:
             self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_avatar_change(params)
 

@@ -61,12 +61,9 @@ def _key_record(signer: _Party, members: list, conversation_id: str):
 
 @unittest.skipIf(chat_xdk is None, f"chat_xdk extension not built: {locals().get('_IMPORT_ERROR')}")
 class ConversationKeysTests(unittest.TestCase):
-    def setUp(self):
-        self._offline = keep_offline()
-        self._offline.__enter__()
-
-    def tearDown(self):
-        self._offline.__exit__(None, None, None)
+    @classmethod
+    def setUpClass(cls):
+        keep_offline()
 
     def test_happy_path_cold_cache_send_and_decrypt(self):
         alice = _with_identity("100")
