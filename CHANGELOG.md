@@ -4,6 +4,14 @@
 
 ### Added
 
+- Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
+  (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
+  and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo
+  build tags (`ffi_linux_arm64.go`, `ffi_linux_arm64_musl.go`), native
+  `ubuntu-24.04-arm` CI and release builds, bidirectional cross-architecture
+  and cross-edition (amd64 / arm64 / Python / Node WASM) interoperability
+  tests, and a server-side PIN-unlock / blob export-reimport / decrypt example
+  under `examples/go/unlock_export_decrypt/`.
 - .NET (`XDevPlatform.ChatXdk`): multi-target `netstandard2.0` alongside
   `net8.0` so `.NET Framework 4.7.2+` applications can consume the SDK with no
   public API changes and zero extra NuGet dependencies on `net8.0`

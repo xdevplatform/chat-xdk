@@ -15,6 +15,7 @@ registered on first run); conversation state is in memory.
 | [`multiuser.go`](multiuser.go) | Many signed-in users in one process: one chat per user, one shared public-key lookup. |
 | [`main.go`](main.go) | Entrypoint: config, key load/generate, run. |
 | [`register/main.go`](register/main.go) | One-time public-key registration (`go run ./register`). |
+| [`unlock_export_decrypt/main.go`](unlock_export_decrypt/main.go) | Server-side key custody example: PIN unlock, blob export/re-import, and message decryption (`go run ./unlock_export_decrypt --self-test`). |
 | [`chatcore_test.go`](chatcore_test.go) | Offline test driving the real binding (no mocks). |
 | [`multiuser_test.go`](multiuser_test.go) | Offline test of the multi-user helpers, on the real binding. |
 
