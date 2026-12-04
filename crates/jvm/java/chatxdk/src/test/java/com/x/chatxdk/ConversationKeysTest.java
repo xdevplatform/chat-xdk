@@ -1,7 +1,5 @@
 package com.x.chatxdk;
 
-import com.x.chatxdk.KeyChangeSignerTest.KeyChange;
-import com.x.chatxdk.KeyChangeSignerTest.Party;
 import com.x.chatxdk.Types.*;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -69,39 +67,60 @@ class ConversationKeysTest {
         return Base64.getEncoder().encodeToString(event.toByteArray());
     }
 
-    private static Party partyWithIdentity(String userId, String version) throws Exception {
-        Party p = new Party(userId);
-        p.signingKey.publicKeyVersion = version;
-        p.publicKey.publicKeyVersion = version;
-        p.chat.setIdentity(new SetIdentityParams(userId, version));
-        return p;
+    private static final class TestParty implements AutoCloseable {
+        final Chat chat = new Chat();
+        final String userId;
+        final String version;
+        final PublicKeyRecord record;
+        final PublicKeyInput publicKey;
+
+        TestParty(String userId, String version) throws Exception {
+            this.userId = userId;
+            this.version = version;
+            PublicKeyRegistration reg = chat.generateKeypairs().publicKey;
+            chat.setIdentity(new SetIdentityParams(userId, version));
+            this.record = new PublicKeyRecord(
+                    version, reg.publicKey, reg.signingPublicKey, reg.identityPublicKeySignature);
+            this.publicKey = new PublicKeyInput(userId, reg.publicKey, version);
+        }
+
+        @Override
+        public void close() {
+            chat.close();
+        }
     }
 
-    private static Map<String, List<PublicKeyRecord>> pkMap(Party... parties) {
+    private static Map<String, List<PublicKeyRecord>> pkMap(TestParty... parties) {
         Map<String, List<PublicKeyRecord>> map = new LinkedHashMap<>();
-        for (Party p : parties) {
-            PublicKeyRecord r = new PublicKeyRecord(
-                    p.signingKey.publicKeyVersion,
-                    p.signingKey.identityPublicKey,
-                    p.signingKey.publicKey,
-                    p.signingKey.identityPublicKeySignature);
-            map.put(p.userId, Collections.singletonList(r));
+        for (TestParty p : parties) {
+            map.put(p.userId, Collections.singletonList(p.record));
         }
         return map;
     }
 
-    private static ConversationKeyRecord recordFrom(KeyChange kc) {
+    private static ConversationKeyRecord makeKeyRecord(
+            TestParty signer, List<TestParty> members, String conversationId) throws Exception {
+        List<PublicKeyInput> publicKeys = new ArrayList<>();
+        for (TestParty m : members) {
+            publicKeys.add(m.publicKey);
+        }
+        ConversationKeyChangeParams params = new ConversationKeyChangeParams(publicKeys);
+        params.senderId = signer.userId;
+        params.signingKeyVersion = signer.version;
+        params.conversationId = conversationId;
+        PreparedConversationChange prepared = signer.chat.prepareConversationKeyChange(params);
+        String ev = deliveredAction(
+                prepared.actionSignatures.get(0), signer.userId, conversationId, ENFORCED_SEQUENCE);
         return new ConversationKeyRecord(
-                kc.version, kc.conversationId.replace(':', '-'), kc.eventB64);
+                prepared.conversationKeyVersion, conversationId.replace(':', '-'), ev);
     }
 
     @Test
     void happyPathColdCacheSendAndDecrypt() throws Exception {
-        try (Party alice = partyWithIdentity("100", "1");
-                Party bob = partyWithIdentity("200", "1")) {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bob = new TestParty("200", "1")) {
             bob.chat.setCacheKeys(true);
-            KeyChange kc = new KeyChange(bob, Arrays.asList(alice, bob), "100:200");
-            ConversationKeyRecord rec = recordFrom(kc);
+            ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
 
             List<String> calls = new ArrayList<>();
             alice.chat.setResolvePublicKeys(ids -> pkMap(bob));
@@ -112,12 +131,12 @@ class ConversationKeysTest {
 
             SendPayload sent1 = alice.chat.encryptMessage(
                     new EncryptMessageParams("100:200", "hello from jvm"));
-            assertEquals(kc.version, sent1.conversationKeyVersion);
+            assertEquals(rec.keyVersion, sent1.conversationKeyVersion);
             assertEquals(Collections.singletonList("100-200:0"), calls);
 
             SendPayload sent2 = alice.chat.encryptMessage(
                     new EncryptMessageParams("100-200", "cached"));
-            assertEquals(kc.version, sent2.conversationKeyVersion);
+            assertEquals(rec.keyVersion, sent2.conversationKeyVersion);
             assertEquals(1, calls.size());
 
             bob.chat.addPublicKeys(pkMap(alice));
@@ -130,7 +149,7 @@ class ConversationKeysTest {
 
     @Test
     void keyVersionsChunkingAnd200WithErrors() throws Exception {
-        try (Party alice = partyWithIdentity("100", "1")) {
+        try (TestParty alice = new TestParty("100", "1")) {
             List<List<String>> batches = new ArrayList<>();
             alice.chat.setResolveConversationKeys((convId, versions) -> {
                 assertEquals("100-200", convId);
@@ -163,11 +182,10 @@ class ConversationKeysTest {
 
     @Test
     void tamperedOrMismatchedEncodedEventRejected() throws Exception {
-        try (Party alice = partyWithIdentity("100", "1");
-                Party bob = partyWithIdentity("200", "1")) {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bob = new TestParty("200", "1")) {
             alice.chat.addPublicKeys(pkMap(bob));
-            KeyChange kc = new KeyChange(bob, Arrays.asList(alice, bob), "100:200");
-            ConversationKeyRecord rec = recordFrom(kc);
+            ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
 
             byte[] raw = Base64.getDecoder().decode(rec.encodedEvent);
             raw[raw.length - 5] ^= (byte) 0xFF;
@@ -192,27 +210,29 @@ class ConversationKeysTest {
 
     @Test
     void recoverSendBothProblemsAndDecryptMissingKeyHook() throws Exception {
-        try (Party alice = partyWithIdentity("100", "1");
-                Party bobV1 = partyWithIdentity("200", "1");
-                Party bobV2 = partyWithIdentity("200", "2")) {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bobV1 = new TestParty("200", "1");
+                TestParty bobV2 = new TestParty("200", "2")) {
             alice.chat.addPublicKeys(pkMap(bobV1));
 
-            KeyChange kc1 = new KeyChange(bobV1, Arrays.asList(alice, bobV1), "100:200");
+            ConversationKeyRecord rec1 =
+                    makeKeyRecord(bobV1, Arrays.asList(alice, bobV1), "100:200");
             Thread.sleep(5);
-            KeyChange kc2 = new KeyChange(bobV1, Arrays.asList(alice, bobV1), "100:200");
+            ConversationKeyRecord rec2 =
+                    makeKeyRecord(bobV1, Arrays.asList(alice, bobV1), "100:200");
 
-            alice.chat.addConversationKeys(Collections.singletonList(recordFrom(kc1)));
+            alice.chat.addConversationKeys(Collections.singletonList(rec1));
             alice.chat.setResolveConversationKeys(
-                    (cid, vers) -> Collections.singletonList(recordFrom(kc2)));
+                    (cid, vers) -> Collections.singletonList(rec2));
 
             SendRecovery recov1 = alice.chat.recoverSend(new RecoverSendParams(
                     "100-200", "https://api.x.com/2/problems/conversation-key-out-of-date"));
             assertEquals(SendRecoveryAction.REENCRYPT, recov1.action);
-            assertEquals(kc2.version, recov1.conversationKeyVersion);
+            assertEquals(rec2.keyVersion, recov1.conversationKeyVersion);
 
             SendPayload retried = alice.chat.encryptMessage(
                     new EncryptMessageParams("100-200", "retried"));
-            assertEquals(kc2.version, retried.conversationKeyVersion);
+            assertEquals(rec2.keyVersion, retried.conversationKeyVersion);
 
             alice.chat.setResolvePublicKeys(ids -> pkMap(alice, bobV2));
             SendRecovery recov2 = alice.chat.recoverSend(

@@ -487,7 +487,9 @@ fn recover_send_conversation_key_out_of_date_with_records_and_hook() {
     let (_prep3, rec3) = key_record(&bob, &[&alice, &bob], "100-200", "3000");
 
     // Alice starts on key v1000.
-    let _ = alice.core.add_conversation_keys(std::slice::from_ref(&rec1));
+    let _ = alice
+        .core
+        .add_conversation_keys(std::slice::from_ref(&rec1));
     let stale_send = alice
         .core
         .encrypt_message(&EncryptMessageParams::new("100-200", "msg"))
