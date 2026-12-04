@@ -74,12 +74,12 @@ def produce_bundle(producer: str) -> dict:
     reply_text = "Threaded reply from Python"
 
     alice = Chat()
-    alice_reg = alice.generate_keypairs()["public_key"]
+    alice_reg = alice.generate_keypairs().public_key
     alice.set_identity(SetIdentityParams(alice_id, key_version))
     alice.set_cache_keys(True)
 
     bob = Chat()
-    bob_reg = bob.generate_keypairs()["public_key"]
+    bob_reg = bob.generate_keypairs().public_key
     bob_exported = bob.export_keys()
     assert len(bob_exported) == 64
 
@@ -88,12 +88,12 @@ def produce_bundle(producer: str) -> dict:
             [
                 {
                     "user_id": alice_id,
-                    "identity_public_key": alice_reg["public_key"],
+                    "identity_public_key": alice_reg.public_key,
                     "public_key_version": key_version,
                 },
                 {
                     "user_id": bob_id,
-                    "identity_public_key": bob_reg["public_key"],
+                    "identity_public_key": bob_reg.public_key,
                     "public_key_version": key_version,
                 },
             ]
@@ -153,9 +153,9 @@ def produce_bundle(producer: str) -> dict:
         "bob_private_keys_b64": base64.b64encode(bob_exported).decode("ascii"),
         "alice_public_key_record": {
             "public_key_version": key_version,
-            "public_key": alice_reg["public_key"],
-            "signing_public_key": alice_reg["signing_public_key"],
-            "identity_public_key_signature": alice_reg["identity_public_key_signature"],
+            "public_key": alice_reg.public_key,
+            "signing_public_key": alice_reg.signing_public_key,
+            "identity_public_key_signature": alice_reg.identity_public_key_signature,
         },
         "key_change_event_b64": key_change_event,
         "encrypted_conversation_key_for_bob": bob_entry["encrypted_conversation_key"],
