@@ -33,8 +33,9 @@ use chat_xdk_core::{
     GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams,
     GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams, KeyChangeCall,
     MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, MissingSigningKey, PublicKeyInput, PublicKeyRecord, QuickReply,
-    ScreenCaptureChange, ScreenCaptureParams, SetIdentityParams, SigningKeyEntry,
+    MessageTtlRemoveParams, MissingConversationKey, MissingSigningKey, PublicKeyInput,
+    PublicKeyRecord, QuickReply, RecoverSendParams, ScreenCaptureChange, ScreenCaptureParams,
+    SendProblem, SetIdentityParams, SigningKeyEntry,
 };
 
 /// The version of this C ABI: the functions and the shapes of their
@@ -911,6 +912,242 @@ pub extern "C" fn chat_xdk_missing_public_keys(
             };
         let missing = bindings::missing_signing_keys_in_order(missing);
         ok_user_ids(&h.inner.missing_public_keys_among(&missing))
+    })
+}
+
+/// Verify and store conversation keys returned by
+/// `GET /2/chat/conversations/:id/keys`.
+///
+/// `records_json` may be a JSON array of conversation key records, a full
+/// X API response envelope (`{"data":[...],"errors":[...],"meta":{...}}`),
+/// or empty / `null`. Returns `AddConversationKeysResult` JSON in `data`.
+#[no_mangle]
+pub extern "C" fn chat_xdk_add_conversation_keys(
+    handle: *const ChatHandle,
+    records_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let records = match bindings::parse_conversation_key_records(try_str!(records_json)) {
+            Ok(records) => records,
+            Err(e) => return err_from(e),
+        };
+        let result = h.inner.add_conversation_keys(&records);
+        match events::json_add_conversation_keys_result(&result)
+            .and_then(|v| serde_json::to_string(&v))
+        {
+            Ok(json) => ok_data(&json),
+            Err(e) => internal_error(e),
+        }
+    })
+}
+
+/// The conversation keys a `chat_xdk_decrypt_events` result was missing.
+///
+/// `missing_conversation_keys_json` is the result's `missing_conversation_keys`
+/// object, keyed by event index. Returns a JSON object mapping each REST-format
+/// conversation id (`A-B` or `g…`) to its deduplicated valid key versions.
+#[no_mangle]
+pub extern "C" fn chat_xdk_missing_conversation_keys(
+    handle: *const ChatHandle,
+    missing_conversation_keys_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let missing: HashMap<String, MissingConversationKey> = match parse_keyed(
+            try_str!(missing_conversation_keys_json),
+            "missing conversation keys",
+        ) {
+            Ok(missing) => missing,
+            Err(e) => return err_result(&e),
+        };
+        let missing = bindings::missing_conversation_keys_in_order(missing);
+        let grouped = h.inner.missing_conversation_keys_among(&missing);
+        match serde_json::to_string(&grouped) {
+            Ok(json) => ok_data(&json),
+            Err(e) => internal_error(e),
+        }
+    })
+}
+
+/// Returns in `data` a JSON string of the REST-format conversation id to fetch
+/// when `conversation_id` has no cached newest key and is outside cooldown, or
+/// `"null"` when cached / in cooldown.
+#[no_mangle]
+pub extern "C" fn chat_xdk_needs_conversation_key(
+    handle: *const ChatHandle,
+    conversation_id: *const c_char,
+    sender_id: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let conv_id = try_str!(conversation_id);
+        let sender = {
+            let s = try_str!(sender_id);
+            (!s.is_empty()).then_some(s)
+        };
+        let needed = h.inner.needs_conversation_key(conv_id, sender);
+        match serde_json::to_string(&needed) {
+            Ok(json) => ok_data(&json),
+            Err(e) => internal_error(e),
+        }
+    })
+}
+
+/// Like `chat_xdk_needs_conversation_key` for an outgoing file's message
+/// `event_b64`.
+#[no_mangle]
+pub extern "C" fn chat_xdk_needs_conversation_key_for_event(
+    handle: *const ChatHandle,
+    event_b64: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let needed = h
+            .inner
+            .needs_conversation_key_for_event(try_str!(event_b64));
+        match serde_json::to_string(&needed) {
+            Ok(json) => ok_data(&json),
+            Err(e) => internal_error(e),
+        }
+    })
+}
+
+/// Validate `conversation_id` and `key_versions_json` (JSON array of version
+/// strings, empty or `null` for latest), clear cooldowns, and return a chunked
+/// refresh plan JSON `{"conversation_id":"...","chunks":[[...],...]}`.
+#[no_mangle]
+pub extern "C" fn chat_xdk_prepare_conversation_keys_refresh(
+    handle: *const ChatHandle,
+    conversation_id: *const c_char,
+    key_versions_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let conv_id = try_str!(conversation_id);
+        let raw_versions = try_str!(key_versions_json).trim();
+        let versions: Vec<String> = if raw_versions.is_empty() || raw_versions == "null" {
+            Vec::new()
+        } else {
+            match serde_json::from_str(raw_versions) {
+                Ok(v) => v,
+                Err(e) => return err_result(&format!("Invalid key_versions JSON: {e}")),
+            }
+        };
+        match h.inner.prepare_conversation_keys_refresh(conv_id, &versions) {
+            Ok(plan) => match serde_json::to_string(&plan) {
+                Ok(json) => ok_data(&json),
+                Err(e) => internal_error(e),
+            },
+            Err(e) => err_from(e),
+        }
+    })
+}
+
+/// Clear negative-lookup cooldown entries for `user_ids_json` (JSON array of
+/// user id strings).
+#[no_mangle]
+pub extern "C" fn chat_xdk_clear_public_key_lookups(
+    handle: *const ChatHandle,
+    user_ids_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let raw = try_str!(user_ids_json).trim();
+        let user_ids: Vec<String> = if raw.is_empty() || raw == "null" {
+            Vec::new()
+        } else {
+            match serde_json::from_str(raw) {
+                Ok(v) => v,
+                Err(e) => return err_result(&format!("Invalid user_ids JSON: {e}")),
+            }
+        };
+        h.inner.clear_public_key_lookups(&user_ids);
+        ok_void()
+    })
+}
+
+/// Plan a send-problem recovery for `params_json` (`FfiRecoverSendParams`),
+/// clearing cooldowns for the keys to be fetched and returning
+/// `SendRecoveryPlan` JSON.
+#[no_mangle]
+pub extern "C" fn chat_xdk_prepare_send_recovery(
+    handle: *const ChatHandle,
+    params_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let p: FfiRecoverSendParams = match parse_params(try_str!(params_json)) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let (params, _) = match p.into_core() {
+            Ok(v) => v,
+            Err(e) => return err_from(e),
+        };
+        match h.inner.prepare_send_recovery(&params) {
+            Ok(plan) => match serde_json::to_string(&plan) {
+                Ok(json) => ok_data(&json),
+                Err(e) => internal_error(e),
+            },
+            Err(e) => err_from(e),
+        }
+    })
+}
+
+/// Recover from a `POST /2/chat/conversations/:id/messages` send problem
+/// (`conversation-key-out-of-date` or `recipient-key-changed`). Returns
+/// `SendRecovery` JSON in `data`.
+#[no_mangle]
+pub extern "C" fn chat_xdk_recover_send(
+    handle: *const ChatHandle,
+    params_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let p: FfiRecoverSendParams = match parse_params(try_str!(params_json)) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let (params, ckey_ver) = match p.into_core() {
+            Ok(v) => v,
+            Err(e) => return err_from(e),
+        };
+        let result = match ckey_ver {
+            Some(ver) => h.inner.recover_send_with_version(&params, &ver),
+            None => h.inner.recover_send(&params),
+        };
+        match result {
+            Ok(recovery) => match events::json_send_recovery(&recovery) {
+                Ok(json) => ok_data(&json),
+                Err(e) => internal_error(e),
+            },
+            Err(e) => err_from(e),
+        }
     })
 }
 

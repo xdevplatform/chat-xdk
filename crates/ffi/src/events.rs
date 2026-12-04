@@ -88,6 +88,100 @@ pub(crate) fn json_decrypt_events_result(
         "missing_signing_keys".into(),
         serde_json::to_value(&r.missing_signing_keys)?,
     );
+    root.insert(
+        "missing_conversation_keys".into(),
+        serde_json::to_value(&r.missing_conversation_keys)?,
+    );
+    serde_json::to_string(&serde_json::Value::Object(root))
+}
+
+pub(crate) fn json_add_conversation_keys_result(
+    r: &chat_xdk_core::AddConversationKeysResult,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut errors = serde_json::Map::new();
+    for (k, v) in &r.errors {
+        errors.insert(k.to_string(), serde_json::Value::String(v.clone()));
+    }
+    let mut root = serde_json::Map::new();
+    root.insert(
+        "conversation_keys".into(),
+        json_conversation_key_bundle(&r.conversation_keys)?,
+    );
+    root.insert("errors".into(), serde_json::Value::Object(errors));
+    root.insert(
+        "unverified_key_changes".into(),
+        serde_json::to_value(&r.unverified_key_changes)?,
+    );
+    root.insert(
+        "undecryptable_key_changes".into(),
+        serde_json::to_value(&r.undecryptable_key_changes)?,
+    );
+    root.insert(
+        "rejected_signing_keys".into(),
+        serde_json::to_value(&r.rejected_signing_keys)?,
+    );
+    root.insert(
+        "missing_signing_keys".into(),
+        serde_json::to_value(&r.missing_signing_keys)?,
+    );
+    Ok(serde_json::Value::Object(root))
+}
+
+pub(crate) fn json_prepared_change_value(
+    res: &chat_xdk_core::PreparedConversationChange,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut out = serde_json::Map::new();
+    out.insert(
+        "conversation_id".into(),
+        serde_json::Value::String(res.conversation_id.clone()),
+    );
+    if let Some(ref ck) = res.conversation_key {
+        out.insert(
+            "conversation_key".into(),
+            serde_json::Value::String(BASE64.encode(ck.encoded())),
+        );
+    }
+    out.insert(
+        "conversation_key_version".into(),
+        serde_json::Value::String(res.conversation_key_version.clone()),
+    );
+    out.insert(
+        "conversation_participant_keys".into(),
+        serde_json::to_value(&res.conversation_participant_keys)?,
+    );
+    out.insert(
+        "action_signatures".into(),
+        serde_json::to_value(&res.action_signatures)?,
+    );
+    for (name, value) in [
+        ("encrypted_title", &res.encrypted_title),
+        ("encrypted_description", &res.encrypted_description),
+    ] {
+        if let Some(value) = value {
+            out.insert(name.into(), serde_json::Value::String(value.clone()));
+        }
+    }
+    Ok(serde_json::Value::Object(out))
+}
+
+pub(crate) fn json_send_recovery(
+    r: &chat_xdk_core::SendRecovery,
+) -> Result<String, serde_json::Error> {
+    let mut root = serde_json::Map::new();
+    root.insert("action".into(), serde_json::to_value(r.action)?);
+    root.insert(
+        "conversation_key_version".into(),
+        serde_json::Value::String(r.conversation_key_version.clone()),
+    );
+    if let Some(ref ckeys) = r.conversation_keys {
+        root.insert(
+            "conversation_keys".into(),
+            json_add_conversation_keys_result(ckeys)?,
+        );
+    }
+    if let Some(ref kc) = r.key_change {
+        root.insert("key_change".into(), json_prepared_change_value(kc)?);
+    }
     serde_json::to_string(&serde_json::Value::Object(root))
 }
 

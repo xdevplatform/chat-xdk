@@ -1325,3 +1325,80 @@ fn juicebox_calls_without_a_config_fail_with_the_cores_invalid_state_error() {
     assert_eq!(data(chat_xdk_is_unlocked(chat)).as_deref(), Some("true"));
     chat_xdk_free(chat);
 }
+
+#[test]
+fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
+    let (alice, alice_pk) = party("100");
+    let (bob, bob_pk) = party("200");
+
+    // Add Bob's public key to Alice and Alice's public key to Bob.
+    let bob_records = c(&serde_json::json!({ "200": [public_key_record(&bob_pk)] }).to_string());
+    let alice_records =
+        c(&serde_json::json!({ "100": [public_key_record(&alice_pk)] }).to_string());
+    data(chat_xdk_add_public_keys(alice, bob_records.as_ptr()));
+    data(chat_xdk_add_public_keys(bob, alice_records.as_ptr()));
+
+    // Verify refresh plan chunks >20 versions and converts colon -> hyphen.
+    let versions: Vec<String> = (1..=22).map(|i| (1000 + i).to_string()).collect();
+    let versions_json = c(&serde_json::to_string(&versions).unwrap());
+    let conv_colon = c("100:200");
+    let plan = document(chat_xdk_prepare_conversation_keys_refresh(
+        alice,
+        conv_colon.as_ptr(),
+        versions_json.as_ptr(),
+    ));
+    assert_eq!(plan["conversation_id"], "100-200");
+    assert_eq!(plan["chunks"].as_array().unwrap().len(), 2);
+    assert_eq!(plan["chunks"][0].as_array().unwrap().len(), 20);
+    assert_eq!(plan["chunks"][1].as_array().unwrap().len(), 2);
+
+    // 200-with-errors envelope omitting `data` ingests cleanly with empty keys.
+    let err_env = c(
+        r#"{"errors":[{"type":"https://api.x.com/2/problems/resource-not-found","detail":"missing"}]}"#,
+    );
+    let empty_res = document(chat_xdk_add_conversation_keys(alice, err_env.as_ptr()));
+    assert!(empty_res["errors"].as_object().unwrap().is_empty());
+    assert!(empty_res["conversation_keys"]["latest_version"].is_null());
+
+    // Recover from recipient-key-changed over FFI.
+    let recover_rkc = c(&serde_json::json!({
+        "conversation_id": "100-200",
+        "problem": "https://api.x.com/2/problems/recipient-key-changed",
+        "public_keys": { "200": [public_key_record(&bob_pk)] },
+        "conversation_key_version": "5000",
+    })
+    .to_string());
+    let rkc = document(chat_xdk_recover_send(alice, recover_rkc.as_ptr()));
+    assert_eq!(rkc["action"], "RotateKey");
+    assert_eq!(rkc["conversation_key_version"], "5000");
+    assert_eq!(rkc["key_change"]["conversation_id"], "100:200");
+
+    // Re-encrypt under cached rotated key.
+    let msg_params = c(&serde_json::json!({
+        "conversation_id": "100-200",
+        "text": "hello after rotate",
+    })
+    .to_string());
+    let sent = document(chat_xdk_encrypt_message(alice, msg_params.as_ptr()));
+    assert_eq!(sent["conversation_key_version"], "5000");
+
+    // Bob attempts decrypt without the key -> missing_conversation_keys lists it.
+    let dec_params = c(&serde_json::json!({
+        "events": [sent["event_b64"].as_str().unwrap()],
+    })
+    .to_string());
+    let dec = document(chat_xdk_decrypt_events(bob, dec_params.as_ptr()));
+    assert_eq!(
+        dec["missing_conversation_keys"]["0"]["conversation_key_version"],
+        "5000"
+    );
+    let missing_json = c(&dec["missing_conversation_keys"].to_string());
+    let grouped = document(chat_xdk_missing_conversation_keys(
+        bob,
+        missing_json.as_ptr(),
+    ));
+    assert_eq!(grouped["100-200"], serde_json::json!(["5000"]));
+
+    chat_xdk_free(alice);
+    chat_xdk_free(bob);
+}

@@ -359,6 +359,74 @@ struct FfiResult chat_xdk_missing_public_keys(const struct ChatHandle *handle,
                                               const char *missing_signing_keys_json);
 
 /**
+ * Verify and store conversation keys returned by
+ * `GET /2/chat/conversations/:id/keys`.
+ *
+ * `records_json` may be a JSON array of conversation key records, a full
+ * X API response envelope (`{"data":[...],"errors":[...],"meta":{...}}`),
+ * or empty / `null`. Returns `AddConversationKeysResult` JSON in `data`.
+ */
+struct FfiResult chat_xdk_add_conversation_keys(const struct ChatHandle *handle,
+                                                const char *records_json);
+
+/**
+ * The conversation keys a `chat_xdk_decrypt_events` result was missing.
+ *
+ * `missing_conversation_keys_json` is the result's `missing_conversation_keys`
+ * object, keyed by event index. Returns a JSON object mapping each REST-format
+ * conversation id (`A-B` or `g…`) to its deduplicated valid key versions.
+ */
+struct FfiResult chat_xdk_missing_conversation_keys(const struct ChatHandle *handle,
+                                                    const char *missing_conversation_keys_json);
+
+/**
+ * Returns in `data` a JSON string of the REST-format conversation id to fetch
+ * when `conversation_id` has no cached newest key and is outside cooldown, or
+ * `"null"` when cached / in cooldown.
+ */
+struct FfiResult chat_xdk_needs_conversation_key(const struct ChatHandle *handle,
+                                                 const char *conversation_id,
+                                                 const char *sender_id);
+
+/**
+ * Like `chat_xdk_needs_conversation_key` for an outgoing file's message
+ * `event_b64`.
+ */
+struct FfiResult chat_xdk_needs_conversation_key_for_event(const struct ChatHandle *handle,
+                                                           const char *event_b64);
+
+/**
+ * Validate `conversation_id` and `key_versions_json` (JSON array of version
+ * strings, empty or `null` for latest), clear cooldowns, and return a chunked
+ * refresh plan JSON `{"conversation_id":"...","chunks":[[...],...]}`.
+ */
+struct FfiResult chat_xdk_prepare_conversation_keys_refresh(const struct ChatHandle *handle,
+                                                            const char *conversation_id,
+                                                            const char *key_versions_json);
+
+/**
+ * Clear negative-lookup cooldown entries for `user_ids_json` (JSON array of
+ * user id strings).
+ */
+struct FfiResult chat_xdk_clear_public_key_lookups(const struct ChatHandle *handle,
+                                                   const char *user_ids_json);
+
+/**
+ * Plan a send-problem recovery for `params_json` (`FfiRecoverSendParams`),
+ * clearing cooldowns for the keys to be fetched and returning
+ * `SendRecoveryPlan` JSON.
+ */
+struct FfiResult chat_xdk_prepare_send_recovery(const struct ChatHandle *handle,
+                                                const char *params_json);
+
+/**
+ * Recover from a `POST /2/chat/conversations/:id/messages` send problem
+ * (`conversation-key-out-of-date` or `recipient-key-changed`). Returns
+ * `SendRecovery` JSON in `data`.
+ */
+struct FfiResult chat_xdk_recover_send(const struct ChatHandle *handle, const char *params_json);
+
+/**
  * Lock the SDK, clearing keys from memory.
  */
 struct FfiResult chat_xdk_lock(const struct ChatHandle *handle);
