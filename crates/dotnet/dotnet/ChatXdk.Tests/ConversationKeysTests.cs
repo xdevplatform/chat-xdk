@@ -112,7 +112,6 @@ namespace ChatXdk.Tests
         {
             using var alice = new TestParty("100", "1");
             using var bob = new TestParty("200", "1");
-            bob.Chat.SetCacheKeys(true);
 
             var (rec, kv) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
 

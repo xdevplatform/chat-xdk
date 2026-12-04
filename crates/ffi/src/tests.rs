@@ -1344,9 +1344,11 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
 
     // Tampered / malformed record fails atomically.
     let bad = c(r#"[{"key_version":"1","conversation_id":"100:200","encoded_event":"bad!!"}]"#);
-    assert!(error(chat_xdk_add_conversation_keys(alice, bad.as_ptr()))["message"]
-        .as_str()
-        .is_some());
+    assert!(
+        error(chat_xdk_add_conversation_keys(alice, bad.as_ptr()))["message"]
+            .as_str()
+            .is_some()
+    );
 
     // Recover from recipient_key_changed over FFI.
     let recover_rkc = c(&serde_json::json!({
