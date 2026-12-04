@@ -4,6 +4,7 @@
 use super::*;
 use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
 use crate::params::RecoverSendParams;
+use crate::protocol::serialization::{base64_decode, base64_encode};
 use crate::thrift::event::{
     ConversationKeyChangeEvent, ConversationParticipantKey as ThriftParticipantKey,
     MessageEvent as ThriftEvent, MessageEventDetail as Detail, MessageEventSignature,
@@ -122,34 +123,11 @@ fn key_record(
     (prepared, rec)
 }
 
-fn encoded_message_event(
-    sender: &Party,
-    conversation_id: &str,
-    payload: &EncryptedMessagePayload,
-    sequence_id: &str,
-) -> String {
-    let event = ThriftEvent {
-        sequence_id: Some(sequence_id.to_string()),
-        message_id: Some(payload.message_id.clone()),
-        conversation_id: Some(conversation_id.to_string()),
-        sender_id: Some(sender.user_id.clone()),
-        created_at_msec: Some("1700000000001".to_string()),
-        detail: Some(Detail::MessageCreateEvent(
-            crate::thrift::event::MessageCreateEvent {
-                contents: Some(payload.encoded_message_create_event.clone()),
-                conversation_key_version: Some(payload.conversation_key_version.clone()),
-                ..Default::default()
-            },
-        )),
-        message_event_signature: Some(MessageEventSignature {
-            signature: Some(payload.message_event_signature.signature.clone()),
-            public_key_version: Some(payload.message_event_signature.public_key_version.clone()),
-            signature_version: Some(payload.message_event_signature.signature_version.clone()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    frame(&event)
+fn message_text(decrypted: &DecryptedEvent) -> Option<&str> {
+    match &decrypted.event {
+        Event::Message(msg) => msg.text(),
+        _ => None,
+    }
 }
 
 #[test]
@@ -172,11 +150,12 @@ fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
 
     // Bob decrypts Alice's message using the same conversation key.
     bob.core.add_public_keys(&public_key_map(&[&alice]));
-    let ev = encoded_message_event(&alice, "100:200", &sent, "10");
-    let dec = bob.core.decrypt_events(&[ev.as_str()], &[]);
+    let dec = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![sent.event_b64.clone()]));
     assert!(dec.errors.is_empty(), "{:?}", dec.errors);
     assert_eq!(dec.events.len(), 1);
-    assert_eq!(dec.events[0].text.as_deref(), Some("hello bob"));
+    assert_eq!(message_text(&dec.events[0]), Some("hello bob"));
 }
 
 #[test]
@@ -250,8 +229,8 @@ fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_emp
         )
         .unwrap();
 
-    let ev1 = encoded_message_event(&bob, "100:200", &msg1, "11");
-    let ev2 = encoded_message_event(&bob, "100:200", &msg2, "12");
+    let ev1 = msg1.event_b64.clone();
+    let ev2 = msg2.event_b64.clone();
 
     // Empty add_conversation_keys (200-with-errors) is a no-op.
     alice.core.add_conversation_keys(&[]).unwrap();
@@ -273,7 +252,7 @@ fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_emp
 
     let res = alice
         .core
-        .decrypt_events(&[ev1.as_str(), ev2.as_str()], &[]);
+        .decrypt_events(&DecryptEventsParams::new(vec![ev1.clone(), ev2.clone()]));
     assert_eq!(
         *calls.lock().unwrap(),
         vec![(
@@ -282,13 +261,13 @@ fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_emp
         )]
     );
     assert_eq!(res.events.len(), 1);
-    assert_eq!(res.events[0].text.as_deref(), Some("under v101"));
+    assert_eq!(message_text(&res.events[0]), Some("under v101"));
     assert!(res.errors.contains_key(&1));
 
     // Cooldown prevents re-fetching missing v102 immediately on the next call.
     let res2 = alice
         .core
-        .decrypt_events(&[ev1.as_str(), ev2.as_str()], &[]);
+        .decrypt_events(&DecryptEventsParams::new(vec![ev1, ev2]));
     assert_eq!(calls.lock().unwrap().len(), 1);
     assert_eq!(res2.events.len(), 1);
     assert!(res2.errors.contains_key(&1));
@@ -332,11 +311,10 @@ fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atom
     assert!(alice.core.add_conversation_keys(&[bad_conv]).is_err());
 
     // 4. Tampered bytes in encoded_event → error.
-    let mut raw = crate::crypto::base64_decode(&good_rec.encoded_event).unwrap();
+    let mut raw = base64_decode(&good_rec.encoded_event).unwrap();
     let mid = raw.len() / 2;
     raw[mid] ^= 0xff;
-    let tampered =
-        ConversationKeyRecord::new("3000", "100:200", crate::crypto::base64_encode(&raw));
+    let tampered = ConversationKeyRecord::new("3000", "100:200", base64_encode(&raw));
     assert!(alice.core.add_conversation_keys(&[tampered]).is_err());
 
     // 5. Not a recipient (encrypted only for bob and mallory) → error.
@@ -355,8 +333,7 @@ fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atom
                 .with_conversation_key(_p_good.conversation_key.unwrap().to_bytes(), "3000"),
         )
         .unwrap();
-    let msg_ev = encoded_message_event(&bob, "100:200", &msg_payload, "99");
-    let wrong_kind = ConversationKeyRecord::new("3000", "100:200", msg_ev);
+    let wrong_kind = ConversationKeyRecord::new("3000", "100:200", msg_payload.event_b64);
     assert!(alice.core.add_conversation_keys(&[wrong_kind]).is_err());
 }
 
@@ -464,14 +441,13 @@ fn recover_send_recipient_key_changed_refreshes_public_keys_and_rotates() {
     assert_eq!(sent.conversation_key_version, "6000");
 
     let kc_event = encoded_key_change_event(&alice.user_id, &kc, Some("20"));
-    let msg_event = encoded_message_event(&alice, "100:200", &sent, "21");
     bob_v2.core.add_public_keys(&public_key_map(&[&alice]));
     let dec = bob_v2
         .core
-        .decrypt_events(&[kc_event.as_str(), msg_event.as_str()], &[]);
+        .decrypt_events(&DecryptEventsParams::new(vec![kc_event, sent.event_b64]));
     assert!(dec.errors.is_empty(), "{:?}", dec.errors);
     assert_eq!(dec.events.len(), 2);
-    assert_eq!(dec.events[1].text.as_deref(), Some("after rotation"));
+    assert_eq!(message_text(&dec.events[1]), Some("after rotation"));
 
     // Group recovery requires member_ids.
     assert!(alice

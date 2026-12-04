@@ -91,10 +91,10 @@ namespace ChatXdk.Tests
             IReadOnlyList<TestParty> members,
             string conversationId)
         {
-            var prepared = signer.Chat.PrepareConversationKeyChange(new ConversationKeyChangeParams
+            var prepared = signer.Chat.PrepareConversationKeyChange(new ConversationKeyChangeParams(
+                members.Select(m => m.PublicKey).ToList())
             {
                 ConversationId = conversationId,
-                PublicKeys = members.Select(m => m.PublicKey).ToList(),
                 SenderId = signer.UserId,
                 SigningKeyVersion = signer.Version,
             });

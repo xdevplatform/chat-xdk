@@ -450,7 +450,7 @@ impl ChatCore {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let key = (canonical_conv_id.to_string(), version.map(str::to_string));
-        !lookups.get(&key).is_some_and(|&until| until > now)
+        lookups.get(&key).is_none_or(|&until| until <= now)
     }
 
     pub(super) fn record_conversation_key_lookup(
