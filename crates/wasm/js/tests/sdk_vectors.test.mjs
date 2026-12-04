@@ -592,6 +592,61 @@ async function main() {
         }),
       /Invalid encryptMessage params/,
     );
+
+    // Call-to-action buttons round-trip on messages and replies.
+    const ctas = [
+      { label: "Visit us", url: "https://example.com/" },
+      { label: "Help", url: "https://example.com/help" },
+    ];
+    const ctaContent = decryptOwn(
+      qr.encryptMessage({
+        conversationId: v.event_conversation_id,
+        text: "Check these links",
+        ...key,
+        ctas,
+      }),
+    );
+    assert.deepEqual(ctaContent.ctas, ctas);
+
+    const resentCtas = decryptOwn(
+      qr.encryptMessage({
+        conversationId: v.event_conversation_id,
+        text: "again",
+        ...key,
+        ctas: ctaContent.ctas,
+      }),
+    );
+    assert.deepEqual(resentCtas.ctas, ctas);
+
+    const replyCtas = decryptOwn(
+      qr.encryptReply({
+        conversationId: v.event_conversation_id,
+        text: "Reply with CTA",
+        ...key,
+        replyToSequenceId: "seq-orig",
+        replyToSenderId: v.event_sender_id,
+        replyToText: "Continue?",
+        ctas,
+      }),
+    );
+    assert.deepEqual(replyCtas.ctas, ctas);
+    assert.equal(plain.ctas, undefined);
+
+    for (const bad of [
+      [{ label: "", url: "https://example.com/" }],
+      [{ label: "Visit us", url: "" }],
+    ]) {
+      assert.throws(
+        () =>
+          qr.encryptMessage({
+            conversationId: v.event_conversation_id,
+            text: "bad",
+            ...key,
+            ctas: bad,
+          }),
+        /Invalid CTA/,
+      );
+    }
   }
 
   // Message-key vectors: their contents and media are encrypted directly

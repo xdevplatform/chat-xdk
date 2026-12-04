@@ -51,6 +51,8 @@ pub struct EncryptMessageParams {
     /// ``QuickReply`` dict: a request offering options, or a response
     /// selecting one.
     pub(crate) quick_reply: Option<Py<PyAny>>,
+    /// List of ``CallToAction`` dicts (``{"label": ..., "url": ...}``).
+    pub(crate) ctas: Option<Py<PyAny>>,
     /// Whether to send a push notification (default ``True``).
     pub(crate) should_notify: Option<bool>,
     /// TTL in milliseconds for disappearing messages.
@@ -61,7 +63,7 @@ pub struct EncryptMessageParams {
 impl EncryptMessageParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, text, *, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, entities=None, attachments=None, quick_reply=None, should_notify=None, ttl_msec=None))]
+    #[pyo3(signature = (conversation_id, text, *, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, entities=None, attachments=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         text: String,
@@ -72,6 +74,7 @@ impl EncryptMessageParams {
         entities: Option<Py<PyAny>>,
         attachments: Option<Py<PyAny>>,
         quick_reply: Option<Py<PyAny>>,
+        ctas: Option<Py<PyAny>>,
         should_notify: Option<bool>,
         ttl_msec: Option<i64>,
     ) -> Self {
@@ -85,6 +88,7 @@ impl EncryptMessageParams {
             entities,
             attachments,
             quick_reply,
+            ctas,
             should_notify,
             ttl_msec,
         }
@@ -104,6 +108,7 @@ impl EncryptMessageParams {
         params.entities = entities_field(py, &self.entities, "entities")?;
         params.attachments = attachments_field(py, &self.attachments, "attachments")?;
         params.quick_reply = quick_reply_field(py, &self.quick_reply)?;
+        params.ctas = ctas_field(py, &self.ctas)?;
         params.should_notify = self.should_notify;
         params.ttl_msec = self.ttl_msec;
         Ok(params)
@@ -273,6 +278,8 @@ pub struct EncryptReplyParams {
     /// ``QuickReply`` dict: a request offering options, or a response
     /// selecting one.
     pub(crate) quick_reply: Option<Py<PyAny>>,
+    /// List of ``CallToAction`` dicts (``{"label": ..., "url": ...}``).
+    pub(crate) ctas: Option<Py<PyAny>>,
     /// Whether to send a push notification (default ``True``).
     pub(crate) should_notify: Option<bool>,
     /// TTL in milliseconds for disappearing messages.
@@ -283,7 +290,7 @@ pub struct EncryptReplyParams {
 impl EncryptReplyParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, should_notify=None, ttl_msec=None))]
+    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         text: String,
@@ -304,6 +311,7 @@ impl EncryptReplyParams {
         reply_to_attachments: Option<Py<PyAny>>,
         reply_to_attachment_id: Option<String>,
         quick_reply: Option<Py<PyAny>>,
+        ctas: Option<Py<PyAny>>,
         should_notify: Option<bool>,
         ttl_msec: Option<i64>,
     ) -> Self {
@@ -327,6 +335,7 @@ impl EncryptReplyParams {
             reply_to_attachments,
             reply_to_attachment_id,
             quick_reply,
+            ctas,
             should_notify,
             ttl_msec,
         }
@@ -359,6 +368,7 @@ impl EncryptReplyParams {
             attachments_field(py, &self.reply_to_attachments, "reply_to_attachments")?;
         params.reply_to_attachment_id = self.reply_to_attachment_id.clone();
         params.quick_reply = quick_reply_field(py, &self.quick_reply)?;
+        params.ctas = ctas_field(py, &self.ctas)?;
         params.should_notify = self.should_notify;
         params.ttl_msec = self.ttl_msec;
         Ok(params)

@@ -444,6 +444,16 @@ class QuickReply(TypedDict, total=False):
     request: QuickReplyRequest
     response: QuickReplyResponse
 
+class CallToAction(TypedDict):
+    """A call-to-action button (label plus URL) attached to a text message.
+
+    The ``ctas`` list of decrypted text content has this shape, so received
+    values can be sent back unchanged.
+    """
+
+    label: str
+    url: str
+
 
 class GroupText(TypedDict, total=False):
     """A group title or description as a received event carries it.
@@ -891,6 +901,7 @@ __all__ = [
     "PublicKeyRegistration",
     "PublicKeyRegistrationPayload",
     "PublicKeys",
+    "CallToAction",
     "QuickReply",
     "QuickReplyOption",
     "QuickReplyOptionsRequest",

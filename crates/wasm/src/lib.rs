@@ -782,7 +782,8 @@ impl Chat {
     /// `conversationKeyVersion` (resolved from the opt-in key cache when
     /// omitted), `entities` (array of `[start, end, "type"]` tuples),
     /// `attachments` (array of attachment objects), `quickReply` (the same
-    /// shape decrypted text content carries), `shouldNotify`, and `ttlMsec`.
+    /// shape decrypted text content carries), `ctas` (array of
+    /// `{ label, url }` call-to-action buttons), `shouldNotify`, and `ttlMsec`.
     ///
     /// The message id comes back as `messageId` on the result. A v1 message
     /// with files takes an id derived from its files, so building it again
@@ -800,6 +801,9 @@ impl Chat {
         core_params.entities = p.entities.map(entity_tuples_to_descs);
         core_params.attachments = p.attachments;
         core_params.quick_reply = p.quick_reply.map(Into::into);
+        core_params.ctas = p
+            .ctas
+            .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
         let payload = self
@@ -882,6 +886,9 @@ impl Chat {
         core_params.reply_to_attachments = p.reply_to_attachments;
         core_params.reply_to_attachment_id = p.reply_to_attachment_id;
         core_params.quick_reply = p.quick_reply.map(Into::into);
+        core_params.ctas = p
+            .ctas
+            .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
         let payload = self.inner.encrypt_reply(&core_params).map_err(sdk_error)?;
@@ -1823,6 +1830,7 @@ struct JsEncryptMessageParams {
     entities: Option<Vec<(i32, i32, String)>>,
     attachments: Option<Vec<chat_xdk_core::AttachmentDescriptor>>,
     quick_reply: Option<chat_xdk_core::js::JsQuickReply>,
+    ctas: Option<Vec<chat_xdk_core::js::JsCallToAction>>,
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
@@ -1869,6 +1877,7 @@ struct JsEncryptReplyParams {
     reply_to_attachments: Option<Vec<chat_xdk_core::AttachmentDescriptor>>,
     reply_to_attachment_id: Option<String>,
     quick_reply: Option<chat_xdk_core::js::JsQuickReply>,
+    ctas: Option<Vec<chat_xdk_core::js::JsCallToAction>>,
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,

@@ -53,11 +53,18 @@ impl ChatCore {
             .quick_reply
             .as_ref()
             .map(crate::pipeline::build_thrift_quick_reply);
+        let thrift_ctas = params
+            .ctas
+            .as_deref()
+            .map(crate::pipeline::build_thrift_ctas)
+            .transpose()?
+            .flatten();
         let content_bytes = crate::pipeline::build_message_content(
             &params.text,
             thrift_entities,
             thrift_attachments,
             thrift_quick_reply,
+            thrift_ctas,
         )?;
 
         let mut api_params = crate::pipeline::EncryptAndSignParams::new(
@@ -216,6 +223,12 @@ impl ChatCore {
             .quick_reply
             .as_ref()
             .map(crate::pipeline::build_thrift_quick_reply);
+        let thrift_ctas = params
+            .ctas
+            .as_deref()
+            .map(crate::pipeline::build_thrift_ctas)
+            .transpose()?
+            .flatten();
 
         let (preview, embedded_signers) =
             self.build_reply_preview(params, &ckey, &conversation_key_version)?;
@@ -226,6 +239,7 @@ impl ChatCore {
             thrift_entities,
             thrift_attachments,
             thrift_quick_reply,
+            thrift_ctas,
         )?;
 
         let mut api_params = crate::pipeline::EncryptAndSignParams::new(

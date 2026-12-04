@@ -39,7 +39,8 @@ use chat_xdk_core::crypto::keys::XChatConversationKey;
 use chat_xdk_core::error::{ErrorKind, SdkError};
 use chat_xdk_core::keys::juicebox::JuiceboxConfig;
 use chat_xdk_core::{
-    AttachmentDescriptor, EntityDescriptor, KeyChangeCall, QuickReply, SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, EntityDescriptor, KeyChangeCall, QuickReply,
+    SigningKeyEntry,
 };
 
 mod chat;
@@ -245,6 +246,14 @@ fn quick_reply_field(py: Python<'_>, value: &Option<Py<PyAny>>) -> PyResult<Opti
     value
         .as_ref()
         .map(|value| json_field(py, value, "quick_reply"))
+        .transpose()
+}
+
+/// Convert a list of CTA dicts into [`CallToAction`] values.
+fn ctas_field(py: Python<'_>, value: &Option<Py<PyAny>>) -> PyResult<Option<Vec<CallToAction>>> {
+    value
+        .as_ref()
+        .map(|value| json_field(py, value, "ctas"))
         .transpose()
 }
 

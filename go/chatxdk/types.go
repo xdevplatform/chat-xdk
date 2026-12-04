@@ -468,6 +468,7 @@ type EncryptMessageParams struct {
 	Entities               []EntityTuple          `json:"entities,omitempty"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
 	QuickReply             *QuickReply            `json:"quick_reply,omitempty"`
+	CTAs                   []CallToAction         `json:"ctas,omitempty"`
 	ShouldNotify           *bool                  `json:"should_notify,omitempty"`
 	TTLMsec                *int64                 `json:"ttl_msec,omitempty"`
 }
@@ -606,6 +607,14 @@ type QuickReplyOption struct {
 	Description *string `json:"description,omitempty"`
 }
 
+// CallToAction is a call-to-action button (label plus URL) attached to a text
+// message. The same type is decoded into TextContent.CTAs, so received values
+// can be sent back unchanged.
+type CallToAction struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
 // EncryptReplyParams are the parameters for EncryptReply.
 //
 // The preferred reply target is ReplyToEvent — the base64 raw signed event
@@ -648,10 +657,11 @@ type EncryptReplyParams struct {
 	// original being replied to; empty replies to the whole message. It
 	// needs ReplyToEvent, and ReplyToAttachments must stay nil: the preview
 	// quotes only that attachment.
-	ReplyToAttachmentID string      `json:"reply_to_attachment_id,omitempty"`
-	QuickReply          *QuickReply `json:"quick_reply,omitempty"`
-	ShouldNotify        *bool       `json:"should_notify,omitempty"`
-	TTLMsec             *int64      `json:"ttl_msec,omitempty"`
+	ReplyToAttachmentID string         `json:"reply_to_attachment_id,omitempty"`
+	QuickReply          *QuickReply    `json:"quick_reply,omitempty"`
+	CTAs                []CallToAction `json:"ctas,omitempty"`
+	ShouldNotify        *bool          `json:"should_notify,omitempty"`
+	TTLMsec             *int64         `json:"ttl_msec,omitempty"`
 }
 
 // EncryptReactionParams are the parameters for EncryptAddReaction/EncryptRemoveReaction.
@@ -1251,7 +1261,7 @@ type TextContent struct {
 	ForwardedMessage  json.RawMessage `json:"forwarded_message,omitempty"`
 	SentFrom          json.RawMessage `json:"sent_from,omitempty"`
 	QuickReply        *QuickReply     `json:"quick_reply,omitempty"`
-	CTAs              json.RawMessage `json:"ctas,omitempty"`
+	CTAs              []CallToAction  `json:"ctas,omitempty"`
 }
 
 // ReactionContent contains the fields for a reaction message.

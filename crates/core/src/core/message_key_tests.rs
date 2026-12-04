@@ -46,7 +46,7 @@ fn a_message_key_message_verifies_at_v11_and_at_v9() {
             Some(1),
             version,
             &message_key(&ckey, "1001", &message_id),
-            &build_message_content("with key", None, None, None).unwrap(),
+            &build_message_content("with key", None, None, None, None).unwrap(),
         );
         let message = decrypt_message(
             &ChatCore::new(),
@@ -72,7 +72,7 @@ fn changing_the_contents_encryption_version_of_a_v10_message_fails_verification(
         Some(1),
         10,
         &message_key(&ckey, "1001", "m-1"),
-        &build_message_content("signed", None, None, None).unwrap(),
+        &build_message_content("signed", None, None, None, None).unwrap(),
     );
     if let Some(Detail::MessageCreateEvent(mce)) = event.detail.as_mut() {
         mce.contents_encryption_version = Some(2);
@@ -116,7 +116,7 @@ fn a_message_key_needs_a_numeric_sender() {
         Some(1),
         10,
         &ckey,
-        &build_message_content("x", None, None, None).unwrap(),
+        &build_message_content("x", None, None, None, None).unwrap(),
     );
     let err = decrypt_message(
         &ChatCore::new(),
@@ -140,7 +140,7 @@ fn a_zero_contents_encryption_version_uses_the_conversation_key() {
         Some(0),
         10,
         &ckey,
-        &build_message_content("zero", None, None, None).unwrap(),
+        &build_message_content("zero", None, None, None, None).unwrap(),
     );
     let message = decrypt_message(
         &ChatCore::new(),
@@ -481,7 +481,7 @@ fn an_edit_of_a_conversation_key_original_needs_no_message_id() {
         None,
         7,
         &ckey,
-        &build_message_content("First draft", None, None, None).unwrap(),
+        &build_message_content("First draft", None, None, None, None).unwrap(),
     );
     let edit = message_event(
         &author,
@@ -634,7 +634,7 @@ fn a_quoted_original_opens_with_the_receivers_keys_never_an_embedded_key_change(
         None,
         7,
         &old_key,
-        &build_message_content("Old words", None, None, None).unwrap(),
+        &build_message_content("Old words", None, None, None, None).unwrap(),
     );
     let preview = ThriftPreview {
         sender_id: Some(AUTHOR.parse().unwrap()),
@@ -734,7 +734,7 @@ fn a_reply_to_a_conversation_key_original_carries_no_key() {
         None,
         7,
         &ckey,
-        &build_message_content("Hello", None, None, None).unwrap(),
+        &build_message_content("Hello", None, None, None, None).unwrap(),
     );
     let payload = replier
         .core
@@ -786,7 +786,7 @@ fn a_reply_embeds_no_key_change_even_the_one_that_opened_its_original() {
         None,
         7,
         &old_key,
-        &build_message_content("Old words", None, None, None).unwrap(),
+        &build_message_content("Old words", None, None, None, None).unwrap(),
     );
     let mut params = crate::EncryptReplyParams::new(CONVERSATION, "a reply", frame(&original))
         .with_identity(REPLIER, SIGNING_KEY_VERSION)
@@ -938,7 +938,7 @@ fn a_v0_send_lists_no_signing_keys() {
         None,
         7,
         &ckey,
-        &build_message_content("Hello", None, None, None).unwrap(),
+        &build_message_content("Hello", None, None, None, None).unwrap(),
     );
     let payload = replier
         .core
