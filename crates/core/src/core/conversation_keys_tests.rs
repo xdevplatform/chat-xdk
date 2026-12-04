@@ -284,7 +284,7 @@ fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atom
     // 1. Missing signer public key → error, nothing cached.
     assert!(alice
         .core
-        .add_conversation_keys(&[good_rec.clone()])
+        .add_conversation_keys(std::slice::from_ref(&good_rec))
         .is_err());
     assert!(alice
         .core
@@ -347,7 +347,7 @@ fn recover_send_conversation_key_out_of_date_fetches_newer_key_and_rejects_stale
     let (_p2, rec2) = key_record(&bob, &[&alice, &bob], "100-200", "5000");
 
     // Alice caches v4000.
-    alice.core.add_conversation_keys(&[rec1.clone()]).unwrap();
+    alice.core.add_conversation_keys(std::slice::from_ref(&rec1)).unwrap();
 
     // Stale replay of v4000 during ConversationKeyOutOfDate recovery is rejected.
     let stale_err = alice.core.recover_send(

@@ -530,6 +530,7 @@ impl FfiRecoverSendParams {
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
 pub(crate) enum FfiConversationKeyFetchPlanRequest {
     ForSend {
         conversation_id: String,

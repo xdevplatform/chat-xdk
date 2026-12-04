@@ -1338,13 +1338,15 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     data(chat_xdk_add_public_keys(alice, bob_records.as_ptr()));
     data(chat_xdk_add_public_keys(bob, alice_records.as_ptr()));
 
-    // Empty / 200-with-errors envelope omitting `data` is a no-op.
-    let err_env = c(r#"{"errors":[{"detail":"missing"}]}"#);
-    assert!(data(chat_xdk_add_conversation_keys(alice, err_env.as_ptr())).is_none());
+    // Empty array is a no-op.
+    let empty = c("[]");
+    assert!(data(chat_xdk_add_conversation_keys(alice, empty.as_ptr())).is_none());
 
     // Tampered / malformed record fails atomically.
     let bad = c(r#"[{"key_version":"1","conversation_id":"100:200","encoded_event":"bad!!"}]"#);
-    assert!(!error(chat_xdk_add_conversation_keys(alice, bad.as_ptr())).is_empty());
+    assert!(error(chat_xdk_add_conversation_keys(alice, bad.as_ptr()))["message"]
+        .as_str()
+        .is_some());
 
     // Recover from recipient_key_changed over FFI.
     let recover_rkc = c(&serde_json::json!({
