@@ -26,7 +26,8 @@ pub(crate) fn decode_ckey_bytes(ckey_b64: Option<&str>) -> Result<Option<Vec<u8>
 /// `conversation_key_version` (unset resolves from the opt-in key cache),
 /// `entities` (`[[start,end,"type"],...]`), `attachments`
 /// (`[{"attachment_type",...},...]`), `quick_reply` (the `quick_reply` shape
-/// of decrypted text content), `should_notify`, and `ttl_msec`.
+/// of decrypted text content), `ctas` (`[{"label","url"},...]`),
+/// `should_notify`, and `ttl_msec`.
 ///
 /// Returns JSON `SendPayload`, whose `message_id` is the message's id. A v1
 /// message with files takes an id derived from its files, so building it
@@ -59,6 +60,10 @@ pub extern "C" fn chat_xdk_encrypt_message(
             Ok(q) => q,
             Err(e) => return e,
         };
+        let ctas = match p.ctas.take().map(parse_ctas).transpose() {
+            Ok(c) => c,
+            Err(e) => return e,
+        };
 
         let mut params = EncryptMessageParams::new(p.conversation_id, p.text);
         params.sender_id = p.sender_id;
@@ -68,6 +73,7 @@ pub extern "C" fn chat_xdk_encrypt_message(
         params.entities = p.entities.map(entity_tuples_to_descs);
         params.attachments = attachments;
         params.quick_reply = quick_reply;
+        params.ctas = ctas;
         params.should_notify = p.should_notify;
         params.ttl_msec = p.ttl_msec;
 
@@ -157,6 +163,12 @@ pub(crate) fn parse_quick_reply(value: serde_json::Value) -> Result<QuickReply, 
     serde_json::from_value(value).map_err(|e| err_result(&format!("Invalid quick reply: {}", e)))
 }
 
+/// Parse call-to-action buttons via the core serde type; the JSON shape is
+/// the `ctas` of decrypted text content.
+pub(crate) fn parse_ctas(value: serde_json::Value) -> Result<Vec<CallToAction>, FfiResult> {
+    serde_json::from_value(value).map_err(|e| err_result(&format!("Invalid ctas: {}", e)))
+}
+
 /// Encrypt a reply message for the X API.
 ///
 /// `params_json` — same document as `chat_xdk_encrypt_message` plus the
@@ -203,6 +215,10 @@ pub extern "C" fn chat_xdk_encrypt_reply(
             Ok(q) => q,
             Err(e) => return e,
         };
+        let ctas = match p.ctas.take().map(parse_ctas).transpose() {
+            Ok(c) => c,
+            Err(e) => return e,
+        };
         let reply_to_attachments = match p
             .reply_to_attachments
             .take()
@@ -234,6 +250,7 @@ pub extern "C" fn chat_xdk_encrypt_reply(
         params.reply_to_attachments = reply_to_attachments;
         params.reply_to_attachment_id = p.reply_to_attachment_id;
         params.quick_reply = quick_reply;
+        params.ctas = ctas;
         params.should_notify = p.should_notify;
         params.ttl_msec = p.ttl_msec;
 

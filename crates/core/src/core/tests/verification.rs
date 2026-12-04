@@ -185,7 +185,7 @@ fn signature_version_at_floor_is_processed() {
         None,
         crate::signatures::MIN_SIGNATURE_VERSION,
         &ckey,
-        &crate::pipeline::build_message_content("at the floor", None, None, None).unwrap(),
+        &crate::pipeline::build_message_content("at the floor", None, None, None, None).unwrap(),
     );
     let message = super::test_support::decrypt_message(
         &ChatCore::new(),

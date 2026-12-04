@@ -65,7 +65,8 @@ fn build_test_message_event(
 
 /// Build plaintext Thrift content bytes for a simple text message.
 fn build_plaintext_content(text: &str) -> Vec<u8> {
-    crate::pipeline::build_message_content(text, None, None, None).expect("build_message_content")
+    crate::pipeline::build_message_content(text, None, None, None, None)
+        .expect("build_message_content")
 }
 
 /// Build a base64-encoded MessageEvent wrapping an arbitrary detail.

@@ -431,6 +431,70 @@ class ChatTest < Minitest::Test
       )
       assert_equal dec.dig("content", "quick_reply"), dec_resent.dig("content", "quick_reply")
 
+      # Call-to-action buttons round-trip on messages and replies, plus symmetry check and validation.
+      ctas = [
+        ChatXdk::CallToAction.new(label: "Visit us", url: "https://example.com/"),
+        ChatXdk::CallToAction.new(label: "Help", url: "https://example.com/help")
+      ]
+      sent_cta = alice.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: kc.conversation_id, text: "Links", ctas: ctas)
+      )
+      dec_cta = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: sent_cta.event_b64,
+          conversation_keys: ck_map,
+          signing_keys: [alice.signing_key]
+        )
+      )
+      expected_ctas = [
+        { "label" => "Visit us", "url" => "https://example.com/" },
+        { "label" => "Help", "url" => "https://example.com/help" }
+      ]
+      assert_equal expected_ctas, dec_cta.dig("content", "ctas")
+
+      echoed_ctas = dec_cta.dig("content", "ctas").map { |h| ChatXdk::CallToAction.from_h(h) }
+      resent_cta = alice.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: kc.conversation_id, text: "again", ctas: echoed_ctas)
+      )
+      dec_resent_cta = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: resent_cta.event_b64,
+          conversation_keys: ck_map,
+          signing_keys: [alice.signing_key]
+        )
+      )
+      assert_equal expected_ctas, dec_resent_cta.dig("content", "ctas")
+
+      delivered_cta = TestHelpers.delivered_event(sent_cta.event_b64, "5554")
+      reply_cta = alice.chat.encrypt_reply(
+        ChatXdk::EncryptReplyParams.new(
+          conversation_id: kc.conversation_id,
+          text: "Reply with CTA",
+          reply_to_event: delivered_cta,
+          ctas: ctas
+        )
+      )
+      dec_reply_cta = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: reply_cta.event_b64,
+          conversation_keys: ck_map,
+          signing_keys: [alice.signing_key]
+        )
+      )
+      assert_equal expected_ctas, dec_reply_cta.dig("content", "ctas")
+
+      err = assert_raises(ChatXdk::InvalidInputError) do
+        alice.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: kc.conversation_id,
+            text: "bad",
+            ctas: [ChatXdk::CallToAction.new(label: "", url: "https://example.com/")]
+          )
+        )
+      end
+      assert_equal :invalid_input, err.kind
+      assert_includes err.message, "Invalid CTA"
+
       # Quick reply response round-trip.
       qr_res = ChatXdk::QuickReply.response(
         ChatXdk::QuickReplyOptionsResponse.new(request_id: "req-1", selected_option_id: "opt-1", metadata: "m1")

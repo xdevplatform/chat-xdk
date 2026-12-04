@@ -431,7 +431,8 @@ struct FfiResult chat_xdk_decrypt(const struct ChatHandle *handle,
  * `conversation_key_version` (unset resolves from the opt-in key cache),
  * `entities` (`[[start,end,"type"],...]`), `attachments`
  * (`[{"attachment_type",...},...]`), `quick_reply` (the `quick_reply` shape
- * of decrypted text content), `should_notify`, and `ttl_msec`.
+ * of decrypted text content), `ctas` (`[{"label","url"},...]`),
+ * `should_notify`, and `ttl_msec`.
  *
  * Returns JSON `SendPayload`, whose `message_id` is the message's id. A v1
  * message with files takes an id derived from its files, so building it

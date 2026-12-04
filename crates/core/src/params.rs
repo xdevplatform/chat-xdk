@@ -41,8 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, EntityDescriptor, PublicKeyInput, QuickReply, ScreenCaptureChange,
-    SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, EntityDescriptor, PublicKeyInput, QuickReply,
+    ScreenCaptureChange, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -155,6 +155,8 @@ pub struct EncryptMessageParams {
     /// Optional quick reply: a request offering selectable options, or a
     /// response selecting one.
     pub quick_reply: Option<QuickReply>,
+    /// Optional call-to-action buttons (label plus URL) attached to the message.
+    pub ctas: Option<Vec<CallToAction>>,
     /// Whether to send a push notification. `None` defaults to `true`.
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
@@ -174,6 +176,7 @@ impl EncryptMessageParams {
             entities: None,
             attachments: None,
             quick_reply: None,
+            ctas: None,
             should_notify: None,
             ttl_msec: None,
         }
@@ -196,6 +199,12 @@ impl EncryptMessageParams {
     /// selecting one.
     pub fn with_quick_reply(mut self, quick_reply: QuickReply) -> Self {
         self.quick_reply = Some(quick_reply);
+        self
+    }
+
+    /// Set the call-to-action buttons (label plus URL) attached to the message.
+    pub fn with_ctas(mut self, ctas: Vec<CallToAction>) -> Self {
+        self.ctas = Some(ctas);
         self
     }
 
@@ -259,6 +268,7 @@ impl std::fmt::Debug for EncryptMessageParams {
             .field("entities", &self.entities)
             .field("attachments", &self.attachments)
             .field("quick_reply", &self.quick_reply)
+            .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
             .finish()
@@ -505,6 +515,8 @@ pub struct EncryptReplyParams {
     /// Optional quick reply: a request offering selectable options, or a
     /// response selecting one.
     pub quick_reply: Option<QuickReply>,
+    /// Optional call-to-action buttons (label plus URL) attached to the message.
+    pub ctas: Option<Vec<CallToAction>>,
     /// Whether to send a push notification. `None` defaults to `true`.
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
@@ -541,6 +553,7 @@ impl EncryptReplyParams {
             reply_to_attachments: None,
             reply_to_attachment_id: None,
             quick_reply: None,
+            ctas: None,
             should_notify: None,
             ttl_msec: None,
         }
@@ -633,6 +646,12 @@ impl EncryptReplyParams {
         self
     }
 
+    /// Set the call-to-action buttons (label plus URL) attached to the message.
+    pub fn with_ctas(mut self, ctas: Vec<CallToAction>) -> Self {
+        self.ctas = Some(ctas);
+        self
+    }
+
     /// Set whether to send a push notification.
     pub fn with_should_notify(mut self, should_notify: bool) -> Self {
         self.should_notify = Some(should_notify);
@@ -703,6 +722,7 @@ impl std::fmt::Debug for EncryptReplyParams {
             .field("reply_to_attachments", &self.reply_to_attachments)
             .field("reply_to_attachment_id", &self.reply_to_attachment_id)
             .field("quick_reply", &self.quick_reply)
+            .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
             .finish()
@@ -2657,6 +2677,7 @@ mod tests {
         assert_eq!(a.entities, b.entities);
         assert_eq!(a.attachments, b.attachments);
         assert_eq!(a.quick_reply, b.quick_reply);
+        assert_eq!(a.ctas, b.ctas);
         assert_eq!(a.should_notify, b.should_notify);
         assert_eq!(a.ttl_msec, b.ttl_msec);
     }

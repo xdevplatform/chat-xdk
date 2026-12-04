@@ -1017,6 +1017,30 @@ namespace ChatXdk
     }
 
     /// <summary>
+    /// A call-to-action button (label plus URL) attached to a text message. The JSON shape matches
+    /// the <c>ctas</c> entries of decrypted text content, so a received value deserializes with
+    /// <c>JsonSerializer.Deserialize&lt;CallToAction&gt;</c> and can be sent back unchanged.
+    /// </summary>
+    public sealed class CallToAction
+    {
+        [JsonPropertyName("label")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Label { get; init; }
+
+        [JsonPropertyName("url")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Url { get; init; }
+
+        public CallToAction() { }
+
+        public CallToAction(string label, string url)
+        {
+            Label = label;
+            Url = url;
+        }
+    }
+
+    /// <summary>
     /// Parameters for <see cref="Chat.EncryptMessage"/>.
     /// The constructor takes the required fields; identity and key overrides
     /// (<see cref="SenderId"/>/<see cref="SigningKeyVersion"/> and
@@ -1063,6 +1087,8 @@ namespace ChatXdk
         public IReadOnlyList<AttachmentDescriptor>? Attachments { get; init; }
         /// <summary>Optional quick reply: a request offering options, or a response selecting one.</summary>
         public QuickReply? QuickReply { get; init; }
+        /// <summary>Optional call-to-action buttons (label plus URL) attached to the message.</summary>
+        public IReadOnlyList<CallToAction>? Ctas { get; init; }
         /// <summary>Whether to send a push notification. Defaults to true.</summary>
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
@@ -1204,6 +1230,8 @@ namespace ChatXdk
         public string? ReplyToAttachmentId { get; init; }
         /// <summary>Optional quick reply: a request offering options, or a response selecting one.</summary>
         public QuickReply? QuickReply { get; init; }
+        /// <summary>Optional call-to-action buttons (label plus URL) attached to the message.</summary>
+        public IReadOnlyList<CallToAction>? Ctas { get; init; }
         /// <summary>Whether to send a push notification. Defaults to true.</summary>
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>

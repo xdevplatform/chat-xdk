@@ -435,12 +435,23 @@ impl QuickReplyOption {
 }
 
 /// A call-to-action button (label plus URL) attached to a message.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct CallToAction {
     pub label: Option<String>,
     pub url: Option<String>,
+}
+
+impl CallToAction {
+    /// Create a call-to-action button with its display label and target URL.
+    pub fn new(label: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            label: Some(label.into()),
+            url: Some(url.into()),
+        }
+    }
 }
 
 /// A decrypted event from the X Chat API.

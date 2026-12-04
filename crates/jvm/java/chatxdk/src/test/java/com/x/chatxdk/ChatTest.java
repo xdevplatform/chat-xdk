@@ -2830,4 +2830,51 @@ class ChatTest {
             }
         }
     }
+
+    @Test
+    void encryptMessageAndReplyCtasRoundTripThroughDecrypt() throws Exception {
+        JsonNode v = loadVectors();
+        ObjectMapper mapper = new ObjectMapper();
+        List<CallToAction> sent = Arrays.asList(
+                new CallToAction("Visit us", "https://example.com/"),
+                new CallToAction("Help", "https://example.com/help"));
+        JsonNode expected = mapper.valueToTree(sent);
+        try (Chat chat = quickReplyChat(v)) {
+            EncryptMessageParams msgParams = quickReplyMessage(v, "Check these links", null);
+            msgParams.ctas = sent;
+            JsonNode content = decryptOwnContent(chat, v, chat.encryptMessage(msgParams));
+            assertEquals(expected, content.get("ctas"));
+
+            // Received CTAs convert back and can be sent unchanged.
+            List<CallToAction> received = Arrays.asList(
+                    mapper.treeToValue(content.get("ctas"), CallToAction[].class));
+            EncryptMessageParams resendParams = quickReplyMessage(v, "again", null);
+            resendParams.ctas = received;
+            JsonNode resent = decryptOwnContent(chat, v, chat.encryptMessage(resendParams));
+            assertEquals(expected, resent.get("ctas"));
+
+            EncryptReplyParams replyParams = new EncryptReplyParams(
+                    v.get("event_conversation_id").asText(), "Reply with CTA", null);
+            replyParams.conversationKey = b64(v, "conversation_key_b64");
+            replyParams.conversationKeyVersion = v.get("event_conversation_key_version").asText();
+            replyParams.replyToSequenceId = "seq-orig";
+            replyParams.replyToSenderId = v.get("event_sender_id").asText();
+            replyParams.replyToText = "Continue?";
+            replyParams.ctas = sent;
+            JsonNode replyContent = decryptOwnContent(chat, v, chat.encryptReply(replyParams));
+            assertEquals(expected, replyContent.get("ctas"));
+
+            for (CallToAction bad : new CallToAction[] {
+                    new CallToAction("", "https://example.com/"),
+                    new CallToAction("Visit us", "")
+            }) {
+                EncryptMessageParams badParams = quickReplyMessage(v, "bad", null);
+                badParams.ctas = Arrays.asList(bad);
+                ChatXdkException ex = assertThrows(ChatXdkException.class,
+                        () -> chat.encryptMessage(badParams));
+                assertEquals(ChatXdkException.Kind.INVALID_INPUT, ex.getKind());
+                assertTrue(ex.getMessage().contains("Invalid CTA"), ex.getMessage());
+            }
+        }
+    }
 }

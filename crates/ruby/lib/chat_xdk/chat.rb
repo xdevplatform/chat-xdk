@@ -749,6 +749,7 @@ module ChatXdk
       doc["entities"] = serialize_entities(params.entities) unless params.entities.nil?
       doc["attachments"] = serialize_attachments(params.attachments) unless params.attachments.nil?
       doc["quick_reply"] = serialize_quick_reply(params.quick_reply) unless params.quick_reply.nil?
+      doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_message)
@@ -810,6 +811,7 @@ module ChatXdk
       doc["reply_to_attachments"] = serialize_attachments(params.reply_to_attachments) unless params.reply_to_attachments.nil?
       doc["reply_to_attachment_id"] = params.reply_to_attachment_id unless params.reply_to_attachment_id.nil?
       doc["quick_reply"] = serialize_quick_reply(params.quick_reply) unless params.quick_reply.nil?
+      doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_reply)
@@ -1241,6 +1243,16 @@ module ChatXdk
       end
 
       quick_reply.to_h
+    end
+
+    def serialize_ctas(ctas)
+      ctas.map do |cta|
+        unless cta.is_a?(CallToAction)
+          raise TypeError, "expected CallToAction, got #{cta.class.name}"
+        end
+
+        cta.to_h
+      end
     end
 
     def parse_user_ids(json)
