@@ -62,12 +62,7 @@ def _key_record(signer: _Party, members: list, conversation_id: str):
 class ConversationKeysTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._offline = keep_offline()
-        cls._offline.__enter__()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._offline.__exit__(None, None, None)
+        keep_offline()
 
     def test_cold_cache_send_fetches_via_hooks_with_canonical_id(self):
         alice = _with_identity("100")
@@ -131,7 +126,7 @@ class ConversationKeysTests(unittest.TestCase):
         )
         self.assertEqual(calls, [("100:200", [kc1.version, kc2.version])])
         self.assertEqual(len(dec["events"]), 1)
-        self.assertEqual(dec["events"][0]["event"]["text"], "under v1")
+        self.assertEqual(dec["events"][0]["event"]["content"]["text"], "under v1")
         self.assertIn("1", dec["errors"])
 
     def test_tampered_and_mismatched_records_rejected_atomically(self):
@@ -218,11 +213,10 @@ class ConversationKeysTests(unittest.TestCase):
         self.assertEqual(after.conversation_key_version, recov2["conversation_key_version"])
 
         kc_event = _delivered_action(
-            alice,
-            "100:200",
             recov2["key_change"]["action_signatures"][0],
-            recov2["key_change"],
-            sequence_id=ENFORCED_SEQUENCE,
+            alice.user_id,
+            "100:200",
+            ENFORCED_SEQUENCE,
         )
         bob_v2.chat.add_public_keys(_pk_map(alice))
         dec = bob_v2.chat.decrypt_events(
@@ -230,7 +224,7 @@ class ConversationKeysTests(unittest.TestCase):
         )
         self.assertEqual(dec["errors"], {})
         self.assertEqual(len(dec["events"]), 2)
-        self.assertEqual(dec["events"][1]["event"]["text"], "after rotate")
+        self.assertEqual(dec["events"][1]["event"]["content"]["text"], "after rotate")
 
 
 if __name__ == "__main__":
