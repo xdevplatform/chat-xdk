@@ -1,7 +1,7 @@
 # chat-xdk Makefile
 # Run `make help` for available targets
 
-.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
+.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
 
 # Detect host platform for prebuilt target
 HOST_OS   := $(shell go env GOOS 2>/dev/null)
@@ -82,9 +82,25 @@ prebuilt-linux-amd64-musl:
 	cp target/x86_64-unknown-linux-musl/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a
 	@echo "Done. Commit go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a"
 
+# Cross-compile for Linux arm64 (glibc) from macOS using cargo-zigbuild.
+# Requires: brew install zig && cargo install cargo-zigbuild && rustup target add aarch64-unknown-linux-gnu
+prebuilt-linux-arm64:
+	cargo zigbuild -p chat-xdk-ffi --release --target aarch64-unknown-linux-gnu
+	@mkdir -p go/chatxdk/libs/linux_arm64
+	cp target/aarch64-unknown-linux-gnu/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a
+	@echo "Done. Commit go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a"
+
+# Cross-compile for Linux arm64 (musl/Alpine) from macOS using cargo-zigbuild.
+# Requires: brew install zig && cargo install cargo-zigbuild && rustup target add aarch64-unknown-linux-musl
+prebuilt-linux-arm64-musl:
+	cargo zigbuild -p chat-xdk-ffi --release --target aarch64-unknown-linux-musl
+	@mkdir -p go/chatxdk/libs/linux_arm64_musl
+	cp target/aarch64-unknown-linux-musl/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a
+	@echo "Done. Commit go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a"
+
 # Regenerate all prebuilt binaries from macOS (native + cross-compiled).
 # Run this after any Rust changes, then commit the updated .a files.
-prebuilt-all: prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl
+prebuilt-all: prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl
 
 # Run Go tests (builds the Rust static library and copies to libs/ first)
 test-go: prebuilt
@@ -274,7 +290,9 @@ help:
 	@echo "  make prebuilt            - Build and copy .a to libs/<os>_<arch>/ (commit after)"
 	@echo "  make prebuilt-linux-amd64 - Cross-compile for Linux amd64 glibc from macOS (needs zig)"
 	@echo "  make prebuilt-linux-amd64-musl - Cross-compile for Linux amd64 musl/Alpine from macOS (needs zig)"
-	@echo "  make prebuilt-all        - Regenerate all prebuilt binaries (native + linux amd64 glibc + musl)"
+	@echo "  make prebuilt-linux-arm64 - Cross-compile for Linux arm64 glibc from macOS (needs zig)"
+	@echo "  make prebuilt-linux-arm64-musl - Cross-compile for Linux arm64 musl/Alpine from macOS (needs zig)"
+	@echo "  make prebuilt-all        - Regenerate all prebuilt binaries (native + linux amd64/arm64 glibc + musl)"
 	@echo "  make test-go      - Run Go binding tests"
 	@echo "  make dotnet-build - Build .NET native library (cdylib)"
 	@echo "  make dotnet-test  - Build .NET library and run C# tests"

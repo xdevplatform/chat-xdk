@@ -32,6 +32,14 @@ Supported platforms:
 | macOS | amd64 (Intel) | `libs/darwin_amd64/` |
 | Linux | amd64 (glibc) | `libs/linux_amd64/` |
 | Linux | amd64 (musl/Alpine) | `libs/linux_amd64_musl/` |
+| Linux | arm64 (glibc) | `libs/linux_arm64/` |
+| Linux | arm64 (musl/Alpine) | `libs/linux_arm64_musl/` |
+
+On Alpine / musl Linux (both `amd64` and `arm64`), pass `-tags musl` when building or testing:
+
+```bash
+CGO_ENABLED=1 go build -tags musl ./...
+```
 
 Contributors modifying the Rust core rebuild the static library with `make prebuilt` (requires Rust). See [docs/go-prebuilts.md](../../docs/go-prebuilts.md) for the prebuilt and CI workflow.
 

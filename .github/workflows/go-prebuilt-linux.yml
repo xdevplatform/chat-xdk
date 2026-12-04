@@ -1,16 +1,20 @@
 # Committed prebuilts (reproducible by default with GNU ar):
-#   go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a       (glibc)
-#   go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a  (musl / Alpine)
+#   go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a       (amd64 glibc)
+#   go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a  (amd64 musl / Alpine)
+#   go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a       (arm64 glibc)
+#   go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a  (arm64 musl / Alpine)
 #
-# verify (pull_request): build both targets on Ubuntu and fail if archives
-#   don't match (required for fork PRs -- bots cannot push there).
-# sync (push): build, then commit + push if either archive changed. `paths`
-#   must include this workflow file so a push that only edits YAML still triggers
-#   sync (otherwise the prebuilt can stay stale while PR verify fails).
-# sync (workflow_dispatch): same as push, for any branch (input).
+# verify (pull_request): build glibc + musl natively on ubuntu-latest (amd64)
+#   and ubuntu-24.04-arm (arm64), failing if any archive differs from the
+#   committed copy (required for fork PRs -- bots cannot push there).
+# build-sync + sync (push / workflow_dispatch): build all four archives on
+#   their native runners, then make one atomic commit + push if any changed.
+#   `paths` must include this workflow file so a push that only edits YAML
+#   still triggers sync.
 #
-# Pushes use the chat-xdk-release GitHub App token (ruleset bypass), falling back to PREBUILT_SYNC_PAT
-# (classic PAT: repo scope, or fine-grained: Contents write on this repository).
+# Pushes use the chat-xdk-release GitHub App token (ruleset bypass), falling
+# back to PREBUILT_SYNC_PAT (classic PAT: repo scope, or fine-grained:
+# Contents write on this repository).
 
 name: go prebuilt (linux)
 
@@ -36,7 +40,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Branch or tag to checkout, update lib, and push to"
+        description: "Branch or tag to checkout, update libs, and push to"
         required: true
         default: "main"
 
@@ -46,18 +50,34 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: "0"
-  RUST_TARGET_GNU: x86_64-unknown-linux-gnu
-  RUST_TARGET_MUSL: x86_64-unknown-linux-musl
-  COMMITTED_GNU: go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a
-  COMMITTED_MUSL: go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a
+  # cc-rs looks for `aarch64-linux-musl-gcc` by default, while Ubuntu's
+  # `musl-tools` installs `musl-gcc` natively on ubuntu-24.04-arm.
+  CC_aarch64_unknown_linux_musl: musl-gcc
+  AR_aarch64_unknown_linux_musl: ar
 
 jobs:
   verify:
     if: github.event_name == 'pull_request'
-    name: verify go prebuilt linux (PR)
-    runs-on: ubuntu-latest
+    name: verify go prebuilt linux ${{ matrix.arch }} (PR)
+    runs-on: ${{ matrix.runs_on }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: ubuntu-latest
+            rust_target_gnu: x86_64-unknown-linux-gnu
+            rust_target_musl: x86_64-unknown-linux-musl
+            lib_gnu: linux_amd64
+            lib_musl: linux_amd64_musl
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+            rust_target_gnu: aarch64-unknown-linux-gnu
+            rust_target_musl: aarch64-unknown-linux-musl
+            lib_gnu: linux_arm64
+            lib_musl: linux_arm64_musl
     defaults:
       run:
         working-directory: chat-xdk
@@ -76,29 +96,31 @@ jobs:
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@1.91.1
         with:
-          targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl
+          targets: ${{ matrix.rust_target_gnu }}, ${{ matrix.rust_target_musl }}
       - name: Install Linux build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential musl-tools
       - name: Build static libraries (glibc + musl)
         run: |
-          cargo clean -p chat-xdk-ffi --release --target "$RUST_TARGET_GNU"
-          cargo build -p chat-xdk-ffi --release --target "$RUST_TARGET_GNU"
-          cargo clean -p chat-xdk-ffi --release --target "$RUST_TARGET_MUSL"
-          cargo build -p chat-xdk-ffi --release --target "$RUST_TARGET_MUSL"
+          cargo clean -p chat-xdk-ffi --release --target "${{ matrix.rust_target_gnu }}"
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_gnu }}"
+          cargo clean -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
       - name: Strip (deterministic archives)
         run: |
           # -D pins GNU deterministic-archive mode (zeroed member dates) even if
           # a runner's binutils is not configured with it as the default.
-          strip -D --strip-debug "target/$RUST_TARGET_GNU/release/libchat_xdk_ffi.a"
-          strip -D --strip-debug "target/$RUST_TARGET_MUSL/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
       - name: Must match committed archives
         shell: bash
         run: |
           set -euo pipefail
-          BUILT_GNU="target/${RUST_TARGET_GNU}/release/libchat_xdk_ffi.a"
-          BUILT_MUSL="target/${RUST_TARGET_MUSL}/release/libchat_xdk_ffi.a"
+          BUILT_GNU="target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          BUILT_MUSL="target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          COMMITTED_GNU="go/chatxdk/libs/${{ matrix.lib_gnu }}/libchat_xdk_ffi.a"
+          COMMITTED_MUSL="go/chatxdk/libs/${{ matrix.lib_musl }}/libchat_xdk_ffi.a"
           for pair in "$BUILT_GNU:$COMMITTED_GNU" "$BUILT_MUSL:$COMMITTED_MUSL"; do
             BUILT="${pair%%:*}"
             COMMITTED="${pair#*:}"
@@ -113,9 +135,78 @@ jobs:
               exit 1
             fi
           done
-          echo "OK: linux prebuilts match (glibc + musl)."
+          echo "OK: linux ${{ matrix.arch }} prebuilts match (glibc + musl)."
+
+  build-sync:
+    if: |
+      (github.event_name == 'push' && !contains(github.ref, 'dependabot')) ||
+      github.event_name == 'workflow_dispatch'
+    name: build go prebuilt linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runs_on }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: ubuntu-latest
+            rust_target_gnu: x86_64-unknown-linux-gnu
+            rust_target_musl: x86_64-unknown-linux-musl
+            lib_gnu: linux_amd64
+            lib_musl: linux_amd64_musl
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+            rust_target_gnu: aarch64-unknown-linux-gnu
+            rust_target_musl: aarch64-unknown-linux-musl
+            lib_gnu: linux_arm64
+            lib_musl: linux_arm64_musl
+    defaults:
+      run:
+        working-directory: chat-xdk
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+      - name: Checkout juicebox-sdk
+        uses: actions/checkout@v4
+        with:
+          repository: juicebox-systems/juicebox-sdk
+          ref: "0.3.4"
+          path: juicebox-sdk
+          submodules: false
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: ${{ matrix.rust_target_gnu }}, ${{ matrix.rust_target_musl }}
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential musl-tools
+      - name: Build static libraries (glibc + musl)
+        run: |
+          cargo clean -p chat-xdk-ffi --release --target "${{ matrix.rust_target_gnu }}"
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_gnu }}"
+          cargo clean -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
+      - name: Strip (deterministic archives)
+        run: |
+          strip -D --strip-debug "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          mkdir -p "staged/${{ matrix.lib_gnu }}" "staged/${{ matrix.lib_musl }}"
+          cp -f "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a" "staged/${{ matrix.lib_gnu }}/"
+          cp -f "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a" "staged/${{ matrix.lib_musl }}/"
+      - name: Upload staged prebuilts
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-prebuilt-sync-linux-${{ matrix.arch }}
+          path: chat-xdk/staged/
+          if-no-files-found: error
 
   sync:
+    needs: build-sync
     if: |
       (github.event_name == 'push' && !contains(github.ref, 'dependabot')) ||
       github.event_name == 'workflow_dispatch'
@@ -145,48 +236,36 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
           token: ${{ steps.push-token.outputs.token || secrets.PREBUILT_SYNC_PAT || secrets.GITHUB_TOKEN }}
-      - name: Checkout juicebox-sdk
-        uses: actions/checkout@v4
+      - name: Download built prebuilts
+        uses: actions/download-artifact@v4
         with:
-          repository: juicebox-systems/juicebox-sdk
-          ref: "0.3.4"
-          path: juicebox-sdk
-          submodules: false
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@1.91.1
-        with:
-          targets: x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl
-      - name: Install Linux build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential musl-tools
-      - name: Build static libraries (glibc + musl)
-        run: |
-          cargo clean -p chat-xdk-ffi --release --target "$RUST_TARGET_GNU"
-          cargo build -p chat-xdk-ffi --release --target "$RUST_TARGET_GNU"
-          cargo clean -p chat-xdk-ffi --release --target "$RUST_TARGET_MUSL"
-          cargo build -p chat-xdk-ffi --release --target "$RUST_TARGET_MUSL"
-      - name: Strip (deterministic archives)
-        run: |
-          # -D pins GNU deterministic-archive mode (zeroed member dates) even if
-          # a runner's binutils is not configured with it as the default.
-          strip -D --strip-debug "target/$RUST_TARGET_GNU/release/libchat_xdk_ffi.a"
-          strip -D --strip-debug "target/$RUST_TARGET_MUSL/release/libchat_xdk_ffi.a"
+          path: chat-xdk/go/chatxdk/libs
+          pattern: go-prebuilt-sync-linux-*
+          merge-multiple: true
       - name: Commit prebuilts if changed
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$(dirname "$COMMITTED_GNU")" "$(dirname "$COMMITTED_MUSL")"
-          cp -f "target/${RUST_TARGET_GNU}/release/libchat_xdk_ffi.a" "$COMMITTED_GNU"
-          cp -f "target/${RUST_TARGET_MUSL}/release/libchat_xdk_ffi.a" "$COMMITTED_MUSL"
-          if git diff --quiet -- "$COMMITTED_GNU" "$COMMITTED_MUSL"; then
+          PATHS=(
+            go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a
+            go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a
+            go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a
+            go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a
+          )
+          for p in "${PATHS[@]}"; do
+            if [[ ! -f "$p" ]]; then
+              echo "::error::Missing downloaded prebuilt $p"
+              exit 1
+            fi
+          done
+          git add "${PATHS[@]}"
+          if git diff --cached --quiet -- "${PATHS[@]}"; then
             echo "No change to linux prebuilts; nothing to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$COMMITTED_GNU" "$COMMITTED_MUSL"
-          git commit -m "chore(go): sync libchat_xdk_ffi.a (linux_amd64 glibc + musl)"
+          git commit -m "chore(go): sync libchat_xdk_ffi.a (linux amd64 + arm64, glibc + musl)"
           if ! git push origin "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD)"; then
             echo "::warning::git push failed. Use a write-capable token (set PREBUILT_SYNC_PAT) or relax branch protection for the Actions app."
             exit 1

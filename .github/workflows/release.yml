@@ -157,12 +157,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: linux
+          - os: linux-amd64
             runs_on: ubuntu-latest
+            rust_target_gnu: x86_64-unknown-linux-gnu
+            rust_target_musl: x86_64-unknown-linux-musl
+            lib_a: linux_amd64
+            lib_b: linux_amd64_musl
+          - os: linux-arm64
+            runs_on: ubuntu-24.04-arm
+            rust_target_gnu: aarch64-unknown-linux-gnu
+            rust_target_musl: aarch64-unknown-linux-musl
+            lib_a: linux_arm64
+            lib_b: linux_arm64_musl
           - os: darwin
             runs_on: macos-latest
+            lib_a: darwin_arm64
+            lib_b: darwin_amd64
     env:
       CARGO_INCREMENTAL: "0"
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      AR_aarch64_unknown_linux_musl: ar
     defaults:
       run:
         working-directory: chat-xdk
@@ -183,18 +197,18 @@ jobs:
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@1.91.1
       - name: Build (linux glibc + musl)
-        if: matrix.os == 'linux'
+        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          rustup target add x86_64-unknown-linux-gnu x86_64-unknown-linux-musl
+          rustup target add "${{ matrix.rust_target_gnu }}" "${{ matrix.rust_target_musl }}"
           sudo apt-get update && sudo apt-get install -y build-essential musl-tools
-          cargo build -p chat-xdk-ffi --release --target x86_64-unknown-linux-gnu
-          cargo build -p chat-xdk-ffi --release --target x86_64-unknown-linux-musl
-          strip -D --strip-debug target/x86_64-unknown-linux-gnu/release/libchat_xdk_ffi.a
-          strip -D --strip-debug target/x86_64-unknown-linux-musl/release/libchat_xdk_ffi.a
-          mkdir -p go/chatxdk/libs/linux_amd64 go/chatxdk/libs/linux_amd64_musl
-          cp target/x86_64-unknown-linux-gnu/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_amd64/
-          cp target/x86_64-unknown-linux-musl/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_amd64_musl/
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_gnu }}"
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
+          strip -D --strip-debug "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          mkdir -p "go/chatxdk/libs/${{ matrix.lib_a }}" "go/chatxdk/libs/${{ matrix.lib_b }}"
+          cp "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a" "go/chatxdk/libs/${{ matrix.lib_a }}/"
+          cp "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a" "go/chatxdk/libs/${{ matrix.lib_b }}/"
       - name: Build (darwin arm64 + amd64)
         if: matrix.os == 'darwin'
         # Darwin-only reproducibility flags, matching go-prebuilt-darwin.yml;
@@ -226,8 +240,8 @@ jobs:
         with:
           name: go-prebuilt-${{ matrix.os }}
           path: |
-            chat-xdk/go/chatxdk/libs/${{ matrix.os == 'linux' && 'linux_amd64' || 'darwin_arm64' }}/
-            chat-xdk/go/chatxdk/libs/${{ matrix.os == 'linux' && 'linux_amd64_musl' || 'darwin_amd64' }}/
+            chat-xdk/go/chatxdk/libs/${{ matrix.lib_a }}/
+            chat-xdk/go/chatxdk/libs/${{ matrix.lib_b }}/
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
@@ -455,7 +469,7 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
-          for lib in linux_amd64 linux_amd64_musl darwin_arm64 darwin_amd64; do
+          for lib in linux_amd64 linux_amd64_musl linux_arm64 linux_arm64_musl darwin_arm64 darwin_amd64; do
             cmp "go/chatxdk/libs/$lib/libchat_xdk_ffi.a" "fresh-libs/$lib/libchat_xdk_ffi.a"
             echo "OK: $lib byte-matches at the tag"
           done

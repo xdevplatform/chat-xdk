@@ -17,6 +17,8 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
     env:
       CARGO_INCREMENTAL: "0"
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      AR_aarch64_unknown_linux_musl: ar
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +35,10 @@ jobs:
             rust_target: aarch64-unknown-linux-gnu
             lib_subdir: linux_arm64
             extra_apt: ""
+          - runs_on: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            lib_subdir: linux_arm64_musl
+            extra_apt: musl-tools
           - runs_on: macos-latest
             rust_target: aarch64-apple-darwin
             lib_subdir: darwin_arm64
@@ -82,7 +88,7 @@ jobs:
 
       - name: Strip debug symbols (Linux)
         if: runner.os == 'Linux'
-        run: strip --strip-debug "target/${{ matrix.rust_target }}/release/libchat_xdk_ffi.a"
+        run: strip -D --strip-debug "target/${{ matrix.rust_target }}/release/libchat_xdk_ffi.a"
 
       - name: Strip debug symbols (macOS)
         if: runner.os == 'macOS'

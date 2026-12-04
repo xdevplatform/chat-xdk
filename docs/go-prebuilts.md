@@ -22,19 +22,23 @@ container) and commit the resulting `.a`.
 `go/chatxdk/v*` — the subdir-module tag pushed by the release workflow — or a
 manual `go/v*` tag, for a GitHub Release tarball) can build prebuilts.
 
-### Linux (glibc + musl)
+### Linux (glibc + musl, amd64 + arm64)
 
 Committed archives:
 
-- `go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a` (glibc)
-- `go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a` (musl / Alpine)
+- `go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a` (amd64 glibc)
+- `go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a` (amd64 musl / Alpine)
+- `go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a` (arm64 glibc)
+- `go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a` (arm64 musl / Alpine)
 
 `go-prebuilt-linux.yml`:
 
-1. **Pull requests** — rebuilds both targets on Ubuntu and fails if either file
-   does not match (including fork PRs, where a bot cannot push a fix for you).
-2. **Pushes / workflow_dispatch** — rebuilds both and, if the bytes differ,
-   commits and pushes the new files to the same branch. Pushes that only touch
+1. **Pull requests** — rebuilds glibc + musl natively on `ubuntu-latest` (amd64)
+   and `ubuntu-24.04-arm` (arm64) and fails if any archive does not match
+   (including fork PRs, where a bot cannot push a fix for you).
+2. **Pushes / workflow_dispatch** — rebuilds all four archives on their native
+   runners and, if any bytes differ, commits and pushes the updated files in
+   one commit to the same branch. Pushes that only touch
    `go-prebuilt-linux.yml` still count (that path is in `on.push.paths`); a
    follow-up commit only under `libs/**` re-triggers, and the sync step is a
    no-op when the files already match, so it does not loop.
@@ -49,8 +53,8 @@ secret `PREBUILT_SYNC_PAT` (PAT with `contents: write` for this repo).
 to your branch (default `main`).
 
 The musl variant is selected at build time via the `musl` Go build tag
-(`go build -tags musl`), which links against `libs/linux_amd64_musl/` instead of
-`libs/linux_amd64/`.
+(`go build -tags musl`), which links against `libs/linux_amd64_musl/` or
+`libs/linux_arm64_musl/` instead of `libs/linux_amd64/` or `libs/linux_arm64/`.
 
 ### Darwin (arm64 + amd64)
 

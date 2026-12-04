@@ -152,6 +152,29 @@ jobs:
           node crates/wasm/js/tests/features.test.mjs
           node crates/wasm/js-server/tests/server.test.mjs
 
+      - name: Produce Python + Node cross-edition interop bundles
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          PYTHONPATH: crates/pyo3/python
+          CHAT_XDK_API_BASE_URL: http://127.0.0.1:9/
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/interop"
+          python tests/interop/interop_bundle.py write "$RUNNER_TEMP/interop/bundle-python.json"
+          node tests/interop/interop_bundle.mjs write "$RUNNER_TEMP/interop/bundle-node.json"
+
+      - name: Upload Python + Node interop artifacts
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-editions
+          path: |
+            ${{ runner.temp }}/interop/bundle-python.json
+            ${{ runner.temp }}/interop/bundle-node.json
+            chat-xdk/crates/pyo3/python/chat_xdk/_native*.so
+            chat-xdk/crates/wasm/js-server/pkg/
+          if-no-files-found: error
+
       # The package declares engines.node >=18; rerun the suites on the floor
       # version, where `require()` of an ES module is unavailable and only the
       # wrapper's dynamic-import loading works.
@@ -434,8 +457,21 @@ jobs:
           python scripts/check_doc_snippets.py c docs/migrating-0.7/c-abi.md
 
   go:
-    name: test go binding (ubuntu)
-    runs-on: ubuntu-latest
+    name: test go binding (linux ${{ matrix.arch }})
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs_on: ubuntu-latest
+            rust_target_musl: x86_64-unknown-linux-musl
+          - arch: arm64
+            runs_on: ubuntu-24.04-arm
+            rust_target_musl: aarch64-unknown-linux-musl
+    env:
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      AR_aarch64_unknown_linux_musl: ar
 
     defaults:
       run:
@@ -458,6 +494,8 @@ jobs:
 
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: ${{ matrix.rust_target_musl }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -471,10 +509,154 @@ jobs:
           go-version-file: chat-xdk/go/chatxdk/go.mod
           cache: false
 
-      # Builds the static archive (`prebuilt`) into go/chatxdk/libs/linux_amd64,
-      # then runs the go/chatxdk suite against it.
-      - name: Test (Go SDK)
+      # Builds the static archive (`prebuilt`) into go/chatxdk/libs/linux_<arch>,
+      # then runs the go/chatxdk suite natively and writes a cross-arch interop bundle.
+      - name: Test (Go SDK, glibc)
+        env:
+          CHAT_XDK_INTEROP_PRODUCER: go-linux-${{ matrix.arch }}
+          CHAT_XDK_INTEROP_WRITE: ${{ runner.temp }}/interop/bundle-go-linux-${{ matrix.arch }}.json
         run: make test-go
+
+      - name: Test (Go examples + unlock_export_decrypt self-test, glibc)
+        run: |
+          set -euo pipefail
+          cd examples/go
+          CGO_ENABLED=1 go test -v ./...
+          CGO_ENABLED=1 go run ./unlock_export_decrypt --self-test
+
+      - name: Build musl static archive
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
+          strip -D --strip-debug "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          mkdir -p "go/chatxdk/libs/linux_${{ matrix.arch }}_musl"
+          cp -f "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a" "go/chatxdk/libs/linux_${{ matrix.arch }}_musl/"
+
+      - name: Test (Go SDK + examples, musl in native Alpine container)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/interop"
+          docker run --rm --platform "linux/${{ matrix.arch }}" \
+            -v "$PWD:/work" \
+            -v "$RUNNER_TEMP/interop:/interop" \
+            -w /work \
+            golang:1.22-alpine \
+            sh -ceu '
+              apk add --no-cache gcc musl-dev
+              cd /work/go/chatxdk
+              CGO_ENABLED=1 \
+                CHAT_XDK_INTEROP_PRODUCER="go-linux-${{ matrix.arch }}-musl" \
+                CHAT_XDK_INTEROP_WRITE="/interop/bundle-go-linux-${{ matrix.arch }}-musl.json" \
+                go test -tags musl -v ./...
+              cd /work/examples/go
+              CGO_ENABLED=1 go test -tags musl -v ./...
+              CGO_ENABLED=1 go run -tags musl ./unlock_export_decrypt --self-test
+              chmod 644 /interop/*.json
+            '
+
+      - name: Upload Go interop bundles and built glibc archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-go-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/interop/bundle-go-linux-${{ matrix.arch }}.json
+            ${{ runner.temp }}/interop/bundle-go-linux-${{ matrix.arch }}-musl.json
+            chat-xdk/go/chatxdk/libs/linux_${{ matrix.arch }}/libchat_xdk_ffi.a
+          if-no-files-found: error
+
+  go-cross-interop:
+    name: cross-arch & cross-edition interop (${{ matrix.name }})
+    needs: [test, go]
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arm64 verifies amd64 + Python + Node
+            runs_on: ubuntu-24.04-arm
+            role: arm64
+          - name: amd64 + Python + Node verify arm64 (glibc + musl)
+            runs_on: ubuntu-latest
+            role: amd64
+    defaults:
+      run:
+        working-directory: chat-xdk
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+
+      - name: Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chat-xdk/go/chatxdk/go.mod
+          cache: false
+
+      - name: Download interop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: interop-artifacts
+
+      - name: Verify amd64 + Python + Node bundles on Linux arm64
+        if: matrix.role == 'arm64'
+        run: |
+          set -euo pipefail
+          mkdir -p go/chatxdk/libs/linux_arm64
+          cp -f "$(find ../interop-artifacts/interop-go-linux-arm64 -name libchat_xdk_ffi.a -print -quit)" \
+            go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a
+          AMD64_GLIBC="$(find ../interop-artifacts/interop-go-linux-amd64 -name 'bundle-go-linux-amd64.json' -print -quit)"
+          AMD64_MUSL="$(find ../interop-artifacts/interop-go-linux-amd64 -name 'bundle-go-linux-amd64-musl.json' -print -quit)"
+          PY_BUNDLE="$(find ../interop-artifacts/interop-editions -name 'bundle-python.json' -print -quit)"
+          NODE_BUNDLE="$(find ../interop-artifacts/interop-editions -name 'bundle-node.json' -print -quit)"
+          cd go/chatxdk
+          CGO_ENABLED=1 \
+            CHAT_XDK_INTEROP_PRODUCER="go-linux-arm64" \
+            CHAT_XDK_INTEROP_READ="${AMD64_GLIBC},${AMD64_MUSL},${PY_BUNDLE},${NODE_BUNDLE}" \
+            go test -v -run TestCrossArchAndEditionInterop .
+
+      - name: Setup Python (verify arm64 bundles)
+        if: matrix.role == 'amd64'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node (verify arm64 bundles)
+        if: matrix.role == 'amd64'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify arm64 (glibc + musl) bundles on Linux amd64 Go, Python, and Node
+        if: matrix.role == 'amd64'
+        env:
+          CHAT_XDK_API_BASE_URL: http://127.0.0.1:9/
+        run: |
+          set -euo pipefail
+          mkdir -p go/chatxdk/libs/linux_amd64
+          cp -f "$(find ../interop-artifacts/interop-go-linux-amd64 -name libchat_xdk_ffi.a -print -quit)" \
+            go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a
+          ARM64_GLIBC="$(find ../interop-artifacts/interop-go-linux-arm64 -name 'bundle-go-linux-arm64.json' -print -quit)"
+          ARM64_MUSL="$(find ../interop-artifacts/interop-go-linux-arm64 -name 'bundle-go-linux-arm64-musl.json' -print -quit)"
+
+          (cd go/chatxdk && CGO_ENABLED=1 \
+            CHAT_XDK_INTEROP_PRODUCER="go-linux-amd64" \
+            CHAT_XDK_INTEROP_READ="${ARM64_GLIBC},${ARM64_MUSL}" \
+            go test -v -run TestCrossArchAndEditionInterop .)
+
+          PY_EXT="$(find ../interop-artifacts/interop-editions -name '_native*.so' -print -quit)"
+          cp -f "$PY_EXT" crates/pyo3/python/chat_xdk/
+          PYTHONPATH=crates/pyo3/python python tests/interop/interop_bundle.py verify "$ARM64_GLIBC" "$ARM64_MUSL"
+
+          WASM_PKG_DIR="$(dirname "$(find ../interop-artifacts/interop-editions -name 'chat_xdk_wasm_bg.wasm' -print -quit)")"
+          rm -rf crates/wasm/js-server/pkg
+          mkdir -p crates/wasm/js-server/pkg
+          cp -f "$WASM_PKG_DIR"/* crates/wasm/js-server/pkg/
+          cp -f crates/wasm/js/chat.js crates/wasm/js-server/chat.js
+          cp -f crates/wasm/js/index.d.ts crates/wasm/js-server/chat.d.ts
+          node tests/interop/interop_bundle.mjs verify "$ARM64_GLIBC" "$ARM64_MUSL"
 
   dotnet-windows:
     name: test .NET (net8.0 + net472, x64 + x86)
