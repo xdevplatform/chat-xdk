@@ -1373,7 +1373,7 @@ module ChatXdk
       resolver = current_conversation_key_resolver
       return nil if resolver.nil? || conversation_id.nil? || conversation_id.empty?
 
-      raw = with_handle { |h| Native.consume(Native.chat_xdk_needs_conversation_key(h, Native.utf8_ptr(conversation_id.to_s))) }
+      raw = with_handle { |h| Native.consume(Native.chat_xdk_needs_conversation_key(h, Native.utf8_ptr(conversation_id.to_s), FFI::Pointer::NULL)) }
       rest_id = JSON.parse(raw)
       return nil if rest_id.nil?
 

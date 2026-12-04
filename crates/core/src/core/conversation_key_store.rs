@@ -159,12 +159,11 @@ pub(crate) fn parse_conversation_key_records_value(
                     )),
                 }
             } else if map.contains_key("encoded_event") || map.contains_key("encodedEvent") {
-                let record = serde_json::from_value::<ConversationKeyRecord>(
-                    serde_json::Value::Object(map),
-                )
-                .map_err(|e| {
-                    SdkError::InvalidInput(format!("Invalid conversation key record: {e}"))
-                })?;
+                let record =
+                    serde_json::from_value::<ConversationKeyRecord>(serde_json::Value::Object(map))
+                        .map_err(|e| {
+                            SdkError::InvalidInput(format!("Invalid conversation key record: {e}"))
+                        })?;
                 Ok(vec![record])
             } else {
                 // 200-with-errors envelope omitting `data` (e.g. missing/hidden conversation).
@@ -390,14 +389,18 @@ impl ChatCore {
             }
 
             let ckey_b64 = zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(ckey.encoded()));
-            let check = self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64));
+            let check =
+                self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64));
             match check {
                 SignatureCheck::Verified => {
                     self.raise_key_change_signature_floor_for(&parsed);
                     self.record_verified_key(&canonical_conv_id, version, &ckey);
                     self.clear_conversation_key_lookup(&canonical_conv_id, Some(version));
                     self.clear_conversation_key_lookup(&canonical_conv_id, None);
-                    if !verified_conversations.iter().any(|c| c == &canonical_conv_id) {
+                    if !verified_conversations
+                        .iter()
+                        .any(|c| c == &canonical_conv_id)
+                    {
                         verified_conversations.push(canonical_conv_id.clone());
                     }
                     verified_by_conversation
@@ -466,9 +469,7 @@ impl ChatCore {
                     );
                     errors.insert(
                         index,
-                        format!(
-                            "Invalid signature on conversation key version '{version}': {msg}"
-                        ),
+                        format!("Invalid signature on conversation key version '{version}': {msg}"),
                     );
                 }
                 SignatureCheck::Unsigned
@@ -516,11 +517,7 @@ impl ChatCore {
             .unwrap_or_else(|e| e.into_inner());
         let latest_versions: HashMap<String, String> = verified_conversations
             .iter()
-            .filter_map(|c| {
-                high_water
-                    .get(c)
-                    .map(|ver| (c.clone(), ver.to_string()))
-            })
+            .filter_map(|c| high_water.get(c).map(|ver| (c.clone(), ver.to_string())))
             .collect();
         let latest_version = match verified_conversations.as_slice() {
             [conv] => latest_versions.get(conv).cloned(),
@@ -600,7 +597,10 @@ impl ChatCore {
                 continue;
             }
             let canonical = canonical_event_conversation_id(&item.conversation_id).into_owned();
-            let key = (canonical.clone(), Some(item.conversation_key_version.clone()));
+            let key = (
+                canonical.clone(),
+                Some(item.conversation_key_version.clone()),
+            );
             if lookups.contains_key(&key) {
                 continue;
             }
@@ -872,10 +872,8 @@ impl ChatCore {
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
-                let canonical = self.canonicalize_conversation_id_for_lookup(
-                    trimmed,
-                    params.sender_id.as_deref(),
-                );
+                let canonical = self
+                    .canonicalize_conversation_id_for_lookup(trimmed, params.sender_id.as_deref());
                 self.clear_conversation_key_lookup(&canonical, None);
                 Ok(SendRecoveryPlan {
                     problem: params.problem,
@@ -994,10 +992,7 @@ impl ChatCore {
                     .keys_by_conversation
                     .get(&target_conv)
                     .and_then(|versions| {
-                        versions
-                            .keys()
-                            .filter_map(|v| v.parse::<u64>().ok())
-                            .max()
+                        versions.keys().filter_map(|v| v.parse::<u64>().ok()).max()
                     })
                     .ok_or_else(|| {
                         SdkError::InvalidState(format!(
@@ -1032,11 +1027,9 @@ impl ChatCore {
                 let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
-                let canonical = crate::pipeline::canonical_conversation_id(
-                    &params.conversation_id,
-                    &sender_id,
-                )
-                .into_owned();
+                let canonical =
+                    crate::pipeline::canonical_conversation_id(&params.conversation_id, &sender_id)
+                        .into_owned();
                 let participants = self.recovery_participants(&canonical, &sender_id, params)?;
 
                 if let Some(public_keys) = params.public_keys.as_ref() {

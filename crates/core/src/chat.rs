@@ -262,7 +262,8 @@ impl Chat {
         &self,
         result: &AddConversationKeysResult,
     ) -> Vec<String> {
-        self.inner.missing_public_keys_from_conversation_keys(result)
+        self.inner
+            .missing_public_keys_from_conversation_keys(result)
     }
     /// The conversation keys a batch result was missing; see
     /// [`crate::ChatCore::missing_conversation_keys`].
@@ -326,7 +327,8 @@ impl Chat {
         conversation_id: &str,
         sender_id: Option<&str>,
     ) -> Option<String> {
-        self.inner.needs_conversation_key(conversation_id, sender_id)
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id)
     }
     /// Internal binding helper; see [`crate::ChatCore::needs_conversation_key_for_event`].
     #[doc(hidden)]

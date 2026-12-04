@@ -2716,8 +2716,12 @@ fn add_conversation_keys_result_to_js(
         .missing_signing_keys
         .into_iter()
         .map(|(index, key)| (index, JsMissingSigningKey::from(key)));
-    js_sys::Reflect::set(&obj, &"missingSigningKeys".into(), &indexed_object(missing)?)
-        .map_err(|_| internal_error("Failed to set missingSigningKeys"))?;
+    js_sys::Reflect::set(
+        &obj,
+        &"missingSigningKeys".into(),
+        &indexed_object(missing)?,
+    )
+    .map_err(|_| internal_error("Failed to set missingSigningKeys"))?;
 
     Ok(obj.into())
 }

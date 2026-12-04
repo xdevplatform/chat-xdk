@@ -2089,8 +2089,8 @@ impl RecoverSendParams {
         if let Some(ref raw_ckeys) = self.conversation_keys {
             if !raw_ckeys.is_none(py) {
                 let val: serde_json::Value = json_field(py, raw_ckeys, "conversation_keys")?;
-                let records = bindings::parse_conversation_key_records_value(val)
-                    .map_err(to_py_err)?;
+                let records =
+                    bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?;
                 params = params.with_conversation_keys(records);
             }
         }

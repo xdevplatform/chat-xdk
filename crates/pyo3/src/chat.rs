@@ -297,7 +297,8 @@ impl Chat {
         conversation_id: &str,
         sender_id: Option<&str>,
     ) -> Option<String> {
-        self.inner.needs_conversation_key(conversation_id, sender_id)
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id)
     }
 
     #[pyo3(name = "_needs_conversation_key_for_event")]

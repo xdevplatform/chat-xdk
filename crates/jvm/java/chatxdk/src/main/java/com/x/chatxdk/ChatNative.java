@@ -47,7 +47,8 @@ public interface ChatNative extends Library {
     FfiResult.ByValue chat_xdk_missing_conversation_keys(
             Pointer handle, Pointer missingConversationKeysJson);
 
-    FfiResult.ByValue chat_xdk_needs_conversation_key(Pointer handle, Pointer conversationId);
+    FfiResult.ByValue chat_xdk_needs_conversation_key(
+            Pointer handle, Pointer conversationId, Pointer senderId);
 
     FfiResult.ByValue chat_xdk_needs_conversation_key_for_event(Pointer handle, Pointer eventB64);
 

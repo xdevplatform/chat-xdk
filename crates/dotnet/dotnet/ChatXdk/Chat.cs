@@ -627,7 +627,7 @@ namespace ChatXdk
             var cidBytes = Utf8Z(conversationId);
             string outJson;
             fixed (byte* cidPtr = cidBytes)
-                outJson = ConsumeResult(NativeMethods.chat_xdk_needs_conversation_key(_handle, cidPtr));
+                outJson = ConsumeResult(NativeMethods.chat_xdk_needs_conversation_key(_handle, cidPtr, null));
             GC.KeepAlive(this);
             using var doc = JsonDocument.Parse(outJson);
             return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;

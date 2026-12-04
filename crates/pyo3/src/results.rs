@@ -273,7 +273,10 @@ pub(crate) fn send_recovery_to_pydict(
         _ => "Unknown",
     };
     outer.set_item("action", action)?;
-    outer.set_item("conversation_key_version", &recovery.conversation_key_version)?;
+    outer.set_item(
+        "conversation_key_version",
+        &recovery.conversation_key_version,
+    )?;
     if let Some(ckeys) = recovery.conversation_keys {
         outer.set_item(
             "conversation_keys",

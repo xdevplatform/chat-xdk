@@ -945,7 +945,9 @@ impl ChatCore {
             }
             let keys = event_keys(conversation_keys, Some(conversation.as_ref()), lost);
             if keys.contains_key(version)
-                || self.cached_key_for(conversation.as_ref(), version).is_some()
+                || self
+                    .cached_key_for(conversation.as_ref(), version)
+                    .is_some()
             {
                 continue;
             }

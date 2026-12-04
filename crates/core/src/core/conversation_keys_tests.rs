@@ -377,7 +377,10 @@ fn two_hundred_with_errors_empty_data_respects_cooldown_and_parse_helper() {
     assert_eq!(*call_count.lock().unwrap(), 1);
 
     // Explicit refresh_conversation_keys bypasses cooldown.
-    let refreshed = alice.core.refresh_conversation_keys("100-200", &[]).unwrap();
+    let refreshed = alice
+        .core
+        .refresh_conversation_keys("100-200", &[])
+        .unwrap();
     assert!(refreshed.conversation_keys.is_empty());
     assert_eq!(*call_count.lock().unwrap(), 2);
 }
@@ -399,8 +402,7 @@ fn invalid_tampered_and_mismatched_encoded_events_are_rejected() {
     let mut sig_bytes = base64_decode(sig_mut.signature.as_deref().unwrap()).unwrap();
     sig_bytes[0] ^= 0xff;
     sig_mut.signature = Some(STANDARD_NO_PAD.encode(&sig_bytes));
-    let tampered_sig_rec =
-        ConversationKeyRecord::new("500", "100-200", frame(&tampered_event));
+    let tampered_sig_rec = ConversationKeyRecord::new("500", "100-200", frame(&tampered_event));
 
     // 2. Downgraded / unsigned signature version (< v6).
     let mut old_sig_event = ChatCore::parse_event_b64(&valid_rec.encoded_event).unwrap();
@@ -420,8 +422,7 @@ fn invalid_tampered_and_mismatched_encoded_events_are_rejected() {
         ConversationKeyRecord::new("500", "100-300", valid_rec.encoded_event.clone());
 
     // 5. Undecryptable (encrypted only for Bob and Charlie, not Alice).
-    let (_prep_other, not_recipient_rec) =
-        key_record(&bob, &[&bob, &charlie], "200-300", "501");
+    let (_prep_other, not_recipient_rec) = key_record(&bob, &[&bob, &charlie], "200-300", "501");
 
     // 6. Non-KeyChange event (a MessageCreateEvent).
     let msg = bob
@@ -449,11 +450,15 @@ fn invalid_tampered_and_mismatched_encoded_events_are_rejected() {
     assert!(res.conversation_keys.is_empty());
     assert_eq!(res.errors.len(), 7);
     assert_eq!(
-        res.unverified_key_changes.get(&0).map(|u| (u.reason, u.key_dropped)),
+        res.unverified_key_changes
+            .get(&0)
+            .map(|u| (u.reason, u.key_dropped)),
         Some((UnverifiedKeyChangeReason::InvalidSignature, true))
     );
     assert_eq!(
-        res.unverified_key_changes.get(&1).map(|u| (u.reason, u.key_dropped)),
+        res.unverified_key_changes
+            .get(&1)
+            .map(|u| (u.reason, u.key_dropped)),
         Some((UnverifiedKeyChangeReason::Unverifiable, true))
     );
     assert_eq!(
@@ -574,8 +579,7 @@ fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key
                 .collect()
         })));
 
-    let problem =
-        SendProblem::parse("https://api.x.com/2/problems/recipient-key-changed").unwrap();
+    let problem = SendProblem::parse("https://api.x.com/2/problems/recipient-key-changed").unwrap();
     let recovery = alice
         .core
         .recover_send_with_version(&RecoverSendParams::new("100-200", problem), "4000")
@@ -604,9 +608,10 @@ fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key
     // Bob (with v2 keypair) decrypts the rotated key change + re-encrypted message.
     bob_v2.core.add_public_keys(&public_key_map(&[&alice]));
     let kc_event = encoded_key_change_event("100", key_change, Some("10"));
-    let dec = bob_v2
-        .core
-        .decrypt_events(&DecryptEventsParams::new(vec![kc_event, reencrypted.event_b64]));
+    let dec = bob_v2.core.decrypt_events(&DecryptEventsParams::new(vec![
+        kc_event,
+        reencrypted.event_b64,
+    ]));
     assert!(dec.errors.is_empty());
     assert_eq!(dec.events.len(), 2);
     match &dec.events[1].event {
@@ -635,8 +640,5 @@ fn recover_send_recipient_key_changed_rotates_and_encrypts_for_new_recipient_key
         )
         .unwrap();
     assert_eq!(group_recovery.action, SendRecoveryAction::RotateKey);
-    assert_eq!(
-        group_recovery.key_change.unwrap().conversation_id,
-        "g999"
-    );
+    assert_eq!(group_recovery.key_change.unwrap().conversation_id, "g999");
 }

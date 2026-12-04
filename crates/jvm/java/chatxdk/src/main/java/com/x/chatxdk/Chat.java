@@ -703,7 +703,7 @@ public final class Chat implements AutoCloseable {
         String restJson;
         try (Memory cid = FfiStrings.utf8(conversationId)) {
             restJson = FfiStrings.consume(
-                    ChatNative.INSTANCE.chat_xdk_needs_conversation_key(handle, cid));
+                    ChatNative.INSTANCE.chat_xdk_needs_conversation_key(handle, cid, null));
         } finally {
             NativeCleaner.reachabilityFence(this);
         }

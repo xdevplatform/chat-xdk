@@ -684,7 +684,7 @@ class SendRecovery(TypedDict, total=False):
     action: Literal["Reencrypt", "RotateKey"]
     conversation_key_version: str
     conversation_keys: AddConversationKeysResult
-    key_change: PreparedConversationChange
+    key_change: dict[str, Any]
 
 
 ResolveConversationKeys = Callable[

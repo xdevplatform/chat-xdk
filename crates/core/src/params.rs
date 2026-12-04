@@ -41,8 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
-    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
+    AttachmentDescriptor, ConversationKeyRecord, EntityDescriptor, PublicKeyInput, PublicKeyRecord,
+    QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means

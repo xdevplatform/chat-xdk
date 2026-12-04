@@ -1053,7 +1053,10 @@ pub extern "C" fn chat_xdk_prepare_conversation_keys_refresh(
                 Err(e) => return err_result(&format!("Invalid key_versions JSON: {e}")),
             }
         };
-        match h.inner.prepare_conversation_keys_refresh(conv_id, &versions) {
+        match h
+            .inner
+            .prepare_conversation_keys_refresh(conv_id, &versions)
+        {
             Ok(plan) => match serde_json::to_string(&plan) {
                 Ok(json) => ok_data(&json),
                 Err(e) => internal_error(e),

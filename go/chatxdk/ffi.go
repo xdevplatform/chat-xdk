@@ -606,7 +606,7 @@ func ffiMissingConversationKeys(h handle, missingJSON string) (string, error) {
 func ffiNeedsConversationKey(h handle, conversationID string) (string, error) {
 	c := C.CString(conversationID)
 	defer C.free(unsafe.Pointer(c))
-	return ffiResult(C.chat_xdk_needs_conversation_key(h, c))
+	return ffiResult(C.chat_xdk_needs_conversation_key(h, c, nil))
 }
 
 func ffiNeedsConversationKeyForEvent(h handle, eventB64 string) (string, error) {

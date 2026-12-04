@@ -834,7 +834,7 @@ func (c *Chat) DecryptEvents(params DecryptEventsParams) (*DecryptEventsResult, 
 				fetched = true
 			}
 		}
-		if ckHook != nil && len(params.ConversationKeys) == 0 {
+		if ckHook != nil {
 			missingKeys, err := c.MissingConversationKeys(result)
 			if err != nil {
 				return nil, err
