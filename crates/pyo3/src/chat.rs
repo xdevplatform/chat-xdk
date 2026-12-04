@@ -252,11 +252,7 @@ impl Chat {
     }
 
     /// Verify and store conversation key records.
-    pub(crate) fn add_conversation_keys(
-        &self,
-        py: Python<'_>,
-        records: Py<PyAny>,
-    ) -> PyResult<()> {
+    pub(crate) fn add_conversation_keys(&self, py: Python<'_>, records: Py<PyAny>) -> PyResult<()> {
         let parsed = if records.is_none(py) {
             Vec::new()
         } else {

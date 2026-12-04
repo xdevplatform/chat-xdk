@@ -140,7 +140,7 @@ namespace ChatXdk.Tests
             };
             var dec = await bob.Chat.DecryptEventsAsync(new DecryptEventsParams(new[] { sent1.EventB64 }));
             Assert.Single(dec.Events);
-            Assert.Equal("hello from dotnet", dec.Events[0].Event.GetProperty("Message").GetProperty("text").GetString());
+            Assert.Equal("hello from dotnet", dec.Events[0].Event.GetProperty("content").GetProperty("text").GetString());
             Assert.Equal(new[] { $"100:200|{kv}" }, bobCalls);
         }
 
@@ -175,6 +175,7 @@ namespace ChatXdk.Tests
             alice.Chat.AddPublicKeys(PkMap(alice, bob));
 
             var (rec1, _) = MakeKeyRecord(alice, new[] { alice, bob }, "100:200");
+            await Task.Delay(5);
             var (rec2, kv2) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
             alice.Chat.AddConversationKeys(new[] { rec1 });
 
@@ -232,7 +233,7 @@ namespace ChatXdk.Tests
             var changeEv = DeliveredAction(recovery.KeyChange!.ActionSignatures[0], alice.UserId, "100:200", EnforcedSequence);
             var dec = bobV2.Chat.DecryptEvents(new DecryptEventsParams(new[] { changeEv, afterRotation.EventB64 }));
             Assert.Equal(2, dec.Events.Count);
-            Assert.Equal("after rotation", dec.Events[1].Event.GetProperty("Message").GetProperty("text").GetString());
+            Assert.Equal("after rotation", dec.Events[1].Event.GetProperty("content").GetProperty("text").GetString());
         }
     }
 }

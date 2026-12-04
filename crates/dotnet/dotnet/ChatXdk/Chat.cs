@@ -555,7 +555,7 @@ namespace ChatXdk
             return outMap;
         }
 
-        internal List<string> MissingPublicKeysForRecords(IReadOnlyList<ConversationKeyRecord> records)
+        internal IReadOnlyList<string> MissingPublicKeysForRecords(IReadOnlyList<ConversationKeyRecord> records)
         {
             var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
             {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newIdentityParty(t *testing.T, userID, keyVersion string) *signerParty {
@@ -109,7 +110,7 @@ func TestConversationKeysColdCacheHookAndCanonicalID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecryptEvents failed: %v", err)
 	}
-	if len(dec.Events) != 1 || dec.Events[0].Event.Message == nil || dec.Events[0].Event.Message.Text != "hello from cold cache" {
+	if len(dec.Events) != 1 || dec.Events[0].Event.AsMessage() == nil || dec.Events[0].Event.AsMessage().Text() != "hello from cold cache" {
 		t.Fatalf("unexpected decrypted result %#v", dec)
 	}
 }
@@ -146,7 +147,7 @@ func TestDecryptEventsAutoFetchesMissingConversationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecryptEvents failed: %v", err)
 	}
-	if len(res.Events) != 1 || res.Events[0].Event.Message == nil || res.Events[0].Event.Message.Text != "need key for decrypt" {
+	if len(res.Events) != 1 || res.Events[0].Event.AsMessage() == nil || res.Events[0].Event.AsMessage().Text() != "need key for decrypt" {
 		t.Fatalf("unexpected decrypt result: %#v", res)
 	}
 	if len(calls) != 1 || calls[0][0] != "100:200" || calls[0][1] != kv {
@@ -191,6 +192,7 @@ func TestRecoverSendConversationKeyOutOfDateAndDowngradeRejected(t *testing.T) {
 	alice.chat.SetCacheKeys(true)
 
 	rec1, kv1 := keyRecordFrom(t, alice, []*signerParty{alice, bob}, "100:200")
+	time.Sleep(2 * time.Millisecond)
 	rec2, kv2 := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
 	if kv1 == kv2 {
 		t.Fatalf("expected distinct versions, got %q", kv1)
@@ -291,7 +293,7 @@ func TestRecoverSendRecipientKeyChanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bobV2 DecryptEvents failed: %v", err)
 	}
-	if len(res.Events) != 2 || res.Events[1].Event.Message == nil || res.Events[1].Event.Message.Text != "after rotation" {
+	if len(res.Events) != 2 || res.Events[1].Event.AsMessage() == nil || res.Events[1].Event.AsMessage().Text() != "after rotation" {
 		t.Fatalf("unexpected bobV2 decrypt result: %#v", res)
 	}
 

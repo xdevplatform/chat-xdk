@@ -249,10 +249,7 @@ impl Chat {
     }
     /// Verify and store conversation keys; see
     /// [`crate::ChatCore::add_conversation_keys`].
-    pub fn add_conversation_keys(
-        &self,
-        records: &[ConversationKeyRecord],
-    ) -> Result<(), SdkError> {
+    pub fn add_conversation_keys(&self, records: &[ConversationKeyRecord]) -> Result<(), SdkError> {
         self.inner.add_conversation_keys(records)
     }
     /// Set the hook that fetches conversation keys, or remove it; see

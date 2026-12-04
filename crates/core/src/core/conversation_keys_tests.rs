@@ -312,7 +312,9 @@ fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atom
         .encrypt_message(&EncryptMessageParams::new("100-200", "nope"))
         .is_err());
 
-    alice.core.add_public_keys(&public_key_map(&[&bob, &mallory]));
+    alice
+        .core
+        .add_public_keys(&public_key_map(&[&bob, &mallory]));
 
     // 2. Outer key_version mismatch → error, nothing cached (even if paired with good record).
     let bad_version = ConversationKeyRecord::new("9999", "100:200", good_rec.encoded_event.clone());
@@ -333,7 +335,8 @@ fn add_conversation_keys_rejects_tampered_mismatched_and_unverified_records_atom
     let mut raw = crate::crypto::base64_decode(&good_rec.encoded_event).unwrap();
     let mid = raw.len() / 2;
     raw[mid] ^= 0xff;
-    let tampered = ConversationKeyRecord::new("3000", "100:200", crate::crypto::base64_encode(&raw));
+    let tampered =
+        ConversationKeyRecord::new("3000", "100:200", crate::crypto::base64_encode(&raw));
     assert!(alice.core.add_conversation_keys(&[tampered]).is_err());
 
     // 5. Not a recipient (encrypted only for bob and mallory) → error.
@@ -489,8 +492,5 @@ fn recover_send_recipient_key_changed_refreshes_public_keys_and_rotates() {
         .unwrap();
     assert_eq!(group_recovery.action, SendRecoveryAction::RotateKey);
     assert_eq!(group_recovery.conversation_key_version, "6001");
-    assert_eq!(
-        group_recovery.key_change.unwrap().conversation_id,
-        "g999"
-    );
+    assert_eq!(group_recovery.key_change.unwrap().conversation_id, "g999");
 }

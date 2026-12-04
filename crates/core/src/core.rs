@@ -35,11 +35,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 
+#[cfg(feature = "bindings")]
+pub use conversation_key_store::SendRecoveryFetchPlan;
+#[cfg(feature = "bindings")]
 pub(crate) use conversation_key_store::{
     parse_conversation_key_records, parse_conversation_key_records_value,
 };
-#[cfg(feature = "bindings")]
-pub use conversation_key_store::SendRecoveryFetchPlan;
 pub use conversation_key_store::{ResolveConversationKeys, CONVERSATION_KEYS_RETRY_MS};
 pub use public_keys::{KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
 

@@ -160,7 +160,8 @@ pub trait ConversationKeyBindings {
     /// Conversation keys that `events` need which are neither in the batch nor
     /// in the key cache, grouped by canonical conversation id and filtered by
     /// the negative-lookup cooldown.
-    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>>;
+    fn missing_conversation_keys_in_events(&self, events: &[&str])
+        -> BTreeMap<String, Vec<String>>;
 
     /// Sender user ids whose public keys are not yet in the store for the
     /// key-change events carried in `records`.
@@ -186,7 +187,10 @@ impl ConversationKeyBindings for crate::ChatCore {
         crate::ChatCore::needs_conversation_key(self, conversation_id, sender_id)
     }
 
-    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>> {
+    fn missing_conversation_keys_in_events(
+        &self,
+        events: &[&str],
+    ) -> BTreeMap<String, Vec<String>> {
         crate::ChatCore::missing_conversation_keys_in_events(self, events)
     }
 
@@ -215,7 +219,10 @@ impl ConversationKeyBindings for crate::Chat {
         ConversationKeyBindings::needs_conversation_key(self.core(), conversation_id, sender_id)
     }
 
-    fn missing_conversation_keys_in_events(&self, events: &[&str]) -> BTreeMap<String, Vec<String>> {
+    fn missing_conversation_keys_in_events(
+        &self,
+        events: &[&str],
+    ) -> BTreeMap<String, Vec<String>> {
         ConversationKeyBindings::missing_conversation_keys_in_events(self.core(), events)
     }
 

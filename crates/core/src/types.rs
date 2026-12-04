@@ -3015,7 +3015,9 @@ mod tests {
                 .unwrap(),
             SendProblem::RecipientKeyChanged
         );
-        assert!(serde_json::from_value::<SendProblem>(serde_json::json!("something_else")).is_err());
+        assert!(
+            serde_json::from_value::<SendProblem>(serde_json::json!("something_else")).is_err()
+        );
 
         assert_eq!(
             serde_json::to_value(SendRecoveryAction::Reencrypt).unwrap(),

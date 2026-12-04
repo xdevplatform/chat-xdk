@@ -11,6 +11,7 @@
 use super::decrypt::conversation_of;
 use super::*;
 use crate::params::RecoverSendParams;
+#[cfg(feature = "bindings")]
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -133,10 +134,7 @@ impl ChatCore {
     /// `resolve_public_keys` when set). If any record fails validation,
     /// decryption, or signature verification, an error is returned and no
     /// record from the call is cached.
-    pub fn add_conversation_keys(
-        &self,
-        records: &[ConversationKeyRecord],
-    ) -> Result<(), SdkError> {
+    pub fn add_conversation_keys(&self, records: &[ConversationKeyRecord]) -> Result<(), SdkError> {
         if records.is_empty() {
             return Ok(());
         }
@@ -348,12 +346,13 @@ impl ChatCore {
             let Ok(parsed) = Self::parse_event_b64(event_b64) else {
                 continue;
             };
-            if let (
-                Some(conv),
-                Some(MessageEventDetail::ConversationKeyChangeEvent(kc)),
-            ) = (conversation_of(&parsed), parsed.detail.as_ref())
+            if let (Some(conv), Some(MessageEventDetail::ConversationKeyChangeEvent(kc))) =
+                (conversation_of(&parsed), parsed.detail.as_ref())
             {
-                if let Some(ver) = kc.conversation_key_version.as_deref().filter(|v| !v.is_empty())
+                if let Some(ver) = kc
+                    .conversation_key_version
+                    .as_deref()
+                    .filter(|v| !v.is_empty())
                 {
                     in_batch
                         .entry(conv.into_owned())
@@ -771,11 +770,10 @@ impl ChatCore {
                 }
 
                 self.set_cache_keys(true);
-                let key_change = self
-                    .prepare_conversation_key_change_with_version(
-                        &kc_params,
-                        conversation_key_version,
-                    )?;
+                let key_change = self.prepare_conversation_key_change_with_version(
+                    &kc_params,
+                    conversation_key_version,
+                )?;
                 let version = key_change.conversation_key_version.clone();
 
                 Ok(SendRecovery {

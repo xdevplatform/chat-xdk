@@ -1355,7 +1355,10 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     .to_string());
     let rkc = document(chat_xdk_recover_send(alice, recover_rkc.as_ptr()));
     assert_eq!(rkc["action"], "rotate_key");
-    let rotated_ver = rkc["conversation_key_version"].as_str().unwrap().to_string();
+    let rotated_ver = rkc["conversation_key_version"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(!rotated_ver.is_empty());
     assert_eq!(rkc["key_change"]["conversation_id"], "100:200");
 
@@ -1374,10 +1377,7 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
         "events": [sent["event_b64"].as_str().unwrap()],
     })
     .to_string());
-    let grouped = document(chat_xdk_conversation_key_fetch_plan(
-        bob,
-        plan_req.as_ptr(),
-    ));
+    let grouped = document(chat_xdk_conversation_key_fetch_plan(bob, plan_req.as_ptr()));
     assert_eq!(grouped["100:200"], serde_json::json!([rotated_ver]));
 
     // Fetch plan for send on cold cache returns canonical "100:200".

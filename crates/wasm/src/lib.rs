@@ -539,9 +539,7 @@ impl Chat {
     #[wasm_bindgen(js_name = addConversationKeys)]
     pub fn add_conversation_keys(&self, records: JsValue) -> Result<(), JsValue> {
         let parsed = parse_js_conversation_key_records(records)?;
-        self.inner
-            .add_conversation_keys(&parsed)
-            .map_err(sdk_error)
+        self.inner.add_conversation_keys(&parsed).map_err(sdk_error)
     }
 
     #[wasm_bindgen(js_name = needsConversationKey, skip_typescript)]
