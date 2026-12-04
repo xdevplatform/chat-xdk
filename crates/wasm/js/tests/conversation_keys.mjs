@@ -78,7 +78,7 @@ export async function conversationKeyTests(newChat) {
     assert.deepEqual(dec.errors, {});
     assert.equal(dec.events.length, 1);
     assert.equal(dec.events[0].event.content.text, "hello from cold cache");
-    free(alice.chat, bob.chat);
+    free(alice, bob);
   }
 
   // 2. key_versions filtering, chunking > 20, and 200-with-errors
@@ -113,7 +113,7 @@ export async function conversationKeyTests(newChat) {
     });
     assert.deepEqual(emptyAdd.errors, {});
     assert.equal(emptyAdd.conversationKeys.latestVersion, null);
-    free(alice.chat, bob.chat);
+    free(alice, bob);
   }
 
   // 3. Tampered / invalid / mismatched encoded_event rejected and never cached
@@ -138,7 +138,7 @@ export async function conversationKeyTests(newChat) {
       { kind: "invalidState" },
     );
     assert.ok(kc.version);
-    free(alice.chat, bob.chat);
+    free(alice, bob);
   }
 
   // 4. Recovery from conversation-key-out-of-date and recipient-key-changed
@@ -216,6 +216,6 @@ export async function conversationKeyTests(newChat) {
     assert.equal(dec3.events.length, 1);
     assert.equal(dec3.events[0].event.content.text, "after bob key change");
 
-    free(alice.chat, bobV1.chat, bobV2.chat, charlie.chat);
+    free(alice, bobV1, bobV2, charlie);
   }
 }
