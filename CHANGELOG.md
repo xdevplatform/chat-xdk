@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.11] - 2026-12-03
+
 ### Added
 
 - .NET (`XDevPlatform.ChatXdk`): multi-target `netstandard2.0` alongside
