@@ -20,6 +20,7 @@ on:
       - "Cargo.lock"
       - ".cargo/**"
       - "rust-toolchain.toml"
+      - "examples/python/unlock_export_decrypt.py"
       - ".github/workflows/python-wheels.yml"
       - ".github/workflows/release.yml"
 
@@ -40,6 +41,16 @@ jobs:
           - runs_on: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: "auto"
+          # musllinux (Alpine and other musl-based images). The wheels are built
+          # in maturin-action's musl cross container and tested in Alpine.
+          - runs_on: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            manylinux: "musllinux_1_2"
+            musl: true
+          - runs_on: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            manylinux: "musllinux_1_2"
+            musl: true
           - runs_on: macos-latest
             target: aarch64-apple-darwin
             manylinux: "off"
@@ -81,15 +92,34 @@ jobs:
           docker-options: -e CHAT_XDK_BINDINGS
           args: --release --manifest-path chat-xdk/crates/pyo3/Cargo.toml --out wheels
       - name: Python
+        if: ${{ !matrix.musl }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: The wheel installs and imports
+        if: ${{ !matrix.musl }}
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --no-index --find-links wheels chatxdk
           python -c "import chat_xdk; print('chatxdk', chat_xdk.__version__, 'imports on ${{ matrix.target }}')"
+      # A musllinux wheel doesn't install on the glibc runner, so it is tested
+      # in Alpine, on the runner's own architecture. Besides importing, it runs
+      # the offline key-custody example: export a key blob, re-import it into a
+      # fresh chat, and decrypt a message.
+      - name: The wheel installs, imports and decrypts (Alpine)
+        if: ${{ matrix.musl }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/wheels:/wheels:ro" \
+            -v "$PWD/chat-xdk/examples/python:/example:ro" \
+            python:3.12-alpine sh -euc '
+              python -m pip install --no-index --find-links /wheels chatxdk
+              python -c "import chat_xdk, platform; print(\"chatxdk\", chat_xdk.__version__, \"imports on\", platform.machine(), \"musl\")"
+              python /example/unlock_export_decrypt.py --self-test
+            '
       - name: Upload wheel
         uses: actions/upload-artifact@v4
         with:
