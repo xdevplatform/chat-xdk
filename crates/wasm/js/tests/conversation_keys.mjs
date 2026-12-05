@@ -66,6 +66,14 @@ export async function conversationKeyTests(newChat) {
       assert.equal(sent1.conversationKeyVersion, kc.version);
       assert.deepEqual(calls, [["100-200", []]]);
 
+      // Signing and verification stay on the canonical colon form ("100:200").
+      bob.chat.addPublicKeys(pkMap(alice));
+      const bobDec = bob.chat.decryptEvents({ events: [sent1.eventB64] });
+      assert.deepEqual(bobDec.errors, {});
+      assert.equal(bobDec.events.length, 1);
+      assert.equal(bobDec.events[0].event.conversationId, "100:200");
+      assert.equal(bobDec.events[0].event.content.text, "cold cache send");
+
       // Second send hits the cache without re-invoking the hook.
       const sent2 = await alice.chat.encryptMessageAsync({
         conversationId: "200",
@@ -73,6 +81,9 @@ export async function conversationKeyTests(newChat) {
       });
       assert.equal(sent2.conversationKeyVersion, kc.version);
       assert.equal(calls.length, 1);
+
+      // Invalid hook argument fails with invalidInput.
+      assert.throws(() => alice.chat.setResolveConversationKeys("not-a-fn"));
     } finally {
       free(alice, bob);
     }
@@ -178,15 +189,20 @@ export async function conversationKeyTests(newChat) {
         }),
       );
 
-      // conversationKeyOutOfDate via hook -> reencrypt
-      alice.chat.setResolveConversationKeys(async () => [rec2]);
+      // conversationKeyOutOfDate via hook -> reencrypt (hook receives REST "100-200")
+      const recoveryCalls = [];
+      alice.chat.setResolveConversationKeys(async (convId, versions) => {
+        recoveryCalls.push([convId, [...versions]]);
+        return [rec2];
+      });
       const recov1 = await alice.chat.recoverSendAsync({
-        conversationId: "100-200",
+        conversationId: "100:200",
         problem: "conversationKeyOutOfDate",
       });
       assert.equal(recov1.action, "reencrypt");
       assert.equal(recov1.conversationKeyVersion, kc2.version);
       assert.equal(recov1.keyChange, undefined);
+      assert.deepEqual(recoveryCalls, [["100-200", []]]);
       const retried = alice.chat.encryptMessage({ conversationId: "100-200", text: "retried" });
       assert.equal(retried.conversationKeyVersion, kc2.version);
 
@@ -358,6 +374,48 @@ export async function conversationKeyTests(newChat) {
       assert.equal(avatar.actionSignatures.length, 1);
       assert.equal(groupKc.version.length > 0, true);
       assert.deepEqual(calls, [["g900", []]]);
+
+      // Warm cache on restored async wrapper does not re-invoke the hook.
+      const groupMsg = await alice.chat.encryptMessageAsync({
+        conversationId: "g900",
+        text: "group warm send",
+      });
+      assert.equal(groupMsg.conversationKeyVersion, groupKc.version);
+      assert.equal(calls.length, 1);
+
+      // Explicit conversationKey + conversationKeyVersion bypasses the hook even on a cold cache.
+      resetCold();
+      const explicitReply = await alice.chat.encryptReplyAsync({
+        conversationId: "100:200",
+        text: "explicit key",
+        replyToSequenceId: "seq-1",
+        conversationKey: dmKc.key,
+        conversationKeyVersion: dmKc.version,
+      });
+      assert.equal(explicitReply.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, []);
+
+      // Bob's cold decrypt of the group message passes "g900" unchanged to the hook,
+      // and Bob decrypting the 1:1 reply verifies canonical "100:200".
+      const bobCalls = [];
+      bob.chat.addPublicKeys(pkMap(alice, bob));
+      bob.chat.setResolveConversationKeys(async (convId, versions) => {
+        bobCalls.push([convId, [...versions]]);
+        if (convId === "g900") return [groupRec];
+        if (convId === "100-200") return [dmRec];
+        return [];
+      });
+      const bobDec = await bob.chat.decryptEventsAsync({
+        events: [reply.eventB64, groupMsg.eventB64],
+      });
+      assert.deepEqual(bobDec.errors, {});
+      assert.equal(bobDec.events.length, 2);
+      assert.equal(bobDec.events[0].event.conversationId, "100:200");
+      assert.equal(bobDec.events[1].event.conversationId, "g900");
+      assert.deepEqual(bobCalls, [
+        ["100-200", [dmKc.version]],
+        ["g900", [groupKc.version]],
+      ]);
     } finally {
       free(alice, bob);
     }

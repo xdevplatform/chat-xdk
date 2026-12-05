@@ -131,6 +131,13 @@ fn message_text(decrypted: &DecryptedEvent) -> Option<&str> {
     }
 }
 
+fn message_conversation_id(decrypted: &DecryptedEvent) -> Option<&str> {
+    match &decrypted.event {
+        Event::Message(msg) => msg.meta.conversation_id.as_deref(),
+        _ => None,
+    }
+}
+
 #[test]
 fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
     let alice = party_with_identity("100");
@@ -209,6 +216,18 @@ fn sender_only_cold_cache_fetches_via_hook_with_rest_id() {
         vec![("100-200".to_string(), Vec::<String>::new())]
     );
 
+    // Signing and verification stay on the canonical colon form ("100:200").
+    bob.core.set_cache_keys(true);
+    bob.core.add_public_keys(&public_key_map(&[&alice, &bob]));
+    bob.core.add_conversation_keys(&[rec]).unwrap();
+    let bob_dec = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![sent1.event_b64.clone()]));
+    assert!(bob_dec.errors.is_empty(), "{:?}", bob_dec.errors);
+    assert_eq!(bob_dec.events.len(), 1);
+    assert_eq!(message_conversation_id(&bob_dec.events[0]), Some("100:200"));
+    assert_eq!(message_text(&bob_dec.events[0]), Some("first"));
+
     // Warm cache: second send does not hit the hook again.
     let sent2 = alice
         .core
@@ -216,6 +235,113 @@ fn sender_only_cold_cache_fetches_via_hook_with_rest_id() {
         .unwrap();
     assert_eq!(sent2.conversation_key_version, "2000");
     assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn group_conversation_id_passes_unchanged_to_hook_and_cold_cache_sends_work() {
+    let alice = party_with_identity("100");
+    let bob = party_with_identity("200");
+    let (p_group, group_rec) = key_record(&bob, &[&alice, &bob], "g900", "7000");
+    let (_p_group2, group_rec2) = key_record(&bob, &[&alice, &bob], "g900", "7001");
+
+    alice.core.add_public_keys(&public_key_map(&[&bob]));
+    let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
+    let calls_ref = calls.clone();
+    let latest = Arc::new(Mutex::new(group_rec.clone()));
+    let latest_ref = latest.clone();
+    alice
+        .core
+        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
+            calls_ref
+                .lock()
+                .unwrap()
+                .push((conv_id.to_string(), versions.to_vec()));
+            vec![latest_ref.lock().unwrap().clone()]
+        })));
+
+    // Cold-cache group reply passes "g900" unchanged to the hook.
+    let reply = alice
+        .core
+        .encrypt_reply(
+            &EncryptReplyParams::new("g900", "group reply").with_reply_to_sequence_id("seq-1"),
+        )
+        .unwrap();
+    assert_eq!(reply.conversation_key_version, "7000");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("g900".to_string(), Vec::<String>::new())]
+    );
+
+    // Cold-cache group metadata change passes "g900" unchanged.
+    calls.lock().unwrap().clear();
+    alice.core.set_cache_keys(false);
+    alice.core.set_cache_keys(true);
+    let title = alice
+        .core
+        .prepare_group_title_change(&GroupTitleChangeParams::new("g900", "Group Title"))
+        .unwrap();
+    assert!(!title.encrypted_value.is_empty());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("g900".to_string(), Vec::<String>::new())]
+    );
+
+    // Explicit conversation_key bypasses the hook even on a cold cache.
+    calls.lock().unwrap().clear();
+    alice.core.set_cache_keys(false);
+    alice.core.set_cache_keys(true);
+    let explicit = alice
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("g900", "explicit key")
+                .with_conversation_key(p_group.conversation_key.unwrap().to_bytes(), "7000"),
+        )
+        .unwrap();
+    assert_eq!(explicit.conversation_key_version, "7000");
+    assert!(calls.lock().unwrap().is_empty());
+
+    // Group out-of-date recovery passes "g900" unchanged.
+    alice
+        .core
+        .add_conversation_keys(std::slice::from_ref(&group_rec))
+        .unwrap();
+    *latest.lock().unwrap() = group_rec2;
+    let recovery = alice
+        .core
+        .recover_send(&RecoverSendParams::new(
+            "g900",
+            SendProblem::ConversationKeyOutOfDate,
+        ))
+        .unwrap();
+    assert_eq!(recovery.action, SendRecoveryAction::Reencrypt);
+    assert_eq!(recovery.conversation_key_version, "7001");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("g900".to_string(), Vec::<String>::new())]
+    );
+
+    // Bob's cold decrypt of the group reply passes "g900" + ["7000"] unchanged.
+    let bob_calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
+    let bob_calls_ref = bob_calls.clone();
+    let group_rec_v7000 = group_rec;
+    bob.core.add_public_keys(&public_key_map(&[&alice, &bob]));
+    bob.core
+        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
+            bob_calls_ref
+                .lock()
+                .unwrap()
+                .push((conv_id.to_string(), versions.to_vec()));
+            vec![group_rec_v7000.clone()]
+        })));
+    let dec = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![reply.event_b64]));
+    assert!(dec.errors.is_empty(), "{:?}", dec.errors);
+    assert_eq!(message_conversation_id(&dec.events[0]), Some("g900"));
+    assert_eq!(
+        *bob_calls.lock().unwrap(),
+        vec![("g900".to_string(), vec!["7000".to_string()])]
+    );
 }
 
 #[test]

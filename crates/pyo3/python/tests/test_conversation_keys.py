@@ -87,6 +87,16 @@ class ConversationKeysTests(unittest.TestCase):
         self.assertEqual(sent1.conversation_key_version, kc.version)
         self.assertEqual(calls, [("100-200", [])])
 
+        # Signing and cache stay on canonical colon form ("100:200").
+        bob.chat.set_cache_keys(True)
+        bob.chat.add_public_keys(_pk_map(alice, bob))
+        bob.chat.add_conversation_keys([rec])
+        bob_dec = bob.chat.decrypt_events(chat_xdk.DecryptEventsParams([sent1.event_b64]))
+        self.assertEqual(bob_dec["errors"], {})
+        self.assertEqual(len(bob_dec["events"]), 1)
+        self.assertEqual(bob_dec["events"][0]["event"]["conversation_id"], "100:200")
+        self.assertEqual(bob_dec["events"][0]["event"]["content"]["text"], "cold cache send")
+
         # Warm cache avoids repeating hook call.
         sent2 = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("200", "warm cache"))
         self.assertEqual(sent2.conversation_key_version, kc.version)
@@ -179,16 +189,23 @@ class ConversationKeysTests(unittest.TestCase):
                 )
             )
 
-        # conversation_key_out_of_date via hook -> reencrypt
-        alice.chat.set_resolve_conversation_keys(lambda _cid, _vers: [rec2])
+        # conversation_key_out_of_date via hook -> reencrypt (hook receives REST "100-200")
+        recovery_calls = []
+
+        def fetch_latest(cid, vers):
+            recovery_calls.append((cid, list(vers)))
+            return [rec2]
+
+        alice.chat.set_resolve_conversation_keys(fetch_latest)
         recov1 = alice.chat.recover_send(
             chat_xdk.RecoverSendParams(
-                "100-200", chat_xdk.SendProblem.CONVERSATION_KEY_OUT_OF_DATE
+                "100:200", chat_xdk.SendProblem.CONVERSATION_KEY_OUT_OF_DATE
             )
         )
         self.assertEqual(recov1["action"], chat_xdk.SendRecoveryAction.REENCRYPT)
         self.assertEqual(recov1["conversation_key_version"], kc2.version)
         self.assertNotIn("key_change", recov1)
+        self.assertEqual(recovery_calls, [("100-200", [])])
 
         retried = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "retried"))
         self.assertEqual(retried.conversation_key_version, kc2.version)
@@ -225,6 +242,49 @@ class ConversationKeysTests(unittest.TestCase):
         self.assertEqual(dec["errors"], {})
         self.assertEqual(len(dec["events"]), 2)
         self.assertEqual(dec["events"][1]["event"]["content"]["text"], "after rotate")
+
+    def test_group_id_unchanged_in_hook_across_send_metadata_and_decrypt(self):
+        alice = _with_identity("100")
+        bob = _with_identity("200")
+        kc, group_rec = _key_record(bob, [alice, bob], "g900")
+        alice.chat.add_public_keys(_pk_map(bob))
+
+        calls = []
+
+        def fetch_keys(conv_id, versions):
+            calls.append((conv_id, list(versions)))
+            return [group_rec]
+
+        alice.chat.set_resolve_conversation_keys(fetch_keys)
+
+        # Cold-cache group reply passes "g900" unchanged.
+        reply = alice.chat.encrypt_reply(
+            chat_xdk.EncryptReplyParams("g900", "group reply", reply_to_sequence_id="seq-1")
+        )
+        self.assertEqual(reply.conversation_key_version, kc.version)
+        self.assertEqual(calls, [("g900", [])])
+
+        # Cold-cache group metadata change passes "g900" unchanged.
+        calls.clear()
+        alice.chat.set_cache_keys(False)
+        alice.chat.set_cache_keys(True)
+        title = alice.chat.prepare_group_title_change(
+            chat_xdk.GroupTitleChangeParams("g900", "New Title")
+        )
+        self.assertTrue(len(title["encrypted_value"]) > 0)
+        self.assertEqual(calls, [("g900", [])])
+
+        # Bob's cold decrypt of the group reply passes "g900" + [kc.version] unchanged.
+        bob_calls = []
+        bob.chat.add_public_keys(_pk_map(alice, bob))
+        bob.chat.set_resolve_conversation_keys(
+            lambda conv_id, versions: (bob_calls.append((conv_id, list(versions))), [group_rec])[1]
+        )
+        dec = bob.chat.decrypt_events(chat_xdk.DecryptEventsParams([reply.event_b64]))
+        self.assertEqual(dec["errors"], {})
+        self.assertEqual(len(dec["events"]), 1)
+        self.assertEqual(dec["events"][0]["event"]["conversation_id"], "g900")
+        self.assertEqual(bob_calls, [("g900", [kc.version])])
 
 
 if __name__ == "__main__":

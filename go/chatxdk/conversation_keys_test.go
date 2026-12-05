@@ -113,6 +113,9 @@ func TestConversationKeysColdCacheHookAndRestID(t *testing.T) {
 	if len(dec.Events) != 1 || dec.Events[0].Event.AsMessage() == nil || dec.Events[0].Event.AsMessage().Text() != "hello from cold cache" {
 		t.Fatalf("unexpected decrypted result %#v", dec)
 	}
+	if dec.Events[0].Event.AsMessage().ConversationID == nil || *dec.Events[0].Event.AsMessage().ConversationID != "100:200" {
+		t.Fatalf("expected canonical conversation_id 100:200, got %v", dec.Events[0].Event.AsMessage().ConversationID)
+	}
 }
 
 func TestDecryptEventsAutoFetchesMissingConversationKeys(t *testing.T) {
@@ -205,7 +208,9 @@ func TestRecoverSendConversationKeyOutOfDateAndDowngradeRejected(t *testing.T) {
 	}
 
 	latest := rec1
+	var recoveryCalls [][2]string
 	alice.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		recoveryCalls = append(recoveryCalls, [2]string{conversationID, strings.Join(keyVersions, ",")})
 		return []ConversationKeyRecord{latest}, nil
 	})
 
@@ -216,6 +221,7 @@ func TestRecoverSendConversationKeyOutOfDateAndDowngradeRejected(t *testing.T) {
 		t.Fatalf("expected stale replay to fail RecoverSend")
 	}
 
+	recoveryCalls = nil
 	latest = rec2
 	rec, err := alice.chat.RecoverSend(RecoverSendParams{
 		ConversationID: "100:200",
@@ -226,6 +232,9 @@ func TestRecoverSendConversationKeyOutOfDateAndDowngradeRejected(t *testing.T) {
 	}
 	if rec.Action != SendRecoveryActionReencrypt || rec.ConversationKeyVersion != kv2 || rec.KeyChange != nil {
 		t.Fatalf("unexpected recovery: %#v", rec)
+	}
+	if len(recoveryCalls) != 1 || recoveryCalls[0][0] != "100-200" || recoveryCalls[0][1] != "" {
+		t.Fatalf("expected REST id call [100-200, ''] during recovery, got %#v", recoveryCalls)
 	}
 	enc, err := alice.chat.EncryptMessage(EncryptMessageParams{
 		Text:           "re-encrypted with latest",
@@ -308,5 +317,74 @@ func TestRecoverSendRecipientKeyChanged(t *testing.T) {
 		ConversationID: "100:300",
 	}); !errors.Is(err, boom) {
 		t.Fatalf("expected hook error %v, got %v", boom, err)
+	}
+}
+
+func TestConversationKeysGroupIDUnchangedInHook(t *testing.T) {
+	alice := newIdentityParty(t, "100", "1")
+	bob := newIdentityParty(t, "200", "1")
+	groupRec, groupKv := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "g900")
+	if err := alice.chat.AddPublicKeys(publicKeyMapFor(bob)); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+
+	var calls [][2]string
+	alice.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		calls = append(calls, [2]string{conversationID, strings.Join(keyVersions, ",")})
+		return []ConversationKeyRecord{groupRec}, nil
+	})
+
+	// Cold-cache group reply passes "g900" unchanged to the hook.
+	reply, err := alice.chat.EncryptReply(EncryptReplyParams{
+		ConversationID:    "g900",
+		Text:              "group reply",
+		ReplyToSequenceID: "seq-1",
+	})
+	if err != nil {
+		t.Fatalf("EncryptReply failed: %v", err)
+	}
+	if reply.ConversationKeyVersion != groupKv {
+		t.Fatalf("expected version %q, got %q", groupKv, reply.ConversationKeyVersion)
+	}
+	if len(calls) != 1 || calls[0][0] != "g900" || calls[0][1] != "" {
+		t.Fatalf("expected group id call [g900, ''], got %#v", calls)
+	}
+
+	// Cold-cache group metadata change passes "g900" unchanged.
+	calls = nil
+	alice.chat.SetCacheKeys(false)
+	alice.chat.SetCacheKeys(true)
+	title, err := alice.chat.PrepareGroupTitleChange(GroupTitleChangeParams{
+		ConversationID: "g900",
+		NewTitle:       "New Group Title",
+	})
+	if err != nil {
+		t.Fatalf("PrepareGroupTitleChange failed: %v", err)
+	}
+	if title.EncryptedValue == "" {
+		t.Fatalf("expected encrypted group title")
+	}
+	if len(calls) != 1 || calls[0][0] != "g900" || calls[0][1] != "" {
+		t.Fatalf("expected group id call [g900, ''], got %#v", calls)
+	}
+
+	// Bob's cold decrypt of the group reply passes "g900" + groupKv unchanged.
+	var bobCalls [][2]string
+	if err := bob.chat.AddPublicKeys(publicKeyMapFor(alice, bob)); err != nil {
+		t.Fatalf("bob AddPublicKeys failed: %v", err)
+	}
+	bob.chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error) {
+		bobCalls = append(bobCalls, [2]string{conversationID, strings.Join(keyVersions, ",")})
+		return []ConversationKeyRecord{groupRec}, nil
+	})
+	dec, err := bob.chat.DecryptEvents(DecryptEventsParams{Events: []string{reply.EventB64}})
+	if err != nil {
+		t.Fatalf("bob DecryptEvents failed: %v", err)
+	}
+	if len(dec.Events) != 1 || dec.Events[0].Event.AsMessage() == nil || dec.Events[0].Event.AsMessage().ConversationID == nil || *dec.Events[0].Event.AsMessage().ConversationID != "g900" {
+		t.Fatalf("unexpected group decrypt result: %#v", dec)
+	}
+	if len(bobCalls) != 1 || bobCalls[0][0] != "g900" || bobCalls[0][1] != groupKv {
+		t.Fatalf("expected bob hook call [g900, %s], got %#v", groupKv, bobCalls)
 	}
 }

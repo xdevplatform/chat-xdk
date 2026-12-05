@@ -86,6 +86,7 @@ class ConversationKeysTest < Minitest::Test
     dec = bob[:chat].decrypt_events(ChatXdk::DecryptEventsParams.new(events: [sent1.event_b64]))
     assert_empty dec.errors
     assert_equal 1, dec.events.length
+    assert_equal "100:200", dec.events.first.event["conversation_id"]
     assert_equal "hello from ruby", dec.events.first.event.dig("content", "text")
     assert_equal [["100-200", [ver]]], bob_calls
   ensure
@@ -131,7 +132,11 @@ class ConversationKeysTest < Minitest::Test
     alice[:chat].add_conversation_keys([rec1])
 
     latest = rec1
-    alice[:chat].set_resolve_conversation_keys { |_cid, _vers| [latest] }
+    recovery_calls = []
+    alice[:chat].set_resolve_conversation_keys do |cid, vers|
+      recovery_calls << [cid, vers]
+      [latest]
+    end
 
     assert_raises(ChatXdk::Error) do
       alice[:chat].recover_send(
@@ -142,6 +147,7 @@ class ConversationKeysTest < Minitest::Test
       )
     end
 
+    recovery_calls.clear
     latest = rec2
     recovery = alice[:chat].recover_send(
       ChatXdk::RecoverSendParams.new(
@@ -152,6 +158,7 @@ class ConversationKeysTest < Minitest::Test
     assert_equal ChatXdk::SendRecoveryAction::REENCRYPT, recovery.action
     assert_equal ver2, recovery.conversation_key_version
     assert_nil recovery.key_change
+    assert_equal [["100-200", []]], recovery_calls
 
     resent = alice[:chat].encrypt_message(
       ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "reencrypted")
@@ -211,5 +218,52 @@ class ConversationKeysTest < Minitest::Test
     alice[:chat]&.close if alice
     bob_v1[:chat]&.close if bob_v1
     bob_v2[:chat]&.close if bob_v2
+  end
+
+  def test_group_conversation_id_unchanged_in_hook
+    alice = make_party("100")
+    bob = make_party("200")
+    group_rec, ver = make_key_record(bob, [alice, bob], "g900")
+    alice[:chat].add_public_keys(pk_map(bob))
+
+    calls = []
+    alice[:chat].set_resolve_conversation_keys do |conv_id, versions|
+      calls << [conv_id, versions]
+      [group_rec]
+    end
+
+    reply = alice[:chat].encrypt_reply(
+      ChatXdk::EncryptReplyParams.new(
+        conversation_id: "g900",
+        text: "group reply",
+        reply_to_sequence_id: "seq-1"
+      )
+    )
+    assert_equal ver, reply.conversation_key_version
+    assert_equal [["g900", []]], calls
+
+    calls.clear
+    alice[:chat].set_cache_keys(false)
+    alice[:chat].set_cache_keys(true)
+    title = alice[:chat].prepare_group_title_change(
+      ChatXdk::GroupTitleChangeParams.new(conversation_id: "g900", new_title: "New Group Title")
+    )
+    refute_empty title.encrypted_value
+    assert_equal [["g900", []]], calls
+
+    bob_calls = []
+    bob[:chat].add_public_keys(pk_map(alice, bob))
+    bob[:chat].set_resolve_conversation_keys do |conv_id, versions|
+      bob_calls << [conv_id, versions]
+      [group_rec]
+    end
+    dec = bob[:chat].decrypt_events(ChatXdk::DecryptEventsParams.new(events: [reply.event_b64]))
+    assert_empty dec.errors
+    assert_equal 1, dec.events.length
+    assert_equal "g900", dec.events.first.event["conversation_id"]
+    assert_equal [["g900", [ver]]], bob_calls
+  ensure
+    alice[:chat]&.close if alice
+    bob[:chat]&.close if bob
   end
 end

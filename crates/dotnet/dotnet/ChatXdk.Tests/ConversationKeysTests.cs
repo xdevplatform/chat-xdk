@@ -139,6 +139,7 @@ namespace ChatXdk.Tests
             };
             var dec = await bob.Chat.DecryptEventsAsync(new DecryptEventsParams(new[] { sent1.EventB64 }));
             Assert.Single(dec.Events);
+            Assert.Equal("100:200", dec.Events[0].Event.GetProperty("conversation_id").GetString());
             Assert.Equal("hello from dotnet", dec.Events[0].Event.GetProperty("content").GetProperty("text").GetString());
             Assert.Equal(new[] { $"100-200|{kv}" }, bobCalls);
         }
@@ -179,18 +180,24 @@ namespace ChatXdk.Tests
             alice.Chat.AddConversationKeys(new[] { rec1 });
 
             var latest = rec1;
-            alice.Chat.ResolveConversationKeys = (_, _) =>
-                Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { latest });
+            var recoveryCalls = new List<string>();
+            alice.Chat.ResolveConversationKeys = (convId, versions) =>
+            {
+                recoveryCalls.Add($"{convId}|{string.Join(",", versions)}");
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { latest });
+            };
 
             await Assert.ThrowsAsync<ChatXdkException>(() => alice.Chat.RecoverSendAsync(
                 new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate)));
 
+            recoveryCalls.Clear();
             latest = rec2;
             var recovery = await alice.Chat.RecoverSendAsync(
                 new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate));
             Assert.Equal(SendRecoveryAction.Reencrypt, recovery.Action);
             Assert.Equal(kv2, recovery.ConversationKeyVersion);
             Assert.Null(recovery.KeyChange);
+            Assert.Equal(new[] { "100-200|" }, recoveryCalls);
 
             var resent = alice.Chat.EncryptMessage(new EncryptMessageParams("100:200", "reencrypted"));
             Assert.Equal(kv2, resent.ConversationKeyVersion);
@@ -242,7 +249,7 @@ namespace ChatXdk.Tests
             using var bob = new TestParty("200", "1");
 
             var (dmRec, dmKv) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
-            var (groupRec, _) = MakeKeyRecord(bob, new[] { alice, bob }, "g900");
+            var (groupRec, groupKv) = MakeKeyRecord(bob, new[] { alice, bob }, "g900");
             alice.Chat.AddPublicKeys(PkMap(bob));
 
             var calls = new List<string>();
@@ -336,6 +343,43 @@ namespace ChatXdk.Tests
                 new GroupAvatarChangeParams("g900", "https://ton.x.com/xchat_media/g900/avatar"));
             Assert.Single(avatar.ActionSignatures);
             Assert.Equal(new[] { "g900|" }, calls);
+
+            // Warm cache does not re-invoke the hook.
+            var groupMsg = await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("g900", "group warm"));
+            Assert.Equal(groupKv, groupMsg.ConversationKeyVersion);
+            Assert.Single(calls);
+
+            // Explicit conversation key bypasses the hook on a cold cache.
+            ResetCold();
+            var explicitReply = await alice.Chat.EncryptReplyAsync(new EncryptReplyParams("100:200", "explicit", replyToEvent: null)
+            {
+                ReplyToSequenceId = "seq-1",
+                ConversationKey = new byte[32],
+                ConversationKeyVersion = dmKv,
+            });
+            Assert.Equal(dmKv, explicitReply.ConversationKeyVersion);
+            Assert.Empty(calls);
+
+            // Bob's cold decrypt fetches "100-200" (REST) and "g900" (unchanged) while
+            // verifying canonical "100:200" and "g900".
+            var bobCalls = new List<string>();
+            bob.Chat.AddPublicKeys(PkMap(alice, bob));
+            bob.Chat.ResolveConversationKeys = (convId, versions) =>
+            {
+                bobCalls.Add($"{convId}|{string.Join(",", versions)}");
+                if (convId == "g900")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { groupRec });
+                if (convId == "100-200")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { dmRec });
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+            };
+            var bobDec = await bob.Chat.DecryptEventsAsync(
+                new DecryptEventsParams(new[] { reply.EventB64, groupMsg.EventB64 }));
+            Assert.Empty(bobDec.Errors);
+            Assert.Equal(2, bobDec.Events.Count);
+            Assert.Equal("100:200", bobDec.Events[0].Event.GetProperty("conversation_id").GetString());
+            Assert.Equal("g900", bobDec.Events[1].Event.GetProperty("conversation_id").GetString());
+            Assert.Equal(new[] { $"100-200|{dmKv}", $"g900|{groupKv}" }, bobCalls);
         }
     }
 }

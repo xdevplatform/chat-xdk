@@ -147,6 +147,7 @@ class ConversationKeysTest {
             DecryptEventsResult decrypted = bob.chat.decryptEvents(
                     new DecryptEventsParams(Collections.singletonList(sent1.eventB64)));
             assertEquals(1, decrypted.events.size());
+            assertEquals("100:200", decrypted.events.get(0).event.path("conversation_id").asText());
             assertEquals(
                     "hello from jvm",
                     decrypted.events.get(0).event.path("content").path("text").asText());
@@ -185,17 +186,23 @@ class ConversationKeysTest {
             alice.chat.addConversationKeys(Collections.singletonList(rec1));
 
             AtomicReference<ConversationKeyRecord> latest = new AtomicReference<>(rec1);
-            alice.chat.setResolveConversationKeys((convId, versions) -> Collections.singletonList(latest.get()));
+            List<String> recoveryCalls = new ArrayList<>();
+            alice.chat.setResolveConversationKeys((convId, versions) -> {
+                recoveryCalls.add(convId + "|" + String.join(",", versions));
+                return Collections.singletonList(latest.get());
+            });
 
             assertThrows(ChatXdkException.class, () -> alice.chat.recoverSend(
                     new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE)));
 
+            recoveryCalls.clear();
             latest.set(rec2);
             SendRecovery recovery = alice.chat.recoverSend(
                     new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
             assertEquals(SendRecoveryAction.REENCRYPT, recovery.action);
             assertEquals(rec2.keyVersion, recovery.conversationKeyVersion);
             assertNull(recovery.keyChange);
+            assertEquals(Collections.singletonList("100-200|"), recoveryCalls);
 
             SendPayload resent = alice.chat.encryptMessage(
                     new EncryptMessageParams("100:200", "reencrypted"));
@@ -240,6 +247,47 @@ class ConversationKeysTest {
             assertEquals(
                     "after rotation",
                     dec.events.get(1).event.path("content").path("text").asText());
+        }
+    }
+
+    @Test
+    void groupConversationIdUnchangedInHook() throws Exception {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bob = new TestParty("200", "1")) {
+            ConversationKeyRecord groupRec = makeKeyRecord(bob, Arrays.asList(alice, bob), "g900");
+            alice.chat.addPublicKeys(pkMap(bob));
+
+            List<String> calls = new ArrayList<>();
+            alice.chat.setResolveConversationKeys((convId, versions) -> {
+                calls.add(convId + "|" + String.join(",", versions));
+                return Collections.singletonList(groupRec);
+            });
+
+            EncryptReplyParams replyParams = new EncryptReplyParams("g900", "group reply", null);
+            replyParams.replyToSequenceId = "seq-1";
+            SendPayload reply = alice.chat.encryptReply(replyParams);
+            assertEquals(groupRec.keyVersion, reply.conversationKeyVersion);
+            assertEquals(Collections.singletonList("g900|"), calls);
+
+            calls.clear();
+            alice.chat.setCacheKeys(false);
+            alice.chat.setCacheKeys(true);
+            PreparedGroupMetadataChange title = alice.chat.prepareGroupTitleChange(
+                    new GroupTitleChangeParams("g900", "New Group Title"));
+            assertFalse(title.encryptedValue.isEmpty());
+            assertEquals(Collections.singletonList("g900|"), calls);
+
+            List<String> bobCalls = new ArrayList<>();
+            bob.chat.addPublicKeys(pkMap(alice, bob));
+            bob.chat.setResolveConversationKeys((convId, versions) -> {
+                bobCalls.add(convId + "|" + String.join(",", versions));
+                return Collections.singletonList(groupRec);
+            });
+            DecryptEventsResult dec = bob.chat.decryptEvents(
+                    new DecryptEventsParams(Collections.singletonList(reply.eventB64)));
+            assertEquals(1, dec.events.size());
+            assertEquals("g900", dec.events.get(0).event.path("conversation_id").asText());
+            assertEquals(Collections.singletonList("g900|" + groupRec.keyVersion), bobCalls);
         }
     }
 }
