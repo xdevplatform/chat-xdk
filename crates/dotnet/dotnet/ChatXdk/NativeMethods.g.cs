@@ -341,9 +341,9 @@ namespace ChatXdk
         /// <summary>
         ///  Verify and store conversation key records.
         ///
-        ///  `records_json` may be a JSON array of conversation key records, an envelope
-        ///  carrying `data`, or empty / `null`. Returns `ok_void()` on success or an
-        ///  error if any record fails validation, decryption, or signature verification.
+        ///  `records_json` may be a JSON array of conversation key records, or empty /
+        ///  `null`. Returns `ok_void()` on success or an error if any record fails
+        ///  validation, decryption, or signature verification.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_add_conversation_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_add_conversation_keys(ChatHandle* handle, byte* records_json);
@@ -352,8 +352,8 @@ namespace ChatXdk
         ///  Plan a conversation-key or signer-public-key fetch for bindings driving
         ///  `resolve_conversation_keys` / `resolve_public_keys` hooks.
         ///
-        ///  `request_json` is a tagged object (`for_send`, `for_events`, `for_records`,
-        ///  or `for_recovery`).
+        ///  `request_json` is a tagged object (`for_send`, `for_event`, `for_events`,
+        ///  `for_records`, or `for_recovery`).
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_conversation_key_fetch_plan", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_conversation_key_fetch_plan(ChatHandle* handle, byte* request_json);

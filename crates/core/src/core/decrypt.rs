@@ -754,35 +754,35 @@ impl ChatCore {
         let events: Vec<&str> = params.events.iter().map(String::as_str).collect();
         let signing_keys = params.signing_keys.as_deref().unwrap_or_default();
         let mut result = self.decrypt_events_with(&events, signing_keys);
-        let mut fetched_any = false;
 
-        // The public-key hook fills the stored keys, which only a call passed
-        // no signing keys verifies with.
-        if signing_keys.is_empty() {
-            if let Some(resolve) = self.public_keys_hook() {
-                let missing = self.missing_public_keys(&result);
-                if !missing.is_empty() {
-                    self.add_public_keys(&resolve(&missing));
-                    fetched_any = true;
+        for _pass in 0..2 {
+            let mut fetched_any = false;
+
+            // The public-key hook fills the stored keys, which only a call passed
+            // no signing keys verifies with.
+            if signing_keys.is_empty() {
+                if let Some(resolve) = self.public_keys_hook() {
+                    let missing = self.missing_public_keys(&result);
+                    if !missing.is_empty() {
+                        self.add_public_keys(&resolve(&missing));
+                        fetched_any = true;
+                    }
                 }
             }
-        }
 
-        if let Some(resolve_ckeys) = self.conversation_keys_hook() {
-            let missing_ckeys = self.missing_conversation_keys_in_events(&events);
-            if !missing_ckeys.is_empty() {
-                let mut all_records = Vec::new();
-                for (canonical_conv_id, versions) in missing_ckeys {
-                    all_records.extend(resolve_ckeys(&canonical_conv_id, &versions));
-                }
-                if !all_records.is_empty() {
-                    let _ = self.add_conversation_keys(&all_records);
-                    fetched_any = true;
+            if let Some(resolve_ckeys) = self.conversation_keys_hook() {
+                let missing_ckeys = self.missing_conversation_keys_in_events(&events);
+                for (rest_conv_id, versions) in missing_ckeys {
+                    let records = resolve_ckeys(&rest_conv_id, &versions);
+                    if !records.is_empty() && self.add_conversation_keys(&records).is_ok() {
+                        fetched_any = true;
+                    }
                 }
             }
-        }
 
-        if fetched_any {
+            if !fetched_any {
+                break;
+            }
             result = self.decrypt_events_with(&events, signing_keys);
         }
         result

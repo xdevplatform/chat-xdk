@@ -715,6 +715,18 @@ impl ChatCore {
                     .unwrap_or_else(|e| e.into_inner())
                     .get(&target_conv)
                     .copied();
+                let prev_cached = self.newest_cached_key(&target_conv).map(|c| c.version);
+                let prev_ver = prev_high_water.into_iter().chain(prev_cached).max();
+
+                // Reject stale/downgrade replays before enabling or mutating the
+                // cache when we already held a key at or above what was returned.
+                if let Some(prev) = prev_ver {
+                    if max_supplied_ver <= prev {
+                        return Err(SdkError::InvalidState(format!(
+                            "conversation key for '{target_conv}' is still out of date (latest verified version {max_supplied_ver} is not newer than {prev})"
+                        )));
+                    }
+                }
 
                 // Commit all verified records to the cache/high-water store.
                 self.set_cache_keys(true);
@@ -722,16 +734,6 @@ impl ChatCore {
                     self.record_verified_key(&cid, &ver, &key);
                     self.clear_conversation_key_lookup(&cid, Some(&ver));
                     self.clear_conversation_key_lookup(&cid, None);
-                }
-
-                // Reject stale/downgrade replays when we already held a key at
-                // or above what was returned.
-                if let Some(prev_hw) = prev_high_water {
-                    if max_supplied_ver <= prev_hw {
-                        return Err(SdkError::InvalidState(format!(
-                            "conversation key for '{target_conv}' is still out of date (latest verified version {max_supplied_ver} is not newer than {prev_hw})"
-                        )));
-                    }
                 }
 
                 let active_version = self

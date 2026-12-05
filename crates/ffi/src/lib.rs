@@ -917,9 +917,9 @@ pub extern "C" fn chat_xdk_missing_public_keys(
 
 /// Verify and store conversation key records.
 ///
-/// `records_json` may be a JSON array of conversation key records, an envelope
-/// carrying `data`, or empty / `null`. Returns `ok_void()` on success or an
-/// error if any record fails validation, decryption, or signature verification.
+/// `records_json` may be a JSON array of conversation key records, or empty /
+/// `null`. Returns `ok_void()` on success or an error if any record fails
+/// validation, decryption, or signature verification.
 #[no_mangle]
 pub extern "C" fn chat_xdk_add_conversation_keys(
     handle: *const ChatHandle,

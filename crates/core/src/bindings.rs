@@ -131,9 +131,8 @@ pub fn missing_signing_keys_in_order<K: Into<MissingSigningKey>>(
     entries.into_iter().map(|(_, key)| key).collect()
 }
 
-/// Deserialize conversation key records from either a JSON array of
-/// [`ConversationKeyRecord`], an envelope carrying `data` (where `data` may be
-/// absent or `null`), or `null`.
+/// Deserialize conversation key records from a JSON array of
+/// [`ConversationKeyRecord`] or `null` (empty).
 pub fn parse_conversation_key_records(json: &str) -> Result<Vec<ConversationKeyRecord>, SdkError> {
     crate::core::parse_conversation_key_records(json)
 }
