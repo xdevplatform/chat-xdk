@@ -42,7 +42,7 @@ function makeKeyRecord(signer, members, conversationId) {
 }
 
 export async function conversationKeyTests(newChat) {
-  // 1. Happy path + cold-cache encryptMessageAsync + resolvePublicKeys + resolveConversationKeys (canonical id)
+  // 1. Happy path + cold-cache encryptMessageAsync + resolvePublicKeys + resolveConversationKeys (REST id)
   {
     const alice = await withIdentity(newChat, "100");
     const bob = await withIdentity(newChat, "200");
@@ -60,11 +60,11 @@ export async function conversationKeyTests(newChat) {
       });
 
       const sent1 = await alice.chat.encryptMessageAsync({
-        conversationId: "100-200",
+        conversationId: "100:200",
         text: "cold cache send",
       });
       assert.equal(sent1.conversationKeyVersion, kc.version);
-      assert.deepEqual(calls, [["100:200", []]]);
+      assert.deepEqual(calls, [["100-200", []]]);
 
       // Second send hits the cache without re-invoking the hook.
       const sent2 = await alice.chat.encryptMessageAsync({
@@ -115,7 +115,7 @@ export async function conversationKeyTests(newChat) {
         events: [msg1.eventB64, msg2.eventB64],
       });
       assert.equal(calls.length, 1);
-      assert.equal(calls[0][0], "100:200");
+      assert.equal(calls[0][0], "100-200");
       assert.deepEqual(calls[0][1], [kc1.version, kc2.version]);
       assert.equal(dec.events.length, 1);
       assert.equal(dec.events[0].event.content.text, "under v1");

@@ -64,7 +64,7 @@ class ConversationKeysTests(unittest.TestCase):
     def setUpClass(cls):
         keep_offline()
 
-    def test_cold_cache_send_fetches_via_hooks_with_canonical_id(self):
+    def test_cold_cache_send_fetches_via_hooks_with_rest_id(self):
         alice = _with_identity("100")
         bob = _with_identity("200")
         kc, rec = _key_record(bob, [alice, bob], "100:200")
@@ -82,10 +82,10 @@ class ConversationKeysTests(unittest.TestCase):
         alice.chat.set_resolve_conversation_keys(fetch_keys)
 
         sent1 = alice.chat.encrypt_message(
-            chat_xdk.EncryptMessageParams("100-200", "cold cache send")
+            chat_xdk.EncryptMessageParams("100:200", "cold cache send")
         )
         self.assertEqual(sent1.conversation_key_version, kc.version)
-        self.assertEqual(calls, [("100:200", [])])
+        self.assertEqual(calls, [("100-200", [])])
 
         # Warm cache avoids repeating hook call.
         sent2 = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("200", "warm cache"))
@@ -124,7 +124,7 @@ class ConversationKeysTests(unittest.TestCase):
         dec = alice.chat.decrypt_events(
             chat_xdk.DecryptEventsParams([msg1.event_b64, msg2.event_b64])
         )
-        self.assertEqual(calls, [("100:200", [kc1.version, kc2.version])])
+        self.assertEqual(calls, [("100-200", [kc1.version, kc2.version])])
         self.assertEqual(len(dec["events"]), 1)
         self.assertEqual(dec["events"][0]["event"]["content"]["text"], "under v1")
         self.assertIn("1", dec["errors"])

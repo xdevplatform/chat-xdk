@@ -8,10 +8,10 @@ import java.util.List;
  * Fetches conversation keys for a {@link Chat}: set one with
  * {@link Chat#setResolveConversationKeys}.
  *
- * <p>{@code conversationId} is the canonical conversation id ({@code A:B} for 1:1, {@code g...}
- * for groups); callers whose HTTP path uses hyphens rehyphenate {@code :} to {@code -} in their
- * HTTP layer. When {@code keyVersions} is empty, fetch the latest key; otherwise fetch those
- * versions.
+ * <p>{@code conversationId} is the REST conversation id ({@code A-B} for 1:1, {@code g...} for
+ * groups), ready to interpolate directly into {@code GET /2/chat/conversations/:id/keys}. Signing
+ * and the key cache stay on the canonical colon form ({@code A:B}). When {@code keyVersions} is
+ * empty, fetch the latest key; otherwise fetch those versions.
  */
 @FunctionalInterface
 public interface ConversationKeyResolver {
@@ -19,7 +19,7 @@ public interface ConversationKeyResolver {
     /**
      * Fetch conversation keys for {@code conversationId}.
      *
-     * @param conversationId canonical conversation id ({@code A:B} or {@code g...}).
+     * @param conversationId REST conversation id ({@code A-B} for 1:1, {@code g...} for groups).
      * @param keyVersions specific key versions to fetch, or empty for the latest key.
      * @return conversation key records, or empty/null when none are returned.
      * @throws Exception to fail the call that ran the resolver.

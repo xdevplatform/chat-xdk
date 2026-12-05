@@ -211,10 +211,10 @@ module ChatXdk
       nil
     end
 
-    # Set the hook that fetches conversation keys from
     # Set the hook that fetches conversation keys, or remove it with nil.
     # Accepts a callable (#call) or a block taking (conversation_id, key_versions)
-    # where conversation_id is canonical ("A:B" or "g...").
+    # where conversation_id is the REST id ("A-B" for 1:1, "g..." for groups).
+    # Signing and the key cache stay on the canonical colon form ("A:B").
     #
     # @param resolver [#call, nil]
     def set_resolve_conversation_keys(resolver = nil, &block)
@@ -1279,10 +1279,10 @@ module ChatXdk
       resolver = current_conversation_key_resolver
       return nil if resolver.nil? || conversation_id.nil? || conversation_id.empty?
 
-      canonical_id = conversation_key_fetch_plan("kind" => "for_send", "conversation_id" => conversation_id.to_s)
-      return nil if canonical_id.nil?
+      rest_id = conversation_key_fetch_plan("kind" => "for_send", "conversation_id" => conversation_id.to_s)
+      return nil if rest_id.nil?
 
-      add_conversation_keys(resolver.call(canonical_id, []))
+      add_conversation_keys(resolver.call(rest_id, []))
       nil
     end
 

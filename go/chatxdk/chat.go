@@ -370,8 +370,10 @@ func (c *Chat) resolvePublicKeysFor(call string, params any, passesPublicKeys bo
 // removes it with nil.
 //
 // Setting a hook turns the key cache on (SetCacheKeys); removing it leaves the
-// cache as it is. The hook receives canonical conversation ids (`A:B` or `g…`);
-// callers whose REST URL uses hyphens rehyphenate `:` to `-` in their HTTP layer.
+// cache as it is. The hook receives REST conversation ids (`A-B` for
+// one-to-one, `g…` for groups), ready to interpolate directly into
+// `GET /2/chat/conversations/:id/keys`. Signing and the key cache stay on the
+// canonical colon form (`A:B`).
 func (c *Chat) SetResolveConversationKeys(
 	hook func(conversationID string, keyVersions []string) ([]ConversationKeyRecord, error),
 ) {
@@ -571,14 +573,14 @@ func (c *Chat) resolveConversationKeyFor(conversationID string) error {
 	if err != nil {
 		return err
 	}
-	var canonicalID *string
-	if err := json.Unmarshal([]byte(data), &canonicalID); err != nil {
+	var restID *string
+	if err := json.Unmarshal([]byte(data), &restID); err != nil {
 		return err
 	}
-	if canonicalID == nil {
+	if restID == nil {
 		return nil
 	}
-	records, err := hook(*canonicalID, []string{})
+	records, err := hook(*restID, []string{})
 	if err != nil {
 		return err
 	}

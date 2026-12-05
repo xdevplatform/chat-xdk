@@ -1616,11 +1616,12 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
 `createChat({ resolveConversationKeys })` in JS):
 
 - The hook receives `(conversation_id, key_versions)` where `conversation_id`
-  is canonical (`A:B` for 1:1, `g…` for groups) and `key_versions` is empty
-  for the latest key or lists specific missing key versions. Callers whose
-  HTTP URL path uses hyphens (such as `GET /2/chat/conversations/:id/keys`)
-  rehyphenate `:` to `-` in their HTTP layer. Setting the hook turns the key
-  cache on (`set_cache_keys(true)`).
+  is the REST conversation id (`A-B` for 1:1, `g…` for groups) — ready to
+  interpolate directly into `GET /2/chat/conversations/:id/keys` with no
+  `:` → `-` conversion — and `key_versions` is empty for the latest key or
+  lists specific missing key versions. Signing and the key cache stay on the
+  canonical colon form (`A:B`). Setting the hook turns the key cache on
+  (`set_cache_keys(true)`).
 - `add_conversation_keys(records)` returns `()` / `void` / `None` / `nil` /
   `error` and validates every record atomically: every `encoded_event` is
   parsed, checked against any outer `key_version` and `conversation_id`,

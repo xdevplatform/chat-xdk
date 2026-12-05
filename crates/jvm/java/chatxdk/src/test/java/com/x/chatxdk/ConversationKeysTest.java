@@ -118,7 +118,7 @@ class ConversationKeysTest {
     }
 
     @Test
-    void coldCacheHookCanonicalIdAndDecryptAutoFetch() throws Exception {
+    void coldCacheHookRestIdAndDecryptAutoFetch() throws Exception {
         try (TestParty alice = new TestParty("100", "1");
                 TestParty bob = new TestParty("200", "1")) {
             ConversationKeyRecord rec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
@@ -133,7 +133,7 @@ class ConversationKeysTest {
             SendPayload sent1 = alice.chat.encryptMessage(
                     new EncryptMessageParams("100:200", "hello from jvm"));
             assertEquals(rec.keyVersion, sent1.conversationKeyVersion);
-            assertEquals(Collections.singletonList("100:200|"), aliceCalls);
+            assertEquals(Collections.singletonList("100-200|"), aliceCalls);
 
             alice.chat.encryptMessage(new EncryptMessageParams("100:200", "second hits cache"));
             assertEquals(1, aliceCalls.size());
@@ -150,7 +150,7 @@ class ConversationKeysTest {
             assertEquals(
                     "hello from jvm",
                     decrypted.events.get(0).event.path("content").path("text").asText());
-            assertEquals(Collections.singletonList("100:200|" + rec.keyVersion), bobCalls);
+            assertEquals(Collections.singletonList("100-200|" + rec.keyVersion), bobCalls);
         }
     }
 

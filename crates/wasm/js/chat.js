@@ -525,8 +525,9 @@ export class ChatWithJuicebox {
    * `(conversationId, keyVersions) => records`.
    *
    * Setting a hook turns the key cache on (`setCacheKeys`). `conversationId`
-   * is canonical (`A:B` or `g…`); callers whose REST URL uses hyphens
-   * rehyphenate `:` to `-` in their HTTP layer.
+   * is the REST conversation id (`A-B` for one-to-one, `g…` for groups),
+   * ready to interpolate straight into `GET /2/chat/conversations/:id/keys`.
+   * Signing and the key cache stay on the canonical colon form (`A:B`).
    */
   setResolveConversationKeys(resolveConversationKeys) {
     this.#resolveConversationKeys = conversationKeysHook(resolveConversationKeys);

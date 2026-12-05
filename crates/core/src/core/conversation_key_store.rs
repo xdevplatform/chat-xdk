@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 /// remembered, in milliseconds.
 pub const CONVERSATION_KEYS_RETRY_MS: u64 = 60_000;
 
-/// A hook that fetches conversation keys: given a canonical conversation id
-/// (`A:B` for one-to-one, `g…` for groups) and a slice of requested key
+/// A hook that fetches conversation keys: given a REST conversation id
+/// (`A-B` for one-to-one, `g…` for groups) and a slice of requested key
 /// versions (empty for the latest key), it returns the matching
 /// [`ConversationKeyRecord`]s.
 pub type ResolveConversationKeys =
@@ -82,14 +82,24 @@ fn is_numeric_user_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Format a canonical conversation id (`A:B` or `g…`) for REST paths such as
+/// `GET /2/chat/conversations/:id/keys` (`A-B` or `g…`).
+pub(crate) fn rest_conversation_id(id: &str) -> String {
+    match id.split_once(':') {
+        Some((a, b)) if is_numeric_user_id(a) && is_numeric_user_id(b) => format!("{a}-{b}"),
+        _ => id.to_string(),
+    }
+}
+
 impl ChatCore {
     /// Set the hook that fetches conversation keys, or remove it with `None`.
     ///
     /// Setting a hook turns the key cache on ([`Self::set_cache_keys`]). The
-    /// hook receives the canonical conversation id (`A:B` or `g…`) and any
-    /// specific key versions needed (empty for the latest key). Callers that
-    /// call a REST endpoint whose URL path uses hyphens rehyphenate `:` to `-`
-    /// in their HTTP layer.
+    /// hook receives the REST conversation id (`A-B` for one-to-one, `g…` for
+    /// groups) — ready to interpolate directly into
+    /// `GET /2/chat/conversations/:id/keys` — and any specific key versions
+    /// needed (empty for the latest key). Signing and the key cache stay on the
+    /// canonical colon form (`A:B`).
     pub fn set_resolve_conversation_keys(&self, hook: Option<ResolveConversationKeys>) {
         let set = hook.is_some();
         *self
@@ -392,7 +402,8 @@ impl ChatCore {
                 continue;
             }
             lookups.insert(key, now.saturating_add(CONVERSATION_KEYS_RETRY_MS));
-            let versions = by_conv.entry(canonical.to_string()).or_default();
+            let rest_id = rest_conversation_id(canonical);
+            let versions = by_conv.entry(rest_id).or_default();
             if !versions.iter().any(|v| v == version) {
                 versions.push(version.to_string());
             }
@@ -496,7 +507,8 @@ impl ChatCore {
             return None;
         }
         self.record_conversation_key_lookup(canonical, None);
-        let records = resolve(canonical, &[]);
+        let rest_id = rest_conversation_id(canonical);
+        let records = resolve(&rest_id, &[]);
         if !records.is_empty() {
             let _ = self.add_conversation_keys(&records);
         }
@@ -504,8 +516,8 @@ impl ChatCore {
     }
 
     /// Internal helper for bindings: if `conversation_id` has no cached key and
-    /// is not on cooldown, record the lookup and return the canonical
-    /// conversation id to pass to the binding's `resolve_conversation_keys`
+    /// is not on cooldown, record the lookup and return the REST conversation
+    /// id (`A-B` or `g…`) to pass to the binding's `resolve_conversation_keys`
     /// hook.
     pub(crate) fn needs_conversation_key(
         &self,
@@ -520,7 +532,7 @@ impl ChatCore {
             return None;
         }
         self.record_conversation_key_lookup(&canonical, None);
-        Some(canonical)
+        Some(rest_conversation_id(&canonical))
     }
 
     fn recovery_participants(
@@ -580,7 +592,7 @@ impl ChatCore {
                 self.clear_conversation_key_lookup(&canonical, None);
                 Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
-                    conversation_id: canonical,
+                    conversation_id: rest_conversation_id(&canonical),
                     fetch_conversation_keys: params.conversation_keys.is_none(),
                     fetch_public_keys: Vec::new(),
                 })
@@ -598,7 +610,7 @@ impl ChatCore {
                 };
                 Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
-                    conversation_id: canonical,
+                    conversation_id: rest_conversation_id(&canonical),
                     fetch_conversation_keys: false,
                     fetch_public_keys,
                 })
@@ -643,7 +655,8 @@ impl ChatCore {
                             )
                         })?;
                         self.record_conversation_key_lookup(&canonical, None);
-                        resolve(&canonical, &[])
+                        let rest_id = rest_conversation_id(&canonical);
+                        resolve(&rest_id, &[])
                     }
                 };
 

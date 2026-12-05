@@ -1375,26 +1375,26 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     let sent = document(chat_xdk_encrypt_message(alice, msg_params.as_ptr()));
     assert_eq!(sent["conversation_key_version"], rotated_ver);
 
-    // Fetch plan for Bob's cold decrypt lists canonical "100:200" -> [rotated_ver].
+    // Fetch plan for Bob's cold decrypt lists REST "100-200" -> [rotated_ver].
     let plan_req = c(&serde_json::json!({
         "kind": "for_events",
         "events": [sent["event_b64"].as_str().unwrap()],
     })
     .to_string());
     let grouped = document(chat_xdk_conversation_key_fetch_plan(bob, plan_req.as_ptr()));
-    assert_eq!(grouped["100:200"], serde_json::json!([rotated_ver]));
+    assert_eq!(grouped["100-200"], serde_json::json!([rotated_ver]));
 
-    // Fetch plan for send on cold cache returns canonical "100:200".
+    // Fetch plan for send on cold cache returns REST "100-200".
     let send_plan_req = c(&serde_json::json!({
         "kind": "for_send",
-        "conversation_id": "100-200",
+        "conversation_id": "100:200",
     })
     .to_string());
     let needed = document(chat_xdk_conversation_key_fetch_plan(
         bob,
         send_plan_req.as_ptr(),
     ));
-    assert_eq!(needed, serde_json::json!("100:200"));
+    assert_eq!(needed, serde_json::json!("100-200"));
 
     chat_xdk_free(alice);
     chat_xdk_free(bob);

@@ -58,7 +58,7 @@ func publicKeyMapFor(parties ...*signerParty) map[string][]PublicKeyRecord {
 	return out
 }
 
-func TestConversationKeysColdCacheHookAndCanonicalID(t *testing.T) {
+func TestConversationKeysColdCacheHookAndRestID(t *testing.T) {
 	alice := newIdentityParty(t, "100", "1")
 	bob := newIdentityParty(t, "200", "1")
 	bob.chat.SetCacheKeys(true)
@@ -90,8 +90,8 @@ func TestConversationKeysColdCacheHookAndCanonicalID(t *testing.T) {
 	if enc.ConversationKeyVersion != kv {
 		t.Fatalf("expected version %q, got %q", kv, enc.ConversationKeyVersion)
 	}
-	if len(calls) != 1 || calls[0][0] != "100:200" || calls[0][1] != "" {
-		t.Fatalf("expected canonical id call [100:200, ''], got %#v", calls)
+	if len(calls) != 1 || calls[0][0] != "100-200" || calls[0][1] != "" {
+		t.Fatalf("expected REST id call [100-200, ''], got %#v", calls)
 	}
 
 	if _, err := alice.chat.EncryptMessage(EncryptMessageParams{
@@ -150,8 +150,8 @@ func TestDecryptEventsAutoFetchesMissingConversationKeys(t *testing.T) {
 	if len(res.Events) != 1 || res.Events[0].Event.AsMessage() == nil || res.Events[0].Event.AsMessage().Text() != "need key for decrypt" {
 		t.Fatalf("unexpected decrypt result: %#v", res)
 	}
-	if len(calls) != 1 || calls[0][0] != "100:200" || calls[0][1] != kv {
-		t.Fatalf("expected hook call [100:200, %s], got %#v", kv, calls)
+	if len(calls) != 1 || calls[0][0] != "100-200" || calls[0][1] != kv {
+		t.Fatalf("expected hook call [100-200, %s], got %#v", kv, calls)
 	}
 }
 

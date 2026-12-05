@@ -1,6 +1,7 @@
 //! Tests for conversation key ingestion, verification, lookup hooks, and
 //! send-problem recovery.
 
+use super::conversation_key_store::rest_conversation_id;
 use super::*;
 use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
 use crate::params::RecoverSendParams;
@@ -159,7 +160,18 @@ fn add_conversation_keys_verifies_caches_and_enables_send_and_decrypt() {
 }
 
 #[test]
-fn sender_only_cold_cache_fetches_via_hook_with_canonical_id() {
+fn rest_conversation_id_converts_numeric_one_to_one_only() {
+    assert_eq!(rest_conversation_id("100:200"), "100-200");
+    assert_eq!(rest_conversation_id("100-200"), "100-200");
+    assert_eq!(rest_conversation_id("g123456"), "g123456");
+    assert_eq!(rest_conversation_id("g100:200"), "g100:200");
+    assert_eq!(rest_conversation_id("100:abc"), "100:abc");
+    assert_eq!(rest_conversation_id("100:200:300"), "100:200:300");
+    assert_eq!(rest_conversation_id(""), "");
+}
+
+#[test]
+fn sender_only_cold_cache_fetches_via_hook_with_rest_id() {
     let alice = party_with_identity("100");
     let bob = party_with_identity("200");
     let (_prepared, rec) = key_record(&bob, &[&alice, &bob], "100-200", "2000");
@@ -186,15 +198,15 @@ fn sender_only_cold_cache_fetches_via_hook_with_canonical_id() {
                 .collect()
         })));
 
-    // Cold cache: caller passes hyphenated REST id, hook receives canonical A:B.
+    // Cold cache: caller passes canonical colon id, hook receives hyphenated REST A-B.
     let sent1 = alice
         .core
-        .encrypt_message(&EncryptMessageParams::new("100-200", "first"))
+        .encrypt_message(&EncryptMessageParams::new("100:200", "first"))
         .unwrap();
     assert_eq!(sent1.conversation_key_version, "2000");
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![("100:200".to_string(), Vec::<String>::new())]
+        vec![("100-200".to_string(), Vec::<String>::new())]
     );
 
     // Warm cache: second send does not hit the hook again.
@@ -235,7 +247,7 @@ fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_emp
     // Empty add_conversation_keys (200-with-errors) is a no-op.
     alice.core.add_conversation_keys(&[]).unwrap();
 
-    // Hook receives canonical id + deduplicated missing versions ["101", "102"]
+    // Hook receives REST id (A-B) + deduplicated missing versions ["101", "102"]
     // and returns only partial records ([rec1], simulating missing v102).
     let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
     let calls_ref = calls.clone();
@@ -256,7 +268,7 @@ fn decrypt_events_auto_fetches_specific_key_versions_and_handles_partial_and_emp
     assert_eq!(
         *calls.lock().unwrap(),
         vec![(
-            "100:200".to_string(),
+            "100-200".to_string(),
             vec!["101".to_string(), "102".to_string()]
         )]
     );
@@ -384,7 +396,7 @@ fn recover_send_conversation_key_out_of_date_fetches_newer_key_and_rejects_stale
     assert!(recovery.key_change.is_none());
     assert_eq!(
         *calls.lock().unwrap(),
-        vec![("100:200".to_string(), Vec::<String>::new())]
+        vec![("100-200".to_string(), Vec::<String>::new())]
     );
 
     // Subsequent send uses the new v5000 key.

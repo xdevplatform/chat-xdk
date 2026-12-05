@@ -108,7 +108,7 @@ namespace ChatXdk.Tests
         }
 
         [Fact]
-        public async Task ColdCacheHookCanonicalIdAndDecryptAutoFetch()
+        public async Task ColdCacheHookRestIdAndDecryptAutoFetch()
         {
             using var alice = new TestParty("100", "1");
             using var bob = new TestParty("200", "1");
@@ -125,7 +125,7 @@ namespace ChatXdk.Tests
 
             var sent1 = await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "hello from dotnet"));
             Assert.Equal(kv, sent1.ConversationKeyVersion);
-            Assert.Equal(new[] { "100:200|" }, aliceCalls);
+            Assert.Equal(new[] { "100-200|" }, aliceCalls);
 
             await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "second hits cache"));
             Assert.Single(aliceCalls);
@@ -140,7 +140,7 @@ namespace ChatXdk.Tests
             var dec = await bob.Chat.DecryptEventsAsync(new DecryptEventsParams(new[] { sent1.EventB64 }));
             Assert.Single(dec.Events);
             Assert.Equal("hello from dotnet", dec.Events[0].Event.GetProperty("content").GetProperty("text").GetString());
-            Assert.Equal(new[] { $"100:200|{kv}" }, bobCalls);
+            Assert.Equal(new[] { $"100-200|{kv}" }, bobCalls);
         }
 
         [Fact]

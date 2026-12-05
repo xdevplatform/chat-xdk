@@ -8,10 +8,11 @@
   JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
   - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
     in JS, `ResolveConversationKeys` in .NET) and `add_conversation_keys`:
-    hook receives canonical conversation ids (`A:B` or `g…`) and requested key
-    versions (`[]` for latest); `add_conversation_keys` atomically parses,
-    decrypts, and verifies v6+ plaintext-key signatures on every
-    `ConversationKeyRecord`, rejecting tampered/mismatched records and
+    hook receives REST conversation ids (`A-B` for 1:1, `g…` for groups) and
+    requested key versions (`[]` for latest), while signing and the key cache
+    stay on the canonical colon form (`A:B`); `add_conversation_keys`
+    atomically parses, decrypts, and verifies v6+ plaintext-key signatures on
+    every `ConversationKeyRecord`, rejecting tampered/mismatched records and
     enforcing monotonic per-conversation high-water marks.
   - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
     with typed `SendProblem` (`conversation_key_out_of_date`,

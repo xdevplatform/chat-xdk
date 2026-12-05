@@ -888,9 +888,9 @@ class Chat(_native.Chat):
         hook = self._resolve_conversation_keys
         if hook is None:
             return
-        canonical_id = self._needs_conversation_key(conversation_id, sender_id)
-        if canonical_id is not None:
-            self.add_conversation_keys(hook(canonical_id, []))
+        rest_id = self._needs_conversation_key(conversation_id, sender_id)
+        if rest_id is not None:
+            self.add_conversation_keys(hook(rest_id, []))
 
     @_documented_natively
     def encrypt_message(self, params):

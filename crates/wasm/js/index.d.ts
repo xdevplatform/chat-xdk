@@ -392,10 +392,11 @@ export interface SendRecovery {
 }
 
 /**
- * A hook that fetches conversation keys: given a canonical conversation id
- * (`A:B` or `g…`) and any specific key versions needed (empty for latest),
- * returns the matching `ConversationKeyRecord`s. Callers whose REST URL uses
- * hyphens rehyphenate `:` to `-` in their HTTP layer.
+ * A hook that fetches conversation keys: given a REST conversation id
+ * (`A-B` for one-to-one, `g…` for groups) — ready to pass straight to
+ * `GET /2/chat/conversations/:id/keys` — and any specific key versions needed
+ * (empty for latest), returns the matching `ConversationKeyRecord`s. Signing
+ * and the key cache stay on the canonical colon form (`A:B`).
  */
 export type ResolveConversationKeys = (
   conversationId: string,

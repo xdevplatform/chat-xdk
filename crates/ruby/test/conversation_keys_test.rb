@@ -53,7 +53,7 @@ class ConversationKeysTest < Minitest::Test
     ]
   end
 
-  def test_cold_cache_hook_canonical_id_and_decrypt_auto_fetch
+  def test_cold_cache_hook_rest_id_and_decrypt_auto_fetch
     alice = make_party("100")
     bob = make_party("200")
     rec, ver = make_key_record(bob, [alice, bob], "100:200")
@@ -69,7 +69,7 @@ class ConversationKeysTest < Minitest::Test
       ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "hello from ruby")
     )
     assert_equal ver, sent1.conversation_key_version
-    assert_equal [["100:200", []]], alice_calls
+    assert_equal [["100-200", []]], alice_calls
 
     sent2 = alice[:chat].encrypt_message(
       ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "cached")
@@ -87,7 +87,7 @@ class ConversationKeysTest < Minitest::Test
     assert_empty dec.errors
     assert_equal 1, dec.events.length
     assert_equal "hello from ruby", dec.events.first.event.dig("content", "text")
-    assert_equal [["100:200", [ver]]], bob_calls
+    assert_equal [["100-200", [ver]]], bob_calls
   ensure
     alice[:chat]&.close if alice
     bob[:chat]&.close if bob

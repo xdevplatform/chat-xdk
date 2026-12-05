@@ -379,7 +379,10 @@ namespace ChatXdk
 
         /// <summary>
         /// Async hook that fetches conversation keys from <c>GET /2/chat/conversations/:id/keys</c>.
-        /// Setting a non-null hook turns the key cache on (<see cref="SetCacheKeys"/>).
+        /// Receives the REST conversation id (<c>A-B</c> for 1:1, <c>g…</c> for groups) and any
+        /// specific key versions needed (empty for latest). Signing and the key cache stay on the
+        /// canonical colon form (<c>A:B</c>). Setting a non-null hook turns the key cache on
+        /// (<see cref="SetCacheKeys"/>).
         /// </summary>
         public Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>>? ResolveConversationKeys
         {

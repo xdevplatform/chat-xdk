@@ -562,11 +562,11 @@ public final class Chat implements AutoCloseable {
         ObjectNode req = ChatJson.MAPPER.createObjectNode();
         req.put("kind", "for_send");
         req.put("conversation_id", conversationId);
-        JsonNode canonicalNode = conversationKeyFetchPlan(req);
-        if (canonicalNode == null || canonicalNode.isNull()) {
+        JsonNode restIdNode = conversationKeyFetchPlan(req);
+        if (restIdNode == null || restIdNode.isNull()) {
             return;
         }
-        addConversationKeys(resolver.resolve(canonicalNode.asText(), Collections.<String>emptyList()));
+        addConversationKeys(resolver.resolve(restIdNode.asText(), Collections.<String>emptyList()));
     }
 
     /** Clear all key material from memory without touching Juicebox. */

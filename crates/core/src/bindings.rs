@@ -149,8 +149,8 @@ pub fn parse_conversation_key_records_value(
 /// bindings. Not part of the public Rust API.
 pub trait ConversationKeyBindings {
     /// If `conversation_id` has no cached key and is not on cooldown, record
-    /// the lookup and return the canonical conversation id to pass to the
-    /// binding's `resolve_conversation_keys` hook.
+    /// the lookup and return the REST conversation id (`A-B` or `g…`) to pass
+    /// to the binding's `resolve_conversation_keys` hook.
     fn needs_conversation_key(
         &self,
         conversation_id: &str,
@@ -158,8 +158,8 @@ pub trait ConversationKeyBindings {
     ) -> Option<String>;
 
     /// Conversation keys that `events` need which are neither in the batch nor
-    /// in the key cache, grouped by canonical conversation id and filtered by
-    /// the negative-lookup cooldown.
+    /// in the key cache, grouped by REST conversation id (`A-B` or `g…`) and
+    /// filtered by the negative-lookup cooldown.
     fn missing_conversation_keys_in_events(&self, events: &[&str])
         -> BTreeMap<String, Vec<String>>;
 

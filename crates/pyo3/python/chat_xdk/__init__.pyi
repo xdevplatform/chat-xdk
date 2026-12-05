@@ -1087,7 +1087,8 @@ class Chat:
         Setting a hook turns the key cache on (``set_cache_keys``)."""
     def set_resolve_conversation_keys(self, hook: Optional[ResolveConversationKeys]) -> None:
         """Set the hook that fetches conversation keys, or remove it with ``None``.
-        Setting a hook turns the key cache on (``set_cache_keys``)."""
+        Receives the REST conversation id (``A-B`` for 1:1, ``g…`` for groups) and requested key
+        versions (empty for latest). Setting a hook turns the key cache on (``set_cache_keys``)."""
     def add_conversation_keys(
         self,
         records: Optional[Sequence[ConversationKeyRecord]],
