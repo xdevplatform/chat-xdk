@@ -134,6 +134,7 @@ fn key_record(
     key_record_at_seq(sender, recipients, conversation_id, version, Some("1"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pre_v6_key_record(
     sender: &Party,
     recipients: &[&Party],
@@ -987,10 +988,7 @@ fn historical_pre_v6_one_to_one_verifies_signature_and_enforces_floor() {
         None,
         false,
     );
-    let down_err = bob
-        .core
-        .add_conversation_keys(&[downgrade_v5.clone()])
-        .unwrap_err();
+    let down_err = bob.core.add_conversation_keys(&[downgrade_v5]).unwrap_err();
     assert!(matches!(
         down_err,
         SdkError::Crypto(CryptoError::VerificationFailed(_))
