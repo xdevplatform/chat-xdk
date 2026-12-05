@@ -28,9 +28,10 @@ use chat_xdk_core::{
     EncryptReplyParams, EntityDescriptor, Event, FileDecryptorParams, FileEncryptorParams,
     GroupCreateParams, GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams,
     PreparedAction, PreparedConversationChange, PreparedGroupMetadataChange, PublicKeyInput,
-    PublicKeyRecord, PublicKeyRegistrationPayload, PublicKeys, QuickReply, ResolvePublicKeys,
+    PublicKeyRecord, PublicKeyRegistrationPayload, PublicKeys, QuickReply, RecoverSendParams,
+    ResolveConversationKeys, ResolvePublicKeys, SendProblem, SendRecovery,
 };
-use chat_xdk_core::{ImportKeysParams, SetIdentityParams};
+use chat_xdk_core::{ConversationKeyRecord, ImportKeysParams, SetIdentityParams};
 use serde_json::{json, Value};
 
 /// Optional extras for [`ChatCore::encrypt_reply`].
@@ -254,6 +255,50 @@ impl ChatCore {
     /// they share its lookups (see [`crate::multi_user`]).
     pub fn resolve_public_keys_with(&self, resolve: ResolvePublicKeys) {
         self.inner.set_resolve_public_keys(Some(resolve));
+    }
+
+    /// Have the SDK fetch conversation keys on a cold cache (or missing keys
+    /// during [`ChatCore::decrypt_batch`] / [`ChatCore::recover_send`]) with
+    /// `fetch`, which receives the REST conversation id (`A-B` for 1:1, `g…`
+    /// for groups) ready to interpolate directly into
+    /// `GET /2/chat/conversations/{id}/keys`. Signing and the key cache stay on
+    /// canonical `A:B`.
+    pub fn fetch_conversation_keys_with<F>(&self, fetch: F)
+    where
+        F: Fn(&str, &[String]) -> Result<Vec<ConversationKeyRecord>, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let resolve: ResolveConversationKeys = Arc::new(move |conv_id: &str, versions: &[String]| {
+            match fetch(conv_id, versions) {
+                Ok(records) => records,
+                Err(err) => {
+                    eprintln!("conversation_keys_fetch_failed conversation={conv_id} err={err}");
+                    Vec::new()
+                }
+            }
+        });
+        self.inner.set_resolve_conversation_keys(Some(resolve));
+    }
+
+    /// Enable or disable the opt-in conversation-key cache.
+    pub fn set_cache_keys(&self, enabled: bool) {
+        self.inner.set_cache_keys(enabled);
+    }
+
+    /// Recover from a send problem through the registered hooks.
+    pub fn recover_send(
+        &self,
+        conversation_id: &str,
+        problem: SendProblem,
+        member_ids: Option<Vec<String>>,
+    ) -> Result<SendRecovery, SdkError> {
+        let mut params = RecoverSendParams::new(conversation_id, problem);
+        if let Some(ids) = member_ids {
+            params = params.with_member_ids(ids);
+        }
+        self.inner.recover_send(&params)
     }
 
     // -- Conversation keys --------------------------------------------------

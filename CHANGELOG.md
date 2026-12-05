@@ -4,6 +4,31 @@
 
 ### Added
 
+- Conversation key fetch and sender-only send-problem recovery across Rust,
+  JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
+  - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
+    in JS, `ResolveConversationKeys` in .NET) and `add_conversation_keys`:
+    hook receives REST conversation ids (`A-B` for 1:1, `g…` for groups) and
+    requested key versions (`[]` for latest), while signing and the key cache
+    stay on the canonical colon form (`A:B`); `add_conversation_keys`
+    atomically parses, decrypts, and verifies v6+ plaintext-key signatures on
+    every `ConversationKeyRecord`, rejecting tampered/mismatched records and
+    enforcing monotonic per-conversation high-water marks.
+  - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
+    with typed `SendProblem` (`conversation_key_out_of_date`,
+    `recipient_key_changed`; camelCase in JS) and `SendRecoveryAction`
+    (`reencrypt`, `rotate_key`; camelCase in JS): verifies a strictly newer
+    key on out-of-date errors (rejecting stale/downgrade replays) and
+    refreshes participant public keys + prepares/caches a rotated key change
+    on recipient-key-changed errors.
+  - Cold-cache conversation-key lookup on send (existing send/file/group-metadata
+    methods in blocking bindings; `encryptMessageAsync`, `encryptForwardAsync`,
+    `encryptReplyAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`,
+    `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`,
+    `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
+    `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
+    and automatic missing-key resolution in `decrypt_events`
+    (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
   optional `ctas` (`CallToAction` buttons with `label` and `url`) to
   `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text

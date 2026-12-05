@@ -241,12 +241,13 @@ namespace ChatXdk.Tests
         public async Task AChatCreatedAfterTheLastOneIsGoneTakesItsAnswer()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 1000);
-            using (var first = NewChat(server.Endpoint))
+            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 400);
+            using (var first = NewChat(server.Endpoint, timeoutMs: 5000))
             {
                 Assert.Equal("7", SendVersion(first));
             }
-            await Task.Delay(1500);
+            await WaitFor("first query", () => server.Queries.Count == 1);
+            await Task.Delay(1000);
             for (var i = 0; i < 5; i++)
             {
                 using var chat = NewChat(server.Endpoint);

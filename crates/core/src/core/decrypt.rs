@@ -143,7 +143,7 @@ impl CheckedSigningKeys {
 
 /// The conversation an event belongs to, as
 /// [`canonical_event_conversation_id`] files it.
-fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
+pub(super) fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
     event
         .conversation_id
         .as_deref()
@@ -312,7 +312,7 @@ impl ChatCore {
 
     /// Why [`Self::decrypt_key_change_ckey`] finds no key for this identity
     /// in `key_change`.
-    fn undecryptable_reason(
+    pub(super) fn undecryptable_reason(
         &self,
         key_change: &crate::thrift::event::ConversationKeyChangeEvent,
     ) -> UndecryptableKeyChangeReason {
@@ -389,7 +389,7 @@ impl ChatCore {
     /// Check `event`'s signature against its sender's keys among
     /// `signing_keys`, as [`Self::check_event_signature`] does. A signing
     /// key that was given and rejected is reported as such, not as missing.
-    fn check_sender_signature(
+    pub(super) fn check_sender_signature(
         &self,
         event: &MessageEvent,
         detail: &MessageEventDetail,
@@ -753,21 +753,39 @@ impl ChatCore {
     pub fn decrypt_events(&self, params: &DecryptEventsParams) -> DecryptEventsResult {
         let events: Vec<&str> = params.events.iter().map(String::as_str).collect();
         let signing_keys = params.signing_keys.as_deref().unwrap_or_default();
-        let result = self.decrypt_events_with(&events, signing_keys);
-        // The hook fills the stored keys, which only a call that is passed
+        let mut result = self.decrypt_events_with(&events, signing_keys);
+        let mut fetched_any = false;
+
+        // The public-key hook fills the stored keys, which only a call passed
         // no signing keys verifies with.
-        if !signing_keys.is_empty() {
-            return result;
+        if signing_keys.is_empty() {
+            if let Some(resolve) = self.public_keys_hook() {
+                let missing = self.missing_public_keys(&result);
+                if !missing.is_empty() {
+                    self.add_public_keys(&resolve(&missing));
+                    fetched_any = true;
+                }
+            }
         }
-        let Some(resolve) = self.public_keys_hook() else {
-            return result;
-        };
-        let missing = self.missing_public_keys(&result);
-        if missing.is_empty() {
-            return result;
+
+        if let Some(resolve_ckeys) = self.conversation_keys_hook() {
+            let missing_ckeys = self.missing_conversation_keys_in_events(&events);
+            if !missing_ckeys.is_empty() {
+                let mut all_records = Vec::new();
+                for (canonical_conv_id, versions) in missing_ckeys {
+                    all_records.extend(resolve_ckeys(&canonical_conv_id, &versions));
+                }
+                if !all_records.is_empty() {
+                    let _ = self.add_conversation_keys(&all_records);
+                    fetched_any = true;
+                }
+            }
         }
-        self.add_public_keys(&resolve(&missing));
-        self.decrypt_events_with(&events, signing_keys)
+
+        if fetched_any {
+            result = self.decrypt_events_with(&events, signing_keys);
+        }
+        result
     }
 
     /// [`Self::decrypt_events`] over borrowed inputs.

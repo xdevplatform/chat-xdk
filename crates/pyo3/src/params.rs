@@ -2034,3 +2034,96 @@ impl DecryptFileWithKeyParams {
         chat_xdk_core::DecryptFileWithKeyParams::new(self.encrypted.clone(), self.key.clone())
     }
 }
+
+/// Parameters for ``Chat.recover_send``.
+#[pyclass(get_all, set_all)]
+pub struct RecoverSendParams {
+    pub(crate) conversation_id: String,
+    pub(crate) problem: String,
+    pub(crate) member_ids: Option<Vec<String>>,
+    pub(crate) conversation_keys: Option<Py<PyAny>>,
+    pub(crate) public_keys: Option<Py<PyAny>>,
+    pub(crate) sender_id: Option<String>,
+    pub(crate) signing_key_version: Option<String>,
+}
+
+#[pymethods]
+impl RecoverSendParams {
+    #[new]
+    #[pyo3(signature = (
+        conversation_id,
+        problem,
+        *,
+        member_ids=None,
+        conversation_keys=None,
+        public_keys=None,
+        sender_id=None,
+        signing_key_version=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        conversation_id: String,
+        problem: String,
+        member_ids: Option<Vec<String>>,
+        conversation_keys: Option<Py<PyAny>>,
+        public_keys: Option<Py<PyAny>>,
+        sender_id: Option<String>,
+        signing_key_version: Option<String>,
+    ) -> Self {
+        Self {
+            conversation_id,
+            problem,
+            member_ids,
+            conversation_keys,
+            public_keys,
+            sender_id,
+            signing_key_version,
+        }
+    }
+}
+
+impl RecoverSendParams {
+    pub(crate) fn to_core(&self, py: Python<'_>) -> PyResult<chat_xdk_core::RecoverSendParams> {
+        let problem: chat_xdk_core::SendProblem =
+            serde_json::from_value(serde_json::Value::String(self.problem.clone())).map_err(
+                |_| {
+                    invalid_input(format!(
+                        "Unknown send problem {:?}: expected SendProblem.CONVERSATION_KEY_OUT_OF_DATE ('conversation_key_out_of_date') or SendProblem.RECIPIENT_KEY_CHANGED ('recipient_key_changed')",
+                        self.problem
+                    ))
+                },
+            )?;
+        let mut params = chat_xdk_core::RecoverSendParams::new(&self.conversation_id, problem);
+        if let Some(ref member_ids) = self.member_ids {
+            params = params.with_member_ids(member_ids.clone());
+        }
+        if let Some(ref raw_ckeys) = self.conversation_keys {
+            if !raw_ckeys.is_none(py) {
+                let val: serde_json::Value = json_field(py, raw_ckeys, "conversation_keys")?;
+                let records =
+                    bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?;
+                params = params.with_conversation_keys(records);
+            }
+        }
+        if let Some(ref raw_pks) = self.public_keys {
+            if !raw_pks.is_none(py) {
+                let pks: Option<HashMap<String, Vec<chat_xdk_core::PublicKeyRecord>>> =
+                    json_field(py, raw_pks, "public_keys")?;
+                if let Some(pks) = pks {
+                    params = params.with_public_keys(pks);
+                }
+            }
+        }
+        if let Some(ref sender_id) = self.sender_id {
+            if !sender_id.is_empty() {
+                params.sender_id = Some(sender_id.clone());
+            }
+        }
+        if let Some(ref ver) = self.signing_key_version {
+            if !ver.is_empty() {
+                params.signing_key_version = Some(ver.clone());
+            }
+        }
+        Ok(params)
+    }
+}

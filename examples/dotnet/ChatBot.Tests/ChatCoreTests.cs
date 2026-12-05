@@ -639,4 +639,76 @@ public class ChatCoreTests
             ttlMsec: 60_000);
         Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
     }
+
+    [Fact]
+    public async Task SenderOnly_ColdCache_AsyncSends_And_Recovery_Pass_Rest_And_Group_Ids()
+    {
+        using var alice = new Party("100");
+        using var bob = new Party("200");
+
+        async Task<(ConversationKeyRecord Record, string Version)> MakeRecordAsync(
+            Party signer, Party[] members, string conversationId)
+        {
+            var prepared = await signer.Core.PrepareConversationKeyChangeAsync(
+                members.Select(m => m.PublicKey).ToList(), conversationId);
+            var encoded = DeliveredAction(
+                prepared.ActionSignatures[0], signer.UserId, conversationId, "2100000000000000000");
+            return (new ConversationKeyRecord
+            {
+                KeyVersion = prepared.ConversationKeyVersion,
+                ConversationId = conversationId,
+                EncodedEvent = encoded,
+            }, prepared.ConversationKeyVersion);
+        }
+
+        var (dm1, _) = await MakeRecordAsync(bob, new[] { alice, bob }, "100:200");
+        await Task.Delay(5);
+        var (dm2, dm2Ver) = await MakeRecordAsync(bob, new[] { alice, bob }, "100:200");
+        var (group1, _) = await MakeRecordAsync(bob, new[] { alice, bob }, "g900");
+
+        var latestDm = dm1;
+        var asked = new List<string>();
+        alice.Core.FetchPublicKeysWith(PublicKeysOf(new List<string>(), alice, bob));
+        alice.Core.FetchConversationKeysWith((convId, versions) =>
+        {
+            asked.Add($"{convId}|{string.Join(",", versions)}");
+            if (convId == "100-200")
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { latestDm });
+            if (convId == "g900")
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { group1 });
+            return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+        });
+
+        var sent = await alice.Core.EncryptReplyAsync("100:200", "sender-only hello");
+        Assert.Equal(new[] { "100-200|" }, asked);
+
+        bob.Core.FetchPublicKeysWith(PublicKeysOf(new List<string>(), alice, bob));
+        bob.Core.FetchConversationKeysWith((convId, _) =>
+            Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(
+                convId == "100-200" ? new[] { dm1 } : Array.Empty<ConversationKeyRecord>()));
+        var bobDec = await bob.Core.DecryptBatchAsync(new[] { sent.EventB64 });
+        Assert.Empty(bobDec.Errors);
+        Assert.Single(bobDec.Events);
+        Assert.Equal("100:200", bobDec.Events[0].Event.GetProperty("conversation_id").GetString());
+        Assert.Equal("sender-only hello", EventHelpers.MessageText(bobDec.Events[0].Event));
+
+        asked.Clear();
+        alice.Core.SetCacheKeys(false);
+        alice.Core.SetCacheKeys(true);
+        var fwd = await alice.Core.EncryptForwardAsync("100:200", "forwarded");
+        Assert.False(string.IsNullOrEmpty(fwd.EventB64));
+        Assert.Equal(new[] { "100-200|" }, asked);
+
+        asked.Clear();
+        var title = await alice.Core.PrepareGroupTitleChangeAsync("g900", "Cold Group Title");
+        Assert.False(string.IsNullOrEmpty(title.EncryptedValue));
+        Assert.Equal(new[] { "g900|" }, asked);
+
+        asked.Clear();
+        latestDm = dm2;
+        var recovery = await alice.Core.RecoverSendAsync("100:200", SendProblem.ConversationKeyOutOfDate);
+        Assert.Equal(SendRecoveryAction.Reencrypt, recovery.Action);
+        Assert.Equal(dm2Ver, recovery.ConversationKeyVersion);
+        Assert.Equal(new[] { "100-200|" }, asked);
+    }
 }

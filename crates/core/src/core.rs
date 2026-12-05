@@ -35,6 +35,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 
+#[cfg(feature = "bindings")]
+pub use conversation_key_store::SendRecoveryFetchPlan;
+#[cfg(feature = "bindings")]
+pub(crate) use conversation_key_store::{
+    parse_conversation_key_records, parse_conversation_key_records_value,
+};
+pub use conversation_key_store::{ResolveConversationKeys, CONVERSATION_KEYS_RETRY_MS};
 pub use public_keys::{KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
 
 /// Sequence number at or above which a conversation key change with an
@@ -90,6 +97,11 @@ pub struct ChatCore {
     public_key_lookups: std::sync::Mutex<public_keys::PublicKeyLookups>,
     /// The hook [`Self::set_resolve_public_keys`] set.
     resolve_public_keys: std::sync::RwLock<Option<ResolvePublicKeys>>,
+    /// The conversation-key lookups asked for and not yet answered, each
+    /// until the time it may be asked for again.
+    conversation_key_lookups: std::sync::Mutex<conversation_key_store::ConversationKeyLookups>,
+    /// The hook [`Self::set_resolve_conversation_keys`] set.
+    resolve_conversation_keys: std::sync::RwLock<Option<ResolveConversationKeys>>,
 }
 
 /// A cached conversation key with its version.
@@ -128,6 +140,8 @@ impl ChatCore {
             features: std::sync::Mutex::new(Default::default()),
             public_key_lookups: std::sync::Mutex::new(HashMap::new()),
             resolve_public_keys: std::sync::RwLock::new(None),
+            conversation_key_lookups: std::sync::Mutex::new(HashMap::new()),
+            resolve_conversation_keys: std::sync::RwLock::new(None),
         }
     }
 
@@ -367,7 +381,9 @@ impl ChatCore {
                         canonical
                     ))
                 };
-                let cached = self.newest_cached_key(&canonical).ok_or_else(no_key)?;
+                let cached = self
+                    .resolve_or_fetch_newest_key(&canonical)
+                    .ok_or_else(no_key)?;
                 Ok((cached.key, cached.version.to_string()))
             }
             _ => Err(SdkError::InvalidInput(
@@ -2007,6 +2023,7 @@ pub(crate) fn convert_settings_change(
 }
 
 mod conversation;
+mod conversation_key_store;
 mod decrypt;
 mod encrypt;
 mod files;
@@ -2047,6 +2064,9 @@ mod file_with_key_tests;
 
 #[cfg(test)]
 mod sign_tests;
+
+#[cfg(test)]
+mod conversation_keys_tests;
 
 #[cfg(test)]
 mod tests;

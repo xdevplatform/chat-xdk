@@ -624,6 +624,60 @@ namespace ChatXdk
         public Dictionary<string, MissingSigningKey> MissingSigningKeys { get; init; } = new();
     }
 
+    /// <summary>One conversation key record.</summary>
+    public sealed class ConversationKeyRecord
+    {
+        [JsonPropertyName("key_version")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string KeyVersion { get; init; } = "";
+
+        [JsonPropertyName("conversation_id")]
+        public string ConversationId { get; init; } = "";
+
+        [JsonPropertyName("encoded_event")]
+        public string EncodedEvent { get; init; } = "";
+    }
+
+    /// <summary>Send problem passed to <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendProblem
+    {
+        ConversationKeyOutOfDate,
+        RecipientKeyChanged,
+    }
+
+    /// <summary>Action returned by <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendRecoveryAction
+    {
+        Reencrypt,
+        RotateKey,
+    }
+
+    /// <summary>Parameters for <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class RecoverSendParams
+    {
+        public RecoverSendParams(string conversationId, SendProblem problem)
+        {
+            ConversationId = conversationId;
+            Problem = problem;
+        }
+
+        public string ConversationId { get; }
+        public SendProblem Problem { get; }
+        public IReadOnlyList<string>? MemberIds { get; init; }
+        public IReadOnlyList<ConversationKeyRecord>? ConversationKeys { get; init; }
+        public IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? PublicKeys { get; init; }
+        public string? SenderId { get; init; }
+        public string? SigningKeyVersion { get; init; }
+    }
+
+    /// <summary>Result of <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class SendRecovery
+    {
+        public SendRecoveryAction Action { get; init; }
+        public string ConversationKeyVersion { get; init; } = "";
+        public PreparedConversationChange? KeyChange { get; init; }
+    }
+
     /// <summary>
     /// A group title or description as a received group change carries it: the <c>title</c>
     /// of a <c>Created</c> change, the <c>new_title</c> of a <c>TitleChanged</c> one and the

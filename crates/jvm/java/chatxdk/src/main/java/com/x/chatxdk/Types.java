@@ -624,6 +624,101 @@ public final class Types {
         public Map<String, MissingSigningKey> missingSigningKeys = Collections.emptyMap();
     }
 
+    /** One conversation key record. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static final class ConversationKeyRecord {
+        @JsonProperty("key_version")
+        public String keyVersion = "";
+
+        @JsonProperty("conversation_id")
+        public String conversationId = "";
+
+        @JsonProperty("encoded_event")
+        public String encodedEvent = "";
+
+        public ConversationKeyRecord() {}
+
+        public ConversationKeyRecord(String keyVersion, String conversationId, String encodedEvent) {
+            this.keyVersion = keyVersion;
+            this.conversationId = conversationId;
+            this.encodedEvent = encodedEvent;
+        }
+    }
+
+    /** Send problem passed to {@link Chat#recoverSend}. */
+    public enum SendProblem {
+        @JsonProperty("conversation_key_out_of_date")
+        CONVERSATION_KEY_OUT_OF_DATE("conversation_key_out_of_date"),
+        @JsonProperty("recipient_key_changed")
+        RECIPIENT_KEY_CHANGED("recipient_key_changed");
+
+        private final String wireValue;
+
+        SendProblem(String wireValue) {
+            this.wireValue = wireValue;
+        }
+
+        public String wireValue() {
+            return wireValue;
+        }
+    }
+
+    /** Action returned by {@link Chat#recoverSend}. */
+    public enum SendRecoveryAction {
+        @JsonProperty("reencrypt")
+        REENCRYPT,
+        @JsonProperty("rotate_key")
+        ROTATE_KEY
+    }
+
+    /** Parameters for {@link Chat#recoverSend}. */
+    public static final class RecoverSendParams {
+        public String conversationId;
+        public SendProblem problem;
+        public List<String> memberIds;
+        public List<ConversationKeyRecord> conversationKeys;
+        public Map<String, List<PublicKeyRecord>> publicKeys;
+        public String senderId;
+        public String signingKeyVersion;
+
+        public RecoverSendParams(String conversationId, SendProblem problem) {
+            this.conversationId = conversationId;
+            this.problem = problem;
+        }
+
+        public RecoverSendParams memberIds(List<String> memberIds) {
+            this.memberIds = memberIds;
+            return this;
+        }
+
+        public RecoverSendParams conversationKeys(List<ConversationKeyRecord> conversationKeys) {
+            this.conversationKeys = conversationKeys;
+            return this;
+        }
+
+        public RecoverSendParams publicKeys(Map<String, List<PublicKeyRecord>> publicKeys) {
+            this.publicKeys = publicKeys;
+            return this;
+        }
+
+        public RecoverSendParams senderId(String senderId) {
+            this.senderId = senderId;
+            return this;
+        }
+
+        public RecoverSendParams signingKeyVersion(String signingKeyVersion) {
+            this.signingKeyVersion = signingKeyVersion;
+            return this;
+        }
+    }
+
+    /** Result of {@link Chat#recoverSend}. */
+    public static final class SendRecovery {
+        public SendRecoveryAction action;
+        public String conversationKeyVersion = "";
+        public PreparedConversationChange keyChange;
+    }
+
     /**
      * A group title or description as a received group change carries it: the
      * {@code title} of a {@code Created} change, the {@code new_title} of a

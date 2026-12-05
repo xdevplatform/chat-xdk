@@ -216,3 +216,25 @@ pub struct SendPayload {
     #[pyo3(get)]
     pub xdk_version: String,
 }
+
+/// Build the Python dict for `SendRecovery`.
+pub(crate) fn send_recovery_to_pydict(
+    py: Python<'_>,
+    recovery: chat_xdk_core::SendRecovery,
+) -> PyResult<Py<PyAny>> {
+    let outer = pyo3::types::PyDict::new(py);
+    let action = match recovery.action {
+        chat_xdk_core::SendRecoveryAction::Reencrypt => "reencrypt",
+        chat_xdk_core::SendRecoveryAction::RotateKey => "rotate_key",
+        _ => "unknown",
+    };
+    outer.set_item("action", action)?;
+    outer.set_item(
+        "conversation_key_version",
+        &recovery.conversation_key_version,
+    )?;
+    if let Some(kc) = recovery.key_change {
+        outer.set_item("key_change", prepared_change_to_pydict(py, &kc)?)?;
+    }
+    Ok(outer.into())
+}

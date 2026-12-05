@@ -105,15 +105,25 @@ impl ChatCore {
         if !self.cache_keys.load(Ordering::Relaxed) {
             return None;
         }
-        let cache = self
-            .conversation_key_cache
+        let (version, key) = {
+            let cache = self
+                .conversation_key_cache
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            let (version, key) = cache.get(conversation_id)?.last_key_value()?;
+            (*version, key.clone())
+        };
+        let high_water = self
+            .conversation_key_high_water
             .read()
             .unwrap_or_else(|e| e.into_inner());
-        let (version, key) = cache.get(conversation_id)?.last_key_value()?;
-        Some(CachedConversationKey {
-            version: *version,
-            key: key.clone(),
-        })
+        if high_water
+            .get(conversation_id)
+            .is_some_and(|&hw| version < hw)
+        {
+            return None;
+        }
+        Some(CachedConversationKey { version, key })
     }
 
     /// The cached key of `conversation_id` at key version `version`. Used by

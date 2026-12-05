@@ -251,6 +251,94 @@ impl Chat {
         Ok(self.inner.missing_public_keys_among(&missing))
     }
 
+    /// Verify and store conversation key records.
+    pub(crate) fn add_conversation_keys(&self, py: Python<'_>, records: Py<PyAny>) -> PyResult<()> {
+        let parsed = if records.is_none(py) {
+            Vec::new()
+        } else {
+            let val: serde_json::Value = json_field(py, &records, "records")?;
+            bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?
+        };
+        py.detach(|| self.inner.add_conversation_keys(&parsed))
+            .map_err(to_py_err)
+    }
+
+    #[pyo3(name = "_needs_conversation_key", signature = (conversation_id, sender_id=None))]
+    pub(crate) fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String> {
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id)
+    }
+
+    #[pyo3(name = "_missing_conversation_keys_in_events")]
+    pub(crate) fn missing_conversation_keys_in_events(
+        &self,
+        events: Vec<String>,
+    ) -> HashMap<String, Vec<String>> {
+        let refs: Vec<&str> = events.iter().map(String::as_str).collect();
+        self.inner
+            .missing_conversation_keys_in_events(&refs)
+            .into_iter()
+            .collect()
+    }
+
+    #[pyo3(name = "_missing_public_keys_for_conversation_key_records")]
+    pub(crate) fn missing_public_keys_for_conversation_key_records(
+        &self,
+        py: Python<'_>,
+        records: Py<PyAny>,
+    ) -> PyResult<Vec<String>> {
+        if records.is_none(py) {
+            return Ok(Vec::new());
+        }
+        let val: serde_json::Value = json_field(py, &records, "records")?;
+        let parsed = bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?;
+        Ok(self
+            .inner
+            .missing_public_keys_for_conversation_key_records(&parsed))
+    }
+
+    #[pyo3(name = "_send_recovery_fetch_plan")]
+    pub(crate) fn send_recovery_fetch_plan(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let core_params = params.to_core(py)?;
+        let plan = self
+            .inner
+            .send_recovery_fetch_plan(&core_params)
+            .map_err(to_py_err)?;
+        let out = pyo3::types::PyDict::new(py);
+        let problem_name = match plan.problem {
+            chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversation_key_out_of_date",
+            chat_xdk_core::SendProblem::RecipientKeyChanged => "recipient_key_changed",
+            _ => "unknown",
+        };
+        out.set_item("problem", problem_name)?;
+        out.set_item("conversation_id", plan.conversation_id)?;
+        out.set_item("fetch_conversation_keys", plan.fetch_conversation_keys)?;
+        out.set_item("fetch_public_keys", plan.fetch_public_keys)?;
+        Ok(out.into())
+    }
+
+    /// Recover from a send problem (``SendProblem.CONVERSATION_KEY_OUT_OF_DATE``
+    /// or ``SendProblem.RECIPIENT_KEY_CHANGED``).
+    pub(crate) fn recover_send(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let core_params = params.to_core(py)?;
+        let result = py
+            .detach(|| self.inner.recover_send(&core_params))
+            .map_err(to_py_err)?;
+        send_recovery_to_pydict(py, result)
+    }
+
     /// The users whose public keys the prepare call ``call`` would be
     /// missing with ``params``: the members it encrypts its key to who have
     /// no stored public key. Empty when ``params`` passes ``public_keys``.
@@ -1481,7 +1569,7 @@ impl Chat {
 
 /// A `ConversationKeyResult` as the dict `extract_conversation_keys` returns
 /// and `decrypt_events` returns as `conversation_keys`.
-fn conversation_keys_dict(
+pub(crate) fn conversation_keys_dict(
     py: Python<'_>,
     result: chat_xdk_core::ConversationKeyResult,
 ) -> PyResult<Bound<'_, pyo3::types::PyDict>> {

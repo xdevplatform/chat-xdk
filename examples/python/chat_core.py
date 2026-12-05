@@ -41,8 +41,10 @@ from chat_xdk import (
     GroupMembersChangeParams,
     GroupMembersRemoveParams,
     GroupTitleChangeParams,
-    QuickReply,
     ImportKeysParams,
+    QuickReply,
+    RecoverSendParams,
+    SendProblem,
     SetIdentityParams,
 )
 
@@ -156,6 +158,30 @@ class ChatCore:
         function, so they share its lookups (see ``multi_user.py``).
         """
         self.chat.set_resolve_public_keys(resolve)
+
+    def fetch_conversation_keys_with(
+        self, fetch: Callable[[str, list[str]], list[dict[str, Any]]]
+    ) -> None:
+        """Set the SDK's conversation-keys hook to ``fetch``, which takes
+        ``(conversation_id, key_versions)`` and returns the ``data`` records of
+        ``GET /2/chat/conversations/{id}/keys``.
+
+        The SDK passes ``conversation_id`` in REST form (``A-B`` for 1:1,
+        ``g…`` for groups) ready for URL interpolation; signing and the key
+        cache stay on canonical ``A:B``.
+        """
+        self.chat.set_resolve_conversation_keys(fetch)
+
+    def recover_send(
+        self,
+        conversation_id: str,
+        problem: str = SendProblem.CONVERSATION_KEY_OUT_OF_DATE,
+        member_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Recover from a send problem through the registered hooks."""
+        return self.chat.recover_send(
+            RecoverSendParams(conversation_id, problem, member_ids=member_ids)
+        )
 
     def set_cache_keys(self, enabled: bool) -> None:
         """Opt in to the SDK's verified conversation-key cache.
