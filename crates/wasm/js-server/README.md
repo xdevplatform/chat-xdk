@@ -136,6 +136,18 @@ With a hook set, give a chat keys you already hold with `addSigningKeys` or
 hook fetched included, and the chat then waits a minute before it asks the
 hook for them again.
 
+## Conversation keys and send recovery
+
+Pass `resolveConversationKeys` to `createChat` (or `chat.setResolveConversationKeys(hook)`)
+to fetch conversation keys from `GET /2/chat/conversations/:id/keys` on a cold
+cache or during `decryptEventsAsync` / `recoverSendAsync`. The hook receives
+the REST conversation id (`A-B` for 1:1, `g…` for groups) directly — signing
+and the key cache stay on canonical `A:B`. Cold-cache sends use the `Async`
+wrappers (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
+`encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
+`encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
+`prepareGroupDescriptionChangeAsync`, `prepareGroupAvatarChangeAsync`).
+
 ## Many users, many conversations
 
 A server that signs many users in keeps **one chat per signed-in user**: a

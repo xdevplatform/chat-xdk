@@ -153,6 +153,26 @@ PreparedConversationChange created =
 - A call that passes `signingKeys` or `publicKeys` uses them as is and never
   calls the resolver.
 
+### Conversation keys and send recovery
+
+Set a `ConversationKeyResolver` with `setResolveConversationKeys` to fetch
+keys from `GET /2/chat/conversations/:id/keys` on a cold cache or during
+`decryptEvents` / `recoverSend`:
+
+```java
+// conversationId is already in REST form ("A-B" for 1:1, "g..." for groups).
+chat.setResolveConversationKeys((conversationId, keyVersions) ->
+        fetchConversationKeys(conversationId, keyVersions));
+
+SendPayload sent = chat.encryptMessage(new EncryptMessageParams("100:200", "hello"));
+SendRecovery recovery = chat.recoverSend(
+        new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+```
+
+The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while
+signing and the key cache stay on canonical `A:B`. Use
+`addConversationKeys(records)` to verify and cache records directly.
+
 ### Many users, many conversations
 
 - **One chat per signed-in user.** A chat holds one user's private keys and

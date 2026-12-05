@@ -199,6 +199,29 @@ leave `PublicKeys` nil once the members' keys are stored. Signing keys and
 public keys that a call is passed are used as they are, and the hook is not
 called for that call.
 
+### Conversation keys and send recovery
+
+Set `SetResolveConversationKeys` to fetch keys from
+`GET /2/chat/conversations/:id/keys` on a cold cache or during `DecryptEvents`
+/ `RecoverSend`:
+
+```go
+// conversationID is already in REST form (`A-B` for 1:1, `g…` for groups).
+chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]chatxdk.ConversationKeyRecord, error) {
+    return fetchConversationKeys(conversationID, keyVersions)
+})
+
+sent, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{ConversationID: "100:200", Text: "hello"})
+recovery, err := chat.RecoverSend(chatxdk.RecoverSendParams{
+    ConversationID: "100:200",
+    Problem:        chatxdk.SendProblemConversationKeyOutOfDate,
+})
+```
+
+The hook receives the REST id (`A-B` for 1:1, `g…` for groups) while signing
+and the key cache stay on canonical `A:B`. Use `AddConversationKeys(records)`
+to verify and cache records directly.
+
 ### Many users, many conversations
 
 - **One chat per signed-in user.** A chat holds one user's private keys and

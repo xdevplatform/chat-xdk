@@ -108,6 +108,10 @@ namespace ChatXdk
             return EncryptMessage(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptForward"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<SendPayload> EncryptForwardAsync(EncryptForwardParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -116,6 +120,10 @@ namespace ChatXdk
             return EncryptForward(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptReply"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<SendPayload> EncryptReplyAsync(EncryptReplyParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -124,6 +132,10 @@ namespace ChatXdk
             return EncryptReply(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptAddReaction"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<SendPayload> EncryptAddReactionAsync(EncryptReactionParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -137,6 +149,10 @@ namespace ChatXdk
             return EncryptAddReaction(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptRemoveReaction"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<SendPayload> EncryptRemoveReactionAsync(EncryptReactionParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -150,6 +166,10 @@ namespace ChatXdk
             return EncryptRemoveReaction(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptEdit"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<SendPayload> EncryptEditAsync(EncryptEditParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -163,6 +183,10 @@ namespace ChatXdk
             return EncryptEdit(parameters);
         }
 
+        /// <summary>
+        /// <see cref="EncryptFile"/>, fetching the message's conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<byte[]> EncryptFileAsync(EncryptFileParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -171,6 +195,10 @@ namespace ChatXdk
             return EncryptFile(parameters);
         }
 
+        /// <summary>
+        /// <see cref="FileEncryptor"/>, fetching the message's conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
         public async Task<FileEncryptor> FileEncryptorAsync(FileEncryptorParams parameters)
         {
             Compat.ThrowIfNull(parameters);
@@ -179,6 +207,10 @@ namespace ChatXdk
             return FileEncryptor(parameters);
         }
 
+        /// <summary>
+        /// <see cref="PrepareGroupTitleChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
         public async Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
             GroupTitleChangeParams parameters)
         {
@@ -188,6 +220,10 @@ namespace ChatXdk
             return PrepareGroupTitleChange(parameters);
         }
 
+        /// <summary>
+        /// <see cref="PrepareGroupDescriptionChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
         public async Task<PreparedGroupMetadataChange> PrepareGroupDescriptionChangeAsync(
             GroupDescriptionChangeParams parameters)
         {
@@ -197,6 +233,10 @@ namespace ChatXdk
             return PrepareGroupDescriptionChange(parameters);
         }
 
+        /// <summary>
+        /// <see cref="PrepareGroupAvatarChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
         public async Task<PreparedAction> PrepareGroupAvatarChangeAsync(GroupAvatarChangeParams parameters)
         {
             Compat.ThrowIfNull(parameters);

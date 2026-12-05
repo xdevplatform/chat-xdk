@@ -2293,8 +2293,13 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   setResolvePublicKeys(resolvePublicKeys: ResolvePublicKeys | null): void;
 
   /**
-   * Set the hook that fetches conversation keys, or remove it with `null`.
-   * Setting a hook turns the key cache on (`setCacheKeys`).
+   * Set the hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, or remove it with `null`.
+   *
+   * The hook receives the REST conversation id (`A-B` for 1:1, `g…` for groups)
+   * and requested key versions (`[]` for latest). Signing and the key cache
+   * stay on the canonical colon form (`A:B`). Setting a hook turns the key
+   * cache on (`setCacheKeys`).
    */
   setResolveConversationKeys(resolveConversationKeys: ResolveConversationKeys | null): void;
 
@@ -2310,19 +2315,69 @@ export declare class ChatWithJuicebox implements ChatCrypto {
    * `resolveConversationKeys` on a cold cache when no explicit key is passed.
    */
   encryptMessageAsync(params: EncryptMessageParams): Promise<SendPayload>;
+
+  /**
+   * `encryptForward`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptForwardAsync(params: EncryptForwardParams): Promise<SendPayload>;
+
+  /**
+   * `encryptReply`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptReplyAsync(params: EncryptReplyParams): Promise<SendPayload>;
+
+  /**
+   * `encryptAddReaction`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptAddReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptRemoveReaction`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptRemoveReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptEdit`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
+
+  /**
+   * `encryptFile`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   encryptFileAsync(params: EncryptFileParams): Promise<Uint8Array>;
+
+  /**
+   * `fileEncryptor`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
+
+  /**
+   * `prepareGroupTitleChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   prepareGroupTitleChangeAsync(
     params: GroupTitleChangeParams,
   ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupDescriptionChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
   prepareGroupDescriptionChangeAsync(
     params: GroupDescriptionChangeParams,
   ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupAvatarChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted.
+   */
   prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
 
   addConversationKeys(records: ConversationKeyRecord[]): void;
