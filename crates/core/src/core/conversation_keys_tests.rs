@@ -946,7 +946,9 @@ fn historical_pre_v6_one_to_one_verifies_signature_and_enforces_floor() {
     bob.core.set_cache_keys(true);
     let dec_v6 = bob
         .core
-        .decrypt_events(&DecryptEventsParams::new(vec![v6_rec.encoded_event.clone()]));
+        .decrypt_events(&DecryptEventsParams::new(vec![v6_rec
+            .encoded_event
+            .clone()]));
     assert!(dec_v6.errors.is_empty(), "{:?}", dec_v6.errors);
 
     // Valid pre-v6 1:1 backfill at sequence 50 is accepted for decryption only.

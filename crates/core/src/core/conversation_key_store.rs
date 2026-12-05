@@ -420,17 +420,21 @@ impl ChatCore {
                             ))));
                         }
                         SignatureCheck::Mismatch(err) => {
-                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                                "Conversation key record {index}: invalid signature: {err}"
-                            ))));
+                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(
+                                format!(
+                                    "Conversation key record {index}: invalid signature: {err}"
+                                ),
+                            )));
                         }
                         SignatureCheck::Unsigned
                         | SignatureCheck::UnacceptedVersion(_)
                         | SignatureCheck::NoConversationKey
                         | SignatureCheck::NoPayload => {
-                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                                "Conversation key record {index}: key change is unverifiable"
-                            ))));
+                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(
+                                format!(
+                                    "Conversation key record {index}: key change is unverifiable"
+                                ),
+                            )));
                         }
                     }
                 }
