@@ -211,11 +211,13 @@ fn reject_unverified_rejects_keychange_without_matching_signing_key() {
         None::<Vec<ConversationParticipantKey>>,
         None,
         None,
+        None,
     );
     let sig_struct = crate::thrift::event::MessageEventSignature::new(
         Some("AAAA".to_string()),
         Some("61".to_string()),
         Some("7".to_string()),
+        None,
         None,
         None,
     );

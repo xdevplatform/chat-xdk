@@ -68,6 +68,42 @@ type ConversationParticipantKey struct {
 	PublicKeyVersion         string `json:"public_key_version"`
 }
 
+// ConnectedApp is one connected-app entry from GET /2/users/{id}/public_keys
+// (connected_apps).
+type ConnectedApp struct {
+	ClientAppID                string `json:"client_app_id"`
+	OwnerID                    string `json:"owner_id"`
+	PublicKey                  string `json:"public_key"`
+	PublicKeyVersion           string `json:"public_key_version"`
+	SigningPublicKey           string `json:"signing_public_key"`
+	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+}
+
+// UnmarshalJSON reads a connected app as the X API sends it, accepting
+// client_app_id, owner_id, and public_key_version as strings or numbers.
+func (a *ConnectedApp) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ClientAppID                keyVersion `json:"client_app_id"`
+		OwnerID                    keyVersion `json:"owner_id"`
+		PublicKey                  string     `json:"public_key"`
+		PublicKeyVersion           keyVersion `json:"public_key_version"`
+		SigningPublicKey           string     `json:"signing_public_key"`
+		IdentityPublicKeySignature string     `json:"identity_public_key_signature"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*a = ConnectedApp{
+		ClientAppID:                string(wire.ClientAppID),
+		OwnerID:                    string(wire.OwnerID),
+		PublicKey:                  wire.PublicKey,
+		PublicKeyVersion:           string(wire.PublicKeyVersion),
+		SigningPublicKey:           wire.SigningPublicKey,
+		IdentityPublicKeySignature: wire.IdentityPublicKeySignature,
+	}
+	return nil
+}
+
 // SigningKeyEntry is used for signature verification in DecryptEvent and DecryptEvents.
 // Every field maps to one entry of the X API public keys response, so the API
 // data can be passed through unchanged.
@@ -84,6 +120,12 @@ type SigningKeyEntry struct {
 	// IdentityPublicKeySignature is the base64-encoded raw r||s signature proving
 	// the signing key is bound to the identity key. Returned by the X API.
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+	// ConnectedApps are the third-party apps authorized for this user.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+	// ConnectedAppsVersion is the version of the connected_apps list.
+	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
+	// ConnectedAppsBindingSignature is the binding signature over connected_apps.
+	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
 // PublicKeyInput is one row from GET /2/users/{id}/public_keys, passed to the prepare methods.
@@ -94,6 +136,10 @@ type PublicKeyInput struct {
 	IdentityPublicKey string `json:"identity_public_key"`
 	// PublicKeyVersion is the key's version, as the X API returns it.
 	PublicKeyVersion string `json:"public_key_version"`
+	// ConnectedApps are optional connected third-party apps authorized for
+	// this user. When nil, prepare calls fall back to connected apps stored
+	// for this user via AddPublicKeys, AddSigningKeys, or SetResolvePublicKeys.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
 }
 
 // ConversationKeyBundle holds the conversation keys a batch's key changes
@@ -258,24 +304,46 @@ type PublicKeyRecord struct {
 	// IdentityPublicKeySignature is the signing key's signature over the
 	// identity key, base64: what binds the two.
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+	// ConnectedApps are the third-party apps authorized for this user.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+	// ConnectedAppsVersion is the version of the connected_apps list.
+	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
+	// ConnectedAppsBindingSignature is the binding signature over connected_apps.
+	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
 // UnmarshalJSON reads a record as the X API sends it.
 func (r *PublicKeyRecord) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		PublicKeyVersion           keyVersion `json:"public_key_version"`
-		PublicKey                  string     `json:"public_key"`
-		SigningPublicKey           string     `json:"signing_public_key"`
-		IdentityPublicKeySignature string     `json:"identity_public_key_signature"`
+		PublicKeyVersion              keyVersion     `json:"public_key_version"`
+		PublicKey                     string         `json:"public_key"`
+		SigningPublicKey              string         `json:"signing_public_key"`
+		IdentityPublicKeySignature    string         `json:"identity_public_key_signature"`
+		ConnectedApps                 []ConnectedApp `json:"connected_apps"`
+		ConnectedAppsVersion          *keyVersion    `json:"connected_apps_version"`
+		ConnectedAppsBindingSignature *string        `json:"connected_apps_binding_signature"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
+	var appsVersion *string
+	if wire.ConnectedAppsVersion != nil && string(*wire.ConnectedAppsVersion) != "" {
+		v := string(*wire.ConnectedAppsVersion)
+		appsVersion = &v
+	}
+	var appsSig *string
+	if wire.ConnectedAppsBindingSignature != nil && *wire.ConnectedAppsBindingSignature != "" {
+		s := *wire.ConnectedAppsBindingSignature
+		appsSig = &s
+	}
 	*r = PublicKeyRecord{
-		PublicKeyVersion:           string(wire.PublicKeyVersion),
-		PublicKey:                  wire.PublicKey,
-		SigningPublicKey:           wire.SigningPublicKey,
-		IdentityPublicKeySignature: wire.IdentityPublicKeySignature,
+		PublicKeyVersion:              string(wire.PublicKeyVersion),
+		PublicKey:                     wire.PublicKey,
+		SigningPublicKey:              wire.SigningPublicKey,
+		IdentityPublicKeySignature:    wire.IdentityPublicKeySignature,
+		ConnectedApps:                 wire.ConnectedApps,
+		ConnectedAppsVersion:          appsVersion,
+		ConnectedAppsBindingSignature: appsSig,
 	}
 	return nil
 }
@@ -346,6 +414,7 @@ type PreparedConversationChange struct {
 	ConversationKey             []byte                       `json:"-"`
 	ConversationKeyVersion      string                       `json:"conversation_key_version"`
 	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ThirdPartyAppKeys           []ConversationParticipantKey `json:"third_party_app_keys,omitempty"`
 	ActionSignatures            []ActionSignature            `json:"action_signatures"`
 	// EncryptedTitle is set by PrepareGroupCreate and
 	// PrepareGroupMembersChange when the params carry a title: the title
@@ -1285,14 +1354,20 @@ type KeyChangeEvent struct {
 	EventMeta
 	ConversationKeyVersion      string                       `json:"conversation_key_version"`
 	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ThirdPartyAppKeys           []ConversationParticipantKey `json:"third_party_app_keys,omitempty"`
 	Verified                    bool                         `json:"verified"`
 }
 
-// FindKeyForUser returns the encrypted key for a specific user.
+// FindKeyForUser returns the encrypted key for a specific user (participant or connected app owner).
 func (kc *KeyChangeEvent) FindKeyForUser(userID string) *ConversationParticipantKey {
 	for i := range kc.ConversationParticipantKeys {
 		if kc.ConversationParticipantKeys[i].UserID == userID {
 			return &kc.ConversationParticipantKeys[i]
+		}
+	}
+	for i := range kc.ThirdPartyAppKeys {
+		if kc.ThirdPartyAppKeys[i].UserID == userID {
+			return &kc.ThirdPartyAppKeys[i]
 		}
 	}
 	return nil

@@ -403,6 +403,65 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 self.assertEqual(_recipients(prepare(admin.chat, passed)), ["5001", "5002"])
                 self.assertEqual(hook.calls, [])
 
+    def test_connected_apps_are_kept_and_used_when_building_conversation_keys(self):
+        admin = _signed_in("5001")
+        member = _Party("5002")
+        app_owner = _Party("9001")
+        app = {
+            "client_app_id": "app-1",
+            "owner_id": app_owner.user_id,
+            "public_key": app_owner.signing_key["identity_public_key"],
+            "public_key_version": KEY_VERSION,
+            "signing_public_key": app_owner.signing_key["public_key"],
+            "identity_public_key_signature": app_owner.signing_key["identity_public_key_signature"],
+        }
+        member_record = {
+            **_record(member),
+            "connected_apps": [app],
+            "connected_apps_version": "3",
+            "connected_apps_binding_signature": "apps-sig",
+        }
+        admin.chat.add_public_keys({admin.user_id: [_record(admin)], member.user_id: [member_record]})
+
+        # Keyless prepare uses stored connected_apps and encrypts to app_owner.
+        created = admin.chat.prepare_group_create(
+            chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+        )
+        app_keys = created["third_party_app_keys"]
+        self.assertEqual([k["user_id"] for k in app_keys], ["9001"])
+        self.assertEqual(
+            app_owner.chat.decrypt_conversation_key(app_keys[0]["encrypted_conversation_key"]),
+            created["conversation_key"],
+        )
+
+        # Slim PublicKeyInput (no connected_apps) enriches from stored connected_apps.
+        rotated = admin.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
+        )
+        self.assertEqual([k["user_id"] for k in rotated["third_party_app_keys"]], ["9001"])
+        self.assertEqual(
+            app_owner.chat.decrypt_conversation_key(rotated["third_party_app_keys"][0]["encrypted_conversation_key"]),
+            rotated["conversation_key"],
+        )
+
+        # Explicit PublicKeyInput with connected_apps works on a chat with no store,
+        # and an invalid connected-app binding fails with InvalidInputError.
+        fresh = _signed_in("5001")
+        direct = fresh.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, {**member.public_key, "connected_apps": [app]}]
+            )
+        )
+        self.assertEqual([k["user_id"] for k in direct["third_party_app_keys"]], ["9001"])
+
+        bad_app = {**app, "identity_public_key_signature": "A" * 86 + "=="}
+        with self.assertRaises(chat_xdk.InvalidInputError):
+            fresh.chat.prepare_conversation_key_change(
+                chat_xdk.ConversationKeyChangeParams(
+                    public_keys=[admin.public_key, {**member.public_key, "connected_apps": [bad_app]}]
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -123,6 +123,7 @@ fn signed_event(
         Some(signed.signature_version.clone()),
         None::<String>,
         None::<Vec<crate::thrift::event::MessageSigningKeyInfo>>,
+        None::<crate::thrift::event::ThirdPartyAppSignature>,
     );
     crate::thrift::event::MessageEvent::new(
         Some("seq-1".to_string()),

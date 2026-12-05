@@ -370,8 +370,8 @@ module ChatXdk
   # and {#to_json}, and redacted in {#inspect}.
   class PreparedConversationChange
     attr_reader :conversation_id, :conversation_key, :conversation_key_version,
-                :conversation_participant_keys, :action_signatures,
-                :encrypted_title, :encrypted_description
+                :conversation_participant_keys, :third_party_app_keys,
+                :action_signatures, :encrypted_title, :encrypted_description
 
     def initialize(
       conversation_id:,
@@ -379,6 +379,7 @@ module ChatXdk
       conversation_key_version:,
       conversation_participant_keys:,
       action_signatures:,
+      third_party_app_keys: [],
       encrypted_title: nil,
       encrypted_description: nil
     )
@@ -386,6 +387,7 @@ module ChatXdk
       @conversation_key = conversation_key
       @conversation_key_version = conversation_key_version
       @conversation_participant_keys = conversation_participant_keys
+      @third_party_app_keys = third_party_app_keys
       @action_signatures = action_signatures
       @encrypted_title = encrypted_title
       @encrypted_description = encrypted_description
@@ -394,12 +396,14 @@ module ChatXdk
     def self.from_h(hash)
       raw_key = hash["conversation_key"] ? Native.b64_decode(hash["conversation_key"]) : nil
       pks = (hash["conversation_participant_keys"] || []).map { |k| ConversationParticipantKey.from_h(k) }
+      app_keys = (hash["third_party_app_keys"] || []).map { |k| ConversationParticipantKey.from_h(k) }
       sigs = (hash["action_signatures"] || []).map { |s| ActionSignature.from_h(s) }
       new(
         conversation_id: hash["conversation_id"].to_s,
         conversation_key: raw_key,
         conversation_key_version: hash["conversation_key_version"].to_s,
         conversation_participant_keys: pks,
+        third_party_app_keys: app_keys,
         action_signatures: sigs,
         encrypted_title: hash["encrypted_title"],
         encrypted_description: hash["encrypted_description"]
@@ -413,6 +417,7 @@ module ChatXdk
         "conversation_participant_keys" => @conversation_participant_keys.map(&:to_h),
         "action_signatures" => @action_signatures.map(&:to_h)
       }
+      h["third_party_app_keys"] = @third_party_app_keys.map(&:to_h) unless @third_party_app_keys.empty?
       h["encrypted_title"] = @encrypted_title unless @encrypted_title.nil?
       h["encrypted_description"] = @encrypted_description unless @encrypted_description.nil?
       h
@@ -427,56 +432,134 @@ module ChatXdk
         "conversation_key=[REDACTED] " \
         "conversation_key_version=#{@conversation_key_version.inspect} " \
         "participants=#{@conversation_participant_keys.length} " \
+        "third_party_apps=#{@third_party_app_keys.length} " \
         "action_signatures=#{@action_signatures.length}>"
+    end
+  end
+
+  # One connected-app entry from GET /2/users/{id}/public_keys (connected_apps).
+  class ConnectedApp
+    attr_accessor :client_app_id, :owner_id, :public_key, :public_key_version,
+                  :signing_public_key, :identity_public_key_signature
+
+    def initialize(
+      client_app_id: "",
+      owner_id: "",
+      public_key: "",
+      public_key_version: "",
+      signing_public_key: "",
+      identity_public_key_signature: ""
+    )
+      @client_app_id = client_app_id.nil? ? "" : client_app_id.to_s
+      @owner_id = owner_id.nil? ? "" : owner_id.to_s
+      @public_key = public_key.to_s
+      @public_key_version = public_key_version.nil? ? "" : public_key_version.to_s
+      @signing_public_key = signing_public_key.to_s
+      @identity_public_key_signature = identity_public_key_signature.to_s
+    end
+
+    def self.from_h(hash)
+      return hash if hash.is_a?(self)
+      raise ArgumentError, "expected Hash or ConnectedApp" unless hash.is_a?(Hash)
+
+      lookup = lambda do |snake, camel|
+        if hash.key?(snake)
+          hash[snake]
+        elsif hash.key?(snake.to_sym)
+          hash[snake.to_sym]
+        elsif hash.key?(camel)
+          hash[camel]
+        elsif hash.key?(camel.to_sym)
+          hash[camel.to_sym]
+        end
+      end
+
+      new(
+        client_app_id: lookup.call("client_app_id", "clientAppId"),
+        owner_id: lookup.call("owner_id", "ownerId"),
+        public_key: lookup.call("public_key", "publicKey").to_s,
+        public_key_version: lookup.call("public_key_version", "publicKeyVersion"),
+        signing_public_key: lookup.call("signing_public_key", "signingPublicKey").to_s,
+        identity_public_key_signature: lookup.call("identity_public_key_signature", "identityPublicKeySignature").to_s
+      )
+    end
+
+    def to_h
+      {
+        "client_app_id" => @client_app_id,
+        "owner_id" => @owner_id,
+        "public_key" => @public_key,
+        "public_key_version" => @public_key_version,
+        "signing_public_key" => @signing_public_key,
+        "identity_public_key_signature" => @identity_public_key_signature
+      }
     end
   end
 
   # A participant's signing key entry for verification.
   class SigningKeyEntry
     attr_accessor :user_id, :public_key_version, :public_key,
-                  :identity_public_key, :identity_public_key_signature
+                  :identity_public_key, :identity_public_key_signature,
+                  :connected_apps, :connected_apps_version, :connected_apps_binding_signature
 
     def initialize(
       user_id:,
       public_key_version:,
       public_key:,
       identity_public_key:,
-      identity_public_key_signature:
+      identity_public_key_signature:,
+      connected_apps: nil,
+      connected_apps_version: nil,
+      connected_apps_binding_signature: nil
     )
       @user_id = user_id
       @public_key_version = public_key_version
       @public_key = public_key
       @identity_public_key = identity_public_key
       @identity_public_key_signature = identity_public_key_signature
+      @connected_apps = connected_apps
+      @connected_apps_version = connected_apps_version
+      @connected_apps_binding_signature = connected_apps_binding_signature
     end
 
     def to_h
-      {
+      h = {
         "user_id" => @user_id,
         "public_key_version" => @public_key_version,
         "public_key" => @public_key,
         "identity_public_key" => @identity_public_key,
         "identity_public_key_signature" => @identity_public_key_signature
       }
+      unless @connected_apps.nil?
+        h["connected_apps"] = @connected_apps.map { |a| a.is_a?(ConnectedApp) ? a.to_h : a }
+      end
+      h["connected_apps_version"] = @connected_apps_version unless @connected_apps_version.nil?
+      h["connected_apps_binding_signature"] = @connected_apps_binding_signature unless @connected_apps_binding_signature.nil?
+      h
     end
   end
 
   # A participant's identity key for the prepare methods.
   class PublicKeyInput
-    attr_accessor :user_id, :identity_public_key, :public_key_version
+    attr_accessor :user_id, :identity_public_key, :public_key_version, :connected_apps
 
-    def initialize(user_id:, identity_public_key:, public_key_version:)
+    def initialize(user_id:, identity_public_key:, public_key_version:, connected_apps: nil)
       @user_id = user_id
       @identity_public_key = identity_public_key
       @public_key_version = public_key_version
+      @connected_apps = connected_apps
     end
 
     def to_h
-      {
+      h = {
         "user_id" => @user_id,
         "identity_public_key" => @identity_public_key,
         "public_key_version" => @public_key_version
       }
+      unless @connected_apps.nil?
+        h["connected_apps"] = @connected_apps.map { |a| a.is_a?(ConnectedApp) ? a.to_h : a }
+      end
+      h
     end
   end
 
@@ -484,18 +567,25 @@ module ChatXdk
   # GET /2/users/{id}/public_keys.
   class PublicKeyRecord
     attr_accessor :public_key_version, :public_key, :signing_public_key,
-                  :identity_public_key_signature
+                  :identity_public_key_signature, :connected_apps,
+                  :connected_apps_version, :connected_apps_binding_signature
 
     def initialize(
       public_key_version: "",
       public_key: "",
       signing_public_key: "",
-      identity_public_key_signature: ""
+      identity_public_key_signature: "",
+      connected_apps: nil,
+      connected_apps_version: nil,
+      connected_apps_binding_signature: nil
     )
       @public_key_version = public_key_version.nil? ? "" : public_key_version.to_s
       @public_key = public_key.to_s
       @signing_public_key = signing_public_key.to_s
       @identity_public_key_signature = identity_public_key_signature.to_s
+      @connected_apps = connected_apps
+      @connected_apps_version = connected_apps_version.nil? ? nil : connected_apps_version.to_s
+      @connected_apps_binding_signature = connected_apps_binding_signature
     end
 
     def self.from_h(hash)
@@ -515,21 +605,34 @@ module ChatXdk
       end
 
       ver = lookup.call("public_key_version", "publicKeyVersion")
+      raw_apps = lookup.call("connected_apps", "connectedApps")
+      apps = raw_apps.nil? ? nil : raw_apps.map { |a| ConnectedApp.from_h(a) }
+      apps_ver = lookup.call("connected_apps_version", "connectedAppsVersion")
+      apps_sig = lookup.call("connected_apps_binding_signature", "connectedAppsBindingSignature")
       new(
         public_key_version: ver.nil? ? "" : ver.to_s,
         public_key: lookup.call("public_key", "publicKey").to_s,
         signing_public_key: lookup.call("signing_public_key", "signingPublicKey").to_s,
-        identity_public_key_signature: lookup.call("identity_public_key_signature", "identityPublicKeySignature").to_s
+        identity_public_key_signature: lookup.call("identity_public_key_signature", "identityPublicKeySignature").to_s,
+        connected_apps: apps,
+        connected_apps_version: apps_ver.nil? ? nil : apps_ver.to_s,
+        connected_apps_binding_signature: apps_sig.nil? ? nil : apps_sig.to_s
       )
     end
 
     def to_h
-      {
+      h = {
         "public_key_version" => @public_key_version,
         "public_key" => @public_key,
         "signing_public_key" => @signing_public_key,
         "identity_public_key_signature" => @identity_public_key_signature
       }
+      unless @connected_apps.nil?
+        h["connected_apps"] = @connected_apps.map { |a| a.is_a?(ConnectedApp) ? a.to_h : a }
+      end
+      h["connected_apps_version"] = @connected_apps_version unless @connected_apps_version.nil?
+      h["connected_apps_binding_signature"] = @connected_apps_binding_signature unless @connected_apps_binding_signature.nil?
+      h
     end
   end
 

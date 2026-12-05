@@ -742,25 +742,36 @@ fn now_msec() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+/// The third-party app signature on `sig_data`, when the event carries no
+/// direct sender signature of its own.
+pub(crate) fn active_third_party_app_signature(
+    sig_data: &crate::thrift::event::MessageEventSignature,
+) -> Option<&crate::thrift::event::ThirdPartyAppSignature> {
+    if sig_data.signature.as_deref().is_some_and(|s| !s.is_empty()) {
+        None
+    } else {
+        sig_data.third_party_app_signature.as_ref()
+    }
+}
+
 /// The signature version an event's signature carries; `None` when it
 /// carries none or one that is not an integer.
 pub(crate) fn signature_version(event: &MessageEvent) -> Option<i32> {
-    event
-        .message_event_signature
-        .as_ref()?
-        .signature_version
-        .as_deref()?
-        .parse::<i32>()
-        .ok()
+    let sig_data = event.message_event_signature.as_ref()?;
+    let version = match active_third_party_app_signature(sig_data) {
+        Some(app_sig) => app_sig.signature_version.as_deref()?,
+        None => sig_data.signature_version.as_deref()?,
+    };
+    version.parse::<i32>().ok()
 }
 
-/// The version of its sender's signing key that an event's signature names.
+/// The version of the signing key that an event's signature names.
 pub(crate) fn signature_key_version(event: &MessageEvent) -> Option<&str> {
-    event
-        .message_event_signature
-        .as_ref()?
-        .public_key_version
-        .as_deref()
+    let sig_data = event.message_event_signature.as_ref()?;
+    match active_third_party_app_signature(sig_data) {
+        Some(app_sig) => app_sig.public_key_version.as_deref(),
+        None => sig_data.public_key_version.as_deref(),
+    }
 }
 
 /// What checking an event's signature found.
@@ -815,8 +826,18 @@ pub(crate) fn event_signature<'a>(
     let Some(sig_data) = &event.message_event_signature else {
         return Err(SignatureCheck::Unsigned);
     };
-    let Some(signature_b64) = &sig_data.signature else {
-        return Err(SignatureCheck::Unsigned);
+
+    let app_sig = active_third_party_app_signature(sig_data);
+    let signature_b64 = match app_sig {
+        Some(app_sig) => app_sig
+            .signature
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or(SignatureCheck::Unsigned)?,
+        None => sig_data
+            .signature
+            .as_deref()
+            .ok_or(SignatureCheck::Unsigned)?,
     };
 
     let Some(sig_version) = signature_version(event) else {
@@ -839,12 +860,39 @@ pub(crate) fn event_signature<'a>(
         )));
     }
 
+    if let Some(app_sig) = app_sig {
+        let owner_id = app_sig.owner_user_id.as_deref().unwrap_or("");
+        let key_version = app_sig.public_key_version.as_deref().unwrap_or("");
+        let client_app_id = app_sig
+            .client_application_id
+            .as_deref()
+            .filter(|s| !s.is_empty());
+        if owner_id.is_empty() || key_version.is_empty() {
+            return Err(SignatureCheck::MissingSigningKey);
+        }
+        return signing_keys
+            .iter()
+            .flat_map(|entry| entry.connected_apps.iter().flatten())
+            .find(|app| {
+                !app.signing_public_key.is_empty()
+                    && app.owner_id == owner_id
+                    && app.public_key_version == key_version
+                    && client_app_id.is_none_or(|cid| app.client_app_id == cid)
+            })
+            .map(|app| EventSignature {
+                signature_b64,
+                key_version,
+                signing_key_b64: app.signing_public_key.as_str(),
+            })
+            .ok_or(SignatureCheck::MissingSigningKey);
+    }
+
     let key_version = sig_data.public_key_version.as_deref().unwrap_or("");
     signing_keys
         .iter()
         .find(|e| e.public_key_version == key_version)
         .map(|e| EventSignature {
-            signature_b64: signature_b64.as_str(),
+            signature_b64,
             key_version,
             signing_key_b64: e.public_key.as_str(),
         })

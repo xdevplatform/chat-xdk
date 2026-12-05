@@ -961,7 +961,7 @@ class TestApiShapes(unittest.TestCase):
             )
         )
         self.assertEqual(
-            set(change) | {"encrypted_title", "encrypted_description"},
+            set(change) | {"encrypted_title", "encrypted_description", "third_party_app_keys"},
             declared(chat_xdk.PreparedConversationChange),
         )
         self.assertEqual(
@@ -993,7 +993,11 @@ class TestApiShapes(unittest.TestCase):
         signing_key: chat_xdk.SigningKeyEntry = self._signing_key(
             v["event_sender_id"], v["event_signing_key_version"]
         )
-        self.assertEqual(set(signing_key), declared(chat_xdk.SigningKeyEntry))
+        self.assertEqual(
+            set(signing_key)
+            | {"connected_apps", "connected_apps_version", "connected_apps_binding_signature"},
+            declared(chat_xdk.SigningKeyEntry),
+        )
         batch = chat.decrypt_events(
             DecryptEventsParams(
                 [v["event_key_change_b64"], v["event_message_b64"]], signing_keys=[signing_key]

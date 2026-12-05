@@ -209,6 +209,59 @@ public final class Types {
     }
 
     /**
+     * One connected-app entry from {@code GET /2/users/{id}/public_keys}
+     * ({@code connected_apps}).
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static final class ConnectedApp {
+        /** The connected app's client application id ({@code client_app_id}). */
+        @JsonProperty("client_app_id")
+        public String clientAppId = "";
+
+        /** The user id of the account that owns the connected app ({@code owner_id}). */
+        @JsonProperty("owner_id")
+        public String ownerId = "";
+
+        /** The app owner's base64 identity public key ({@code public_key}). */
+        @JsonProperty("public_key")
+        public String publicKey = "";
+
+        /** The version of the app owner's public key ({@code public_key_version}). */
+        @JsonProperty("public_key_version")
+        public String publicKeyVersion = "";
+
+        /** The app owner's base64 signing public key ({@code signing_public_key}). */
+        @JsonProperty("signing_public_key")
+        public String signingPublicKey = "";
+
+        /**
+         * Base64-encoded signature of the signing key over the identity key
+         * ({@code identity_public_key_signature}).
+         */
+        @JsonProperty("identity_public_key_signature")
+        public String identityPublicKeySignature = "";
+
+        /** An empty connected app entry, for a JSON mapper to fill. */
+        public ConnectedApp() {}
+
+        /** One connected app entry from the X API public keys response. */
+        public ConnectedApp(
+                String clientAppId,
+                String ownerId,
+                String publicKey,
+                String publicKeyVersion,
+                String signingPublicKey,
+                String identityPublicKeySignature) {
+            this.clientAppId = clientAppId;
+            this.ownerId = ownerId;
+            this.publicKey = publicKey;
+            this.publicKeyVersion = publicKeyVersion;
+            this.signingPublicKey = signingPublicKey;
+            this.identityPublicKeySignature = identityPublicKeySignature;
+        }
+    }
+
+    /**
      * A signing key entry for {@link Chat#decryptEvent}, {@link Chat#decryptEvents},
      * {@link Chat#setSigningKeys} and {@link Chat#addSigningKeys}.
      */
@@ -236,6 +289,21 @@ public final class Types {
         @JsonProperty("identity_public_key_signature")
         public final String identityPublicKeySignature;
 
+        /** Connected third-party apps authorized for this user. */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
+        /** Version of the {@code connected_apps} list. */
+        @JsonProperty("connected_apps_version")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsVersion;
+
+        /** Binding signature over the {@code connected_apps} list. */
+        @JsonProperty("connected_apps_binding_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsBindingSignature;
+
         /** A user's signing key, as the X API's public keys response carries it. */
         public SigningKeyEntry(
                 String userId,
@@ -249,6 +317,24 @@ public final class Types {
             this.identityPublicKey = Objects.requireNonNull(identityPublicKey, "identityPublicKey");
             this.identityPublicKeySignature =
                     Objects.requireNonNull(identityPublicKeySignature, "identityPublicKeySignature");
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public SigningKeyEntry withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
+        }
+
+        /** Attach the version of the {@code connected_apps} list. */
+        public SigningKeyEntry withConnectedAppsVersion(String connectedAppsVersion) {
+            this.connectedAppsVersion = connectedAppsVersion;
+            return this;
+        }
+
+        /** Attach the binding signature over the {@code connected_apps} list. */
+        public SigningKeyEntry withConnectedAppsBindingSignature(String connectedAppsBindingSignature) {
+            this.connectedAppsBindingSignature = connectedAppsBindingSignature;
+            return this;
         }
     }
 
@@ -266,11 +352,25 @@ public final class Types {
         @JsonProperty("public_key_version")
         public final String publicKeyVersion;
 
+        /**
+         * Connected third-party apps authorized for this user ({@code connected_apps}).
+         * When {@code null}, prepare calls fall back to connected apps stored for this user.
+         */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
         /** A user's identity key and its version, as the X API returns them. */
         public PublicKeyInput(String userId, String identityPublicKey, String publicKeyVersion) {
             this.userId = Objects.requireNonNull(userId, "userId");
             this.identityPublicKey = Objects.requireNonNull(identityPublicKey, "identityPublicKey");
             this.publicKeyVersion = Objects.requireNonNull(publicKeyVersion, "publicKeyVersion");
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public PublicKeyInput withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
         }
     }
 
@@ -299,6 +399,14 @@ public final class Types {
         /** The conversation key encrypted once per participant. */
         @JsonProperty("conversation_participant_keys")
         public List<ConversationParticipantKey> conversationParticipantKeys = Collections.emptyList();
+
+        /**
+         * The conversation key encrypted once per connected third-party app owner, when any
+         * participant has connected apps; empty otherwise.
+         */
+        @JsonProperty("third_party_app_keys")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        public List<ConversationParticipantKey> thirdPartyAppKeys = Collections.emptyList();
 
         /** Action signatures authenticating the change, ready to POST. */
         @JsonProperty("action_signatures")
@@ -554,6 +662,24 @@ public final class Types {
         @JsonProperty("identity_public_key_signature")
         public String identityPublicKeySignature = "";
 
+        /** Connected third-party apps authorized for this user: the API's {@code connected_apps}. */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
+        /** Version of the {@code connected_apps} list: the API's {@code connected_apps_version}. */
+        @JsonProperty("connected_apps_version")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsVersion;
+
+        /**
+         * Binding signature over the {@code connected_apps} list: the API's
+         * {@code connected_apps_binding_signature}.
+         */
+        @JsonProperty("connected_apps_binding_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsBindingSignature;
+
         /** An empty record, for a JSON mapper to fill. */
         public PublicKeyRecord() {}
 
@@ -567,6 +693,24 @@ public final class Types {
             this.publicKey = publicKey;
             this.signingPublicKey = signingPublicKey;
             this.identityPublicKeySignature = identityPublicKeySignature;
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public PublicKeyRecord withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
+        }
+
+        /** Attach the version of the {@code connected_apps} list. */
+        public PublicKeyRecord withConnectedAppsVersion(String connectedAppsVersion) {
+            this.connectedAppsVersion = connectedAppsVersion;
+            return this;
+        }
+
+        /** Attach the binding signature over the {@code connected_apps} list. */
+        public PublicKeyRecord withConnectedAppsBindingSignature(String connectedAppsBindingSignature) {
+            this.connectedAppsBindingSignature = connectedAppsBindingSignature;
+            return this;
         }
     }
 

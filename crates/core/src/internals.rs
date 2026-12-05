@@ -89,6 +89,7 @@ pub fn frame_send_payload(
         Some(payload.signature_info.signature_version.clone()),
         None,
         None,
+        None,
     );
     frame_event(
         message_id,
@@ -196,6 +197,7 @@ pub fn frame_message_key_event(
         Some(signature_version.to_string()),
         None,
         None,
+        None,
     );
     frame_event(
         message_id,
@@ -254,12 +256,14 @@ pub fn frame_signed_key_change(
         )]),
         None,
         None,
+        None,
     );
     let signed = &signature.message_event_signature;
     let sig_struct = MessageEventSignature::new(
         Some(signed.signature.clone()),
         Some(signed.public_key_version.clone()),
         Some(signed.signature_version.clone()),
+        None,
         None,
         None,
     );
@@ -290,6 +294,7 @@ pub fn frame_action_signature(
         Some(signed.signature.clone()),
         Some(signed.public_key_version.clone()),
         Some(signed.signature_version.clone()),
+        None,
         None,
         None,
     );

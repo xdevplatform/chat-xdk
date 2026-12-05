@@ -337,4 +337,59 @@ class PublicKeyTest < Minitest::Test
       joiner.close
     end
   end
+
+  def test_connected_apps_are_kept_and_encrypted_on_conversation_key_change
+    admin = Party.new("5001", set_identity: true)
+    member = Party.new("5002")
+    app_owner = Party.new("9001")
+    fresh = Party.new("5001", set_identity: true)
+    begin
+      app = ChatXdk::ConnectedApp.new(
+        client_app_id: "app-1",
+        owner_id: app_owner.user_id,
+        public_key: app_owner.signing_key.identity_public_key,
+        public_key_version: KEY_VERSION,
+        signing_public_key: app_owner.signing_key.public_key,
+        identity_public_key_signature: app_owner.signing_key.identity_public_key_signature
+      )
+      member_record = ChatXdk::PublicKeyRecord.new(
+        public_key_version: member.signing_key.public_key_version,
+        public_key: member.signing_key.identity_public_key,
+        signing_public_key: member.signing_key.public_key,
+        identity_public_key_signature: member.signing_key.identity_public_key_signature,
+        connected_apps: [app],
+        connected_apps_version: "3",
+        connected_apps_binding_signature: "apps-sig"
+      )
+      admin.chat.add_public_keys(admin.user_id => [admin.record], member.user_id => [member_record])
+
+      created = admin.chat.prepare_group_create(
+        ChatXdk::GroupCreateParams.new(conversation_id: GROUP, member_ids: %w[5001 5002], admin_ids: ["5001"])
+      )
+      assert_equal ["9001"], created.third_party_app_keys.map(&:user_id)
+      assert_equal created.conversation_key,
+                   app_owner.chat.decrypt_conversation_key(created.third_party_app_keys.first.encrypted_conversation_key)
+
+      rotated = admin.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])
+      )
+      assert_equal ["9001"], rotated.third_party_app_keys.map(&:user_id)
+
+      member_with_apps = ChatXdk::PublicKeyInput.new(
+        user_id: member.public_key.user_id,
+        identity_public_key: member.public_key.identity_public_key,
+        public_key_version: member.public_key.public_key_version,
+        connected_apps: [app]
+      )
+      direct = fresh.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_with_apps])
+      )
+      assert_equal ["9001"], direct.third_party_app_keys.map(&:user_id)
+    ensure
+      admin.close
+      member.close
+      app_owner.close
+      fresh.close
+    end
+  end
 end

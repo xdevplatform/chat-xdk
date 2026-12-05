@@ -297,6 +297,7 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
             Some(signature_version.clone()),
             None,
             None,
+            None,
         )),
         ..Default::default()
     };
@@ -317,6 +318,7 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
         Some(signature_version.clone()),
         None,
         signing_key_infos,
+        None,
     );
     let signature_bytes = serialize_thrift(&signature_struct)?;
     let encoded_message_event_signature = base64_encode(&signature_bytes);

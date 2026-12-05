@@ -1793,6 +1793,7 @@ mod tests {
                 "2",
                 &ckey,
                 &[],
+                &[],
                 crate::pipeline::SendVersion::V0,
             )
             .unwrap();
