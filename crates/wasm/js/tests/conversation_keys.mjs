@@ -229,4 +229,137 @@ export async function conversationKeyTests(newChat) {
       free(alice, bobV1, bobV2);
     }
   }
+
+  // 5. Restored cold-cache async send/file/group wrappers pass REST 1:1 and group ids
+  {
+    const alice = await withIdentity(newChat, "100");
+    const bob = await withIdentity(newChat, "200");
+    try {
+      const { kc: dmKc, record: dmRec } = makeKeyRecord(bob, [alice, bob], "100:200");
+      const { kc: groupKc, record: groupRec } = makeKeyRecord(bob, [alice, bob], "g900");
+      alice.chat.addPublicKeys(pkMap(bob));
+
+      const calls = [];
+      alice.chat.setResolveConversationKeys(async (convId, versions) => {
+        calls.push([convId, [...versions]]);
+        if (convId === "100-200") return [dmRec];
+        if (convId === "g900") return [groupRec];
+        return [];
+      });
+
+      const resetCold = () => {
+        calls.length = 0;
+        alice.chat.setCacheKeys(false);
+        alice.chat.setCacheKeys(true);
+      };
+
+      // Seed an outgoing message with a media attachment for file/reaction/edit async tests.
+      const mediaMsg = await alice.chat.encryptMessageAsync({
+        conversationId: "100:200",
+        text: "photo",
+        attachments: [
+          {
+            attachment_type: "media",
+            media_hash_key: "photo",
+            width: 4,
+            height: 3,
+            filesize_bytes: 16,
+            filename: "photo.jpg",
+            media_type: 1,
+          },
+        ],
+      });
+      assert.equal(mediaMsg.conversationKeyVersion, dmKc.version);
+
+      resetCold();
+      const fwd = await alice.chat.encryptForwardAsync({
+        conversationId: "100:200",
+        forwardedText: "forwarded body",
+      });
+      assert.equal(fwd.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const reply = await alice.chat.encryptReplyAsync({
+        conversationId: "100:200",
+        text: "reply body",
+        replyToSequenceId: "seq-1",
+      });
+      assert.equal(reply.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const addReact = await alice.chat.encryptAddReactionAsync({
+        targetEvent: mediaMsg.eventB64,
+        targetMessageSequenceId: "seq-1",
+        emoji: "\u{1F44D}",
+      });
+      assert.equal(addReact.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const rmReact = await alice.chat.encryptRemoveReactionAsync({
+        conversationId: "100:200",
+        targetMessageSequenceId: "seq-1",
+        emoji: "\u{1F44D}",
+      });
+      assert.equal(rmReact.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const edit = await alice.chat.encryptEditAsync({
+        targetEvent: mediaMsg.eventB64,
+        targetMessageSequenceId: "seq-1",
+        updatedText: "edited",
+      });
+      assert.equal(edit.conversationKeyVersion, dmKc.version);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const fileCt = await alice.chat.encryptFileAsync({
+        file: new Uint8Array([1, 2, 3, 4]),
+        eventB64: mediaMsg.eventB64,
+        mediaHashKey: "photo",
+      });
+      assert.ok(fileCt.length > 0);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const enc = await alice.chat.fileEncryptorAsync({
+        eventB64: mediaMsg.eventB64,
+        mediaHashKey: "photo",
+      });
+      const chunk = enc.push(new Uint8Array([1, 2, 3, 4]));
+      const done = enc.finish();
+      assert.ok(chunk.length + done.length > 0);
+      assert.deepEqual(calls, [["100-200", []]]);
+
+      resetCold();
+      const title = await alice.chat.prepareGroupTitleChangeAsync({
+        conversationId: "g900",
+        newTitle: "New Title",
+      });
+      assert.ok(title.encryptedValue.length > 0);
+      assert.deepEqual(calls, [["g900", []]]);
+
+      resetCold();
+      const desc = await alice.chat.prepareGroupDescriptionChangeAsync({
+        conversationId: "g900",
+        newDescription: "New Desc",
+      });
+      assert.ok(desc.encryptedValue.length > 0);
+      assert.deepEqual(calls, [["g900", []]]);
+
+      resetCold();
+      const avatar = await alice.chat.prepareGroupAvatarChangeAsync({
+        conversationId: "g900",
+        newAvatarUrl: "https://ton.x.com/xchat_media/g900/avatar",
+      });
+      assert.equal(avatar.actionSignatures.length, 1);
+      assert.equal(groupKc.version.length > 0, true);
+      assert.deepEqual(calls, [["g900", []]]);
+    } finally {
+      free(alice, bob);
+    }
+  }
 }

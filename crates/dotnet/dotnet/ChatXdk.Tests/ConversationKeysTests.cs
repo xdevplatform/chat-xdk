@@ -234,5 +234,108 @@ namespace ChatXdk.Tests
             Assert.Equal(2, dec.Events.Count);
             Assert.Equal("after rotation", dec.Events[1].Event.GetProperty("content").GetProperty("text").GetString());
         }
+
+        [Fact]
+        public async Task RestoredAsyncWrappersFetchColdCacheWithRestAndGroupIds()
+        {
+            using var alice = new TestParty("100", "1");
+            using var bob = new TestParty("200", "1");
+
+            var (dmRec, dmKv) = MakeKeyRecord(bob, new[] { alice, bob }, "100:200");
+            var (groupRec, _) = MakeKeyRecord(bob, new[] { alice, bob }, "g900");
+            alice.Chat.AddPublicKeys(PkMap(bob));
+
+            var calls = new List<string>();
+            alice.Chat.ResolveConversationKeys = (convId, versions) =>
+            {
+                calls.Add($"{convId}|{string.Join(",", versions)}");
+                if (convId == "100-200")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { dmRec });
+                if (convId == "g900")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { groupRec });
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+            };
+
+            void ResetCold()
+            {
+                calls.Clear();
+                alice.Chat.SetCacheKeys(false);
+                alice.Chat.SetCacheKeys(true);
+            }
+
+            var mediaMsg = await alice.Chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "photo")
+            {
+                Attachments = new[] { AttachmentDescriptor.Media("photo", 4, 3, 16, "photo.jpg", mediaType: 1) },
+            });
+            Assert.Equal(dmKv, mediaMsg.ConversationKeyVersion);
+
+            ResetCold();
+            var fwd = await alice.Chat.EncryptForwardAsync(new EncryptForwardParams("100:200", "forwarded body"));
+            Assert.Equal(dmKv, fwd.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var reply = await alice.Chat.EncryptReplyAsync(new EncryptReplyParams("100:200", "reply body", replyToEvent: null)
+            {
+                ReplyToSequenceId = "seq-1",
+            });
+            Assert.Equal(dmKv, reply.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var addReact = await alice.Chat.EncryptAddReactionAsync(new EncryptReactionParams(mediaMsg.EventB64, "👍")
+            {
+                TargetMessageSequenceId = "seq-1",
+            });
+            Assert.Equal(dmKv, addReact.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var rmReact = await alice.Chat.EncryptRemoveReactionAsync(new EncryptReactionParams(targetEvent: null, "👍")
+            {
+                ConversationId = "100:200",
+                TargetMessageSequenceId = "seq-1",
+            });
+            Assert.Equal(dmKv, rmReact.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var edit = await alice.Chat.EncryptEditAsync(new EncryptEditParams(mediaMsg.EventB64, "edited")
+            {
+                TargetMessageSequenceId = "seq-1",
+            });
+            Assert.Equal(dmKv, edit.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var fileCt = await alice.Chat.EncryptFileAsync(new EncryptFileParams(new byte[] { 1, 2, 3, 4 }, mediaMsg.EventB64, "photo"));
+            Assert.NotEmpty(fileCt);
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            using (var enc = await alice.Chat.FileEncryptorAsync(new FileEncryptorParams(mediaMsg.EventB64, "photo")))
+            {
+                var p1 = enc.Push(new byte[] { 1, 2, 3, 4 });
+                var p2 = enc.Finish();
+                Assert.True(p1.Length + p2.Length > 0);
+            }
+            Assert.Equal(new[] { "100-200|" }, calls);
+
+            ResetCold();
+            var title = await alice.Chat.PrepareGroupTitleChangeAsync(new GroupTitleChangeParams("g900", "New Title"));
+            Assert.NotEmpty(title.EncryptedValue);
+            Assert.Equal(new[] { "g900|" }, calls);
+
+            ResetCold();
+            var desc = await alice.Chat.PrepareGroupDescriptionChangeAsync(new GroupDescriptionChangeParams("g900", "New Desc"));
+            Assert.NotEmpty(desc.EncryptedValue);
+            Assert.Equal(new[] { "g900|" }, calls);
+
+            ResetCold();
+            var avatar = await alice.Chat.PrepareGroupAvatarChangeAsync(
+                new GroupAvatarChangeParams("g900", "https://ton.x.com/xchat_media/g900/avatar"));
+            Assert.Single(avatar.ActionSignatures);
+            Assert.Equal(new[] { "g900|" }, calls);
+        }
     }
 }

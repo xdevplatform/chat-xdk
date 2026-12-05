@@ -535,6 +535,20 @@ impl ChatCore {
         Some(rest_conversation_id(&canonical))
     }
 
+    /// Internal helper for bindings: like [`Self::needs_conversation_key`]
+    /// for an outgoing file or event-targeted send (`event_b64` / `target_event`).
+    #[cfg(feature = "bindings")]
+    pub(crate) fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        let parsed = Self::parse_event_b64(event_b64).ok()?;
+        let MessageEventDetail::MessageCreateEvent(_) = parsed.detail.as_ref()? else {
+            return None;
+        };
+        self.needs_conversation_key(
+            parsed.conversation_id.as_deref().unwrap_or_default(),
+            parsed.sender_id.as_deref(),
+        )
+    }
+
     fn recovery_participants(
         &self,
         canonical_conv_id: &str,

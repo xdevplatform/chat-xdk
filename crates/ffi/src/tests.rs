@@ -1396,6 +1396,20 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     ));
     assert_eq!(needed, serde_json::json!("100-200"));
 
+    // Fresh handle: fetch plan for an event_b64 on cold cache also returns REST "100-200".
+    let carol = chat_xdk_new();
+    let event_plan_req = c(&serde_json::json!({
+        "kind": "for_event",
+        "event_b64": sent["event_b64"].as_str().unwrap(),
+    })
+    .to_string());
+    let needed_for_event = document(chat_xdk_conversation_key_fetch_plan(
+        carol,
+        event_plan_req.as_ptr(),
+    ));
+    assert_eq!(needed_for_event, serde_json::json!("100-200"));
+    chat_xdk_free(carol);
+
     chat_xdk_free(alice);
     chat_xdk_free(bob);
 }

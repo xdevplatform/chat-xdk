@@ -21,9 +21,13 @@
     key on out-of-date errors (rejecting stale/downgrade replays) and
     refreshes participant public keys + prepares/caches a rotated key change
     on recipient-key-changed errors.
-  - Cold-cache conversation-key lookup on send (existing send methods in
-    blocking bindings; `encryptMessageAsync` / `EncryptMessageAsync` in JS
-    and .NET) and automatic missing-key resolution in `decrypt_events`
+  - Cold-cache conversation-key lookup on send (existing send/file/group-metadata
+    methods in blocking bindings; `encryptMessageAsync`, `encryptForwardAsync`,
+    `encryptReplyAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`,
+    `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`,
+    `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
+    `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
+    and automatic missing-key resolution in `decrypt_events`
     (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
 
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64

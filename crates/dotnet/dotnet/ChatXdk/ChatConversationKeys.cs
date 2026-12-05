@@ -69,10 +69,26 @@ namespace ChatXdk
             var resolve = _resolveConversationKeys;
             if (resolve == null || string.IsNullOrEmpty(conversationId))
                 return;
-            var canonicalId = NeedsConversationKey(conversationId!);
-            if (canonicalId == null)
+            var restId = NeedsConversationKey(conversationId!);
+            if (restId == null)
                 return;
-            var pending = resolve(canonicalId, Array.Empty<string>());
+            var pending = resolve(restId, Array.Empty<string>());
+            var fetched = pending == null ? null : await pending.ConfigureAwait(false);
+            if (fetched == null || fetched.Count == 0)
+                return;
+            await ResolveSignerPublicKeysForRecordsAsync(fetched).ConfigureAwait(false);
+            AddConversationKeys(fetched);
+        }
+
+        private async Task ResolveConversationKeyForEventAsync(string? eventB64)
+        {
+            var resolve = _resolveConversationKeys;
+            if (resolve == null || string.IsNullOrEmpty(eventB64))
+                return;
+            var restId = NeedsConversationKeyForEvent(eventB64!);
+            if (restId == null)
+                return;
+            var pending = resolve(restId, Array.Empty<string>());
             var fetched = pending == null ? null : await pending.ConfigureAwait(false);
             if (fetched == null || fetched.Count == 0)
                 return;
@@ -90,6 +106,103 @@ namespace ChatXdk
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
                 await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
             return EncryptMessage(parameters);
+        }
+
+        public async Task<SendPayload> EncryptForwardAsync(EncryptForwardParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+            return EncryptForward(parameters);
+        }
+
+        public async Task<SendPayload> EncryptReplyAsync(EncryptReplyParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+            return EncryptReply(parameters);
+        }
+
+        public async Task<SendPayload> EncryptAddReactionAsync(EncryptReactionParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptAddReaction(parameters);
+        }
+
+        public async Task<SendPayload> EncryptRemoveReactionAsync(EncryptReactionParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptRemoveReaction(parameters);
+        }
+
+        public async Task<SendPayload> EncryptEditAsync(EncryptEditParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptEdit(parameters);
+        }
+
+        public async Task<byte[]> EncryptFileAsync(EncryptFileParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForEventAsync(parameters.EventB64).ConfigureAwait(false);
+            return EncryptFile(parameters);
+        }
+
+        public async Task<FileEncryptor> FileEncryptorAsync(FileEncryptorParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForEventAsync(parameters.EventB64).ConfigureAwait(false);
+            return FileEncryptor(parameters);
+        }
+
+        public async Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
+            GroupTitleChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+            return PrepareGroupTitleChange(parameters);
+        }
+
+        public async Task<PreparedGroupMetadataChange> PrepareGroupDescriptionChangeAsync(
+            GroupDescriptionChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+            return PrepareGroupDescriptionChange(parameters);
+        }
+
+        public async Task<PreparedAction> PrepareGroupAvatarChangeAsync(GroupAvatarChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId).ConfigureAwait(false);
+            return PrepareGroupAvatarChange(parameters);
         }
     }
 }

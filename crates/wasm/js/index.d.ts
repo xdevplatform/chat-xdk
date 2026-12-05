@@ -2300,6 +2300,20 @@ export declare class ChatWithJuicebox implements ChatCrypto {
    * `resolveConversationKeys` on a cold cache when no explicit key is passed.
    */
   encryptMessageAsync(params: EncryptMessageParams): Promise<SendPayload>;
+  encryptForwardAsync(params: EncryptForwardParams): Promise<SendPayload>;
+  encryptReplyAsync(params: EncryptReplyParams): Promise<SendPayload>;
+  encryptAddReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+  encryptRemoveReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+  encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
+  encryptFileAsync(params: EncryptFileParams): Promise<Uint8Array>;
+  fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
+  prepareGroupTitleChangeAsync(
+    params: GroupTitleChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+  prepareGroupDescriptionChangeAsync(
+    params: GroupDescriptionChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+  prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
 
   addConversationKeys(records: ConversationKeyRecord[]): void;
   recoverSend(params: RecoverSendParams): SendRecovery;

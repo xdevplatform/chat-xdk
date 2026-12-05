@@ -157,6 +157,10 @@ pub trait ConversationKeyBindings {
         sender_id: Option<&str>,
     ) -> Option<String>;
 
+    /// Like [`Self::needs_conversation_key`] for an outgoing file or
+    /// event-targeted send (`event_b64` / `target_event`).
+    fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String>;
+
     /// Conversation keys that `events` need which are neither in the batch nor
     /// in the key cache, grouped by REST conversation id (`A-B` or `g…`) and
     /// filtered by the negative-lookup cooldown.
@@ -185,6 +189,10 @@ impl ConversationKeyBindings for crate::ChatCore {
         sender_id: Option<&str>,
     ) -> Option<String> {
         crate::ChatCore::needs_conversation_key(self, conversation_id, sender_id)
+    }
+
+    fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        crate::ChatCore::needs_conversation_key_for_event(self, event_b64)
     }
 
     fn missing_conversation_keys_in_events(
@@ -217,6 +225,10 @@ impl ConversationKeyBindings for crate::Chat {
         sender_id: Option<&str>,
     ) -> Option<String> {
         ConversationKeyBindings::needs_conversation_key(self.core(), conversation_id, sender_id)
+    }
+
+    fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        ConversationKeyBindings::needs_conversation_key_for_event(self.core(), event_b64)
     }
 
     fn missing_conversation_keys_in_events(

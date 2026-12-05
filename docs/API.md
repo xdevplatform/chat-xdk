@@ -1631,10 +1631,15 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
   without caching any key or advancing the monotonic per-conversation
   high-water mark.
 - With a conversation-keys hook set, cold-cache sends fetch the latest key
-  automatically (via existing send methods in blocking bindings, and via
-  `encryptMessageAsync` / `EncryptMessageAsync` in JS and .NET), and
-  `decrypt_events` (`decryptEventsAsync` / `DecryptEventsAsync` in JS and
-  .NET) resolves missing conversation keys automatically.
+  automatically — via existing send/file/group-metadata methods in blocking
+  bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS
+  and .NET (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
+  `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
+  `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
+  `prepareGroupDescriptionChangeAsync`, `prepareGroupAvatarChangeAsync` /
+  PascalCase equivalents in .NET) — and `decrypt_events` (`decryptEventsAsync`
+  / `DecryptEventsAsync` in JS and .NET) resolves missing conversation keys
+  automatically.
 - `recover_send(RecoverSendParams)` (`recoverSendAsync` / `RecoverSendAsync`
   in JS and .NET for hook-backed async recovery) takes a typed `SendProblem`
   and returns `SendRecovery { action: SendRecoveryAction, conversation_key_version, key_change? }`:

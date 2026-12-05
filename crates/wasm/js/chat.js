@@ -577,6 +577,29 @@ export class ChatWithJuicebox {
     return this.recoverSend(nextParams);
   }
 
+  async #ensureConversationKey(conversationId, senderId) {
+    const resolveConversationKeys = this.#resolveConversationKeys;
+    if (!resolveConversationKeys) return;
+    const restId = this.#inner.needsConversationKey(
+      conversationId ?? "",
+      senderId ?? undefined,
+    );
+    if (!restId) return;
+    const records = await resolveConversationKeys(restId, []);
+    await this.#resolveSignerPublicKeysForRecords(records);
+    this.#inner.addConversationKeys(records);
+  }
+
+  async #ensureConversationKeyForEvent(eventB64) {
+    const resolveConversationKeys = this.#resolveConversationKeys;
+    if (!resolveConversationKeys || !eventB64) return;
+    const restId = this.#inner.needsConversationKeyForEvent(eventB64);
+    if (!restId) return;
+    const records = await resolveConversationKeys(restId, []);
+    await this.#resolveSignerPublicKeysForRecords(records);
+    this.#inner.addConversationKeys(records);
+  }
+
   /**
    * `encryptMessage`, fetching the conversation's latest key through
    * `resolveConversationKeys` on a cold cache when no explicit
@@ -584,20 +607,91 @@ export class ChatWithJuicebox {
    */
   async encryptMessageAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      const resolveConversationKeys = this.#resolveConversationKeys;
-      if (resolveConversationKeys) {
-        const canonicalId = this.#inner.needsConversationKey(
-          params?.conversationId ?? "",
-          params?.senderId ?? undefined,
-        );
-        if (canonicalId) {
-          const records = await resolveConversationKeys(canonicalId, []);
-          await this.#resolveSignerPublicKeysForRecords(records);
-          this.#inner.addConversationKeys(records);
-        }
-      }
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
     return this.encryptMessage(params);
+  }
+
+  async encryptForwardAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.encryptForward(params);
+  }
+
+  async encryptReplyAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.encryptReply(params);
+  }
+
+  async encryptAddReactionAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptAddReaction(params);
+  }
+
+  async encryptRemoveReactionAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptRemoveReaction(params);
+  }
+
+  async encryptEditAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptEdit(params);
+  }
+
+  async encryptFileAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
+      await this.#ensureConversationKeyForEvent(params.eventB64);
+    }
+    return this.encryptFile(params);
+  }
+
+  async fileEncryptorAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
+      await this.#ensureConversationKeyForEvent(params.eventB64);
+    }
+    return this.fileEncryptor(params);
+  }
+
+  async prepareGroupTitleChangeAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupTitleChange(params);
+  }
+
+  async prepareGroupDescriptionChangeAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupDescriptionChange(params);
+  }
+
+  async prepareGroupAvatarChangeAsync(params) {
+    if (!params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupAvatarChange(params);
   }
 
   /**

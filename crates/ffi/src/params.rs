@@ -537,6 +537,9 @@ pub(crate) enum FfiConversationKeyFetchPlanRequest {
         #[serde(default)]
         sender_id: Option<String>,
     },
+    ForEvent {
+        event_b64: String,
+    },
     ForEvents {
         events: Vec<String>,
     },

@@ -552,6 +552,11 @@ impl Chat {
             .needs_conversation_key(conversation_id, sender_id.as_deref())
     }
 
+    #[wasm_bindgen(js_name = needsConversationKeyForEvent, skip_typescript)]
+    pub fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
     #[wasm_bindgen(js_name = missingConversationKeysInEvents, skip_typescript)]
     pub fn missing_conversation_keys_in_events(&self, events: JsValue) -> Result<JsValue, JsValue> {
         let events: Vec<String> = serde_wasm_bindgen::from_value(events)

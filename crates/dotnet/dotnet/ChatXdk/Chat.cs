@@ -539,6 +539,17 @@ namespace ChatXdk
             return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
         }
 
+        internal string? NeedsConversationKeyForEvent(string eventB64)
+        {
+            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["kind"] = "for_event",
+                ["event_b64"] = eventB64,
+            }, JsonOpts);
+            using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
+            return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
+        }
+
         internal Dictionary<string, List<string>> MissingConversationKeysInEvents(IReadOnlyList<string> events)
         {
             var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>

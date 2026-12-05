@@ -944,8 +944,8 @@ pub extern "C" fn chat_xdk_add_conversation_keys(
 /// Plan a conversation-key or signer-public-key fetch for bindings driving
 /// `resolve_conversation_keys` / `resolve_public_keys` hooks.
 ///
-/// `request_json` is a tagged object (`for_send`, `for_events`, `for_records`,
-/// or `for_recovery`).
+/// `request_json` is a tagged object (`for_send`, `for_event`, `for_events`,
+/// `for_records`, or `for_recovery`).
 #[no_mangle]
 pub extern "C" fn chat_xdk_conversation_key_fetch_plan(
     handle: *const ChatHandle,
@@ -967,6 +967,9 @@ pub extern "C" fn chat_xdk_conversation_key_fetch_plan(
             } => {
                 let sender = sender_id.as_deref().filter(|s| !s.is_empty());
                 serde_json::to_string(&h.inner.needs_conversation_key(&conversation_id, sender))
+            }
+            FfiConversationKeyFetchPlanRequest::ForEvent { event_b64 } => {
+                serde_json::to_string(&h.inner.needs_conversation_key_for_event(&event_b64))
             }
             FfiConversationKeyFetchPlanRequest::ForEvents { events } => {
                 let refs: Vec<&str> = events.iter().map(String::as_str).collect();
