@@ -713,5 +713,5 @@ fn decrypt_events_isolates_bad_fetched_key_record_per_conversation() {
     assert_eq!(dec.events.len(), 1);
     assert_eq!(message_conversation_id(&dec.events[0]), Some("100:200"));
     assert_eq!(message_text(&dec.events[0]), Some("dm ok"));
-    assert!(dec.errors.contains_key("1"));
+    assert!(dec.errors.contains_key(&1));
 }
