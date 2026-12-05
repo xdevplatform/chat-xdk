@@ -190,4 +190,84 @@ class ChatCoreExampleTest < Minitest::Test
       chats.close_all
     end
   end
+
+  def test_sender_only_cold_cache_and_recovery_pass_rest_and_group_ids
+    alice = create_user("100")
+    bob = create_user("200")
+    alice_core = ChatBot::ChatCore.new
+    bob_core = ChatBot::ChatCore.new
+    alice_core.load_keys(alice[:keys_b64], "1")
+    alice_core.set_identity("100")
+    bob_core.load_keys(bob[:keys_b64], "1")
+    bob_core.set_identity("200")
+
+    make_record = lambda do |signer_core, signer_id, members, conversation_id|
+      prep = signer_core.prepare_conversation_key_change(
+        conversation_id: conversation_id,
+        public_keys: members.map { |m| m[:public_key] }
+      )
+      encoded = delivered_action(
+        prep.action_signatures.first,
+        signer_id,
+        conversation_id,
+        "2100000000000000000"
+      )
+      [
+        prep.conversation_key_version,
+        ChatXdk::ConversationKeyRecord.new(
+          key_version: prep.conversation_key_version,
+          conversation_id: conversation_id,
+          encoded_event: encoded
+        )
+      ]
+    end
+
+    _dm1_ver, dm1 = make_record.call(bob_core, "200", [alice, bob], "100:200")
+    sleep(0.01)
+    dm2_ver, dm2 = make_record.call(bob_core, "200", [alice, bob], "100:200")
+    _grp_ver, group1 = make_record.call(bob_core, "200", [alice, bob], "g900")
+
+    directory = { "100" => [alice[:record]], "200" => [bob[:record]] }
+    latest_dm = dm1
+    asked = []
+    alice_core.fetch_public_keys_with(->(uid) { directory[uid] || [] })
+    alice_core.fetch_conversation_keys_with do |conv_id, versions|
+      asked << [conv_id, versions]
+      if conv_id == "100-200"
+        [latest_dm]
+      elsif conv_id == "g900"
+        [group1]
+      else
+        []
+      end
+    end
+
+    sent = alice_core.encrypt_message("100:200", "sender-only hello")
+    assert_equal [["100-200", []]], asked
+
+    bob_core.fetch_public_keys_with(->(uid) { directory[uid] || [] })
+    bob_core.fetch_conversation_keys_with { |conv_id, _v| conv_id == "100-200" ? [dm1] : [] }
+    bob_dec = bob_core.decrypt_events([delivered_event(sent.event_b64, "2100000000000000001")])
+    assert_empty bob_dec.errors
+    assert_equal 1, bob_dec.events.length
+    assert_equal "100:200", bob_dec.events.first.event["conversation_id"]
+    assert_equal "sender-only hello", bob_dec.events.first.event.dig("content", "text")
+
+    asked.clear
+    alice_core.set_cache_keys(false)
+    alice_core.set_cache_keys(true)
+    group_sent = alice_core.encrypt_message("g900", "group hello")
+    refute_empty group_sent.event_b64
+    assert_equal [["g900", []]], asked
+
+    asked.clear
+    latest_dm = dm2
+    recovery = alice_core.recover_send("100:200", ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE)
+    assert_equal ChatXdk::SendRecoveryAction::REENCRYPT, recovery.action
+    assert_equal dm2_ver, recovery.conversation_key_version
+    assert_equal [["100-200", []]], asked
+  ensure
+    alice_core&.close
+    bob_core&.close
+  end
 end

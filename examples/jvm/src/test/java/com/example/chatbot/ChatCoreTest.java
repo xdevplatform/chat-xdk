@@ -7,6 +7,7 @@ import com.x.chatxdk.ChatXdkException;
 import com.x.chatxdk.ChatXdkUtilities;
 import com.x.chatxdk.Types.ActionSignature;
 import com.x.chatxdk.Types.AttachmentDescriptor;
+import com.x.chatxdk.Types.ConversationKeyRecord;
 import com.x.chatxdk.Types.DecryptEventsResult;
 import com.x.chatxdk.Types.DecryptedEvent;
 import com.x.chatxdk.Types.EntityDescriptor;
@@ -17,6 +18,9 @@ import com.x.chatxdk.Types.PreparedGroupMetadataChange;
 import com.x.chatxdk.Types.PublicKeyInput;
 import com.x.chatxdk.Types.PublicKeyRegistration;
 import com.x.chatxdk.Types.PublicKeys;
+import com.x.chatxdk.Types.SendProblem;
+import com.x.chatxdk.Types.SendRecovery;
+import com.x.chatxdk.Types.SendRecoveryAction;
 import com.x.chatxdk.Types.SigningKeyEntry;
 import org.junit.jupiter.api.Test;
 
@@ -641,6 +645,74 @@ class ChatCoreTest {
                                 convKeys,
                                 v.get("media_" + name + "_hash_key").asText()));
             }
+        }
+    }
+
+    @Test
+    void senderOnlyColdCacheAndRecoveryPassRestAndGroupIds() throws Exception {
+        try (Party alice = new Party("100"); Party bob = new Party("200")) {
+            PreparedConversationChange pDm1 = bob.core.prepareConversationKeyChange(
+                    List.of(alice.publicKey, bob.publicKey), "100:200");
+            ConversationKeyRecord dm1 = new ConversationKeyRecord(
+                    pDm1.conversationKeyVersion,
+                    "100:200",
+                    deliveredAction(pDm1.actionSignatures.get(0), bob.userId, "100:200", "2100000000000000000"));
+            Thread.sleep(5);
+            PreparedConversationChange pDm2 = bob.core.prepareConversationKeyChange(
+                    List.of(alice.publicKey, bob.publicKey), "100:200");
+            ConversationKeyRecord dm2 = new ConversationKeyRecord(
+                    pDm2.conversationKeyVersion,
+                    "100:200",
+                    deliveredAction(pDm2.actionSignatures.get(0), bob.userId, "100:200", "2100000000000000000"));
+            PreparedConversationChange pGroup1 = bob.core.prepareConversationKeyChange(
+                    List.of(alice.publicKey, bob.publicKey), "g900");
+            ConversationKeyRecord group1 = new ConversationKeyRecord(
+                    pGroup1.conversationKeyVersion,
+                    "g900",
+                    deliveredAction(pGroup1.actionSignatures.get(0), bob.userId, "g900", "2100000000000000000"));
+
+            Map<String, List<JsonNode>> directory = Map.of(
+                    alice.userId, List.of(alice.publicKeyRecord),
+                    bob.userId, List.of(bob.publicKeyRecord));
+            ChatCore.PublicKeyFetcher pkFetcher = uid -> directory.getOrDefault(uid, List.of());
+
+            ConversationKeyRecord[] latestDm = new ConversationKeyRecord[] { dm1 };
+            List<String> asked = new ArrayList<>();
+            alice.core.fetchPublicKeysWith(pkFetcher);
+            alice.core.fetchConversationKeysWith((convId, versions) -> {
+                asked.add(convId + "|" + String.join(",", versions));
+                if ("100-200".equals(convId)) return List.of(latestDm[0]);
+                if ("g900".equals(convId)) return List.of(group1);
+                return List.of();
+            });
+
+            ChatCore.SendBody sent = alice.core.encryptReply("100:200", "sender-only hello", null, null);
+            assertEquals(List.of("100-200|"), asked);
+
+            bob.core.fetchPublicKeysWith(pkFetcher);
+            bob.core.fetchConversationKeysWith((convId, versions) ->
+                    "100-200".equals(convId) ? List.of(dm1) : List.of());
+            DecryptEventsResult bobDec = bob.core.decryptBatch(
+                    List.of(delivered(sent.eventB64(), "2100000000000000001")));
+            assertTrue(bobDec.errors.isEmpty(), String.valueOf(bobDec.errors));
+            assertEquals(1, bobDec.events.size());
+            assertEquals("100:200", bobDec.events.get(0).event.path("conversation_id").asText());
+            assertEquals("sender-only hello", ChatCore.messageText(bobDec.events.get(0).event));
+
+            asked.clear();
+            alice.core.setCacheKeys(false);
+            alice.core.setCacheKeys(true);
+            ChatCore.SendBody groupSent = alice.core.encryptReply("g900", "group hello", null, null);
+            assertFalse(groupSent.eventB64().isEmpty());
+            assertEquals(List.of("g900|"), asked);
+
+            asked.clear();
+            latestDm[0] = dm2;
+            SendRecovery recovery = alice.core.recoverSend(
+                    "100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE, null);
+            assertEquals(SendRecoveryAction.REENCRYPT, recovery.action);
+            assertEquals(dm2.keyVersion, recovery.conversationKeyVersion);
+            assertEquals(List.of("100-200|"), asked);
         }
     }
 }

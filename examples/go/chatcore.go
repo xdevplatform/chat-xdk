@@ -104,6 +104,30 @@ func (c *ChatCore) ResolvePublicKeysWith(resolve func(userIDs []string) (map[str
 	c.chat.SetResolvePublicKeys(resolve)
 }
 
+// FetchConversationKeysWith sets the SDK's conversation-keys hook to fetch,
+// which receives the REST conversation id (A-B for 1:1, g… for groups) ready
+// to interpolate directly into GET /2/chat/conversations/{id}/keys. Signing and
+// the key cache stay on canonical A:B.
+func (c *ChatCore) FetchConversationKeysWith(
+	fetch func(conversationID string, keyVersions []string) ([]chatxdk.ConversationKeyRecord, error),
+) {
+	c.chat.SetResolveConversationKeys(fetch)
+}
+
+// SetCacheKeys enables or disables the opt-in conversation-key cache.
+func (c *ChatCore) SetCacheKeys(enabled bool) {
+	c.chat.SetCacheKeys(enabled)
+}
+
+// RecoverSend recovers from a send problem through the registered hooks.
+func (c *ChatCore) RecoverSend(conversationID string, problem chatxdk.SendProblem, memberIDs []string) (*chatxdk.SendRecovery, error) {
+	return c.chat.RecoverSend(chatxdk.RecoverSendParams{
+		ConversationID: conversationID,
+		Problem:        problem,
+		MemberIDs:      memberIDs,
+	})
+}
+
 // GenerateAndRegister creates a fresh identity. Returns the registration
 // payload to POST to the X API plus the exported private blob (base64 for
 // persistence; the SDK returns raw bytes).
