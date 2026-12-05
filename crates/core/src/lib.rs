@@ -223,6 +223,7 @@ pub mod js {
     pub use crate::types::{
         JsAttachmentInfo,
         JsCallToAction,
+        JsConnectedApp,
         JsConversationDeletedEvent,
         JsConversationKeyResult,
         JsConversationParticipantKey,

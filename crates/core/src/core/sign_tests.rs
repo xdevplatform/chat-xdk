@@ -230,6 +230,7 @@ fn sign_refuses_every_other_signed_event_payload() {
             )]),
             None,
             None,
+            None,
         )),
         Detail::MarkConversationUnreadEvent(MarkConversationUnreadEvent::new("5".to_string())),
         metadata(ConversationMetadataChange::MuteConversation(
@@ -370,6 +371,7 @@ fn sign_cannot_forge_a_key_change() {
                 Some(encrypted[0].encrypted_conversation_key.clone()),
                 Some(SIGNING_KEY_VERSION.to_string()),
             )]),
+            None,
             None,
             None,
         ));
