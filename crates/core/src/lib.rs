@@ -225,6 +225,7 @@ pub mod js {
     pub use crate::signatures::{JsActionSignature, JsMessageEventSignature};
     pub use crate::types::{
         JsAttachmentInfo,
+        JsCallToAction,
         JsConversationDeletedEvent,
         JsConversationKeyResult,
         JsConversationParticipantKey,

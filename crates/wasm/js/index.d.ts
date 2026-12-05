@@ -575,6 +575,12 @@ export interface QuickReplyOption {
   description?: string | null;
 }
 
+/** A call-to-action button (label plus URL) attached to a text message. */
+export interface CallToAction {
+  label?: string | null;
+  url?: string | null;
+}
+
 /** Params for `setIdentity`. */
 export interface SetIdentityParams {
   /** Your user ID: the sender of everything this chat signs. */
@@ -642,6 +648,8 @@ export interface EncryptMessageParams {
   attachments?: AttachmentDescriptor[] | null;
   /** Optional quick reply: a request offering options, or a response selecting one. */
   quickReply?: QuickReply | null;
+  /** Optional call-to-action buttons (label plus URL) attached to the message. */
+  ctas?: CallToAction[] | null;
   /** Whether to send a push notification. Omitted defaults to true. */
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
@@ -760,6 +768,8 @@ export interface EncryptReplyParams {
   replyToAttachmentId?: string | null;
   /** Optional quick reply: a request offering options, or a response selecting one. */
   quickReply?: QuickReply | null;
+  /** Optional call-to-action buttons (label plus URL) attached to the message. */
+  ctas?: CallToAction[] | null;
   /** Whether to send a push notification. Omitted defaults to true. */
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
@@ -1564,8 +1574,8 @@ export interface MessageContent {
   sentFrom?: string | number;
   /** Present on 'text' content: quick-reply payload, accepted unchanged by encryptMessage / encryptReply. */
   quickReply?: QuickReply;
-  /** Present on 'text' content: call-to-action buttons. */
-  ctas?: unknown[];
+  /** Present on 'text' content: call-to-action buttons, accepted unchanged by encryptMessage / encryptReply. */
+  ctas?: CallToAction[];
   /** Present on 'unknown' content: the unrecognized numeric type id. */
   typeId?: number;
   /** Index signature for additional content-specific fields. */

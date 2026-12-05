@@ -1834,6 +1834,9 @@ public final class Chat implements AutoCloseable {
         if (p.quickReply != null) {
             n.set("quick_reply", ChatJson.MAPPER.valueToTree(p.quickReply));
         }
+        if (p.ctas != null) {
+            n.set("ctas", ChatJson.MAPPER.valueToTree(p.ctas));
+        }
         if (p.shouldNotify != null) {
             n.put("should_notify", p.shouldNotify);
         }
@@ -1886,6 +1889,9 @@ public final class Chat implements AutoCloseable {
         }
         if (p.quickReply != null) {
             n.set("quick_reply", ChatJson.MAPPER.valueToTree(p.quickReply));
+        }
+        if (p.ctas != null) {
+            n.set("ctas", ChatJson.MAPPER.valueToTree(p.ctas));
         }
         if (p.shouldNotify != null) {
             n.put("should_notify", p.shouldNotify);

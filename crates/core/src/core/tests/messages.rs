@@ -286,6 +286,131 @@ fn quick_reply_json_rejects_both_request_and_response() {
     assert!(serde_json::from_str::<QuickReply>("{}").is_err());
 }
 
+fn sample_ctas() -> Vec<CallToAction> {
+    vec![
+        CallToAction::new("Visit us", "https://example.com/"),
+        CallToAction::new("Help center", "https://example.com/help"),
+    ]
+}
+
+fn ctas_round_trip(ctas: Option<Vec<CallToAction>>, reply: bool) -> Option<Vec<CallToAction>> {
+    let core = ChatCore::new();
+    let reg = core.generate_keypairs().unwrap();
+    let ckey = core.generate_conversation_key().unwrap();
+
+    let payload = if reply {
+        let mut params = crate::EncryptReplyParams::new("conv-1", "Here are the links", "")
+            .with_identity("4001", "1733889755256")
+            .with_conversation_key(ckey.to_bytes(), "9001");
+        params.reply_to_sequence_id = Some("seq-orig".into());
+        params.reply_to_sender_id = Some("42".to_string());
+        params.reply_to_text = Some("Where can I learn more?".into());
+        params.ctas = ctas;
+        core.encrypt_reply(&params).unwrap()
+    } else {
+        let mut params = crate::EncryptMessageParams::new("conv-1", "Check these out")
+            .with_identity("4001", "1733889755256")
+            .with_conversation_key(ckey.to_bytes(), "9001");
+        params.ctas = ctas;
+        core.encrypt_message(&params).unwrap()
+    };
+
+    let event_b64 = wrap_signed_payload_with_seq(&payload, "4001", "conv-1", "seq-cta");
+    let conv_keys = [("9001".to_string(), ckey)].into_iter().collect();
+    let signing_keys = [SigningKeyEntry::new(
+        "4001",
+        "1733889755256",
+        &reg.public_key.signing_public_key,
+        &reg.public_key.public_key,
+        &reg.public_key.identity_public_key_signature,
+    )];
+
+    match core
+        .decrypt_event_with(&event_b64, &conv_keys, &signing_keys)
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert!(msg.verified);
+            match msg.content {
+                MessageContent::Text { ctas, .. } => ctas,
+                other => panic!("expected Text content, got {:?}", other),
+            }
+        }
+        other => panic!("expected Message, got {:?}", other),
+    }
+}
+
+#[test]
+fn encrypt_message_ctas_round_trip_through_decrypt() {
+    let sent = sample_ctas();
+    assert_eq!(ctas_round_trip(Some(sent.clone()), false), Some(sent));
+}
+
+#[test]
+fn encrypt_reply_ctas_round_trip_through_decrypt() {
+    let sent = sample_ctas();
+    assert_eq!(ctas_round_trip(Some(sent.clone()), true), Some(sent));
+}
+
+#[test]
+fn encrypt_without_or_empty_ctas_decrypts_without_them() {
+    assert_eq!(ctas_round_trip(None, false), None);
+    assert_eq!(ctas_round_trip(Some(vec![]), false), None);
+    assert_eq!(ctas_round_trip(None, true), None);
+    assert_eq!(ctas_round_trip(Some(vec![]), true), None);
+}
+
+#[test]
+fn encrypt_message_and_reply_reject_invalid_ctas() {
+    let core = ChatCore::new();
+    core.generate_keypairs().unwrap();
+    let ckey = core.generate_conversation_key().unwrap();
+
+    for bad in [
+        CallToAction::new("", "https://example.com/"),
+        CallToAction::new("   ", "https://example.com/"),
+        CallToAction::new("Visit us", ""),
+        CallToAction::new("Visit us", "   "),
+        CallToAction {
+            label: None,
+            url: Some("https://example.com/".into()),
+        },
+        CallToAction {
+            label: Some("Visit us".into()),
+            url: None,
+        },
+    ] {
+        let msg_params = crate::EncryptMessageParams::new("conv-1", "hi")
+            .with_identity("4001", "1733889755256")
+            .with_conversation_key(ckey.to_bytes(), "9001")
+            .with_ctas(vec![bad.clone()]);
+        let err = core.encrypt_message(&msg_params).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::InvalidInput);
+
+        let mut reply_params = crate::EncryptReplyParams::new("conv-1", "hi", "")
+            .with_identity("4001", "1733889755256")
+            .with_conversation_key(ckey.to_bytes(), "9001")
+            .with_ctas(vec![bad]);
+        reply_params.reply_to_sequence_id = Some("seq-orig".into());
+        reply_params.reply_to_sender_id = Some("42".to_string());
+        reply_params.reply_to_text = Some("orig".into());
+        let err = core.encrypt_reply(&reply_params).unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::InvalidInput);
+    }
+}
+
+#[test]
+fn cta_json_round_trips_and_rejects_unknown_fields() {
+    let sent = CallToAction::new("Visit us", "https://example.com/");
+    let json = serde_json::to_value(&sent).unwrap();
+    let parsed: CallToAction = serde_json::from_value(json).unwrap();
+    assert_eq!(parsed, sent);
+    assert!(serde_json::from_str::<CallToAction>(
+        r#"{"label":"Visit us","url":"https://example.com/","extra":1}"#
+    )
+    .is_err());
+}
+
 /// The SDK mints the message id: for a message without files,
 /// `encrypt_message` returns a fresh UUID in `SendPayload.message_id` on
 /// every call, and callers cannot supply one. (That the returned id is the

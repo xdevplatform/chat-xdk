@@ -817,6 +817,79 @@ class TestPythonSdkVectors(unittest.TestCase):
                     )
                 )
 
+    def test_encrypt_message_and_reply_ctas_round_trip(self):
+        from chat_xdk import CallToAction, EncryptMessageParams, EncryptReplyParams, InvalidInputError
+
+        v = _load_vectors()
+        chat = self._identity_chat(v)
+        key = base64.b64decode(v["conversation_key_b64"])
+        key_version = v["event_conversation_key_version"]
+        ctas: list[CallToAction] = [
+            CallToAction(label="Visit us", url="https://example.com/"),
+            CallToAction(label="Help", url="https://example.com/help"),
+        ]
+
+        payload = chat.encrypt_message(
+            EncryptMessageParams(
+                v["event_conversation_id"],
+                "Check these links",
+                conversation_key=key,
+                conversation_key_version=key_version,
+                ctas=ctas,
+            )
+        )
+        content = self._decrypt_own(chat, v, payload)
+        self.assertEqual(content["ctas"], ctas)
+
+        # Received CTAs can be sent back unchanged.
+        resent = chat.encrypt_message(
+            EncryptMessageParams(
+                v["event_conversation_id"],
+                "again",
+                conversation_key=key,
+                conversation_key_version=key_version,
+                ctas=content["ctas"],
+            )
+        )
+        self.assertEqual(self._decrypt_own(chat, v, resent)["ctas"], ctas)
+
+        reply = chat.encrypt_reply(
+            EncryptReplyParams(
+                v["event_conversation_id"],
+                "Reply with CTA",
+                None,
+                reply_to_sequence_id="seq-orig",
+                reply_to_sender_id=v["event_sender_id"],
+                reply_to_text="Continue?",
+                conversation_key=key,
+                conversation_key_version=key_version,
+                ctas=ctas,
+            )
+        )
+        self.assertEqual(self._decrypt_own(chat, v, reply)["ctas"], ctas)
+
+        plain = chat.encrypt_message(
+            EncryptMessageParams(
+                v["event_conversation_id"],
+                "no ctas",
+                conversation_key=key,
+                conversation_key_version=key_version,
+            )
+        )
+        self.assertNotIn("ctas", self._decrypt_own(chat, v, plain))
+
+        for bad in ([{"label": "", "url": "https://example.com/"}], [{"label": "Visit", "url": ""}]):
+            with self.subTest(bad=bad), self.assertRaisesRegex(InvalidInputError, "Invalid CTA"):
+                chat.encrypt_message(
+                    EncryptMessageParams(
+                        v["event_conversation_id"],
+                        "bad",
+                        conversation_key=key,
+                        conversation_key_version=key_version,
+                        ctas=bad,
+                    )
+                )
+
     def test_quick_reply_typed_dicts_build_the_sent_shape(self):
         from chat_xdk import (
             QuickReply,

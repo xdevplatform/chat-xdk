@@ -1138,6 +1138,32 @@ public final class Types {
     }
 
     /**
+     * A call-to-action button (label plus URL) attached to a text message. The JSON shape matches
+     * the {@code ctas} entries of decrypted text content, so a received value converts with
+     * {@code new ObjectMapper().treeToValue(node, CallToAction.class)} and can be sent back
+     * unchanged.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static final class CallToAction {
+        /** Display label shown on the button. */
+        @JsonProperty("label")
+        public String label;
+
+        /** Target URL opened when the button is tapped. */
+        @JsonProperty("url")
+        public String url;
+
+        /** An empty CTA, for a JSON mapper to fill. */
+        public CallToAction() {}
+
+        /** Create a call-to-action button with its display label and target URL. */
+        public CallToAction(String label, String url) {
+            this.label = label;
+            this.url = url;
+        }
+    }
+
+    /**
      * Parameters for {@link Chat#encryptMessage}.
      *
      * <p>The constructor takes the required fields; identity and key overrides
@@ -1182,6 +1208,9 @@ public final class Types {
 
         /** Optional quick reply: a request offering options, or a response selecting one. */
         public QuickReply quickReply;
+
+        /** Optional call-to-action buttons (label plus URL) attached to the message. */
+        public List<CallToAction> ctas;
 
         /** Whether to send a push notification. Defaults to true. */
         public Boolean shouldNotify;
@@ -1352,6 +1381,9 @@ public final class Types {
 
         /** Optional quick reply: a request offering options, or a response selecting one. */
         public QuickReply quickReply;
+
+        /** Optional call-to-action buttons (label plus URL) attached to the message. */
+        public List<CallToAction> ctas;
 
         /** Whether to send a push notification. Defaults to true. */
         public Boolean shouldNotify;

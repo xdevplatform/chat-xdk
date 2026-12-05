@@ -90,6 +90,16 @@ class QuickReply(TypedDict, total=False):
     request: QuickReplyRequest
     response: QuickReplyResponse
 
+class CallToAction(TypedDict):
+    """A call-to-action button (label plus URL) attached to a text message.
+
+    The ``ctas`` list of decrypted text content has this shape, so received
+    values can be sent back unchanged.
+    """
+
+    label: str
+    url: str
+
 class GroupText(TypedDict, total=False):
     """A group title or description as a received event carries it.
 
@@ -416,6 +426,7 @@ class EncryptMessageParams:
     entities: Optional[list[tuple[int, int, str]]]
     attachments: Optional[list[dict]]
     quick_reply: Optional[QuickReply]
+    ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
     def __init__(
@@ -430,6 +441,7 @@ class EncryptMessageParams:
         entities: Optional[list[tuple[int, int, str]]] = None,
         attachments: Optional[list[dict]] = None,
         quick_reply: Optional[QuickReply] = None,
+        ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
     ) -> None: ...
@@ -484,6 +496,7 @@ class EncryptReplyParams:
     reply_to_attachments: Optional[list[dict]]
     reply_to_attachment_id: Optional[str]
     quick_reply: Optional[QuickReply]
+    ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
     def __init__(
@@ -508,6 +521,7 @@ class EncryptReplyParams:
         reply_to_attachments: Optional[list[dict]] = None,
         reply_to_attachment_id: Optional[str] = None,
         quick_reply: Optional[QuickReply] = None,
+        ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
     ) -> None: ...

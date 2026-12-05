@@ -29,7 +29,12 @@
     `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
     and automatic missing-key resolution in `decrypt_events`
     (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
-
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
+  optional `ctas` (`CallToAction` buttons with `label` and `url`) to
+  `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text
+  content's `ctas` shape (and typing `TextContent.CTAs` in Go and
+  `MessageContent.ctas` in TypeScript). Rejects entries with missing or empty
+  `label` or `url` with `InvalidInput`.
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
   (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
   and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo

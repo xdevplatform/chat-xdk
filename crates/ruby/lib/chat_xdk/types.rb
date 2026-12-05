@@ -1190,6 +1190,35 @@ module ChatXdk
     end
   end
 
+  # A call-to-action button (label plus URL) attached to a text message.
+  # Deserializes from a decrypted event's ctas Hash entry via {.from_h}.
+  class CallToAction
+    attr_accessor :label, :url
+
+    def initialize(label: nil, url: nil)
+      @label = label
+      @url = url
+    end
+
+    def self.from_h(hash)
+      return nil if hash.nil?
+      return hash if hash.is_a?(self)
+      raise ArgumentError, "expected Hash or CallToAction" unless hash.is_a?(Hash)
+
+      new(
+        label: hash.key?("label") ? hash["label"] : hash[:label],
+        url: hash.key?("url") ? hash["url"] : hash[:url]
+      )
+    end
+
+    def to_h
+      h = {}
+      h["label"] = @label unless @label.nil?
+      h["url"] = @url unless @url.nil?
+      h
+    end
+  end
+
   # --- Params classes ---
 
   # Parameters for {Chat#set_identity}.
@@ -1246,7 +1275,7 @@ module ChatXdk
   class EncryptMessageParams
     attr_accessor :conversation_id, :text, :sender_id, :signing_key_version,
                   :conversation_key, :conversation_key_version, :entities,
-                  :attachments, :quick_reply, :should_notify, :ttl_msec
+                  :attachments, :quick_reply, :ctas, :should_notify, :ttl_msec
 
     def initialize(
       conversation_id:,
@@ -1258,6 +1287,7 @@ module ChatXdk
       entities: nil,
       attachments: nil,
       quick_reply: nil,
+      ctas: nil,
       should_notify: nil,
       ttl_msec: nil
     )
@@ -1270,6 +1300,7 @@ module ChatXdk
       @entities = entities
       @attachments = attachments
       @quick_reply = quick_reply
+      @ctas = ctas
       @should_notify = should_notify
       @ttl_msec = ttl_msec
     end
@@ -1329,7 +1360,7 @@ module ChatXdk
                   :reply_to_sequence_id, :reply_to_message_id, :reply_to_sender_id,
                   :reply_to_text, :entities, :attachments, :reply_to_entities,
                   :reply_to_attachments, :reply_to_attachment_id, :quick_reply,
-                  :should_notify, :ttl_msec
+                  :ctas, :should_notify, :ttl_msec
 
     def initialize(
       conversation_id:,
@@ -1351,6 +1382,7 @@ module ChatXdk
       reply_to_attachments: nil,
       reply_to_attachment_id: nil,
       quick_reply: nil,
+      ctas: nil,
       should_notify: nil,
       ttl_msec: nil
     )
@@ -1373,6 +1405,7 @@ module ChatXdk
       @reply_to_attachments = reply_to_attachments
       @reply_to_attachment_id = reply_to_attachment_id
       @quick_reply = quick_reply
+      @ctas = ctas
       @should_notify = should_notify
       @ttl_msec = ttl_msec
     end

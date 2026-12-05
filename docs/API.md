@@ -2031,7 +2031,7 @@ idiom): `conversation_id` and `text`. Everything else is an optional override:
   (`Uint8Array` in JS, `bytes` in Python, `[]byte` in Go, `byte[]` in
   JVM/.NET) from `prepare_conversation_key_change()` /
   `decrypt_conversation_key()`.
-- `entities`, `attachments`, `quick_reply`, `should_notify` (defaults to true), `ttl_msec`.
+- `entities`, `attachments`, `quick_reply`, `ctas`, `should_notify` (defaults to true), `ttl_msec`.
 
 An omitted value and its explicit equivalent produce byte-identical signed
 output for the same logical inputs (Rust: `params.with_identity(…)` /
@@ -2119,6 +2119,8 @@ banner/favicon preview images), and post descriptors — see
 The `quick_reply` parameter attaches a quick-reply request (selectable
 options) or response (the selected option) — see
 [QuickReply](#quickreply).
+The `ctas` parameter attaches call-to-action buttons (label plus URL) — see
+[CallToAction](#calltoaction).
 **Temporary restriction:** `encrypt_message` and `encrypt_reply` reject
 attachment lists that current first-party clients cannot render — multiple
 attachments are allowed only when every one is image/gif/video media
@@ -3557,7 +3559,7 @@ type MessageContent =
       forwardedMessage?: unknown;
       sentFrom?: string | number;
       quickReply?: QuickReply;
-      ctas?: unknown[];
+      ctas?: CallToAction[];
     }
   | { contentType: 'reaction'; emoji: string; targetMessageSequenceId: string; targetAttachmentId?: string }
   | { contentType: 'reactionRemoved'; emoji: string; targetMessageSequenceId: string; targetAttachmentId?: string }
@@ -3887,6 +3889,44 @@ selected.metadata = "m-yes";
 selected.selectedOptionId = "yes";
 EncryptMessageParams p = new EncryptMessageParams(conversationId, "Yes");
 p.quickReply = QuickReply.response(selected);
+```
+
+### CallToAction
+
+The optional `ctas` of `EncryptMessageParams` / `EncryptReplyParams`, and the
+`ctas` of decrypted text content. Each entry is a call-to-action button with a
+display `label` and target `url`. Every binding uses one typed shape for both
+directions, so received values can be passed back to `encrypt_message` /
+`encrypt_reply` unchanged. Omitting `ctas` (or passing an empty list) sends no
+buttons. An entry with an empty or missing `label` or `url` fails with an
+"Invalid CTA" error (`InvalidInput`).
+
+| Binding | Shape | Field casing |
+|---------|-------|--------------|
+| Rust | `CallToAction::new("Visit us", "https://example.com/")` (`label`, `url`) | snake_case |
+| JS/WASM | `CallToAction` (`{ label, url }`) | camelCase |
+| Python | `CallToAction` `TypedDict` (`{"label": ..., "url": ...}`), exported from `chat_xdk` | snake_case keys |
+| Go | `chatxdk.CallToAction` (`Label`, `URL`); `TextContent.CTAs` decodes into `[]CallToAction` | Go field names, snake_case JSON |
+| .NET | `CallToAction` (`Label`, `Url`); decrypted JSON deserializes with `JsonSerializer.Deserialize<List<CallToAction>>` | PascalCase properties, snake_case JSON |
+| JVM | `Types.CallToAction` (`label`, `url`); decrypted JSON converts with `ObjectMapper.treeToValue(node, CallToAction[].class)` | camelCase fields, snake_case JSON |
+| Ruby | `ChatXdk::CallToAction.new(label: ..., url: ...)` / `CallToAction.from_h(hash)` | snake_case keys |
+
+```python
+from chat_xdk import CallToAction, EncryptMessageParams
+
+chat.encrypt_message(EncryptMessageParams(
+    conversation_id,
+    "Visit our help center",
+    ctas=[CallToAction(label="Visit us", url="https://example.com/")],
+))
+```
+
+```typescript
+chat.encryptMessage({
+  conversationId,
+  text: 'Visit our help center',
+  ctas: [{ label: 'Visit us', url: 'https://example.com/' }],
+});
 ```
 
 ### KeyChangeEvent

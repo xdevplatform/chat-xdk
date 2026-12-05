@@ -3239,5 +3239,68 @@ namespace ChatXdk.Tests
                 }));
             Assert.Contains("Invalid quick reply", ex.Message);
         }
+
+        [Fact]
+        public void EncryptMessageAndReply_Ctas_RoundTripThroughDecrypt()
+        {
+            var v = LoadVectors();
+            using var chat = QuickReplyChat(v);
+            var key = Convert.FromBase64String(v.ConversationKeyB64);
+            var sent = new[]
+            {
+                new CallToAction("Visit us", "https://example.com/"),
+                new CallToAction("Help", "https://example.com/help"),
+            };
+            var sentJson = JsonSerializer.Serialize(sent);
+
+            var content = DecryptOwnContent(chat, v, chat.EncryptMessage(
+                new EncryptMessageParams(v.EventConversationId, "Check these links")
+                {
+                    ConversationKey = key,
+                    ConversationKeyVersion = v.EventConversationKeyVersion,
+                    Ctas = sent,
+                }));
+            AssertJsonEqual(sentJson, content.GetProperty("ctas"));
+
+            var received = content.GetProperty("ctas").Deserialize<List<CallToAction>>();
+            Assert.NotNull(received);
+            var resent = DecryptOwnContent(chat, v, chat.EncryptMessage(
+                new EncryptMessageParams(v.EventConversationId, "again")
+                {
+                    ConversationKey = key,
+                    ConversationKeyVersion = v.EventConversationKeyVersion,
+                    Ctas = received,
+                }));
+            AssertJsonEqual(sentJson, resent.GetProperty("ctas"));
+
+            var replyContent = DecryptOwnContent(chat, v, chat.EncryptReply(
+                new EncryptReplyParams(v.EventConversationId, "Reply with CTA", null)
+                {
+                    ConversationKey = key,
+                    ConversationKeyVersion = v.EventConversationKeyVersion,
+                    ReplyToSequenceId = "seq-orig",
+                    ReplyToSenderId = v.EventSenderId,
+                    ReplyToText = "Continue?",
+                    Ctas = sent,
+                }));
+            AssertJsonEqual(sentJson, replyContent.GetProperty("ctas"));
+
+            foreach (var bad in new[]
+            {
+                new CallToAction("", "https://example.com/"),
+                new CallToAction("Visit us", ""),
+            })
+            {
+                var ex = Assert.Throws<ChatXdkException>(() => chat.EncryptMessage(
+                    new EncryptMessageParams(v.EventConversationId, "bad")
+                    {
+                        ConversationKey = key,
+                        ConversationKeyVersion = v.EventConversationKeyVersion,
+                        Ctas = new[] { bad },
+                    }));
+                Assert.Equal(ChatXdkErrorKind.InvalidInput, ex.Kind);
+                Assert.Contains("Invalid CTA", ex.Message);
+            }
+        }
     }
 }

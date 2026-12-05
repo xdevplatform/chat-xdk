@@ -163,7 +163,13 @@ pub fn frame_message_key_event(
     attachments: &[FixtureAttachment],
     signature_version: i32,
 ) -> Result<String, SdkError> {
-    let content = build_message_content(text, None, Some(fixture_attachments(attachments)), None)?;
+    let content = build_message_content(
+        text,
+        None,
+        Some(fixture_attachments(attachments)),
+        None,
+        None,
+    )?;
     let detail = MessageEventDetail::MessageCreateEvent(MessageCreateEvent {
         contents: Some(encrypt_message(message_key, &content)?),
         conversation_key_version: Some(conversation_key_version.to_string()),
@@ -210,7 +216,13 @@ pub fn frame_unencrypted_message_event(
     text: &str,
     attachments: &[FixtureAttachment],
 ) -> Result<String, SdkError> {
-    let content = build_message_content(text, None, Some(fixture_attachments(attachments)), None)?;
+    let content = build_message_content(
+        text,
+        None,
+        Some(fixture_attachments(attachments)),
+        None,
+        None,
+    )?;
     let detail = MessageEventDetail::MessageCreateEvent(MessageCreateEvent {
         contents: Some(content),
         should_notify: Some(true),

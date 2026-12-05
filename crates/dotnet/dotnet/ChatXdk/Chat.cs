@@ -1801,6 +1801,7 @@ namespace ChatXdk
                 ["entities"] = p.Entities != null ? SerialiseEntities(p.Entities) : null,
                 ["attachments"] = p.Attachments,
                 ["quick_reply"] = p.QuickReply,
+                ["ctas"] = p.Ctas,
                 ["should_notify"] = p.ShouldNotify,
                 ["ttl_msec"] = p.TtlMsec,
             };
@@ -1850,6 +1851,7 @@ namespace ChatXdk
                 ["reply_to_attachments"] = p.ReplyToAttachments,
                 ["reply_to_attachment_id"] = p.ReplyToAttachmentId,
                 ["quick_reply"] = p.QuickReply,
+                ["ctas"] = p.Ctas,
                 ["should_notify"] = p.ShouldNotify,
                 ["ttl_msec"] = p.TtlMsec,
             };

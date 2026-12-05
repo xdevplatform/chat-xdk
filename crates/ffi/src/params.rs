@@ -38,6 +38,7 @@ pub(crate) struct FfiEncryptMessageParams {
     pub(crate) entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) attachments: Option<serde_json::Value>,
     pub(crate) quick_reply: Option<serde_json::Value>,
+    pub(crate) ctas: Option<serde_json::Value>,
     pub(crate) should_notify: Option<bool>,
     pub(crate) ttl_msec: Option<i64>,
 }
@@ -90,6 +91,7 @@ pub(crate) struct FfiEncryptReplyParams {
     pub(crate) entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) attachments: Option<serde_json::Value>,
     pub(crate) quick_reply: Option<serde_json::Value>,
+    pub(crate) ctas: Option<serde_json::Value>,
     pub(crate) reply_to_entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) reply_to_attachments: Option<serde_json::Value>,
     #[serde(default)]
