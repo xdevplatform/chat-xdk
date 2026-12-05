@@ -1,8 +1,8 @@
 //! Tests for conversation key ingestion, verification, lookup hooks, and
 //! send-problem recovery.
 
-use super::*;
 use super::conversation_key_store::rest_conversation_id;
+use super::*;
 use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
 use crate::params::RecoverSendParams;
 use crate::protocol::serialization::{base64_decode, base64_encode};
