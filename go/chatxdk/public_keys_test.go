@@ -523,3 +523,89 @@ func TestPrepareCallsReturnTheErrorOfTheHook(t *testing.T) {
 		t.Fatalf("expected the hook's error, got %v", err)
 	}
 }
+
+func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
+	admin := newSessionParty(t, "5001")
+	member := newSignerParty(t, "5002")
+	appOwner := newSignerParty(t, "9001")
+
+	// Unmarshal the API response shape including connected_apps.
+	body, err := json.Marshal(map[string]any{
+		"data": []map[string]any{{
+			"public_key_version":            signerKeyVersion,
+			"public_key":                    member.signingKey.IdentityPublicKey,
+			"signing_public_key":            member.signingKey.PublicKey,
+			"identity_public_key_signature": member.signingKey.IdentityPublicKeySignature,
+			"connected_apps": []map[string]any{{
+				"client_app_id":                 "app-1",
+				"owner_id":                      appOwner.userID,
+				"public_key":                    appOwner.signingKey.IdentityPublicKey,
+				"public_key_version":            signerKeyVersion,
+				"signing_public_key":            appOwner.signingKey.PublicKey,
+				"identity_public_key_signature": appOwner.signingKey.IdentityPublicKeySignature,
+			}},
+			"connected_apps_version":           "3",
+			"connected_apps_binding_signature": "apps-sig",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	var resp struct {
+		Data []PublicKeyRecord `json:"data"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if len(resp.Data) != 1 || len(resp.Data[0].ConnectedApps) != 1 {
+		t.Fatalf("expected connected_apps on unmarshaled PublicKeyRecord, got %+v", resp.Data)
+	}
+
+	if err := admin.chat.AddPublicKeys(map[string][]PublicKeyRecord{
+		admin.userID:  {publicKeyRecordOf(admin)},
+		member.userID: resp.Data,
+	}); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+
+	// Keyless prepare uses stored connected_apps and emits ThirdPartyAppKeys.
+	created, err := admin.chat.PrepareGroupCreate(groupOfTwo())
+	if err != nil {
+		t.Fatalf("PrepareGroupCreate failed: %v", err)
+	}
+	if len(created.ThirdPartyAppKeys) != 1 || created.ThirdPartyAppKeys[0].UserID != appOwner.userID {
+		t.Fatalf("unexpected ThirdPartyAppKeys: %+v", created.ThirdPartyAppKeys)
+	}
+	decrypted, err := appOwner.chat.DecryptConversationKey(created.ThirdPartyAppKeys[0].EncryptedConversationKey)
+	if err != nil {
+		t.Fatalf("app owner DecryptConversationKey failed: %v", err)
+	}
+	if !bytes.Equal(decrypted, created.ConversationKey) {
+		t.Fatalf("app owner decrypted key mismatch")
+	}
+
+	// Slim PublicKeyInput (ConnectedApps == nil) enriches from stored connected_apps.
+	rotated, err := admin.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey},
+	})
+	if err != nil {
+		t.Fatalf("PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(rotated.ThirdPartyAppKeys) != 1 || rotated.ThirdPartyAppKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected slim PublicKeyInput to enrich connected apps, got %+v", rotated.ThirdPartyAppKeys)
+	}
+
+	// Explicit PublicKeyInput with ConnectedApps works without a store.
+	fresh := newSessionParty(t, "5001")
+	memberWithApps := member.publicKey
+	memberWithApps.ConnectedApps = resp.Data[0].ConnectedApps
+	direct, err := fresh.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberWithApps},
+	})
+	if err != nil {
+		t.Fatalf("explicit PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(direct.ThirdPartyAppKeys) != 1 || direct.ThirdPartyAppKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected explicit ConnectedApps to encrypt, got %+v", direct.ThirdPartyAppKeys)
+	}
+}

@@ -458,7 +458,8 @@ interface PreparedConversationChange {
   conversationKey: Uint8Array;      // raw 32-byte key — store locally
   conversationKeyVersion: string;   // timestamp-based version
   conversationParticipantKeys: ConversationParticipantKey[];  // ready to POST
-  actionSignatures: ActionSignature[];                      // ready to POST
+  thirdPartyAppKeys?: ConversationParticipantKey[];           // connected-app owner copies, when present
+  actionSignatures: ActionSignature[];                        // ready to POST
 }
 ```
 
@@ -469,6 +470,7 @@ interface PreparedConversationChange {
     "conversation_key": b"...",              # raw 32 bytes
     "conversation_key_version": "171000...", # timestamp string
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
+    "third_party_app_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present when any participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
 }
 ```
@@ -1881,6 +1883,32 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 
 #### Shared types
 
+**ConnectedApp** — one entry of a user's `connected_apps` array returned by
+`GET /2/users/{id}/public_keys`. Preserved on `PublicKeyRecord`,
+`PublicKeyInput`, and `SigningKeyEntry` (accepting either the API's
+`snake_case` names or `camelCase` in JS). When preparing a new conversation
+key, the SDK encrypts a copy of the key for each connected app's `owner_id`
+and puts those copies in `third_party_app_keys` (field 6 of
+`ConversationKeyChangeEvent`) and `PreparedConversationChange.third_party_app_keys`.
+When a slim `PublicKeyInput` omits `connected_apps`, the SDK fills them in
+from stored public keys (`add_public_keys` / `add_signing_keys` /
+`resolve_public_keys`) when present. On decrypt, `third_party_app_signature`
+events verify against the app owner's `signing_public_key` from the sender's
+`connected_apps`:
+```typescript
+// JS
+interface ConnectedApp {
+  client_app_id?: string | number | null;
+  owner_id?: string | number | null;
+  public_key?: string | null;
+  public_key_version?: string | number | null;
+  signing_public_key?: string | null;
+  identity_public_key_signature?: string | null;
+  // camelCase aliases are also accepted: clientAppId, ownerId, publicKey,
+  // publicKeyVersion, signingPublicKey, identityPublicKeySignature
+}
+```
+
 **SigningKeyEntry** — used by both methods. Every field maps directly to one
 entry of the X API public keys response, so you can pass the API data through
 unchanged:
@@ -1892,6 +1920,9 @@ interface SigningKeyEntry {
   publicKey: string;                  // base64 signing public key ("signing_public_key")
   identityPublicKey: string;          // base64 identity public key ("public_key")
   identityPublicKeySignature: string; // base64 raw r||s binding signature ("identity_public_key_signature")
+  connectedApps?: ConnectedApp[] | null;         // optional; API spelling `connected_apps` also accepted
+  connectedAppsVersion?: string | null;          // optional; API spelling `connected_apps_version` also accepted
+  connectedAppsBindingSignature?: string | null; // optional; API spelling `connected_apps_binding_signature` also accepted
 }
 ```
 ```python
@@ -1902,19 +1933,23 @@ interface SigningKeyEntry {
   "public_key": "BASE64...",                    # signing public key
   "identity_public_key": "BASE64...",
   "identity_public_key_signature": "BASE64...",
+  # optional: "connected_apps": [...], "connected_apps_version": "...",
+  #           "connected_apps_binding_signature": "..."
 }
 ```
 
 The SDK verifies each entry's identity binding (`identityPublicKeySignature`)
-before trusting it for signature verification, so all fields are required.
-In Rust, `SigningKeyEntry::new` takes them in the order above.
+before trusting it for signature verification, so all five core fields are
+required. In Rust, `SigningKeyEntry::new` takes them in the order above, with
+`.with_connected_apps(...)` for connected apps.
 
 **PublicKeyRecord** — one element of the `data` array that
 `GET /2/users/{id}/public_keys` returns. `add_public_keys` takes each user's
 records by user id, and a public-keys hook returns them the same way, so the
-API's response passes through unchanged. The SDK reads four fields, under
-the API's snake_case names or their camelCase forms, takes the version as a
-string or a number, and ignores every other field:
+API's response passes through unchanged. The SDK reads the key fields and
+optional `connected_apps` metadata under the API's snake_case names or their
+camelCase forms, takes versions/ids as strings or numbers, and ignores every
+other field:
 ```typescript
 // JS
 interface PublicKeyRecord {
@@ -1922,6 +1957,9 @@ interface PublicKeyRecord {
   public_key?: string | null;                     // base64 identity public key
   signing_public_key?: string | null;             // base64 signing public key
   identity_public_key_signature?: string | null;  // base64 binding signature
+  connected_apps?: ConnectedApp[] | null;         // connected third-party apps
+  connected_apps_version?: string | number | null;
+  connected_apps_binding_signature?: string | null;
   [field: string]: any;                           // camelCase forms and other fields
 }
 type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
@@ -1930,13 +1968,15 @@ type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<Publi
 ```python
 # Python: records by user id
 {"123": [{"public_key_version": "1", "public_key": "BASE64...",
-          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64..."}]}
+          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64...",
+          "connected_apps": [...]}]}
 ```
-Rust, Go, .NET and the JVM have a `PublicKeyRecord` type with those four
-fields (`PublicKeyRecord::new` in Rust takes them in the order above); in
-Go, .NET and on the JVM it unmarshals from the API's JSON. One record
-becomes one stored signing-key entry: the SDK checks its identity binding
-before it verifies with it or encrypts to it.
+Rust, Go, .NET, JVM, and Ruby have a `PublicKeyRecord` type with these fields
+(`PublicKeyRecord::new` in Rust takes the four core fields in the order above,
+with `.with_connected_apps(...)`); in Go, .NET, and on the JVM it unmarshals
+from the API's JSON. One record becomes one stored signing-key entry (with
+its `connected_apps` preserved): the SDK checks each identity binding before
+it verifies with it or encrypts to it.
 
 **MissingSigningKey** — an entry of a batch result's `missing_signing_keys`:
 the `user_id` of an event's sender and the `public_key_version` its
@@ -3888,6 +3928,7 @@ interface KeyChangeEvent {
   conversationKeyVersion: string;
   verified: boolean;
   conversationParticipantKeys: ConversationParticipantKey[];
+  thirdPartyAppKeys?: ConversationParticipantKey[];
 }
 
 // The same type a prepared change carries in conversationParticipantKeys.

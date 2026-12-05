@@ -30,6 +30,21 @@ pub(crate) fn prepared_change_to_pydict(
     }
     outer.set_item("conversation_participant_keys", participant_keys)?;
 
+    if !result.third_party_app_keys.is_empty() {
+        let app_keys = pyo3::types::PyList::empty(py);
+        for item in &result.third_party_app_keys {
+            let dict = pyo3::types::PyDict::new(py);
+            dict.set_item("user_id", &item.user_id)?;
+            dict.set_item(
+                "encrypted_conversation_key",
+                &item.encrypted_conversation_key,
+            )?;
+            dict.set_item("public_key_version", &item.public_key_version)?;
+            app_keys.append(dict)?;
+        }
+        outer.set_item("third_party_app_keys", app_keys)?;
+    }
+
     outer.set_item(
         "action_signatures",
         action_signatures_to_pylist(py, &result.action_signatures)?,

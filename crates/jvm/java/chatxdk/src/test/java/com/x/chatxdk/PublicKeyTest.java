@@ -466,4 +466,77 @@ class PublicKeyTest {
             assertTrue(directory.calls.isEmpty());
         }
     }
+
+    @Test
+    void connectedAppsAreKeptAndEncryptedOnConversationKeyChange() throws Exception {
+        try (Party admin = session("5001");
+                Party member = new Party("5002");
+                Party appOwner = new Party("9001");
+                Party fresh = session("5001")) {
+            ObjectMapper mapper = new ObjectMapper();
+            SigningKeyEntry m = member.signingKey;
+            SigningKeyEntry a = appOwner.signingKey;
+            String json = String.format(
+                    "{\n"
+                            + "  \"public_key_version\": \"%s\",\n"
+                            + "  \"public_key\": \"%s\",\n"
+                            + "  \"signing_public_key\": \"%s\",\n"
+                            + "  \"identity_public_key_signature\": \"%s\",\n"
+                            + "  \"connected_apps\": [{\n"
+                            + "    \"client_app_id\": \"app-1\",\n"
+                            + "    \"owner_id\": \"%s\",\n"
+                            + "    \"public_key\": \"%s\",\n"
+                            + "    \"public_key_version\": \"%s\",\n"
+                            + "    \"signing_public_key\": \"%s\",\n"
+                            + "    \"identity_public_key_signature\": \"%s\"\n"
+                            + "  }],\n"
+                            + "  \"connected_apps_version\": \"3\",\n"
+                            + "  \"connected_apps_binding_signature\": \"apps-sig\"\n"
+                            + "}",
+                    m.publicKeyVersion,
+                    m.identityPublicKey,
+                    m.publicKey,
+                    m.identityPublicKeySignature,
+                    appOwner.userId,
+                    a.identityPublicKey,
+                    a.publicKeyVersion,
+                    a.publicKey,
+                    a.identityPublicKeySignature);
+            PublicKeyRecord memberRecord = mapper.readValue(json, PublicKeyRecord.class);
+            assertNotNull(memberRecord.connectedApps);
+            assertEquals(1, memberRecord.connectedApps.size());
+
+            Map<String, List<PublicKeyRecord>> records = new LinkedHashMap<>();
+            records.put(admin.userId, listOf(recordOf(admin)));
+            records.put(member.userId, listOf(memberRecord));
+            admin.chat.addPublicKeys(records);
+
+            // Keyless prepare carries stored connected apps into thirdPartyAppKeys.
+            PreparedConversationChange created = admin.chat.prepareGroupCreate(
+                    new GroupCreateParams(listOf(), GROUP, listOf("5001", "5002"), listOf("5001")));
+            assertNotNull(created.thirdPartyAppKeys);
+            assertEquals(1, created.thirdPartyAppKeys.size());
+            assertEquals(appOwner.userId, created.thirdPartyAppKeys.get(0).userId);
+            assertArrayEquals(
+                    created.conversationKey,
+                    appOwner.chat.decryptConversationKey(created.thirdPartyAppKeys.get(0).encryptedConversationKey));
+
+            // Slim PublicKeyInput enriches from stored connected apps.
+            PreparedConversationChange rotated = admin.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)));
+            assertNotNull(rotated.thirdPartyAppKeys);
+            assertEquals(1, rotated.thirdPartyAppKeys.size());
+            assertEquals(appOwner.userId, rotated.thirdPartyAppKeys.get(0).userId);
+
+            // Explicit PublicKeyInput with connectedApps works without a store.
+            PublicKeyInput memberWithApps = new PublicKeyInput(
+                    member.publicKey.userId, member.publicKey.identityPublicKey, member.publicKey.publicKeyVersion)
+                    .withConnectedApps(memberRecord.connectedApps);
+            PreparedConversationChange direct = fresh.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, memberWithApps)));
+            assertNotNull(direct.thirdPartyAppKeys);
+            assertEquals(1, direct.thirdPartyAppKeys.size());
+            assertEquals(appOwner.userId, direct.thirdPartyAppKeys.get(0).userId);
+        }
+    }
 }

@@ -475,7 +475,19 @@ class GroupText(TypedDict, total=False):
     raw: str
 
 
-class SigningKeyEntry(TypedDict):
+class ConnectedApp(TypedDict, total=False):
+    """One connected-app entry from ``GET /2/users/:id/public_keys``
+    (``connected_apps``)."""
+
+    client_app_id: Union[str, int]
+    owner_id: Union[str, int]
+    public_key: str
+    public_key_version: Union[str, int]
+    signing_public_key: str
+    identity_public_key_signature: str
+
+
+class SigningKeyEntry(TypedDict, total=False):
     """A participant's signing key, as ``GET /2/users/:id/public_keys``
     returns it, for verifying the events they sign."""
 
@@ -484,14 +496,18 @@ class SigningKeyEntry(TypedDict):
     public_key: str
     identity_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: str
+    connected_apps_binding_signature: str
 
 
-class PublicKeyInput(TypedDict):
+class PublicKeyInput(TypedDict, total=False):
     """A participant's identity key, to encrypt a new conversation key to."""
 
     user_id: str
     identity_public_key: str
     public_key_version: str
+    connected_apps: list[ConnectedApp]
 
 
 class PublicKeyRecord(TypedDict, total=False):
@@ -500,14 +516,17 @@ class PublicKeyRecord(TypedDict, total=False):
     ``set_resolve_public_keys`` returns, by user id.
 
     ``public_key`` is the identity key and ``signing_public_key`` the signing
-    key at ``public_key_version``. A record may hold other keys, such as
-    ``juicebox_config``; they are ignored. A record without a key version,
-    an identity key or a signing key is left out."""
+    key at ``public_key_version``. ``connected_apps`` metadata is preserved;
+    any other keys, such as ``juicebox_config``, are ignored. A record without
+    a key version, an identity key or a signing key is left out."""
 
     public_key_version: Union[str, int]
     public_key: str
     signing_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: Union[str, int]
+    connected_apps_binding_signature: str
 
 
 # The hook ``Chat.set_resolve_public_keys`` takes: called with user ids, it
@@ -710,6 +729,7 @@ class PreparedConversationChange(TypedDict, total=False):
     conversation_key: bytes
     conversation_key_version: str
     conversation_participant_keys: list[ConversationParticipantKey]
+    third_party_app_keys: list[ConversationParticipantKey]
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
@@ -902,6 +922,7 @@ __all__ = [
     "PublicKeyRegistrationPayload",
     "PublicKeys",
     "CallToAction",
+    "ConnectedApp",
     "QuickReply",
     "QuickReplyOption",
     "QuickReplyOptionsRequest",
