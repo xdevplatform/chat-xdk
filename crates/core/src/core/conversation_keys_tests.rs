@@ -663,7 +663,10 @@ fn recover_send_out_of_date_rejects_stale_after_prepared_key_without_mutating_ca
         )
         .unwrap_err();
     assert!(matches!(err2, SdkError::InvalidState(_)));
-    assert!(!charlie.core.cache_keys.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!charlie
+        .core
+        .cache_keys
+        .load(std::sync::atomic::Ordering::Relaxed));
     assert!(charlie.core.cached_key_for("100:200", "4500").is_none());
 }
 
