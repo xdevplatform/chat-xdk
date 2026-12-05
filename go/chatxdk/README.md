@@ -180,8 +180,10 @@ With a hook set:
 Setting a hook turns the key cache on (`SetCacheKeys`). An error the hook
 returns is returned by the call that ran it. A lookup is not repeated for a
 minute: a user the hook was called for and whose key did not arrive is left
-out of the next calls until then. No other method calls the hook:
-`DecryptEvent` verifies with the keys the chat has stored.
+out of the next calls until then. `AddConversationKeys`, `RecoverSend`, and
+cold-cache sends (when `SetResolveConversationKeys` is also set and fetches
+records with missing signer keys) also call the hook; `DecryptEvent` verifies
+with the keys the chat has stored.
 
 Without a hook, the same steps are calls of their own:
 
@@ -220,7 +222,10 @@ recovery, err := chat.RecoverSend(chatxdk.RecoverSendParams{
 
 The hook receives the REST id (`A-B` for 1:1, `g…` for groups) while signing
 and the key cache stay on canonical `A:B`. Use `AddConversationKeys(records)`
-to verify and cache records directly.
+to verify and cache records directly: v6+ verified keys are send-eligible,
+while historical pre-v6 keys are cached for decryption only (unless they
+downgrade an established v6+ sequence floor); sending and `RecoverSend`
+require v6+.
 
 ### Many users, many conversations
 

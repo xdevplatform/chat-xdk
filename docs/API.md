@@ -281,17 +281,22 @@ unset or empty key fields and fall back to the chat's opt-in session stores:
   is given, by key version:
 
   - the key of each key change whose signature verified, from
-    `decrypt_events` and from `decrypt_event`;
+    `decrypt_events` and from `decrypt_event` (send-eligible);
+  - the key of each v6+ key change verified by `add_conversation_keys` or
+    `recover_send` (send-eligible), and historical pre-v6 key changes
+    accepted by `add_conversation_keys` as decrypt-only (subject to the
+    conversation's verified v6+ signature-version floor);
   - the key each prepare call makes: `prepare_conversation_key_change`,
     `prepare_group_create`, `prepare_group_members_change` and
-    `prepare_group_members_remove`.
+    `prepare_group_members_remove` (send-eligible).
 
   A call that omits its conversation key reads it from the cache. The
   `encrypt_*` methods, the group title and description prepares and
-  `prepare_group_avatar_change` use the conversation's newest key.
-  `decrypt_event`, `decrypt_file` and `file_decryptor` use the key at the
-  version the event names, so a message under an older key still decrypts.
-  Disabling clears the cache; the cached keys zeroize on drop.
+  `prepare_group_avatar_change` use the conversation's newest send-eligible
+  key (never a decrypt-only pre-v6 key). `decrypt_event`, `decrypt_file` and
+  `file_decryptor` use the key at the version the event names, so a message
+  under an older or historical pre-v6 key still decrypts. Disabling clears
+  the cache; the cached keys zeroize on drop.
 
   `extract_conversation_keys` never feeds the cache: that method adopts
   every decryptable key without signature checks, and the cache holds
@@ -1577,13 +1582,13 @@ each user's records, by user id; leave out a user it has nothing for.
 
 | | Set it | Calls that use it |
 |---|---|---|
-| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync` |
-| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync` |
-| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events` and the four prepare calls |
-| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents` and the four prepare calls |
-| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents` and the four prepare calls |
-| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events` and the four prepare calls |
-| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events` and the four prepare calls |
+| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `resolveConversationKeys` fetches records with missing signer keys |
+| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `ResolveConversationKeys` fetches records with missing signer keys |
+| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents`, the four prepare calls, `AddConversationKeys`, `RecoverSend`, and cold-cache sends when `SetResolveConversationKeys` is also set |
+| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
+| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 
 In JS and .NET the hook is asynchronous, so only the `Async` methods call
 it; the methods without `Async` never do. In the other languages the hook

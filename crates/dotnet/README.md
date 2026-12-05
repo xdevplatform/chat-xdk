@@ -153,11 +153,13 @@ var created = await chat.PrepareGroupCreateAsync(
     new GroupCreateParams(groupId, memberIds, adminIds));
 ```
 
-- Only `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
-  `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync` and
-  `PrepareGroupMembersRemoveAsync` call the hook, at most once per call. An
-  exception it throws is thrown by that call. The synchronous methods never
-  call it.
+- `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
+  `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`,
+  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and the cold-cache
+  send/file/group-metadata `*Async` wrappers (when `ResolveConversationKeys`
+  fetches records whose signer's public key is missing) call the hook. An
+  exception it throws is thrown by that call. Synchronous methods (including
+  `AddConversationKeys` and `RecoverSend`) never call it.
 - Setting a hook turns the key cache on (`SetCacheKeys(true)`).
 - `page.MissingSigningKeys` lists, by event index, the user id and key
   version of each signing key the page still lacks. A lookup that did not
@@ -202,7 +204,10 @@ var recovery = await chat.RecoverSendAsync(
   `EncryptEditAsync`, `EncryptFileAsync`, `FileEncryptorAsync`,
   `PrepareGroupTitleChangeAsync`, `PrepareGroupDescriptionChangeAsync`, and
   `PrepareGroupAvatarChangeAsync`.
-- `chat.AddConversationKeys(records)` verifies and caches records directly.
+- `chat.AddConversationKeys(records)` verifies and caches records directly:
+  v6+ verified keys are send-eligible, while historical pre-v6 keys are cached
+  for decryption only (unless they downgrade an established v6+ sequence
+  floor); sending and `RecoverSend` / `RecoverSendAsync` require v6+.
 
 ### Many users, many conversations
 

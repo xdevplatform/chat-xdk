@@ -199,11 +199,14 @@ const group = await chat.prepareGroupCreateAsync({
 - The hook takes user ids and returns, or resolves to, each user's records
   by user id. Leave out a user it has nothing for. What it throws rejects
   the call that asked.
-- Only five methods call the hook: `decryptEventsAsync`,
+- The hook is called by `decryptEventsAsync`,
   `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
-  `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync`.
-  Each returns a Promise of what the method it is named after returns. The
-  other methods never call it.
+  `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`,
+  `recoverSendAsync`, and the cold-cache send/file/group-metadata `*Async`
+  wrappers when `resolveConversationKeys` fetches records whose signer's
+  public key is missing. Each returns a Promise of what the method it is
+  named after returns. Synchronous methods (including `addConversationKeys`
+  and `recoverSend`) never call it.
 - `decryptEventsAsync` calls the hook only when it is passed no
   `signingKeys`, and the prepare methods only when they are passed no
   `publicKeys`.
@@ -283,7 +286,10 @@ const recovery = await chat.recoverSendAsync({
   `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
   `prepareGroupAvatarChangeAsync`. `decryptEventsAsync` also resolves missing
   conversation keys automatically.
-- `chat.addConversationKeys(records)` verifies and caches records directly.
+- `chat.addConversationKeys(records)` verifies and caches records directly:
+  v6+ verified keys are send-eligible, while historical pre-v6 keys are cached
+  for decryption only (unless they downgrade an established v6+ sequence
+  floor); sending and `recoverSend` / `recoverSendAsync` require v6+.
 
 ### Many users, many conversations
 

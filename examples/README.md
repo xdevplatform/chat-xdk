@@ -138,7 +138,7 @@ Register a conversation-keys hook backed by
 interpolates `conversationId` straight into the endpoint path with no `:` → `-`
 conversion, while signing and the key cache stay on canonical `A:B`. When the
 server rejects a send with `ConversationKeyOutOfDate` or
-`ConversationKeyNotFound`, call `recoverSend` (`recoverSendAsync` /
+`RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
 `RecoverSendAsync` in JS and .NET) to refresh or rotate the key.
 
 | Language | Set the hook | Cold-cache send / recovery |

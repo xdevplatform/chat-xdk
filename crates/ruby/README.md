@@ -140,7 +140,10 @@ recovery = chat.recover_send(
 
 The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while
 signing and the key cache stay on canonical `A:B`. Use
-`add_conversation_keys(records)` to verify and cache records directly.
+`add_conversation_keys(records)` to verify and cache records directly: v6+
+verified keys are send-eligible, while historical pre-v6 keys are cached for
+decryption only (unless they downgrade an established v6+ sequence floor);
+sending and `recover_send` require v6+.
 
 ## API
 

@@ -185,7 +185,9 @@ created = chat.prepare_group_create(
   they are passed no `public_keys`, call the hook for the members who have
   no stored key.
 
-No other method calls the hook: `decrypt_event` fetches no keys.
+- `add_conversation_keys`, `recover_send`, and cold-cache sends (when
+  `set_resolve_conversation_keys` is also set and fetches records with missing
+  signer keys) also call the hook. `decrypt_event` fetches no keys.
 
 The hook is called with a list of user ids and returns a dict from user id
 to that user's records, leaving out a user it has nothing for. A record is
@@ -246,7 +248,10 @@ recovery = chat.recover_send(
 
 The hook receives the REST id (`A-B` for 1:1, `g…` for groups) while signing
 and the key cache stay on canonical `A:B`. Use `add_conversation_keys(records)`
-to verify and cache records directly.
+to verify and cache records directly: v6+ verified keys are send-eligible,
+while historical pre-v6 keys are cached for decryption only (unless they
+downgrade an established v6+ sequence floor); sending and `recover_send`
+require v6+.
 
 ### Many users, many conversations
 

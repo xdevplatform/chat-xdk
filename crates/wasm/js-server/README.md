@@ -123,10 +123,12 @@ const result = await chat.decryptEventsAsync({ events });
 The hook also supplies the keys a new conversation key is encrypted to:
 `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
 `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync` need no
-`publicKeys`, only the members' user ids. Only these five `Async` methods
-call the hook. Setting it turns the key cache on, and a lookup that did not
-bring a key is not repeated for a minute. `setResolvePublicKeys` sets or
-removes the hook on a chat that exists. See
+`publicKeys`, only the members' user ids. `recoverSendAsync` and the
+cold-cache send/file/group-metadata `*Async` wrappers (when
+`resolveConversationKeys` fetches records with missing signer keys) also call
+it; synchronous methods never do. Setting it turns the key cache on, and a
+lookup that did not bring a key is not repeated for a minute.
+`setResolvePublicKeys` sets or removes the hook on a chat that exists. See
 ["Other users' public keys"](../js/README.md#other-users-public-keys) in the
 `@xdevplatform/chat-xdk` README, which also covers `missingPublicKeys` and
 `addPublicKeys` for fetching the keys without a hook.
@@ -147,6 +149,10 @@ wrappers (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
 `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
 `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
 `prepareGroupDescriptionChangeAsync`, `prepareGroupAvatarChangeAsync`).
+`addConversationKeys(records)` caches v6+ verified keys as send-eligible and
+historical pre-v6 keys as decrypt-only (subject to the conversation's verified
+v6+ sequence floor); sending and `recoverSend` / `recoverSendAsync` require
+v6+.
 
 ## Many users, many conversations
 
