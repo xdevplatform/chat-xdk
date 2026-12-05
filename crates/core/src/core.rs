@@ -74,16 +74,19 @@ pub struct ChatCore {
     /// below an earlier one in its conversation as a downgrade, so none this
     /// instance signs goes below it.
     key_change_signature_floor: std::sync::RwLock<HashMap<String, i32>>,
+    /// Per canonical conversation id, the earliest verified `sequence_id` seen
+    /// for each v6+ `signature_version`. Rejects newer-sequence signature
+    /// version downgrades while allowing older-sequence historical backfill.
+    ckce_verified_floor: std::sync::RwLock<HashMap<String, BTreeMap<i32, i64>>>,
     /// User id of this instance's owner, set by [`Self::set_identity`] and
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
     /// Whether the conversation-key cache is enabled (off by default).
     cache_keys: std::sync::atomic::AtomicBool,
-    /// Per-conversation cache of conversation keys, by key version. A key
-    /// enters from a key change whose signature verified, or from a key
-    /// change this instance prepared, never from an adopted-but-unverified
-    /// key change.
-    conversation_key_cache: std::sync::RwLock<HashMap<String, BTreeMap<u64, XChatConversationKey>>>,
+    /// Per-conversation cache of conversation keys, by key version. Keys from
+    /// verified v6+ key changes or locally prepared key changes are eligible
+    /// for sending and decrypting; historical pre-v6 keys are decrypt-only.
+    conversation_key_cache: std::sync::RwLock<HashMap<String, BTreeMap<u64, CachedKeyEntry>>>,
     /// Caller-supplied signing keys used when a decrypt call omits them.
     /// Populated only by [`Self::set_signing_keys`] and
     /// [`Self::add_signing_keys`] — never from event contents.
@@ -102,6 +105,16 @@ pub struct ChatCore {
     conversation_key_lookups: std::sync::Mutex<conversation_key_store::ConversationKeyLookups>,
     /// The hook [`Self::set_resolve_conversation_keys`] set.
     resolve_conversation_keys: std::sync::RwLock<Option<ResolveConversationKeys>>,
+}
+
+/// One cached conversation-key entry.
+///
+/// Keys with `send_eligible == false` come from historical pre-v6 key changes
+/// and are available for decryption only.
+#[derive(Clone)]
+struct CachedKeyEntry {
+    key: XChatConversationKey,
+    send_eligible: bool,
 }
 
 /// A cached conversation key with its version.
@@ -133,6 +146,7 @@ impl ChatCore {
             reject_unverified: std::sync::atomic::AtomicBool::new(true),
             conversation_key_high_water: std::sync::RwLock::new(HashMap::new()),
             key_change_signature_floor: std::sync::RwLock::new(HashMap::new()),
+            ckce_verified_floor: std::sync::RwLock::new(HashMap::new()),
             owner_user_id: std::sync::RwLock::new(None),
             cache_keys: std::sync::atomic::AtomicBool::new(false),
             conversation_key_cache: std::sync::RwLock::new(HashMap::new()),

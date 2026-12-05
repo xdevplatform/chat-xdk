@@ -11,9 +11,12 @@
     hook receives REST conversation ids (`A-B` for 1:1, `g…` for groups) and
     requested key versions (`[]` for latest), while signing and the key cache
     stay on the canonical colon form (`A:B`); `add_conversation_keys`
-    atomically parses, decrypts, and verifies v6+ plaintext-key signatures on
-    every `ConversationKeyRecord`, rejecting tampered/mismatched records and
-    enforcing monotonic per-conversation high-water marks.
+    atomically parses, decrypts, and verifies every `ConversationKeyRecord`
+    (v6+ verified keys enter as send-eligible and advance monotonic
+    per-conversation high-water marks and signature-version floors; historical
+    pre-v6 keys are accepted for decryption only unless they downgrade a
+    verified signature-version floor, while sending and `recover_send` require
+    v6+).
   - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
     with typed `SendProblem` (`conversation_key_out_of_date`,
     `recipient_key_changed`; camelCase in JS) and `SendRecoveryAction`

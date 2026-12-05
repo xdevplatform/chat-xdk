@@ -3,10 +3,13 @@
 //!
 //! Every `encoded_event` in a [`ConversationKeyRecord`] is treated as untrusted
 //! input: parsed with the bounded Thrift decoder, matched against any outer
-//! `conversation_id` / `key_version`, decrypted with this instance's loaded
-//! identity key, and strictly verified against a plaintext-key signature (v6+)
-//! from an identity-bound stored signing key before entering the cache or
-//! advancing the monotonic high-water mark.
+//! `conversation_id` / `key_version`, and decrypted with this instance's loaded
+//! identity key. Key changes signed at v6+ are verified against an
+//! identity-bound stored signing key before entering the cache as send-eligible
+//! and advancing the monotonic high-water mark and signature-version floor.
+//! Historical pre-v6 key changes are accepted by `add_conversation_keys` for
+//! decryption only when they do not violate the conversation's verified
+//! signature-version floor; sending and `recover_send` require v6+.
 
 use super::decrypt::conversation_of;
 use super::*;
@@ -82,6 +85,23 @@ fn is_numeric_user_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn is_one_to_one_conversation(canonical_conv_id: &str) -> bool {
+    matches!(
+        canonical_conv_id.split_once(':'),
+        Some((a, b)) if is_numeric_user_id(a) && is_numeric_user_id(b)
+    )
+}
+
+struct VerifiedConversationKey {
+    canonical_conv_id: String,
+    version: String,
+    version_num: u64,
+    key: XChatConversationKey,
+    sequence_id: Option<i64>,
+    signature_version: i32,
+    send_eligible: bool,
+}
+
 /// Format a canonical conversation id (`A:B` or `g…`) for REST paths such as
 /// `GET /2/chat/conversations/:id/keys` (`A-B` or `g…`).
 pub(crate) fn rest_conversation_id(id: &str) -> String {
@@ -138,12 +158,14 @@ impl ChatCore {
     ///
     /// An empty slice is a no-op (`Ok(())`). Otherwise every record's
     /// `encoded_event` is parsed with the bounded Thrift decoder, checked
-    /// against any outer `conversation_id` / `key_version`, decrypted with
-    /// this identity's private key, and verified against a stored
-    /// identity-bound signing key (fetching missing signer public keys through
-    /// `resolve_public_keys` when set). If any record fails validation,
-    /// decryption, or signature verification, an error is returned and no
-    /// record from the call is cached.
+    /// against any outer `conversation_id` / `key_version`, and decrypted with
+    /// this identity's private key. Key changes signed at v6+ are verified
+    /// against a stored identity-bound signing key (fetching missing signer
+    /// public keys through `resolve_public_keys` when set) and cached as
+    /// send-eligible. Historical pre-v6 key changes are accepted for decryption
+    /// only unless they downgrade a conversation's verified signature-version
+    /// floor. If any record fails validation, decryption, or signature checks,
+    /// an error is returned and no record from the call is cached.
     pub fn add_conversation_keys(&self, records: &[ConversationKeyRecord]) -> Result<(), SdkError> {
         if records.is_empty() {
             return Ok(());
@@ -154,12 +176,22 @@ impl ChatCore {
                 self.add_public_keys(&resolve_pk(&missing_signers));
             }
         }
-        let verified = self.verify_conversation_key_records(records)?;
+        let verified = self.verify_conversation_key_records(records, true)?;
         self.set_cache_keys(true);
-        for (canonical_conv_id, event_version, key) in verified {
-            self.record_verified_key(&canonical_conv_id, &event_version, &key);
-            self.clear_conversation_key_lookup(&canonical_conv_id, Some(&event_version));
-            self.clear_conversation_key_lookup(&canonical_conv_id, None);
+        for rec in verified {
+            if rec.send_eligible {
+                self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                self.record_verified_ckce_floor(
+                    &rec.canonical_conv_id,
+                    rec.sequence_id,
+                    rec.signature_version,
+                );
+                self.clear_conversation_key_lookup(&rec.canonical_conv_id, Some(&rec.version));
+                self.clear_conversation_key_lookup(&rec.canonical_conv_id, None);
+            } else {
+                self.cache_decrypt_only_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                self.clear_conversation_key_lookup(&rec.canonical_conv_id, Some(&rec.version));
+            }
         }
         Ok(())
     }
@@ -183,6 +215,20 @@ impl ChatCore {
             else {
                 continue;
             };
+            // Pre-v6 group key changes cannot be verified by recipients because
+            // the backend trims participant entries per reader.
+            if let Some(sig_ver) = signature_version(&parsed)
+                .filter(|&v| v < crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION)
+            {
+                let is_dm = parsed
+                    .conversation_id
+                    .as_deref()
+                    .map(canonical_event_conversation_id)
+                    .is_some_and(|c| is_one_to_one_conversation(c.as_ref()));
+                if !is_dm || sig_ver < crate::signatures::MIN_SIGNATURE_VERSION {
+                    continue;
+                }
+            }
             let Some(sender) = parsed.sender_id.as_deref().filter(|s| !s.is_empty()) else {
                 continue;
             };
@@ -203,12 +249,13 @@ impl ChatCore {
         self.missing_public_keys_among(&missing)
     }
 
-    /// Strictly validate, decrypt, and verify every record in `records` without
-    /// mutating the key cache or high-water marks.
+    /// Validate, decrypt, and verify every record in `records` without
+    /// mutating the key cache, high-water marks, or signature-version floor.
     fn verify_conversation_key_records(
         &self,
         records: &[ConversationKeyRecord],
-    ) -> Result<Vec<(String, String, XChatConversationKey)>, SdkError> {
+        allow_historical_pre_v6: bool,
+    ) -> Result<Vec<VerifiedConversationKey>, SdkError> {
         let signing_keys = self.checked_signing_keys(&[]);
         let mut verified = Vec::with_capacity(records.len());
 
@@ -292,51 +339,184 @@ impl ChatCore {
                 )));
             };
 
-            // Enforce v6+ plaintext-key signature verification.
-            let sig_version = signature_version(&parsed);
-            if sig_version.is_none_or(|v| v < crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION) {
-                return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                    "Conversation key record {index}: signature version {sig_version:?} is below minimum required version {}",
-                    crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION
-                ))));
-            }
+            let seq = parsed
+                .sequence_id
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok());
 
-            let ckey_b64 = zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(ckey.encoded()));
-            match self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64)) {
-                SignatureCheck::Verified => {
-                    verified.push((canonical_conv_id, event_version.to_string(), ckey));
+            let Some(sig_version) = signature_version(&parsed).filter(|&v| v >= 1) else {
+                return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                    "Conversation key record {index}: missing or invalid signature_version"
+                ))));
+            };
+
+            if sig_version >= crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION {
+                let ckey_b64 = zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(ckey.encoded()));
+                match self.check_sender_signature(&parsed, detail, &signing_keys, Some(&ckey_b64)) {
+                    SignatureCheck::Verified => {
+                        verified.push((
+                            index,
+                            VerifiedConversationKey {
+                                canonical_conv_id,
+                                version: event_version.to_string(),
+                                version_num: ver_num,
+                                key: ckey,
+                                sequence_id: seq,
+                                signature_version: sig_version,
+                                send_eligible: true,
+                            },
+                        ));
+                    }
+                    SignatureCheck::MissingSigningKey => {
+                        let sender_id = parsed.sender_id.as_deref().unwrap_or("");
+                        let key_version = signature_key_version(&parsed).unwrap_or("");
+                        return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                            "Conversation key record {index}: no signing key for sender '{sender_id}' at public_key_version '{key_version}'"
+                        ))));
+                    }
+                    SignatureCheck::RejectedSigningKey => {
+                        let sender_id = parsed.sender_id.as_deref().unwrap_or("");
+                        let key_version = signature_key_version(&parsed).unwrap_or("");
+                        return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                            "Conversation key record {index}: signing key for sender '{sender_id}' at public_key_version '{key_version}' was rejected (invalid identity binding)"
+                        ))));
+                    }
+                    SignatureCheck::Mismatch(err) => {
+                        return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                            "Conversation key record {index}: invalid signature: {err}"
+                        ))));
+                    }
+                    SignatureCheck::Unsigned
+                    | SignatureCheck::UnacceptedVersion(_)
+                    | SignatureCheck::NoConversationKey
+                    | SignatureCheck::NoPayload => {
+                        return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                            "Conversation key record {index}: key change is unverifiable"
+                        ))));
+                    }
                 }
-                SignatureCheck::MissingSigningKey => {
-                    let sender_id = parsed.sender_id.as_deref().unwrap_or("");
-                    let key_version = signature_key_version(&parsed).unwrap_or("");
+            } else {
+                if !allow_historical_pre_v6 {
                     return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                        "Conversation key record {index}: no signing key for sender '{sender_id}' at public_key_version '{key_version}'"
+                        "Conversation key record {index}: signature version {sig_version} is below minimum required version {}",
+                        crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION
                     ))));
                 }
-                SignatureCheck::RejectedSigningKey => {
-                    let sender_id = parsed.sender_id.as_deref().unwrap_or("");
-                    let key_version = signature_key_version(&parsed).unwrap_or("");
+                // Pre-v6 1:1 key changes carry the participant-key list signed by
+                // the sender; verify when the signature version is supported and
+                // reject invalid or untrusted signatures. Group pre-v6 key changes
+                // cannot be verified because participant entries are trimmed per
+                // reader, so they are kept for decryption only.
+                if is_one_to_one_conversation(&canonical_conv_id)
+                    && sig_version >= crate::signatures::MIN_SIGNATURE_VERSION
+                {
+                    match self.check_sender_signature(&parsed, detail, &signing_keys, None) {
+                        SignatureCheck::Verified | SignatureCheck::MissingSigningKey => {}
+                        SignatureCheck::RejectedSigningKey => {
+                            let sender_id = parsed.sender_id.as_deref().unwrap_or("");
+                            let key_version = signature_key_version(&parsed).unwrap_or("");
+                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                                "Conversation key record {index}: signing key for sender '{sender_id}' at public_key_version '{key_version}' was rejected (invalid identity binding)"
+                            ))));
+                        }
+                        SignatureCheck::Mismatch(err) => {
+                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                                "Conversation key record {index}: invalid signature: {err}"
+                            ))));
+                        }
+                        SignatureCheck::Unsigned
+                        | SignatureCheck::UnacceptedVersion(_)
+                        | SignatureCheck::NoConversationKey
+                        | SignatureCheck::NoPayload => {
+                            return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
+                                "Conversation key record {index}: key change is unverifiable"
+                            ))));
+                        }
+                    }
+                }
+                verified.push((
+                    index,
+                    VerifiedConversationKey {
+                        canonical_conv_id,
+                        version: event_version.to_string(),
+                        version_num: ver_num,
+                        key: ckey,
+                        sequence_id: seq,
+                        signature_version: sig_version,
+                        send_eligible: false,
+                    },
+                ));
+            }
+        }
+
+        // Enforce the per-conversation signature-version floor across stored
+        // verified v6+ state and verified v6+ records in this batch so batch
+        // ordering cannot bypass downgrade protection.
+        let mut effective_floors = self
+            .ckce_verified_floor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut effective_high_water = self
+            .conversation_key_high_water
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for (_, rec) in &verified {
+            if rec.send_eligible {
+                let hw = effective_high_water
+                    .entry(rec.canonical_conv_id.clone())
+                    .or_insert(0);
+                *hw = (*hw).max(rec.version_num);
+                if let Some(seq) = rec.sequence_id {
+                    effective_floors
+                        .entry(rec.canonical_conv_id.clone())
+                        .or_default()
+                        .entry(rec.signature_version)
+                        .and_modify(|earliest| *earliest = (*earliest).min(seq))
+                        .or_insert(seq);
+                }
+            }
+        }
+
+        for (index, rec) in &verified {
+            let conv_floors = effective_floors.get(&rec.canonical_conv_id);
+            let higher_versions = (
+                std::ops::Bound::Excluded(rec.signature_version),
+                std::ops::Bound::Unbounded,
+            );
+            if let Some(seq) = rec.sequence_id {
+                if let Some((&floor_sig_ver, &floor_seq)) = conv_floors.and_then(|floors| {
+                    floors
+                        .range(higher_versions)
+                        .find(|&(_, &earliest_seq)| seq > earliest_seq)
+                }) {
                     return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                        "Conversation key record {index}: signing key for sender '{sender_id}' at public_key_version '{key_version}' was rejected (invalid identity binding)"
+                        "Conversation key record {index}: signature version {} at sequence {seq} downgrades verified floor {floor_sig_ver} at sequence {floor_seq}",
+                        rec.signature_version
                     ))));
                 }
-                SignatureCheck::Mismatch(err) => {
+            } else if !rec.send_eligible {
+                if let Some((&floor_sig_ver, &floor_seq)) =
+                    conv_floors.and_then(|floors| floors.range(higher_versions).next())
+                {
                     return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                        "Conversation key record {index}: invalid signature: {err}"
+                        "Conversation key record {index}: pre-v6 key change without sequence_id cannot bypass verified floor {floor_sig_ver} at sequence {floor_seq}"
                     ))));
                 }
-                SignatureCheck::Unsigned
-                | SignatureCheck::UnacceptedVersion(_)
-                | SignatureCheck::NoConversationKey
-                | SignatureCheck::NoPayload => {
+                if effective_high_water
+                    .get(&rec.canonical_conv_id)
+                    .is_some_and(|&hw| rec.version_num > hw)
+                {
                     return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
-                        "Conversation key record {index}: key change is unverifiable"
+                        "Conversation key record {index}: pre-v6 key version '{}' is newer than verified conversation key",
+                        rec.version
                     ))));
                 }
             }
         }
 
-        Ok(verified)
+        Ok(verified.into_iter().map(|(_, rec)| rec).collect())
     }
 
     /// Conversation keys that `events` need which are neither in the batch nor
@@ -680,8 +860,6 @@ impl ChatCore {
                     )));
                 }
 
-                // Verify records first so we know which conversation(s) and
-                // versions were freshly supplied.
                 if let Some(resolve_pk) = self.public_keys_hook() {
                     let missing_signers =
                         self.missing_public_keys_for_conversation_key_records(&records);
@@ -689,18 +867,19 @@ impl ChatCore {
                         self.add_public_keys(&resolve_pk(&missing_signers));
                     }
                 }
-                let verified = self.verify_conversation_key_records(&records)?;
+                let verified = self.verify_conversation_key_records(&records, false)?;
 
-                // Find the highest verified version matching `canonical` (or a
-                // single 1:1 conversation containing a bare recipient id).
                 let matching_ver = verified
                     .iter()
-                    .filter(|(cid, _, _)| {
-                        cid == &canonical
+                    .filter(|rec| {
+                        rec.canonical_conv_id == canonical
                             || (is_numeric_user_id(&canonical)
-                                && cid.split(':').any(|part| part == canonical))
+                                && rec
+                                    .canonical_conv_id
+                                    .split(':')
+                                    .any(|part| part == canonical))
                     })
-                    .filter_map(|(cid, ver, _)| ver.parse::<u64>().ok().map(|n| (cid.clone(), n)))
+                    .map(|rec| (rec.canonical_conv_id.clone(), rec.version_num))
                     .max_by_key(|(_, ver)| *ver);
 
                 let Some((target_conv, max_supplied_ver)) = matching_ver else {
@@ -728,12 +907,16 @@ impl ChatCore {
                     }
                 }
 
-                // Commit all verified records to the cache/high-water store.
                 self.set_cache_keys(true);
-                for (cid, ver, key) in verified {
-                    self.record_verified_key(&cid, &ver, &key);
-                    self.clear_conversation_key_lookup(&cid, Some(&ver));
-                    self.clear_conversation_key_lookup(&cid, None);
+                for rec in verified {
+                    self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                    self.record_verified_ckce_floor(
+                        &rec.canonical_conv_id,
+                        rec.sequence_id,
+                        rec.signature_version,
+                    );
+                    self.clear_conversation_key_lookup(&rec.canonical_conv_id, Some(&rec.version));
+                    self.clear_conversation_key_lookup(&rec.canonical_conv_id, None);
                 }
 
                 let active_version = self
@@ -770,9 +953,8 @@ impl ChatCore {
                     self.add_public_keys(&fetched);
                 }
 
-                // Build recipient PublicKeyInput list using the newest verified
-                // stored public key per participant (falling back to our own
-                // loaded identity public key for sender-only setups).
+                // Sender-only setups may not have fetched the caller's own
+                // public key from the server; fall back to the loaded identity.
                 let (mut stored, mut missing) = self.stored_public_keys(&participants);
                 if missing.iter().any(|id| id == &sender_id) {
                     if let Ok(own_pks) = self.get_public_keys() {

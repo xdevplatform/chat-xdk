@@ -1629,12 +1629,16 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
   (`set_cache_keys(true)`).
 - `add_conversation_keys(records)` returns `()` / `void` / `None` / `nil` /
   `error` and validates every record atomically: every `encoded_event` is
-  parsed, checked against any outer `key_version` and `conversation_id`,
-  decrypted with this chat's identity key, and strictly verified against a
-  plaintext-key signature (v6+) from an identity-bound stored signing key. Any
-  tampered, mismatched, unsigned, or undecryptable record fails the call
-  without caching any key or advancing the monotonic per-conversation
-  high-water mark.
+  parsed, checked against any outer `key_version` and `conversation_id`, and
+  decrypted with this chat's identity key. Key changes signed at v6+ are
+  strictly verified against an identity-bound stored signing key, cached as
+  send-eligible, and advance the monotonic per-conversation high-water mark and
+  signature-version floor. Historical pre-v6 key changes are accepted for
+  decryption only (never for sending or `recover_send`) unless they violate an
+  established signature-version floor (for example, a pre-v6 key at a newer
+  sequence number than a verified v6+ key) or fail 1:1 signature verification.
+  Any tampered, mismatched, unsigned, downgraded, or undecryptable record fails
+  the call without caching any key.
 - With a conversation-keys hook set, cold-cache sends fetch the latest key
   automatically — via existing send/file/group-metadata methods in blocking
   bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS

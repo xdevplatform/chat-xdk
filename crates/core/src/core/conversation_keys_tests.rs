@@ -107,11 +107,12 @@ fn encoded_key_change_event(
     frame(&event)
 }
 
-fn key_record(
+fn key_record_at_seq(
     sender: &Party,
     recipients: &[&Party],
     conversation_id: &str,
     version: &str,
+    sequence_id: Option<&str>,
 ) -> (PreparedConversationChange, ConversationKeyRecord) {
     let pk_inputs: Vec<PublicKeyInput> = recipients.iter().map(|p| public_key_input(p)).collect();
     let params = ConversationKeyChangeParams::new(pk_inputs).with_conversation_id(conversation_id);
@@ -119,8 +120,94 @@ fn key_record(
         .core
         .prepare_conversation_key_change_with_version(&params, version)
         .unwrap();
-    let encoded = encoded_key_change_event(&sender.user_id, &prepared, Some("1"));
+    let encoded = encoded_key_change_event(&sender.user_id, &prepared, sequence_id);
     let rec = ConversationKeyRecord::new(version, prepared.conversation_id.as_str(), encoded);
+    (prepared, rec)
+}
+
+fn key_record(
+    sender: &Party,
+    recipients: &[&Party],
+    conversation_id: &str,
+    version: &str,
+) -> (PreparedConversationChange, ConversationKeyRecord) {
+    key_record_at_seq(sender, recipients, conversation_id, version, Some("1"))
+}
+
+fn pre_v6_key_record(
+    sender: &Party,
+    recipients: &[&Party],
+    conversation_id: &str,
+    version: &str,
+    sequence_id: Option<&str>,
+    sig_version: i32,
+    trim_to_recipient: Option<&str>,
+    corrupt_sig: bool,
+) -> (PreparedConversationChange, ConversationKeyRecord) {
+    let pk_inputs: Vec<PublicKeyInput> = recipients.iter().map(|p| public_key_input(p)).collect();
+    let params = ConversationKeyChangeParams::new(pk_inputs).with_conversation_id(conversation_id);
+    let prepared = sender
+        .core
+        .prepare_conversation_key_change_with_version(&params, version)
+        .unwrap();
+    let all_pks: Vec<ThriftParticipantKey> = prepared
+        .conversation_participant_keys
+        .iter()
+        .map(|pk| ThriftParticipantKey {
+            user_id: Some(pk.user_id.clone()),
+            encrypted_conversation_key: Some(pk.encrypted_conversation_key.clone()),
+            public_key_version: Some(pk.public_key_version.clone()),
+        })
+        .collect();
+    let message_id = format!("pre-v6-{version}");
+    let mut parts: Vec<&str> = vec![
+        "ConversationKeyChangeEvent",
+        &message_id,
+        &sender.user_id,
+        &prepared.conversation_id,
+        &prepared.conversation_key_version,
+    ];
+    for pk in &all_pks {
+        if let Some(u) = pk.user_id.as_deref() {
+            parts.push(u);
+        }
+        if let Some(e) = pk.encrypted_conversation_key.as_deref() {
+            parts.push(e);
+        }
+        if let Some(v) = pk.public_key_version.as_deref() {
+            parts.push(v);
+        }
+    }
+    let payload = parts.join(",");
+    let mut sig = sender.sign(&payload, sig_version);
+    if corrupt_sig {
+        sig.signature = Some("AAAA".to_string());
+    }
+    let carried_pks = match trim_to_recipient {
+        Some(uid) => all_pks
+            .into_iter()
+            .filter(|pk| pk.user_id.as_deref() == Some(uid))
+            .collect(),
+        None => all_pks,
+    };
+    let event = ThriftEvent {
+        sequence_id: sequence_id.map(str::to_string),
+        message_id: Some(message_id),
+        conversation_id: Some(prepared.conversation_id.clone()),
+        sender_id: Some(sender.user_id.clone()),
+        created_at_msec: Some("1700000000000".to_string()),
+        detail: Some(Detail::ConversationKeyChangeEvent(
+            ConversationKeyChangeEvent {
+                conversation_key_version: Some(prepared.conversation_key_version.clone()),
+                conversation_participant_keys: Some(carried_pks),
+                for_key_rotation: None,
+                ratchet_tree_change: None,
+            },
+        )),
+        message_event_signature: Some(sig),
+        ..Default::default()
+    };
+    let rec = ConversationKeyRecord::new(version, prepared.conversation_id.as_str(), frame(&event));
     (prepared, rec)
 }
 
@@ -484,20 +571,17 @@ fn recover_send_conversation_key_out_of_date_fetches_newer_key_and_rejects_stale
     let (_p1, rec1) = key_record(&bob, &[&alice, &bob], "100-200", "4000");
     let (_p2, rec2) = key_record(&bob, &[&alice, &bob], "100-200", "5000");
 
-    // Alice caches v4000.
     alice
         .core
         .add_conversation_keys(std::slice::from_ref(&rec1))
         .unwrap();
 
-    // Stale replay of v4000 during ConversationKeyOutOfDate recovery is rejected.
     let stale_err = alice.core.recover_send(
         &RecoverSendParams::new("100-200", SendProblem::ConversationKeyOutOfDate)
             .with_conversation_keys(vec![rec1]),
     );
     assert!(stale_err.is_err());
 
-    // Hook supplies newer v5000 → recovery succeeds with Reencrypt.
     let calls: KeyFetchCalls = Arc::new(Mutex::new(Vec::new()));
     let calls_ref = calls.clone();
     alice
@@ -525,7 +609,6 @@ fn recover_send_conversation_key_out_of_date_fetches_newer_key_and_rejects_stale
         vec![("100-200".to_string(), Vec::<String>::new())]
     );
 
-    // Subsequent send uses the new v5000 key.
     let sent = alice
         .core
         .encrypt_message(&EncryptMessageParams::new("100-200", "retry"))
@@ -539,7 +622,6 @@ fn recover_send_recipient_key_changed_refreshes_public_keys_and_rotates() {
     let bob_v1 = party_with_version("200", "1");
     let bob_v2 = party_with_version("200", "2");
 
-    // Alice starts with Bob's v1 public key.
     alice
         .core
         .add_public_keys(&public_key_map(&[&alice, &bob_v1]));
@@ -714,4 +796,228 @@ fn decrypt_events_isolates_bad_fetched_key_record_per_conversation() {
     assert_eq!(message_conversation_id(&dec.events[0]), Some("100:200"));
     assert_eq!(message_text(&dec.events[0]), Some("dm ok"));
     assert!(dec.errors.contains_key(&1));
+}
+
+#[test]
+fn historical_pre_v6_group_key_decrypts_backfill_but_never_enables_send_or_recovery() {
+    let alice = party_with_identity("100");
+    let bob = party_with_identity("200");
+
+    // Trimmed pre-v6 group key change (only Bob's participant entry remains).
+    let (p_old, old_rec) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob],
+        "g777",
+        "1000",
+        Some("50"),
+        5,
+        Some("200"),
+        false,
+    );
+    let old_msg = alice
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("g777", "historical group msg")
+                .with_conversation_key(p_old.conversation_key.unwrap().to_bytes(), "1000"),
+        )
+        .unwrap();
+
+    bob.core.add_public_keys(&public_key_map(&[&alice]));
+    let old_rec_for_hook = old_rec.clone();
+    bob.core
+        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
+            if conv_id == "g777" && (versions.is_empty() || versions.iter().any(|v| v == "1000")) {
+                vec![old_rec_for_hook.clone()]
+            } else {
+                Vec::new()
+            }
+        })));
+
+    let dec = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![old_msg.event_b64.clone()]));
+    assert!(dec.errors.is_empty(), "{:?}", dec.errors);
+    assert_eq!(dec.events.len(), 1);
+    assert_eq!(message_text(&dec.events[0]), Some("historical group msg"));
+
+    // Pre-v6 keys are decrypt-only and must never be used for sending or recover_send.
+    assert!(bob
+        .core
+        .encrypt_message(&EncryptMessageParams::new("g777", "must not use v5"))
+        .is_err());
+    let recover_err = bob
+        .core
+        .recover_send(
+            &RecoverSendParams::new("g777", SendProblem::ConversationKeyOutOfDate)
+                .with_conversation_keys(vec![old_rec.clone()]),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        recover_err,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+
+    // After a verified v6+ key at sequence 100, older-sequence backfill (50) is
+    // accepted while a newer-sequence pre-v6 key (101) is rejected as a downgrade.
+    let bob2 = party_with_identity("200");
+    bob2.core.add_public_keys(&public_key_map(&[&alice]));
+    let (_p_v6, v6_rec) = key_record_at_seq(&alice, &[&alice, &bob2], "g777", "2000", Some("100"));
+    bob2.core
+        .add_conversation_keys(std::slice::from_ref(&v6_rec))
+        .unwrap();
+
+    let (_p_backfill, backfill_rec) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob2],
+        "g777",
+        "1000",
+        Some("50"),
+        5,
+        Some("200"),
+        false,
+    );
+    bob2.core.add_conversation_keys(&[backfill_rec]).unwrap();
+    assert!(bob2.core.cached_key_for("g777", "1000").is_some());
+
+    let (_p_downgrade, downgrade_rec) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob2],
+        "g777",
+        "3000",
+        Some("101"),
+        5,
+        Some("200"),
+        false,
+    );
+    let err = bob2
+        .core
+        .add_conversation_keys(&[downgrade_rec])
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+    assert!(bob2.core.cached_key_for("g777", "3000").is_none());
+
+    // A pre-v6 key without sequence_id cannot bypass an established v6+ floor.
+    let (_p_noseq, noseq_rec) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob2],
+        "g777",
+        "3001",
+        None,
+        5,
+        Some("200"),
+        false,
+    );
+    let err_noseq = bob2.core.add_conversation_keys(&[noseq_rec]).unwrap_err();
+    assert!(matches!(
+        err_noseq,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+}
+
+#[test]
+fn historical_pre_v6_one_to_one_verifies_signature_and_enforces_floor() {
+    let alice = party_with_identity("100");
+    let bob = party_with_identity("200");
+    bob.core.add_public_keys(&public_key_map(&[&alice]));
+
+    // Invalid pre-v6 signature on a 1:1 key change is rejected.
+    let (_p_bad, bad_v5) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob],
+        "100:200",
+        "1000",
+        Some("50"),
+        5,
+        None,
+        true,
+    );
+    let bad_err = bob.core.add_conversation_keys(&[bad_v5]).unwrap_err();
+    assert!(matches!(
+        bad_err,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+
+    // Inline verified v6+ key at sequence 100 establishes the downgrade floor.
+    let (_p_v6, v6_rec) =
+        key_record_at_seq(&alice, &[&alice, &bob], "100:200", "2000", Some("100"));
+    bob.core.set_cache_keys(true);
+    let dec_v6 = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![v6_rec.encoded_event.clone()]));
+    assert!(dec_v6.errors.is_empty(), "{:?}", dec_v6.errors);
+
+    // Valid pre-v6 1:1 backfill at sequence 50 is accepted for decryption only.
+    let (p_v5, valid_v5) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob],
+        "100:200",
+        "1000",
+        Some("50"),
+        5,
+        None,
+        false,
+    );
+    let old_dm = alice
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("100:200", "old dm")
+                .with_conversation_key(p_v5.conversation_key.unwrap().to_bytes(), "1000"),
+        )
+        .unwrap();
+    bob.core.add_conversation_keys(&[valid_v5]).unwrap();
+    let dec_old = bob
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![old_dm.event_b64]));
+    assert!(dec_old.errors.is_empty(), "{:?}", dec_old.errors);
+    assert_eq!(message_text(&dec_old.events[0]), Some("old dm"));
+
+    // Newer-sequence pre-v6 1:1 key at sequence 101 is rejected as a downgrade.
+    let (_p_down, downgrade_v5) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob],
+        "100:200",
+        "3000",
+        Some("101"),
+        5,
+        None,
+        false,
+    );
+    let down_err = bob
+        .core
+        .add_conversation_keys(&[downgrade_v5.clone()])
+        .unwrap_err();
+    assert!(matches!(
+        down_err,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+    assert!(bob.core.cached_key_for("100:200", "3000").is_none());
+
+    // Batch ordering ([newer v5, older v6]) cannot bypass the floor either.
+    let bob3 = party_with_identity("200");
+    bob3.core.add_public_keys(&public_key_map(&[&alice]));
+    let (_p_v6_3, v6_rec_3) =
+        key_record_at_seq(&alice, &[&alice, &bob3], "100:200", "2000", Some("100"));
+    let (_p_down_3, down_rec_3) = pre_v6_key_record(
+        &alice,
+        &[&alice, &bob3],
+        "100:200",
+        "3000",
+        Some("101"),
+        5,
+        None,
+        false,
+    );
+    let batch_err = bob3
+        .core
+        .add_conversation_keys(&[down_rec_3, v6_rec_3])
+        .unwrap_err();
+    assert!(matches!(
+        batch_err,
+        SdkError::Crypto(CryptoError::VerificationFailed(_))
+    ));
+    assert!(bob3.core.cached_key_for("100:200", "3000").is_none());
+    assert!(bob3.core.cached_key_for("100:200", "2000").is_none());
 }
