@@ -769,7 +769,7 @@ class TestPreparedChanges(unittest.TestCase):
         alice.core.fetch_conversation_keys_with(fetch_ck)
 
         # Cold-cache 1:1 send passes REST "100-200" to hook; signing stays "100:200".
-        sent = alice.core.encrypt_reply("100:200", "sender-only hello")
+        sent = alice.core.encrypt_reply(conversation_id="100:200", text="sender-only hello")
         self.assertEqual(asked, [("100-200", [])])
 
         bob.core.fetch_public_keys_with(lambda uid: pks.get(uid, []))
@@ -786,7 +786,7 @@ class TestPreparedChanges(unittest.TestCase):
         asked.clear()
         alice.core.set_cache_keys(False)
         alice.core.set_cache_keys(True)
-        group_sent = alice.core.encrypt_reply("g900", "group hello")
+        group_sent = alice.core.encrypt_reply(conversation_id="g900", text="group hello")
         self.assertTrue(group_sent["event_b64"])
         self.assertEqual(asked, [("g900", [])])
 

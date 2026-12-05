@@ -4,7 +4,7 @@
 use super::conversation_key_store::rest_conversation_id;
 use super::*;
 use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
-use crate::params::RecoverSendParams;
+use crate::params::{GroupTitleChangeParams, RecoverSendParams};
 use crate::protocol::serialization::{base64_decode, base64_encode};
 use crate::thrift::event::{
     ConversationKeyChangeEvent, ConversationParticipantKey as ThriftParticipantKey,
@@ -263,7 +263,7 @@ fn group_conversation_id_passes_unchanged_to_hook_and_cold_cache_sends_work() {
     let reply = alice
         .core
         .encrypt_reply(
-            &EncryptReplyParams::new("g900", "group reply").with_reply_to_sequence_id("seq-1"),
+            &EncryptReplyParams::new("g900", "group reply", "").with_reply_to_sequence_id("seq-1"),
         )
         .unwrap();
     assert_eq!(reply.conversation_key_version, "7000");
