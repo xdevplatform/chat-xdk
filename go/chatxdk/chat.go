@@ -557,7 +557,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	return out, nil
 }
 
-func (c *Chat) resolveConversationKeyFor(conversationID string) error {
+func (c *Chat) resolveConversationKeyFor(conversationID, senderID string) error {
 	hook := c.conversationKeysHook()
 	if hook == nil || conversationID == "" {
 		return nil
@@ -565,7 +565,38 @@ func (c *Chat) resolveConversationKeyFor(conversationID string) error {
 	reqJSON, err := json.Marshal(struct {
 		Kind           string `json:"kind"`
 		ConversationID string `json:"conversation_id"`
-	}{Kind: "for_send", ConversationID: conversationID})
+		SenderID       string `json:"sender_id,omitempty"`
+	}{Kind: "for_send", ConversationID: conversationID, SenderID: senderID})
+	if err != nil {
+		return err
+	}
+	data, err := ffiConversationKeyFetchPlan(c.h, string(reqJSON))
+	if err != nil {
+		return err
+	}
+	var restID *string
+	if err := json.Unmarshal([]byte(data), &restID); err != nil {
+		return err
+	}
+	if restID == nil {
+		return nil
+	}
+	records, err := hook(*restID, []string{})
+	if err != nil {
+		return err
+	}
+	return c.AddConversationKeys(records)
+}
+
+func (c *Chat) resolveConversationKeyForEvent(eventB64 string) error {
+	hook := c.conversationKeysHook()
+	if hook == nil || eventB64 == "" {
+		return nil
+	}
+	reqJSON, err := json.Marshal(struct {
+		Kind     string `json:"kind"`
+		EventB64 string `json:"event_b64"`
+	}{Kind: "for_event", EventB64: eventB64})
 	if err != nil {
 		return err
 	}
@@ -759,17 +790,15 @@ func (c *Chat) DecryptEvents(params DecryptEventsParams) (*DecryptEventsResult, 
 			if err := json.Unmarshal([]byte(planData), &missingKeys); err != nil {
 				return nil, err
 			}
-			var allRecords []ConversationKeyRecord
 			for convID, versions := range missingKeys {
 				records, err := ckHook(convID, versions)
 				if err != nil {
 					return nil, err
 				}
-				allRecords = append(allRecords, records...)
-			}
-			if len(allRecords) > 0 {
-				if err := c.AddConversationKeys(allRecords); err == nil {
-					fetched = true
+				if len(records) > 0 {
+					if err := c.AddConversationKeys(records); err == nil {
+						fetched = true
+					}
 				}
 			}
 		}
@@ -984,7 +1013,7 @@ func (c *Chat) PrepareGroupLeave(params GroupLeaveParams) (*PreparedAction, erro
 // under the conversation key and signs the change.
 func (c *Chat) PrepareGroupTitleChange(params GroupTitleChangeParams) (*PreparedGroupMetadataChange, error) {
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -999,7 +1028,7 @@ func (c *Chat) PrepareGroupTitleChange(params GroupTitleChangeParams) (*Prepared
 // the call fails with an ErrorKindInvalidState error.
 func (c *Chat) PrepareGroupAvatarChange(params GroupAvatarChangeParams) (*PreparedAction, error) {
 	if params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -1010,7 +1039,7 @@ func (c *Chat) PrepareGroupAvatarChange(params GroupAvatarChangeParams) (*Prepar
 // NewDescription) under the conversation key and signs the change.
 func (c *Chat) PrepareGroupDescriptionChange(params GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error) {
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -1215,7 +1244,7 @@ func (c *Chat) DecryptEvent(params DecryptEventParams) (*Event, error) {
 func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -1241,7 +1270,7 @@ func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error)
 func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -1265,7 +1294,7 @@ func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error)
 func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
 		}
 	}
@@ -1287,9 +1316,15 @@ func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 // EncryptAddReaction encrypts a reaction-add for the X API.
 func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-			return nil, err
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
+		if params.ConversationID != "" {
+			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+				return nil, err
+			}
+		} else if params.TargetEvent != "" {
+			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
+				return nil, err
+			}
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1310,9 +1345,15 @@ func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, e
 // EncryptRemoveReaction encrypts a reaction-remove for the X API.
 func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-			return nil, err
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
+		if params.ConversationID != "" {
+			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+				return nil, err
+			}
+		} else if params.TargetEvent != "" {
+			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
+				return nil, err
+			}
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1333,9 +1374,15 @@ func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload
 // EncryptEdit encrypts a message edit for the X API.
 func (c *Chat) EncryptEdit(params EncryptEditParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
-	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.ConversationID != "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID); err != nil {
-			return nil, err
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
+		if params.ConversationID != "" {
+			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+				return nil, err
+			}
+		} else if params.TargetEvent != "" {
+			if err := c.resolveConversationKeyForEvent(params.TargetEvent); err != nil {
+				return nil, err
+			}
 		}
 	}
 	j, err := json.Marshal(params)
@@ -1383,6 +1430,11 @@ func (c *Chat) Decrypt(ciphertextB64 string, conversationKey []byte) (string, er
 // in, raw bytes out; the FFI transports base64 internally.
 func (c *Chat) EncryptFile(params EncryptFileParams) ([]byte, error) {
 	defer runtime.KeepAlive(c)
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.EventB64 != "" {
+		if err := c.resolveConversationKeyForEvent(params.EventB64); err != nil {
+			return nil, err
+		}
+	}
 	params.File = orEmptyBytes(params.File)
 	j, err := json.Marshal(params)
 	if err != nil {
@@ -1479,6 +1531,11 @@ type FileEncryptor struct {
 // which is fed to Push.
 func (c *Chat) FileEncryptor(params FileEncryptorParams) (*FileEncryptor, error) {
 	defer runtime.KeepAlive(c)
+	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" && params.EventB64 != "" {
+		if err := c.resolveConversationKeyForEvent(params.EventB64); err != nil {
+			return nil, err
+		}
+	}
 	j, err := json.Marshal(params)
 	if err != nil {
 		return nil, err

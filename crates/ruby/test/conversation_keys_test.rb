@@ -266,4 +266,93 @@ class ConversationKeysTest < Minitest::Test
     alice[:chat]&.close if alice
     bob[:chat]&.close if bob
   end
+
+  def test_sender_override_target_event_and_multi_conversation_isolation
+    alice = make_party("100")
+    bob = make_party("200")
+    dm_rec, dm_ver = make_key_record(bob, [alice, bob], "100:200")
+    grp_rec, _grp_ver = make_key_record(bob, [alice, bob], "g900")
+
+    # Bare recipient id + explicit sender_id override (without set_identity) passes "100-200".
+    exported = alice[:chat].export_keys
+    anon = ChatXdk::Chat.new
+    anon.import_keys(ChatXdk::ImportKeysParams.new(keys: exported, signing_key_version: "1"))
+    anon.add_public_keys(pk_map(alice, bob))
+    anon_calls = []
+    anon.set_resolve_conversation_keys do |conv_id, _versions|
+      anon_calls << conv_id
+      conv_id == "100-200" ? [dm_rec] : []
+    end
+    sent_override = anon.encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: "200", text: "override", sender_id: "100")
+    )
+    assert_equal dm_ver, sent_override.conversation_key_version
+    assert_equal ["100-200"], anon_calls
+
+    # Cold-cache reaction and edit targeting target_event without conversation_id.
+    alice[:chat].add_public_keys(pk_map(alice, bob))
+    alice_calls = []
+    alice[:chat].set_resolve_conversation_keys do |conv_id, _versions|
+      alice_calls << conv_id
+      if conv_id == "100-200"
+        [dm_rec]
+      elsif conv_id == "g900"
+        [grp_rec]
+      else
+        []
+      end
+    end
+    grp_msg = alice[:chat].encrypt_message(
+      ChatXdk::EncryptMessageParams.new(conversation_id: "g900", text: "group")
+    )
+    seq_bytes = "2100000000000000001".b
+    delivered_target = Base64.strict_encode64(
+      [11, 1, seq_bytes.bytesize].pack("CnN") + seq_bytes + Base64.decode64(sent_override.event_b64)
+    )
+
+    alice_calls.clear
+    alice[:chat].set_cache_keys(false)
+    alice[:chat].set_cache_keys(true)
+    react = alice[:chat].encrypt_add_reaction(
+      ChatXdk::EncryptReactionParams.new(emoji: "👍", target_event: delivered_target)
+    )
+    assert_equal dm_ver, react.conversation_key_version
+    assert_equal ["100-200"], alice_calls
+
+    alice_calls.clear
+    alice[:chat].set_cache_keys(false)
+    alice[:chat].set_cache_keys(true)
+    edit = alice[:chat].encrypt_edit(
+      ChatXdk::EncryptEditParams.new(updated_text: "edited", target_event: delivered_target)
+    )
+    assert_equal dm_ver, edit.conversation_key_version
+    assert_equal ["100-200"], alice_calls
+
+    # Multi-conversation batch: tampered g900 record must not poison 100-200.
+    bad_grp = ChatXdk::ConversationKeyRecord.new(
+      key_version: grp_rec.key_version,
+      conversation_id: grp_rec.conversation_id,
+      encoded_event: "AAAA"
+    )
+    bob[:chat].add_public_keys(pk_map(alice, bob))
+    bob[:chat].set_resolve_conversation_keys do |conv_id, _versions|
+      if conv_id == "100-200"
+        [dm_rec]
+      elsif conv_id == "g900"
+        [bad_grp]
+      else
+        []
+      end
+    end
+    isolated = bob[:chat].decrypt_events(
+      ChatXdk::DecryptEventsParams.new(events: [sent_override.event_b64, grp_msg.event_b64])
+    )
+    assert_equal 1, isolated.events.length
+    assert_equal "100:200", isolated.events.first.event["conversation_id"]
+    assert isolated.errors.key?("1")
+  ensure
+    anon&.close
+    alice[:chat]&.close if alice
+    bob[:chat]&.close if bob
+  end
 end

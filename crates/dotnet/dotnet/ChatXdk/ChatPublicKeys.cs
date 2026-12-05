@@ -46,31 +46,30 @@ namespace ChatXdk
                 if (ckResolve != null && parameters.Events != null && parameters.Events.Count > 0)
                 {
                     var missingKeys = MissingConversationKeysInEvents(parameters.Events);
-                    var allRecords = new List<ConversationKeyRecord>();
                     foreach (var entry in missingKeys)
                     {
                         var pending = ckResolve(entry.Key, entry.Value);
                         var fetchedRecords = pending == null ? null : await pending.ConfigureAwait(false);
-                        if (fetchedRecords != null)
+                        if (fetchedRecords == null || fetchedRecords.Count == 0)
+                            continue;
+                        var convRecords = new List<ConversationKeyRecord>(fetchedRecords.Count);
+                        foreach (var rec in fetchedRecords)
                         {
-                            foreach (var rec in fetchedRecords)
-                            {
-                                if (rec != null)
-                                    allRecords.Add(rec);
-                            }
+                            if (rec != null)
+                                convRecords.Add(rec);
                         }
-                    }
-                    if (allRecords.Count > 0)
-                    {
-                        await ResolveSignerPublicKeysForRecordsAsync(allRecords).ConfigureAwait(false);
+                        if (convRecords.Count == 0)
+                            continue;
+                        await ResolveSignerPublicKeysForRecordsAsync(convRecords).ConfigureAwait(false);
                         try
                         {
-                            AddConversationKeys(allRecords);
+                            AddConversationKeys(convRecords);
                             fetched = true;
                         }
                         catch (ChatXdkException)
                         {
-                            // Invalid/tampered key records leave the batch errors intact.
+                            // Invalid/tampered key records for one conversation leave other
+                            // conversations unaffected and batch errors intact.
                         }
                     }
                 }

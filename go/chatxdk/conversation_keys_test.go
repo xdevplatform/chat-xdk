@@ -388,3 +388,122 @@ func TestConversationKeysGroupIDUnchangedInHook(t *testing.T) {
 		t.Fatalf("expected bob hook call [g900, %s], got %#v", groupKv, bobCalls)
 	}
 }
+
+func TestConversationKeysSenderOverrideTargetEventAndIsolation(t *testing.T) {
+	alice := newIdentityParty(t, "100", "1")
+	bob := newIdentityParty(t, "200", "1")
+	dmRec, dmKv := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "100:200")
+	grpRec, _ := keyRecordFrom(t, bob, []*signerParty{alice, bob}, "g900")
+
+	// 1. Bare recipient id + explicit SenderID override (without SetIdentity) passes "100-200".
+	exported, err := alice.chat.ExportKeys()
+	if err != nil {
+		t.Fatalf("ExportKeys failed: %v", err)
+	}
+	anon := New()
+	defer anon.Close()
+	if err := anon.ImportKeys(ImportKeysParams{Keys: exported, SigningKeyVersion: "1"}); err != nil {
+		t.Fatalf("ImportKeys failed: %v", err)
+	}
+	if err := anon.AddPublicKeys(publicKeyMapFor(alice, bob)); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+	var anonCalls []string
+	anon.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
+		anonCalls = append(anonCalls, convID)
+		if convID == "100-200" {
+			return []ConversationKeyRecord{dmRec}, nil
+		}
+		return nil, nil
+	})
+	sentOverride, err := anon.EncryptMessage(EncryptMessageParams{
+		ConversationID: "200",
+		Text:           "sender override",
+		SenderID:       "100",
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage with SenderID override failed: %v", err)
+	}
+	if sentOverride.ConversationKeyVersion != dmKv {
+		t.Fatalf("expected version %q, got %q", dmKv, sentOverride.ConversationKeyVersion)
+	}
+	if len(anonCalls) != 1 || anonCalls[0] != "100-200" {
+		t.Fatalf("expected [100-200], got %#v", anonCalls)
+	}
+
+	// 2. TargetEvent-only reaction & edit trigger cold-cache hook without ConversationID.
+	if err := alice.chat.AddPublicKeys(publicKeyMapFor(alice, bob)); err != nil {
+		t.Fatalf("alice AddPublicKeys failed: %v", err)
+	}
+	var aliceCalls []string
+	alice.chat.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
+		aliceCalls = append(aliceCalls, convID)
+		if convID == "100-200" {
+			return []ConversationKeyRecord{dmRec}, nil
+		}
+		if convID == "g900" {
+			return []ConversationKeyRecord{grpRec}, nil
+		}
+		return nil, nil
+	})
+	grpMsg, err := alice.chat.EncryptMessage(EncryptMessageParams{ConversationID: "g900", Text: "group"})
+	if err != nil {
+		t.Fatalf("group EncryptMessage failed: %v", err)
+	}
+
+	deliveredTarget := delivered(t, sentOverride.EventB64, "2100000000000000001")
+
+	aliceCalls = nil
+	alice.chat.SetCacheKeys(false)
+	alice.chat.SetCacheKeys(true)
+	react, err := alice.chat.EncryptAddReaction(EncryptReactionParams{
+		TargetEvent: deliveredTarget,
+		Emoji:       "👍",
+	})
+	if err != nil {
+		t.Fatalf("EncryptAddReaction by TargetEvent failed: %v", err)
+	}
+	if react.ConversationKeyVersion != dmKv || len(aliceCalls) != 1 || aliceCalls[0] != "100-200" {
+		t.Fatalf("unexpected reaction result ver=%q calls=%#v", react.ConversationKeyVersion, aliceCalls)
+	}
+
+	aliceCalls = nil
+	alice.chat.SetCacheKeys(false)
+	alice.chat.SetCacheKeys(true)
+	edit, err := alice.chat.EncryptEdit(EncryptEditParams{
+		TargetEvent: deliveredTarget,
+		UpdatedText: "edited",
+	})
+	if err != nil {
+		t.Fatalf("EncryptEdit by TargetEvent failed: %v", err)
+	}
+	if edit.ConversationKeyVersion != dmKv || len(aliceCalls) != 1 || aliceCalls[0] != "100-200" {
+		t.Fatalf("unexpected edit result ver=%q calls=%#v", edit.ConversationKeyVersion, aliceCalls)
+	}
+
+	// 3. Multi-conversation isolation: tampered g900 record must not poison 100-200.
+	badGrp := grpRec
+	badGrp.EncodedEvent = "AAAA"
+	if err := bob.chat.AddPublicKeys(publicKeyMapFor(alice, bob)); err != nil {
+		t.Fatalf("bob AddPublicKeys failed: %v", err)
+	}
+	bob.chat.SetResolveConversationKeys(func(convID string, versions []string) ([]ConversationKeyRecord, error) {
+		if convID == "100-200" {
+			return []ConversationKeyRecord{dmRec}, nil
+		}
+		if convID == "g900" {
+			return []ConversationKeyRecord{badGrp}, nil
+		}
+		return nil, nil
+	})
+	dec, err := bob.chat.DecryptEvents(DecryptEventsParams{Events: []string{sentOverride.EventB64, grpMsg.EventB64}})
+	if err != nil {
+		t.Fatalf("bob DecryptEvents failed: %v", err)
+	}
+	if len(dec.Events) != 1 || dec.Events[0].Event.AsMessage() == nil || dec.Events[0].Event.AsMessage().ConversationID == nil || *dec.Events[0].Event.AsMessage().ConversationID != "100:200" {
+		t.Fatalf("expected 100:200 message to decrypt despite bad g900 key: %#v", dec)
+	}
+	if _, ok := dec.Errors["1"]; !ok {
+		t.Fatalf("expected error for index 1 (g900), got %#v", dec.Errors)
+	}
+}

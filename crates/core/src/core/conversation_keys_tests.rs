@@ -611,3 +611,104 @@ fn recover_send_recipient_key_changed_refreshes_public_keys_and_rotates() {
     assert_eq!(group_recovery.conversation_key_version, "6001");
     assert_eq!(group_recovery.key_change.unwrap().conversation_id, "g999");
 }
+
+#[test]
+fn recover_send_out_of_date_rejects_stale_after_prepared_key_without_mutating_cache() {
+    let alice = party_with_identity("100");
+    let bob = party_with_identity("200");
+
+    // Prepare a key directly on Alice at version 5000 (populates cache_prepared_key
+    // without setting conversation_key_high_water).
+    alice.core.set_cache_keys(true);
+    alice.core.add_public_keys(&public_key_map(&[&alice, &bob]));
+    let prepared = alice
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("100:200"),
+            "5000",
+        )
+        .unwrap();
+    assert_eq!(prepared.conversation_key_version, "5000");
+
+    // Stale version 4000 returned by the server must be rejected and must not
+    // pollute the cache with version 4000.
+    let (_p4000, stale_rec) = key_record(&bob, &[&alice, &bob], "100:200", "4000");
+    let err = alice
+        .core
+        .recover_send(
+            &RecoverSendParams::new("100:200", SendProblem::ConversationKeyOutOfDate)
+                .with_conversation_keys(vec![stale_rec]),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, SdkError::InvalidState(_)),
+        "expected InvalidState for stale version 4000 vs prepared 5000, got {err:?}"
+    );
+    assert!(alice.core.cached_key_for("100:200", "4000").is_none());
+
+    // When cache_keys is off and high_water is 5000, a stale recovery must fail
+    // without flipping cache_keys on or storing the stale key.
+    let charlie = party_with_identity("100");
+    let (_p5000, rec5000) = key_record(&bob, &[&charlie, &bob], "100:200", "5000");
+    let (_p4500, rec4500) = key_record(&bob, &[&charlie, &bob], "100:200", "4500");
+    charlie.core.add_public_keys(&public_key_map(&[&bob]));
+    charlie.core.add_conversation_keys(&[rec5000]).unwrap();
+    charlie.core.set_cache_keys(false);
+
+    let err2 = charlie
+        .core
+        .recover_send(
+            &RecoverSendParams::new("100:200", SendProblem::ConversationKeyOutOfDate)
+                .with_conversation_keys(vec![rec4500]),
+        )
+        .unwrap_err();
+    assert!(matches!(err2, SdkError::InvalidState(_)));
+    assert!(!charlie.core.cache_keys.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(charlie.core.cached_key_for("100:200", "4500").is_none());
+}
+
+#[test]
+fn decrypt_events_isolates_bad_fetched_key_record_per_conversation() {
+    let alice = party_with_identity("100");
+    let bob = party_with_identity("200");
+    let (_p_dm, dm_rec) = key_record(&alice, &[&alice, &bob], "100:200", "8000");
+    let (_p_grp, grp_rec) = key_record(&alice, &[&alice, &bob], "g900", "8001");
+
+    alice.core.add_public_keys(&public_key_map(&[&alice, &bob]));
+    alice
+        .core
+        .add_conversation_keys(&[dm_rec.clone(), grp_rec.clone()])
+        .unwrap();
+    let dm_msg = alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("100:200", "dm ok"))
+        .unwrap();
+    let grp_msg = alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("g900", "grp bad"))
+        .unwrap();
+
+    let mut bad_grp_rec = grp_rec;
+    bad_grp_rec.encoded_event = "AAAA".to_string();
+
+    bob.core.add_public_keys(&public_key_map(&[&alice, &bob]));
+    bob.core
+        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, _versions| {
+            if conv_id == "100-200" {
+                vec![dm_rec.clone()]
+            } else if conv_id == "g900" {
+                vec![bad_grp_rec.clone()]
+            } else {
+                Vec::new()
+            }
+        })));
+
+    let dec = bob.core.decrypt_events(&DecryptEventsParams::new(vec![
+        dm_msg.event_b64,
+        grp_msg.event_b64,
+    ]));
+    assert_eq!(dec.events.len(), 1);
+    assert_eq!(message_conversation_id(&dec.events[0]), Some("100:200"));
+    assert_eq!(message_text(&dec.events[0]), Some("dm ok"));
+    assert!(dec.errors.contains_key("1"));
+}

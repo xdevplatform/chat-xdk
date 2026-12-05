@@ -290,4 +290,77 @@ class ConversationKeysTest {
             assertEquals(Collections.singletonList("g900|" + groupRec.keyVersion), bobCalls);
         }
     }
+
+    @Test
+    void senderOverrideTargetEventAndMultiConversationIsolation() throws Exception {
+        try (TestParty alice = new TestParty("100", "1");
+                TestParty bob = new TestParty("200", "1");
+                Chat anon = new Chat()) {
+            ConversationKeyRecord dmRec = makeKeyRecord(bob, Arrays.asList(alice, bob), "100:200");
+            ConversationKeyRecord grpRec = makeKeyRecord(bob, Arrays.asList(alice, bob), "g900");
+
+            // Bare recipient id + explicit senderId override (without setIdentity) passes "100-200".
+            ImportKeysParams importParams = new ImportKeysParams(alice.chat.exportKeys());
+            importParams.signingKeyVersion = "1";
+            anon.importKeys(importParams);
+            anon.addPublicKeys(pkMap(alice, bob));
+            List<String> anonCalls = new ArrayList<>();
+            anon.setResolveConversationKeys((convId, versions) -> {
+                anonCalls.add(convId);
+                return "100-200".equals(convId) ? Collections.singletonList(dmRec) : Collections.emptyList();
+            });
+            EncryptMessageParams overrideParams = new EncryptMessageParams("200", "override");
+            overrideParams.senderId = "100";
+            SendPayload sentOverride = anon.encryptMessage(overrideParams);
+            assertEquals(dmRec.keyVersion, sentOverride.conversationKeyVersion);
+            assertEquals(Collections.singletonList("100-200"), anonCalls);
+
+            // Cold-cache reaction and edit targeting targetEvent without conversationId.
+            alice.chat.addPublicKeys(pkMap(alice, bob));
+            List<String> aliceCalls = new ArrayList<>();
+            alice.chat.setResolveConversationKeys((convId, versions) -> {
+                aliceCalls.add(convId);
+                if ("100-200".equals(convId)) return Collections.singletonList(dmRec);
+                if ("g900".equals(convId)) return Collections.singletonList(grpRec);
+                return Collections.emptyList();
+            });
+            SendPayload grpMsg = alice.chat.encryptMessage(new EncryptMessageParams("g900", "group"));
+
+            ByteArrayOutputStream deliveredBuf = new ByteArrayOutputStream();
+            writeString(deliveredBuf, 1, "2100000000000000001");
+            writeBytes(deliveredBuf, Base64.getDecoder().decode(sentOverride.eventB64));
+            String deliveredTarget = Base64.getEncoder().encodeToString(deliveredBuf.toByteArray());
+
+            aliceCalls.clear();
+            alice.chat.setCacheKeys(false);
+            alice.chat.setCacheKeys(true);
+            SendPayload react = alice.chat.encryptAddReaction(
+                    new EncryptReactionParams(deliveredTarget, "👍"));
+            assertEquals(dmRec.keyVersion, react.conversationKeyVersion);
+            assertEquals(Collections.singletonList("100-200"), aliceCalls);
+
+            aliceCalls.clear();
+            alice.chat.setCacheKeys(false);
+            alice.chat.setCacheKeys(true);
+            SendPayload edit = alice.chat.encryptEdit(
+                    new EncryptEditParams(deliveredTarget, "edited"));
+            assertEquals(dmRec.keyVersion, edit.conversationKeyVersion);
+            assertEquals(Collections.singletonList("100-200"), aliceCalls);
+
+            // Multi-conversation batch: tampered g900 record must not poison 100-200.
+            ConversationKeyRecord badGrp = new ConversationKeyRecord(
+                    grpRec.keyVersion, grpRec.conversationId, "AAAA");
+            bob.chat.addPublicKeys(pkMap(alice, bob));
+            bob.chat.setResolveConversationKeys((convId, versions) -> {
+                if ("100-200".equals(convId)) return Collections.singletonList(dmRec);
+                if ("g900".equals(convId)) return Collections.singletonList(badGrp);
+                return Collections.emptyList();
+            });
+            DecryptEventsResult isolated = bob.chat.decryptEvents(
+                    new DecryptEventsParams(Arrays.asList(sentOverride.eventB64, grpMsg.eventB64)));
+            assertEquals(1, isolated.events.size());
+            assertEquals("100:200", isolated.events.get(0).event.path("conversation_id").asText());
+            assertTrue(isolated.errors.containsKey("1"));
+        }
+    }
 }

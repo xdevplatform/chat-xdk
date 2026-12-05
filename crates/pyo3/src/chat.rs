@@ -273,6 +273,11 @@ impl Chat {
             .needs_conversation_key(conversation_id, sender_id)
     }
 
+    #[pyo3(name = "_needs_conversation_key_for_event")]
+    pub(crate) fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
     #[pyo3(name = "_missing_conversation_keys_in_events")]
     pub(crate) fn missing_conversation_keys_in_events(
         &self,

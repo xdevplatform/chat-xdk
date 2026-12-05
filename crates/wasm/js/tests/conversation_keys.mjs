@@ -416,6 +416,21 @@ export async function conversationKeyTests(newChat) {
         ["100-200", [dmKc.version]],
         ["g900", [groupKc.version]],
       ]);
+
+      // One bad fetched key record for g900 must not poison 100-200 in the same batch.
+      bob.chat.setCacheKeys(false);
+      bob.chat.setCacheKeys(true);
+      bob.chat.setResolveConversationKeys(async (convId) => {
+        if (convId === "100-200") return [dmRec];
+        if (convId === "g900") return [{ ...groupRec, encoded_event: "AAAA" }];
+        return [];
+      });
+      const isolated = await bob.chat.decryptEventsAsync({
+        events: [reply.eventB64, groupMsg.eventB64],
+      });
+      assert.equal(isolated.events.length, 1);
+      assert.equal(isolated.events[0].event.conversationId, "100:200");
+      assert.ok(isolated.errors["1"]);
     } finally {
       free(alice, bob);
     }

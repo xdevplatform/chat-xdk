@@ -554,7 +554,7 @@ public final class Chat implements AutoCloseable {
         return out;
     }
 
-    private void resolveConversationKeyFor(String conversationId) throws Exception {
+    private void resolveConversationKeyFor(String conversationId, String senderId) throws Exception {
         ConversationKeyResolver resolver = conversationKeyResolver;
         if (resolver == null || conversationId == null || conversationId.isEmpty()) {
             return;
@@ -562,11 +562,39 @@ public final class Chat implements AutoCloseable {
         ObjectNode req = ChatJson.MAPPER.createObjectNode();
         req.put("kind", "for_send");
         req.put("conversation_id", conversationId);
+        if (senderId != null && !senderId.isEmpty()) {
+            req.put("sender_id", senderId);
+        }
         JsonNode restIdNode = conversationKeyFetchPlan(req);
         if (restIdNode == null || restIdNode.isNull()) {
             return;
         }
         addConversationKeys(resolver.resolve(restIdNode.asText(), Collections.<String>emptyList()));
+    }
+
+    private void resolveConversationKeyForEvent(String eventB64) throws Exception {
+        ConversationKeyResolver resolver = conversationKeyResolver;
+        if (resolver == null || eventB64 == null || eventB64.isEmpty()) {
+            return;
+        }
+        ObjectNode req = ChatJson.MAPPER.createObjectNode();
+        req.put("kind", "for_event");
+        req.put("event_b64", eventB64);
+        JsonNode restIdNode = conversationKeyFetchPlan(req);
+        if (restIdNode == null || restIdNode.isNull()) {
+            return;
+        }
+        addConversationKeys(resolver.resolve(restIdNode.asText(), Collections.<String>emptyList()));
+    }
+
+    private void resolveConversationKeyForEventUnchecked(String eventB64) {
+        try {
+            resolveConversationKeyForEvent(eventB64);
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     /** Clear all key material from memory without touching Juicebox. */
@@ -910,7 +938,6 @@ public final class Chat implements AutoCloseable {
                 req.put("kind", "for_events");
                 req.set("events", ChatJson.MAPPER.valueToTree(parameters.events));
                 JsonNode missingNode = conversationKeyFetchPlan(req);
-                List<ConversationKeyRecord> allRecords = new ArrayList<>();
                 if (missingNode != null && missingNode.isObject()) {
                     Iterator<Map.Entry<String, JsonNode>> fields = missingNode.fields();
                     while (fields.hasNext()) {
@@ -922,17 +949,15 @@ public final class Chat implements AutoCloseable {
                             }
                         }
                         List<ConversationKeyRecord> recs = ckResolver.resolve(entry.getKey(), versions);
-                        if (recs != null) {
-                            allRecords.addAll(recs);
+                        if (recs != null && !recs.isEmpty()) {
+                            try {
+                                addConversationKeys(recs);
+                                fetched = true;
+                            } catch (ChatXdkException ignored) {
+                                // Invalid/tampered key records for one conversation leave other
+                                // conversations unaffected and batch errors intact.
+                            }
                         }
-                    }
-                }
-                if (!allRecords.isEmpty()) {
-                    try {
-                        addConversationKeys(allRecords);
-                        fetched = true;
-                    } catch (ChatXdkException ignored) {
-                        // Invalid/tampered key records leave the batch errors intact.
                     }
                 }
             }
@@ -1153,7 +1178,7 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callMetadataChange(
                 buildPrepareGroupTitleChangeJson(parameters),
@@ -1174,7 +1199,7 @@ public final class Chat implements AutoCloseable {
             throws Exception {
         throwIfDisposed();
         if (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty()) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callAction(
                 buildPrepareGroupAvatarChangeJson(parameters),
@@ -1187,7 +1212,7 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callMetadataChange(
                 buildPrepareGroupDescriptionChangeJson(parameters),
@@ -1353,7 +1378,7 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callEncrypt(buildEncryptMessageJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_message);
     }
@@ -1367,7 +1392,7 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callEncrypt(buildEncryptForwardJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_forward);
     }
@@ -1381,7 +1406,7 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId);
+            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
         return callEncrypt(buildEncryptReplyJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_reply);
     }
@@ -1390,10 +1415,12 @@ public final class Chat implements AutoCloseable {
     public SendPayload encryptAddReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
         if (parameters.conversationKey == null
-                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())
-                && parameters.conversationId != null
-                && !parameters.conversationId.isEmpty()) {
-            resolveConversationKeyFor(parameters.conversationId);
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
         }
         return callEncrypt(buildReactionJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_add_reaction);
     }
@@ -1402,10 +1429,12 @@ public final class Chat implements AutoCloseable {
     public SendPayload encryptRemoveReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
         if (parameters.conversationKey == null
-                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())
-                && parameters.conversationId != null
-                && !parameters.conversationId.isEmpty()) {
-            resolveConversationKeyFor(parameters.conversationId);
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
         }
         return callEncrypt(buildReactionJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_remove_reaction);
     }
@@ -1414,10 +1443,12 @@ public final class Chat implements AutoCloseable {
     public SendPayload encryptEdit(EncryptEditParams parameters) throws Exception {
         throwIfDisposed();
         if (parameters.conversationKey == null
-                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())
-                && parameters.conversationId != null
-                && !parameters.conversationId.isEmpty()) {
-            resolveConversationKeyFor(parameters.conversationId);
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
+            if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
+                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
+                resolveConversationKeyForEvent(parameters.targetEvent);
+            }
         }
         return callEncrypt(buildEncryptEditJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_edit);
     }
@@ -1508,6 +1539,12 @@ public final class Chat implements AutoCloseable {
     public byte[] encryptFile(EncryptFileParams parameters) {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())
+                && parameters.eventB64 != null
+                && !parameters.eventB64.isEmpty()) {
+            resolveConversationKeyForEventUnchecked(parameters.eventB64);
+        }
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("file", Base64.getEncoder().encodeToString(parameters.file == null ? new byte[0] : parameters.file));
         n.put("event_b64", parameters.eventB64);
@@ -1549,6 +1586,12 @@ public final class Chat implements AutoCloseable {
     public FileEncryptor fileEncryptor(FileEncryptorParams parameters) {
         throwIfDisposed();
         Objects.requireNonNull(parameters, "parameters");
+        if (parameters.conversationKey == null
+                && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())
+                && parameters.eventB64 != null
+                && !parameters.eventB64.isEmpty()) {
+            resolveConversationKeyForEventUnchecked(parameters.eventB64);
+        }
         try {
             ObjectNode n = ChatJson.MAPPER.createObjectNode();
             n.put("event_b64", parameters.eventB64);

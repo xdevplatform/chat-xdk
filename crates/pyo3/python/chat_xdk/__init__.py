@@ -820,11 +820,12 @@ class Chat(_native.Chat):
         ``GET /2/chat/conversations/:id/keys``, or remove it with ``None``.
 
         The hook is called with ``(conversation_id, key_versions)``, where
-        ``conversation_id`` is in REST form (``A-B`` or ``g…``) and
-        ``key_versions`` is ``[]`` for the latest key or a list of at most 20
-        positive integer version strings. It returns either a list of records
-        or the full response dict (``{"data": [...], "errors": [...]}``).
-        Setting a hook turns the key cache on (``set_cache_keys``).
+        ``conversation_id`` is in REST form (``A-B`` for 1:1, ``g…`` for
+        groups) and ``key_versions`` is ``[]`` for the latest key or a list of
+        needed key version strings. It returns a list of conversation key
+        records (the ``data`` array from the API). Signing and the key cache
+        stay on canonical ``A:B``. Setting a hook turns the key cache on
+        (``set_cache_keys``).
         """
         if hook is not None and not callable(hook):
             raise TypeError("hook must be callable or None")
@@ -902,6 +903,14 @@ class Chat(_native.Chat):
         if rest_id is not None:
             self.add_conversation_keys(hook(rest_id, []))
 
+    def _ensure_conversation_key_for_event(self, event_b64):
+        hook = self._resolve_conversation_keys
+        if hook is None or not event_b64:
+            return
+        rest_id = self._needs_conversation_key_for_event(event_b64)
+        if rest_id is not None:
+            self.add_conversation_keys(hook(rest_id, []))
+
     @_documented_natively
     def encrypt_message(self, params):
         if (
@@ -938,9 +947,11 @@ class Chat(_native.Chat):
             isinstance(params, EncryptReactionParams)
             and not params.conversation_key
             and not params.conversation_key_version
-            and params.conversation_id
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_add_reaction(params)
 
     @_documented_natively
@@ -949,9 +960,11 @@ class Chat(_native.Chat):
             isinstance(params, EncryptReactionParams)
             and not params.conversation_key
             and not params.conversation_key_version
-            and params.conversation_id
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_remove_reaction(params)
 
     @_documented_natively
@@ -960,10 +973,34 @@ class Chat(_native.Chat):
             isinstance(params, EncryptEditParams)
             and not params.conversation_key
             and not params.conversation_key_version
-            and params.conversation_id
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_edit(params)
+
+    @_documented_natively
+    def encrypt_file(self, params):
+        if (
+            isinstance(params, EncryptFileParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+            and params.event_b64
+        ):
+            self._ensure_conversation_key_for_event(params.event_b64)
+        return super().encrypt_file(params)
+
+    @_documented_natively
+    def file_encryptor(self, params):
+        if (
+            isinstance(params, FileEncryptorParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+            and params.event_b64
+        ):
+            self._ensure_conversation_key_for_event(params.event_b64)
+        return super().file_encryptor(params)
 
     @_documented_natively
     def prepare_group_title_change(self, params):
@@ -994,32 +1031,34 @@ class Chat(_native.Chat):
     @_documented_natively
     def decrypt_events(self, params):
         result = super().decrypt_events(params)
-        fetched_any = False
-
         hook = self._resolve_public_keys
-        if hook is not None and not params.signing_keys:
-            missing = self.missing_public_keys(result)
-            if missing:
-                self.add_public_keys(hook(missing) or {})
-                fetched_any = True
-
         ckey_hook = self._resolve_conversation_keys
-        if ckey_hook is not None and params.events:
-            missing_ckeys = self._missing_conversation_keys_in_events(list(params.events))
-            if missing_ckeys:
-                records = []
-                for conv_id, versions in missing_ckeys.items():
-                    records.extend(self._collect_conversation_key_records(ckey_hook(conv_id, versions)))
-                if records:
-                    try:
-                        self.add_conversation_keys(records)
-                        fetched_any = True
-                    except ChatXdkError:
-                        pass
 
-        if not fetched_any:
-            return result
-        return super().decrypt_events(params)
+        for _pass in range(2):
+            fetched_any = False
+
+            if hook is not None and not params.signing_keys:
+                missing = self.missing_public_keys(result)
+                if missing:
+                    self.add_public_keys(hook(missing) or {})
+                    fetched_any = True
+
+            if ckey_hook is not None and params.events:
+                missing_ckeys = self._missing_conversation_keys_in_events(list(params.events))
+                for conv_id, versions in missing_ckeys.items():
+                    records = self._collect_conversation_key_records(ckey_hook(conv_id, versions))
+                    if records:
+                        try:
+                            self.add_conversation_keys(records)
+                            fetched_any = True
+                        except ChatXdkError:
+                            pass
+
+            if not fetched_any:
+                break
+            result = super().decrypt_events(params)
+
+        return result
 
     def _fetch_public_keys_for(self, call, params):
         """With a hook set and no public keys in ``params``, fetch through

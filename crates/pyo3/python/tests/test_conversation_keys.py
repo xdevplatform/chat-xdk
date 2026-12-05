@@ -286,6 +286,64 @@ class ConversationKeysTests(unittest.TestCase):
         self.assertEqual(dec["events"][0]["event"]["conversation_id"], "g900")
         self.assertEqual(bob_calls, [("g900", [kc.version])])
 
+    def test_target_event_cold_cache_and_multi_conversation_isolation(self):
+        alice = _with_identity("100")
+        bob = _with_identity("200")
+        dm_kc, dm_rec = _key_record(bob, [alice, bob], "100:200")
+        grp_kc, grp_rec = _key_record(bob, [alice, bob], "g900")
+        alice.chat.add_public_keys(_pk_map(alice, bob))
+
+        calls = []
+
+        def fetch(conv_id, versions):
+            calls.append((conv_id, list(versions)))
+            if conv_id == "100-200":
+                return [dm_rec]
+            if conv_id == "g900":
+                return [grp_rec]
+            return []
+
+        alice.chat.set_resolve_conversation_keys(fetch)
+        base_msg = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100:200", "target"))
+        grp_msg = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("g900", "group"))
+        seq_bytes = b"2100000000000000001"
+        delivered_target = base64.b64encode(
+            b"\x0b\x00\x01" + len(seq_bytes).to_bytes(4, "big") + seq_bytes + base64.b64decode(base_msg.event_b64)
+        ).decode()
+
+        # Cold-cache reaction and edit targeting target_event without conversation_id.
+        calls.clear()
+        alice.chat.set_cache_keys(False)
+        alice.chat.set_cache_keys(True)
+        add_r = alice.chat.encrypt_add_reaction(
+            chat_xdk.EncryptReactionParams(delivered_target, "👍")
+        )
+        self.assertEqual(add_r.conversation_key_version, dm_kc.version)
+        self.assertEqual(calls, [("100-200", [])])
+
+        calls.clear()
+        alice.chat.set_cache_keys(False)
+        alice.chat.set_cache_keys(True)
+        edit = alice.chat.encrypt_edit(
+            chat_xdk.EncryptEditParams(delivered_target, "edited")
+        )
+        self.assertEqual(edit.conversation_key_version, dm_kc.version)
+        self.assertEqual(calls, [("100-200", [])])
+
+        # Multi-conversation batch: tampered g900 record must not poison 100-200.
+        bad_grp = dict(grp_rec)
+        bad_grp["encoded_event"] = "AAAA"
+        bob.chat.add_public_keys(_pk_map(alice, bob))
+        bob.chat.set_resolve_conversation_keys(
+            lambda cid, _v: [dm_rec] if cid == "100-200" else ([bad_grp] if cid == "g900" else [])
+        )
+        isolated = bob.chat.decrypt_events(
+            chat_xdk.DecryptEventsParams([base_msg.event_b64, grp_msg.event_b64])
+        )
+        self.assertEqual(len(isolated["events"]), 1)
+        self.assertEqual(isolated["events"][0]["event"]["conversation_id"], "100:200")
+        self.assertIn("1", isolated["errors"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -528,13 +528,16 @@ namespace ChatXdk
             return outJson;
         }
 
-        internal string? NeedsConversationKey(string conversationId)
+        internal string? NeedsConversationKey(string conversationId, string? senderId = null)
         {
-            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            var payload = new Dictionary<string, object?>
             {
                 ["kind"] = "for_send",
                 ["conversation_id"] = conversationId,
-            }, JsonOpts);
+            };
+            if (!string.IsNullOrEmpty(senderId))
+                payload["sender_id"] = senderId;
+            var reqJson = JsonSerializer.Serialize(payload, JsonOpts);
             using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
             return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
         }

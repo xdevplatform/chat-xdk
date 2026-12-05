@@ -700,46 +700,49 @@ export class ChatWithJuicebox {
    * and decrypting the batch once more. What a hook throws rejects the promise.
    */
   async decryptEventsAsync(params) {
-    const result = this.#inner.decryptEvents(params);
-    let fetchedAny = false;
+    let result = this.#inner.decryptEvents(params);
 
     const resolvePublicKeys = this.#resolvePublicKeys;
-    if (resolvePublicKeys && passesNone(params.signingKeys)) {
-      const missing = this.#inner.missingPublicKeys(result);
-      if (missing.length > 0) {
-        this.#inner.addPublicKeys(await resolvePublicKeys(missing));
-        fetchedAny = true;
-      }
-    }
-
     const resolveConversationKeys = this.#resolveConversationKeys;
-    if (resolveConversationKeys && Array.isArray(params?.events) && params.events.length > 0) {
-      const missingCkeys = this.#inner.missingConversationKeysInEvents(params.events);
-      const entries = Object.entries(missingCkeys);
-      if (entries.length > 0) {
-        const records = [];
-        for (const [convId, versions] of entries) {
-          const response = await resolveConversationKeys(convId, versions);
-          if (Array.isArray(response)) {
-            records.push(...response);
-          } else if (response && Array.isArray(response.data)) {
-            records.push(...response.data);
-          }
+
+    for (let pass = 0; pass < 2; pass++) {
+      let fetchedAny = false;
+
+      if (resolvePublicKeys && passesNone(params.signingKeys)) {
+        const missing = this.#inner.missingPublicKeys(result);
+        if (missing.length > 0) {
+          this.#inner.addPublicKeys(await resolvePublicKeys(missing));
+          fetchedAny = true;
         }
-        if (records.length > 0) {
-          await this.#resolveSignerPublicKeysForRecords(records);
-          try {
-            this.#inner.addConversationKeys(records);
-            fetchedAny = true;
-          } catch {
-            // Invalid/unverified fetched records stay uncached; decrypt reports the error.
+      }
+
+      if (resolveConversationKeys && Array.isArray(params?.events) && params.events.length > 0) {
+        const missingCkeys = this.#inner.missingConversationKeysInEvents(params.events);
+        for (const [convId, versions] of Object.entries(missingCkeys)) {
+          const response = await resolveConversationKeys(convId, versions);
+          const records = Array.isArray(response)
+            ? response
+            : response && Array.isArray(response.data)
+              ? response.data
+              : [];
+          if (records.length > 0) {
+            await this.#resolveSignerPublicKeysForRecords(records);
+            try {
+              this.#inner.addConversationKeys(records);
+              fetchedAny = true;
+            } catch {
+              // Invalid/unverified fetched records for one conversation stay uncached
+              // without poisoning other conversations in the batch.
+            }
           }
         }
       }
+
+      if (!fetchedAny) break;
+      result = this.#inner.decryptEvents(params);
     }
 
-    if (!fetchedAny) return result;
-    return this.#inner.decryptEvents(params);
+    return result;
   }
 
   /**

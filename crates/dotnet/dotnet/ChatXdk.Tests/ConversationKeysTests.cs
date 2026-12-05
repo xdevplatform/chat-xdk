@@ -380,6 +380,48 @@ namespace ChatXdk.Tests
             Assert.Equal("100:200", bobDec.Events[0].Event.GetProperty("conversation_id").GetString());
             Assert.Equal("g900", bobDec.Events[1].Event.GetProperty("conversation_id").GetString());
             Assert.Equal(new[] { $"100-200|{dmKv}", $"g900|{groupKv}" }, bobCalls);
+
+            // Bare recipient id + explicit SenderId override (without SetIdentity) passes "100-200".
+            var exported = alice.Chat.ExportKeys();
+            using var anon = new Chat();
+            anon.ImportKeys(new ImportKeysParams(exported) { SigningKeyVersion = "1" });
+            anon.AddPublicKeys(PkMap(alice, bob));
+            var anonCalls = new List<string>();
+            anon.ResolveConversationKeys = (convId, _) =>
+            {
+                anonCalls.Add(convId);
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(
+                    convId == "100-200" ? new[] { dmRec } : Array.Empty<ConversationKeyRecord>());
+            };
+            var sentOverride = await anon.EncryptMessageAsync(new EncryptMessageParams("200", "override")
+            {
+                SenderId = "100",
+            });
+            Assert.Equal(dmKv, sentOverride.ConversationKeyVersion);
+            Assert.Equal(new[] { "100-200" }, anonCalls);
+
+            // One bad fetched key record for g900 must not poison 100-200 in the same batch.
+            var badGrp = new ConversationKeyRecord
+            {
+                KeyVersion = groupRec.KeyVersion,
+                ConversationId = groupRec.ConversationId,
+                EncodedEvent = "AAAA",
+            };
+            bob.Chat.SetCacheKeys(false);
+            bob.Chat.SetCacheKeys(true);
+            bob.Chat.ResolveConversationKeys = (convId, _) =>
+            {
+                if (convId == "100-200")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { dmRec });
+                if (convId == "g900")
+                    return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { badGrp });
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+            };
+            var isolated = await bob.Chat.DecryptEventsAsync(
+                new DecryptEventsParams(new[] { reply.EventB64, groupMsg.EventB64 }));
+            Assert.Single(isolated.Events);
+            Assert.Equal("100:200", isolated.Events[0].Event.GetProperty("conversation_id").GetString());
+            Assert.True(isolated.Errors.ContainsKey("1"));
         }
     }
 }
