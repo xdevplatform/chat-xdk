@@ -1331,18 +1331,15 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     let (alice, alice_pk) = party("100");
     let (bob, bob_pk) = party("200");
 
-    // Add Bob's public key to Alice and Alice's public key to Bob.
     let bob_records = c(&serde_json::json!({ "200": [public_key_record(&bob_pk)] }).to_string());
     let alice_records =
         c(&serde_json::json!({ "100": [public_key_record(&alice_pk)] }).to_string());
     data(chat_xdk_add_public_keys(alice, bob_records.as_ptr()));
     data(chat_xdk_add_public_keys(bob, alice_records.as_ptr()));
 
-    // Empty array is a no-op.
     let empty = c("[]");
     assert!(data(chat_xdk_add_conversation_keys(alice, empty.as_ptr())).is_none());
 
-    // Tampered / malformed record fails atomically.
     let bad = c(r#"[{"key_version":"1","conversation_id":"100:200","encoded_event":"bad!!"}]"#);
     assert!(
         error(chat_xdk_add_conversation_keys(alice, bad.as_ptr()))["message"]
@@ -1350,7 +1347,6 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
             .is_some()
     );
 
-    // Recover from recipient_key_changed over FFI.
     let recover_rkc = c(&serde_json::json!({
         "conversation_id": "100-200",
         "problem": "recipient_key_changed",
@@ -1366,7 +1362,6 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     assert!(!rotated_ver.is_empty());
     assert_eq!(rkc["key_change"]["conversation_id"], "100:200");
 
-    // Re-encrypt under cached rotated key.
     let msg_params = c(&serde_json::json!({
         "conversation_id": "100-200",
         "text": "hello after rotate",
@@ -1375,7 +1370,6 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     let sent = document(chat_xdk_encrypt_message(alice, msg_params.as_ptr()));
     assert_eq!(sent["conversation_key_version"], rotated_ver);
 
-    // Fetch plan for Bob's cold decrypt lists REST "100-200" -> [rotated_ver].
     let plan_req = c(&serde_json::json!({
         "kind": "for_events",
         "events": [sent["event_b64"].as_str().unwrap()],
@@ -1384,7 +1378,6 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     let grouped = document(chat_xdk_conversation_key_fetch_plan(bob, plan_req.as_ptr()));
     assert_eq!(grouped["100-200"], serde_json::json!([rotated_ver]));
 
-    // Fetch plan for send on cold cache returns REST "100-200".
     let send_plan_req = c(&serde_json::json!({
         "kind": "for_send",
         "conversation_id": "100:200",
@@ -1396,7 +1389,7 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     ));
     assert_eq!(needed, serde_json::json!("100-200"));
 
-    // Fresh handle: fetch plan for an event_b64 on cold cache also returns REST "100-200".
+    // A fresh handle avoids the negative-lookup cooldown recorded on `bob`.
     let carol = new_chat();
     let event_plan_req = c(&serde_json::json!({
         "kind": "for_event",

@@ -179,7 +179,6 @@ class ConversationKeysTests(unittest.TestCase):
 
         alice.chat.add_conversation_keys([rec1])
 
-        # Stale replay rejected.
         with self.assertRaises(chat_xdk.InvalidStateError):
             alice.chat.recover_send(
                 chat_xdk.RecoverSendParams(
@@ -189,7 +188,6 @@ class ConversationKeysTests(unittest.TestCase):
                 )
             )
 
-        # conversation_key_out_of_date via hook -> reencrypt (hook receives REST "100-200")
         recovery_calls = []
 
         def fetch_latest(cid, vers):
@@ -210,7 +208,6 @@ class ConversationKeysTests(unittest.TestCase):
         retried = alice.chat.encrypt_message(chat_xdk.EncryptMessageParams("100-200", "retried"))
         self.assertEqual(retried.conversation_key_version, kc2.version)
 
-        # recipient_key_changed -> refresh public keys + rotate_key
         alice.chat.set_resolve_public_keys(lambda _ids: _pk_map(alice, bob_v2))
         recov2 = alice.chat.recover_send(
             chat_xdk.RecoverSendParams("100-200", chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED)

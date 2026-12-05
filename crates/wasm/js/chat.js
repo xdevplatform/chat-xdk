@@ -600,11 +600,7 @@ export class ChatWithJuicebox {
     this.#inner.addConversationKeys(records);
   }
 
-  /**
-   * `encryptMessage`, fetching the conversation's latest key through
-   * `resolveConversationKeys` on a cold cache when no explicit
-   * `conversationKey` / `conversationKeyVersion` is passed.
-   */
+  /** `encryptMessage`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptMessageAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -612,6 +608,7 @@ export class ChatWithJuicebox {
     return this.encryptMessage(params);
   }
 
+  /** `encryptForward`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptForwardAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -619,6 +616,7 @@ export class ChatWithJuicebox {
     return this.encryptForward(params);
   }
 
+  /** `encryptReply`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptReplyAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -626,6 +624,7 @@ export class ChatWithJuicebox {
     return this.encryptReply(params);
   }
 
+  /** `encryptAddReaction`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptAddReactionAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
@@ -637,6 +636,7 @@ export class ChatWithJuicebox {
     return this.encryptAddReaction(params);
   }
 
+  /** `encryptRemoveReaction`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptRemoveReactionAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
@@ -648,6 +648,7 @@ export class ChatWithJuicebox {
     return this.encryptRemoveReaction(params);
   }
 
+  /** `encryptEdit`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptEditAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
@@ -659,6 +660,7 @@ export class ChatWithJuicebox {
     return this.encryptEdit(params);
   }
 
+  /** `encryptFile`, fetching the message's conversation key through the hook on a cold cache. */
   async encryptFileAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
       await this.#ensureConversationKeyForEvent(params.eventB64);
@@ -666,6 +668,7 @@ export class ChatWithJuicebox {
     return this.encryptFile(params);
   }
 
+  /** `fileEncryptor`, fetching the message's conversation key through the hook on a cold cache. */
   async fileEncryptorAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
       await this.#ensureConversationKeyForEvent(params.eventB64);
@@ -673,6 +676,7 @@ export class ChatWithJuicebox {
     return this.fileEncryptor(params);
   }
 
+  /** `prepareGroupTitleChange`, fetching the group's latest key through the hook on a cold cache. */
   async prepareGroupTitleChangeAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -680,6 +684,7 @@ export class ChatWithJuicebox {
     return this.prepareGroupTitleChange(params);
   }
 
+  /** `prepareGroupDescriptionChange`, fetching the group's latest key through the hook on a cold cache. */
   async prepareGroupDescriptionChangeAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -687,6 +692,7 @@ export class ChatWithJuicebox {
     return this.prepareGroupDescriptionChange(params);
   }
 
+  /** `prepareGroupAvatarChange`, fetching the group's latest key through the hook on a cold cache. */
   async prepareGroupAvatarChangeAsync(params) {
     if (!params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
@@ -697,7 +703,8 @@ export class ChatWithJuicebox {
   /**
    * `decryptEvents`, fetching missing public keys (`resolvePublicKeys`) and
    * missing conversation keys (`resolveConversationKeys`) through the hooks
-   * and decrypting the batch once more. What a hook throws rejects the promise.
+   * and retrying decryption (up to two passes). What a hook throws rejects
+   * the promise.
    */
   async decryptEventsAsync(params) {
     let result = this.#inner.decryptEvents(params);

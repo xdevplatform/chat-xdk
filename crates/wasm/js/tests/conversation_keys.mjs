@@ -82,7 +82,6 @@ export async function conversationKeyTests(newChat) {
       assert.equal(sent2.conversationKeyVersion, kc.version);
       assert.equal(calls.length, 1);
 
-      // Invalid hook argument fails with invalidInput.
       assert.throws(() => alice.chat.setResolveConversationKeys("not-a-fn"));
     } finally {
       free(alice, bob);
@@ -94,7 +93,6 @@ export async function conversationKeyTests(newChat) {
     const alice = await withIdentity(newChat, "100");
     const bob = await withIdentity(newChat, "200");
     try {
-      // Empty records array is a no-op.
       assert.equal(alice.chat.addConversationKeys([]), undefined);
 
       const { kc: kc1, record: rec1 } = makeKeyRecord(bob, [alice, bob], "100:200");
@@ -246,7 +244,7 @@ export async function conversationKeyTests(newChat) {
     }
   }
 
-  // 5. Restored cold-cache async send/file/group wrappers pass REST 1:1 and group ids
+  // 5. Cold-cache async send/file/group wrappers pass REST 1:1 and group ids
   {
     const alice = await withIdentity(newChat, "100");
     const bob = await withIdentity(newChat, "200");
@@ -375,7 +373,7 @@ export async function conversationKeyTests(newChat) {
       assert.equal(groupKc.version.length > 0, true);
       assert.deepEqual(calls, [["g900", []]]);
 
-      // Warm cache on restored async wrapper does not re-invoke the hook.
+      // Warm cache does not re-invoke the hook.
       const groupMsg = await alice.chat.encryptMessageAsync({
         conversationId: "g900",
         text: "group warm send",

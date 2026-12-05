@@ -1052,6 +1052,8 @@ class Chat(_native.Chat):
                             self.add_conversation_keys(records)
                             fetched_any = True
                         except ChatXdkError:
+                            # Invalid fetched records for one conversation stay
+                            # uncached without affecting other conversations.
                             pass
 
             if not fetched_any:

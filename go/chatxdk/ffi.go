@@ -589,8 +589,6 @@ func ffiMatchesRegisteredKey(h handle, publicKeyB64 string) (bool, error) {
 	return ffiBool(C.chat_xdk_matches_registered_key(h, cPK))
 }
 
-// conversation keys & send recovery
-
 func ffiAddConversationKeys(h handle, recordsJSON string) error {
 	c := C.CString(recordsJSON)
 	defer C.free(unsafe.Pointer(c))

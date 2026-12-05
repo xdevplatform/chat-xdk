@@ -745,11 +745,11 @@ impl ChatCore {
     /// * `missing_signing_keys` - The signing keys the batch's events name
     ///   that were not among the keys the call verified with
     ///
-    /// With a hook set ([`Self::set_resolve_public_keys`]) and no signing
-    /// keys passed, the call fetches the public keys of
-    /// [`Self::missing_public_keys`] of its result through the hook, adds
-    /// them to the stored keys, and returns the result of decrypting the
-    /// batch once more.
+    /// With hooks set ([`Self::set_resolve_public_keys`] and/or
+    /// [`Self::set_resolve_conversation_keys`]), the call fetches missing
+    /// public keys (when no `signing_keys` were passed) and missing
+    /// conversation keys, stores them, and retries decryption for up to two
+    /// passes (stopping early once nothing new is fetched).
     pub fn decrypt_events(&self, params: &DecryptEventsParams) -> DecryptEventsResult {
         let events: Vec<&str> = params.events.iter().map(String::as_str).collect();
         let signing_keys = params.signing_keys.as_deref().unwrap_or_default();
