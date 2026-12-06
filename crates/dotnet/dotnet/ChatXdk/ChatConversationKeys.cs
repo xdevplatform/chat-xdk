@@ -96,53 +96,76 @@ namespace ChatXdk
             AddConversationKeys(fetched);
         }
 
+        private async Task ResolvePublicKeysForSendAsync(
+            string? conversationId,
+            string? targetEvent,
+            string? senderId)
+        {
+            var resolve = _resolvePublicKeys;
+            if (resolve == null)
+                return;
+            var lookupJson = ParamsJson(new Dictionary<string, object?>
+            {
+                ["conversation_id"] = conversationId,
+                ["target_event"] = targetEvent,
+                ["sender_id"] = senderId,
+            });
+            var missing = MissingPublicKeysFor("send", lookupJson);
+            if (missing.Count > 0)
+                await ResolveAsync(resolve, missing).ConfigureAwait(false);
+        }
+
         /// <summary>
-        /// <see cref="EncryptMessage"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptMessage"/>, fetching missing participant public keys (in connected-app
+        /// mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptMessageAsync(EncryptMessageParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return EncryptMessage(parameters);
         }
 
         /// <summary>
-        /// <see cref="EncryptForward"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptForward"/>, fetching missing participant public keys (in connected-app
+        /// mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptForwardAsync(EncryptForwardParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return EncryptForward(parameters);
         }
 
         /// <summary>
-        /// <see cref="EncryptReply"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptReply"/>, fetching missing participant public keys (in connected-app
+        /// mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptReplyAsync(EncryptReplyParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return EncryptReply(parameters);
         }
 
         /// <summary>
-        /// <see cref="EncryptAddReaction"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptAddReaction"/>, fetching missing participant public keys (in
+        /// connected-app mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptAddReactionAsync(EncryptReactionParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, parameters.TargetEvent, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }
@@ -150,16 +173,17 @@ namespace ChatXdk
         }
 
         /// <summary>
-        /// <see cref="EncryptRemoveReaction"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptRemoveReaction"/>, fetching missing participant public keys (in
+        /// connected-app mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptRemoveReactionAsync(EncryptReactionParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, parameters.TargetEvent, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }
@@ -167,20 +191,32 @@ namespace ChatXdk
         }
 
         /// <summary>
-        /// <see cref="EncryptEdit"/>, fetching the latest conversation key through
-        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// <see cref="EncryptEdit"/>, fetching missing participant public keys (in connected-app
+        /// mode) and conversation keys through the hooks.
         /// </summary>
         public async Task<SendPayload> EncryptEditAsync(EncryptEditParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, parameters.TargetEvent, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }
             return EncryptEdit(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareMarkConversationRead"/>, fetching missing participant public keys
+        /// through <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareMarkConversationReadAsync(MarkConversationReadParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareMarkConversationRead(parameters);
         }
 
         /// <summary>

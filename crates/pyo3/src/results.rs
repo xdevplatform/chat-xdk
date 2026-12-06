@@ -20,6 +20,14 @@ fn participant_keys_to_pylist<'py>(
     Ok(list)
 }
 
+fn json_value_to_py(py: Python<'_>, val: &serde_json::Value) -> PyResult<Py<PyAny>> {
+    let json_str = serde_json::to_string(val).map_err(internal_err)?;
+    Ok(py
+        .import("json")?
+        .call_method1("loads", (json_str,))?
+        .unbind())
+}
+
 /// Build the Python dict for a prepared key change.
 pub(crate) fn prepared_change_to_pydict(
     py: Python<'_>,
@@ -53,6 +61,18 @@ pub(crate) fn prepared_change_to_pydict(
     if let Some(encrypted_description) = &result.encrypted_description {
         outer.set_item("encrypted_description", encrypted_description)?;
     }
+    outer.set_item("rest_conversation_id", &result.rest_conversation_id)?;
+    outer.set_item("request_body", json_value_to_py(py, &result.request_body)?)?;
+    if !result.skipped_connected_apps.is_empty() {
+        let skipped = pyo3::types::PyList::empty(py);
+        for item in &result.skipped_connected_apps {
+            let d = pyo3::types::PyDict::new(py);
+            d.set_item("client_app_id", &item.client_app_id)?;
+            d.set_item("reason", &item.reason)?;
+            skipped.append(d)?;
+        }
+        outer.set_item("skipped_connected_apps", skipped)?;
+    }
 
     Ok(outer.into())
 }
@@ -72,6 +92,11 @@ pub(crate) fn prepared_metadata_change_to_pydict(
         "action_signatures",
         action_signatures_to_pylist(py, &prepared.action_signatures)?,
     )?;
+    outer.set_item("rest_conversation_id", &prepared.rest_conversation_id)?;
+    outer.set_item(
+        "request_body",
+        json_value_to_py(py, &prepared.request_body)?,
+    )?;
     Ok(outer.into())
 }
 
@@ -84,6 +109,11 @@ pub(crate) fn prepared_action_to_pydict(
     outer.set_item(
         "action_signatures",
         action_signatures_to_pylist(py, &prepared.action_signatures)?,
+    )?;
+    outer.set_item("rest_conversation_id", &prepared.rest_conversation_id)?;
+    outer.set_item(
+        "request_body",
+        json_value_to_py(py, &prepared.request_body)?,
     )?;
     Ok(outer.into())
 }
@@ -132,8 +162,9 @@ pub(crate) fn action_signature_to_pydict<'py>(
 }
 
 /// Convert the core SendPayload to the Python SendPayload with matching shape.
-pub(crate) fn to_py_send_payload(payload: chat_xdk_core::SendPayload) -> SendPayload {
-    SendPayload {
+pub(crate) fn to_py_send_payload(payload: chat_xdk_core::SendPayload) -> PyResult<SendPayload> {
+    let request_body_json = serde_json::to_string(&payload.request_body).map_err(internal_err)?;
+    Ok(SendPayload {
         message_id: payload.message_id,
         event_b64: payload.event_b64,
         encoded_message_create_event: payload.encoded_message_create_event,
@@ -146,7 +177,9 @@ pub(crate) fn to_py_send_payload(payload: chat_xdk_core::SendPayload) -> SendPay
         conversation_key_version: payload.conversation_key_version,
         should_notify: payload.should_notify,
         xdk_version: payload.xdk_version,
-    }
+        rest_conversation_id: payload.rest_conversation_id,
+        request_body_json,
+    })
 }
 
 /// Public keys returned by setup/get_public_keys.
@@ -238,6 +271,23 @@ pub struct SendPayload {
     /// Version of the Chat XDK that built this payload.
     #[pyo3(get)]
     pub xdk_version: String,
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[pyo3(get)]
+    pub rest_conversation_id: String,
+    request_body_json: String,
+}
+
+#[pymethods]
+impl SendPayload {
+    /// Ready-to-POST snake_case JSON request body dict.
+    #[getter]
+    pub fn request_body(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("json")?
+            .call_method1("loads", (&self.request_body_json,))?
+            .unbind())
+    }
 }
 
 /// Build the Python dict for `SendRecovery`.

@@ -122,6 +122,14 @@ namespace ChatXdk
         /// </summary>
         [JsonPropertyName("xdk_version")]
         public string XdkVersion { get; init; } = "";
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for <c>POST /2/chat/conversations/{RestConversationId}/messages</c>.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     // Action signatures (group operations)
@@ -146,8 +154,7 @@ namespace ChatXdk
     }
 
     /// <summary>
-    /// Third-party app signature on a <see cref="MessageEventSignature"/> prepared with
-    /// <see cref="ConnectedAppSender"/>.
+    /// Connected-app signature included on a <see cref="MessageEventSignature"/> in connected-app mode.
     /// </summary>
     public sealed class ConnectedAppSignature
     {
@@ -159,108 +166,104 @@ namespace ChatXdk
         [JsonPropertyName("owner_id")]
         public string OwnerId { get; init; } = "";
 
-        /// <summary>Base64 ECDSA signature of the payload.</summary>
+        /// <summary>Base64 signature produced by the connected app owner.</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
 
-        /// <summary>Version of the app owner's signing public key.</summary>
+        /// <summary>Key version of the app owner's public key.</summary>
         [JsonPropertyName("public_key_version")]
         public string PublicKeyVersion { get; init; } = "";
 
-        /// <summary>Signature protocol version.</summary>
+        /// <summary>Signature version.</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>The app owner's base64 signing public key, as <see cref="Chat.GetPublicKeys"/> returns it.</summary>
+        /// <summary>Base64 signing public key of the app owner.</summary>
         [JsonPropertyName("signing_public_key")]
         public string SigningPublicKey { get; init; } = "";
     }
 
-    /// <summary>
-    /// Connected-app signing context for sending a message or read receipt on behalf of
-    /// <see cref="SenderId"/> using this chat's app-owner signing key.
-    /// </summary>
-    public sealed class ConnectedAppSender
+    /// <summary>A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid.</summary>
+    public sealed class SkippedConnectedApp
     {
-        /// <summary>Create a connected-app sender for <paramref name="clientAppId"/> acting as <paramref name="senderId"/>.</summary>
-        public ConnectedAppSender(string clientAppId, string senderId)
-        {
-            ClientAppId = clientAppId;
-            SenderId = senderId;
-        }
-
-        /// <summary>Client application ID of the connected app.</summary>
+        /// <summary>Client application ID on the skipped entry (empty if missing).</summary>
         [JsonPropertyName("client_app_id")]
-        public string ClientAppId { get; }
+        public string ClientAppId { get; init; } = "";
 
-        /// <summary>User ID of the account acted for (e.g. a business account in a 1:1).</summary>
-        [JsonPropertyName("sender_id")]
-        public string SenderId { get; }
-
-        /// <summary>User ID of the app owner; resolves from the session identity when null.</summary>
-        [JsonPropertyName("owner_id")]
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? OwnerId { get; init; }
+        /// <summary>Short explanation of why the entry was skipped.</summary>
+        [JsonPropertyName("reason")]
+        public string Reason { get; init; } = "";
     }
 
     /// <summary>The signature of an <see cref="ActionSignature"/>.</summary>
     public sealed class MessageEventSignature
     {
-        /// <summary>Base64 ECDSA signature of the payload (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
+        /// <summary>Base64 signature for this action.</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
 
-        /// <summary>Signature protocol version (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
+        /// <summary>Signature version.</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>Version of the signing public key (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
+        /// <summary>Key version of the signer's public key.</summary>
         [JsonPropertyName("public_key_version")]
         public string PublicKeyVersion { get; init; } = "";
 
-        /// <summary>The signer's base64 signing public key, as <see cref="Chat.GetPublicKeys"/> returns it.</summary>
+        /// <summary>Base64 signing public key of the signer.</summary>
         [JsonPropertyName("signing_public_key")]
         public string SigningPublicKey { get; init; } = "";
 
-        /// <summary>Set instead of the direct fields when signing as a connected app.</summary>
+        /// <summary>Present alongside the top-level fields when prepared in connected-app mode.</summary>
         [JsonPropertyName("connected_app_signature")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ConnectedAppSignature? ConnectedAppSignature { get; init; }
     }
 
     /// <summary>
-    /// Signed actions for a request that does not rotate a conversation key: the
-    /// <c>action_signatures</c> it carries. Returned by <see cref="Chat.PrepareMessageDelete"/>,
-    /// <see cref="Chat.PrepareMarkConversationRead"/>, and the group-action prepares other than
-    /// <see cref="Chat.PrepareGroupMembersRemove"/>; <see cref="Chat.PrepareGroupLeave"/> returns
-    /// one entry per signed event.
+    /// Signed actions for a request that does not rotate a conversation key.
+    /// Prefer forwarding <see cref="RequestBody"/> directly using <see cref="RestConversationId"/> in the URL path.
     /// </summary>
     public sealed class PreparedAction
     {
         /// <summary>The signed action, as the request's <c>action_signatures</c> entries.</summary>
         [JsonPropertyName("action_signatures")]
         public List<ActionSignature> ActionSignatures { get; init; } = new();
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for this action's X API endpoint.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     /// <summary>
-    /// A signed group title or description change: the value encrypted under the
-    /// conversation key and the <c>action_signatures</c> a request carries. Returned by
-    /// <see cref="Chat.PrepareGroupTitleChange"/> and
-    /// <see cref="Chat.PrepareGroupDescriptionChange"/>.
+    /// A signed group title or description change.
+    /// Prefer forwarding <see cref="RequestBody"/> directly to <c>PUT /2/chat/conversations/{RestConversationId}</c>.
     /// </summary>
     public sealed class PreparedGroupMetadataChange
     {
-        /// <summary>The value encrypted under the conversation key, base64: what the request sends.</summary>
+        /// <summary>Encrypted title or description value (base64).</summary>
         [JsonPropertyName("encrypted_value")]
         public string EncryptedValue { get; init; } = "";
 
-        /// <summary>Version of the conversation key the value is encrypted under.</summary>
+        /// <summary>Conversation key version used to encrypt the value.</summary>
         [JsonPropertyName("conversation_key_version")]
         public string ConversationKeyVersion { get; init; } = "";
 
-        /// <summary>The signed change, as the request's <c>action_signatures</c> entries.</summary>
+        /// <summary>Signed action entries for this change.</summary>
         [JsonPropertyName("action_signatures")]
         public List<ActionSignature> ActionSignatures { get; init; } = new();
+
+        /// <summary>Group conversation ID for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for <c>PUT /2/chat/conversations/{RestConversationId}</c>.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     // Key / recipient types
@@ -545,6 +548,19 @@ namespace ChatXdk
         [JsonPropertyName("encrypted_description")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? EncryptedDescription { get; init; }
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body (includes connected-app keys when present, never the conversation key).</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
+
+        /// <summary>Connected-app entries skipped because their fields or keys were invalid.</summary>
+        [JsonPropertyName("skipped_connected_apps")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<SkippedConnectedApp>? SkippedConnectedApps { get; init; }
     }
 
     /// <summary>
@@ -1322,8 +1338,6 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
-        /// <summary>Sign this message with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1375,8 +1389,6 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
-        /// <summary>Sign this forward with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1469,8 +1481,6 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
-        /// <summary>Sign this reply with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1520,8 +1530,6 @@ namespace ChatXdk
         /// attachment belongs to it.
         /// </summary>
         public string? TargetAttachmentId { get; init; }
-        /// <summary>Sign this reaction with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1580,8 +1588,6 @@ namespace ChatXdk
         public byte[]? ConversationKey { get; init; }
         /// <summary>Version of the conversation key; resolves from the key cache when null.</summary>
         public string? ConversationKeyVersion { get; init; }
-        /// <summary>Sign this edit with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1792,8 +1798,8 @@ namespace ChatXdk
     /// <summary>Parameters for <see cref="Chat.SetIdentity"/>.</summary>
     public sealed class SetIdentityParams
     {
-        /// <summary>Create params with both fields.</summary>
-        /// <param name="userId">Your user ID: the sender of everything this chat signs.</param>
+        /// <summary>Create params with user ID and signing key version.</summary>
+        /// <param name="userId">Your user ID (or the app owner's user ID when <see cref="ClientAppId"/> is set).</param>
         /// <param name="signingKeyVersion">
         /// The <c>public_key_version</c> the X API returned when your keys were registered.
         /// </param>
@@ -1803,10 +1809,12 @@ namespace ChatXdk
             SigningKeyVersion = signingKeyVersion;
         }
 
-        /// <summary>Your user ID: the sender of everything this chat signs.</summary>
+        /// <summary>Your user ID (or the app owner's user ID in connected-app mode).</summary>
         public string UserId { get; }
         /// <summary>The <c>public_key_version</c> the X API returned when your keys were registered.</summary>
         public string SigningKeyVersion { get; }
+        /// <summary>Client application ID. When set, turns on connected-app mode for 1:1 sends and read receipts.</summary>
+        public string? ClientAppId { get; init; }
     }
 
     /// <summary>Parameters for <see cref="Chat.ImportKeys"/>.</summary>
@@ -2173,8 +2181,6 @@ namespace ChatXdk
         public string? SenderId { get; init; }
         /// <summary>Version of the sender's signing key; resolves from the session identity when null.</summary>
         public string? SigningKeyVersion { get; init; }
-        /// <summary>Sign this read receipt with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
-        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>

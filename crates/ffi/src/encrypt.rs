@@ -76,7 +76,6 @@ pub extern "C" fn chat_xdk_encrypt_message(
         params.ctas = ctas;
         params.should_notify = p.should_notify;
         params.ttl_msec = p.ttl_msec;
-        params.connected_app = p.connected_app;
 
         match h.inner.encrypt_message(&params) {
             Ok(payload) => match serde_json::to_string(&payload) {
@@ -138,7 +137,6 @@ pub extern "C" fn chat_xdk_encrypt_forward(
         params.conversation_key_version = p.conversation_key_version;
         params.should_notify = p.should_notify;
         params.ttl_msec = p.ttl_msec;
-        params.connected_app = p.connected_app;
 
         match h.inner.encrypt_forward(&params) {
             Ok(payload) => match serde_json::to_string(&payload) {
@@ -255,7 +253,6 @@ pub extern "C" fn chat_xdk_encrypt_reply(
         params.ctas = ctas;
         params.should_notify = p.should_notify;
         params.ttl_msec = p.ttl_msec;
-        params.connected_app = p.connected_app;
 
         match h.inner.encrypt_reply(&params) {
             Ok(payload) => match serde_json::to_string(&payload) {
@@ -327,7 +324,6 @@ pub(crate) fn encrypt_reaction_impl(
     params.conversation_key = ckey_bytes;
     params.conversation_key_version = p.conversation_key_version;
     params.target_attachment_id = p.target_attachment_id;
-    params.connected_app = p.connected_app;
 
     let result = if remove {
         h.inner.encrypt_remove_reaction(&params)
@@ -391,7 +387,6 @@ pub extern "C" fn chat_xdk_encrypt_edit(
         params.signing_key_version = p.signing_key_version;
         params.conversation_key = ckey_bytes;
         params.conversation_key_version = p.conversation_key_version;
-        params.connected_app = p.connected_app;
 
         match h.inner.encrypt_edit(&params) {
             Ok(payload) => match serde_json::to_string(&payload) {

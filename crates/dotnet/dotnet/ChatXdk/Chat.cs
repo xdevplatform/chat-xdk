@@ -281,6 +281,7 @@ namespace ChatXdk
             {
                 ["user_id"] = parameters.UserId,
                 ["signing_key_version"] = parameters.SigningKeyVersion,
+                ["client_app_id"] = parameters.ClientAppId,
             });
             var jsonBytes = Utf8Z(json);
             fixed (byte* jsonPtr = jsonBytes)
@@ -1807,7 +1808,6 @@ namespace ChatXdk
                 ["ctas"] = p.Ctas,
                 ["should_notify"] = p.ShouldNotify,
                 ["ttl_msec"] = p.TtlMsec,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }
@@ -1828,7 +1828,6 @@ namespace ChatXdk
                 ["conversation_key_version"] = p.ConversationKeyVersion,
                 ["should_notify"] = p.ShouldNotify,
                 ["ttl_msec"] = p.TtlMsec,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }
@@ -1859,7 +1858,6 @@ namespace ChatXdk
                 ["ctas"] = p.Ctas,
                 ["should_notify"] = p.ShouldNotify,
                 ["ttl_msec"] = p.TtlMsec,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }
@@ -1877,7 +1875,6 @@ namespace ChatXdk
                 ["conversation_key"] = p.ConversationKey != null ? Convert.ToBase64String(p.ConversationKey) : null,
                 ["conversation_key_version"] = p.ConversationKeyVersion,
                 ["target_attachment_id"] = p.TargetAttachmentId,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }
@@ -1896,7 +1893,6 @@ namespace ChatXdk
                 ["signing_key_version"] = p.SigningKeyVersion,
                 ["conversation_key"] = p.ConversationKey != null ? Convert.ToBase64String(p.ConversationKey) : null,
                 ["conversation_key_version"] = p.ConversationKeyVersion,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }
@@ -2086,7 +2082,6 @@ namespace ChatXdk
                 ["seen_at_msec"] = p.SeenAtMsec,
                 ["sender_id"] = p.SenderId,
                 ["signing_key_version"] = p.SigningKeyVersion,
-                ["connected_app"] = p.ConnectedApp,
             };
             return ParamsJson(dict);
         }

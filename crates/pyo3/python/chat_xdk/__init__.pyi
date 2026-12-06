@@ -127,17 +127,14 @@ class ConnectedApp(TypedDict, total=False):
     signing_public_key: str
     identity_public_key_signature: str
 
-class ConnectedAppSender(TypedDict, total=False):
-    """Connected-app signing context for sending a message or read receipt on
-    behalf of another user (``sender_id``)."""
+class SkippedConnectedApp(TypedDict):
+    """A connected-app entry skipped when preparing conversation keys."""
 
     client_app_id: str
-    sender_id: str
-    owner_id: str
+    reason: str
 
 class ConnectedAppSignature(TypedDict):
-    """Third-party app signature on a signed action prepared with
-    ``connected_app``."""
+    """Connected-app signature included on a signed action in connected-app mode."""
 
     client_app_id: str
     owner_id: str
@@ -390,6 +387,8 @@ class PreparedAction(TypedDict):
     """The signed actions of a ``prepare_*`` call that changes no key."""
 
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 class PreparedGroupMetadataChange(TypedDict):
     """A group title or description encrypted under the conversation key,
@@ -398,6 +397,8 @@ class PreparedGroupMetadataChange(TypedDict):
     encrypted_value: str
     conversation_key_version: str
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 class ConversationParticipantKey(TypedDict):
     """A new conversation key encrypted to one participant's identity key."""
@@ -408,9 +409,7 @@ class ConversationParticipantKey(TypedDict):
 
 class PreparedConversationChange(TypedDict, total=False):
     """A new conversation key, encrypted to every participant, with the
-    signed actions that carry it. ``encrypted_title`` and
-    ``encrypted_description`` are set for a title and description the
-    params set."""
+    signed actions that carry it."""
 
     conversation_id: str
     conversation_key: bytes
@@ -420,6 +419,9 @@ class PreparedConversationChange(TypedDict, total=False):
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
+    rest_conversation_id: str
+    request_body: dict[str, Any]
+    skipped_connected_apps: list[SkippedConnectedApp]
 
 class PublicKeys:
     identity: str
@@ -450,6 +452,8 @@ class SendPayload:
     conversation_key_version: str
     should_notify: bool
     xdk_version: str
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 # ---------------------------------------------------------------------------
 # Params
@@ -468,7 +472,6 @@ class EncryptMessageParams:
     ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         conversation_id: str,
@@ -484,7 +487,6 @@ class EncryptMessageParams:
         ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class EncryptForwardParams:
@@ -500,7 +502,6 @@ class EncryptForwardParams:
     conversation_key_version: Optional[str]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         conversation_id: str,
@@ -516,7 +517,6 @@ class EncryptForwardParams:
         conversation_key_version: Optional[str] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class EncryptReplyParams:
@@ -542,7 +542,6 @@ class EncryptReplyParams:
     ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         conversation_id: str,
@@ -568,7 +567,6 @@ class EncryptReplyParams:
         ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class EncryptReactionParams:
@@ -581,7 +579,6 @@ class EncryptReactionParams:
     conversation_key: Optional[bytes]
     conversation_key_version: Optional[str]
     target_attachment_id: Optional[str]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         target_event: Optional[str] = None,
@@ -594,7 +591,6 @@ class EncryptReactionParams:
         conversation_key: Optional[bytes] = None,
         conversation_key_version: Optional[str] = None,
         target_attachment_id: Optional[str] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class EncryptEditParams:
@@ -608,7 +604,6 @@ class EncryptEditParams:
     signing_key_version: Optional[str]
     conversation_key: Optional[bytes]
     conversation_key_version: Optional[str]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         target_event: Optional[str] = None,
@@ -622,7 +617,6 @@ class EncryptEditParams:
         signing_key_version: Optional[str] = None,
         conversation_key: Optional[bytes] = None,
         conversation_key_version: Optional[str] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class ConversationArchiveParams:
@@ -990,7 +984,14 @@ class MessageDeleteParams:
 class SetIdentityParams:
     user_id: str
     signing_key_version: str
-    def __init__(self, user_id: str, signing_key_version: str) -> None: ...
+    client_app_id: Optional[str]
+    def __init__(
+        self,
+        user_id: str,
+        signing_key_version: str,
+        *,
+        client_app_id: Optional[str] = None,
+    ) -> None: ...
 
 class ImportKeysParams:
     keys: bytes
@@ -1003,7 +1004,6 @@ class MarkConversationReadParams:
     seen_at_msec: Optional[int]
     sender_id: Optional[str]
     signing_key_version: Optional[str]
-    connected_app: Optional[ConnectedAppSender]
     def __init__(
         self,
         conversation_id: str,
@@ -1012,7 +1012,6 @@ class MarkConversationReadParams:
         seen_at_msec: Optional[int] = None,
         sender_id: Optional[str] = None,
         signing_key_version: Optional[str] = None,
-        connected_app: Optional[ConnectedAppSender] = None,
     ) -> None: ...
 
 class DecryptEventParams:

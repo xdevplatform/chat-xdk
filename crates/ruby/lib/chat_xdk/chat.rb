@@ -119,10 +119,12 @@ module ChatXdk
     # @param params [SetIdentityParams]
     def set_identity(params)
       require_params!(params, SetIdentityParams)
-      json = JSON.generate(
+      doc = {
         "user_id" => params.user_id,
         "signing_key_version" => params.signing_key_version
-      )
+      }
+      doc["client_app_id"] = params.client_app_id unless params.client_app_id.nil?
+      json = JSON.generate(doc)
       with_handle do |h|
         Native.consume(Native.chat_xdk_set_identity(h, Native.utf8_ptr(json)))
         FeatureFetch.start(h)
@@ -581,13 +583,13 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_mark_conversation_read(params)
       require_params!(params, MarkConversationReadParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "seen_until_sequence_id" => params.seen_until_sequence_id
       }
       doc["seen_at_msec"] = params.seen_at_msec unless params.seen_at_msec.nil?
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_action(JSON.generate(doc), :chat_xdk_prepare_mark_conversation_read)
     end
 
@@ -851,8 +853,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_message(params)
       require_params!(params, EncryptMessageParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -871,7 +874,6 @@ module ChatXdk
       doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_message)
     end
 
@@ -881,8 +883,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_forward(params)
       require_params!(params, EncryptForwardParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -901,7 +904,6 @@ module ChatXdk
       )
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_forward)
     end
 
@@ -911,8 +913,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_reply(params)
       require_params!(params, EncryptReplyParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -941,7 +944,6 @@ module ChatXdk
       doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_reply)
     end
 
@@ -951,9 +953,14 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_add_reaction(params)
       require_params!(params, EncryptReactionParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -967,9 +974,14 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_remove_reaction(params)
       require_params!(params, EncryptReactionParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -983,9 +995,14 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_edit(params)
       require_params!(params, EncryptEditParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -1003,7 +1020,6 @@ module ChatXdk
         params.conversation_key,
         params.conversation_key_version
       )
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_edit)
     end
 
@@ -1347,6 +1363,16 @@ module ChatXdk
       parse_user_ids(raw)
     end
 
+    def resolve_public_keys_for_send(conversation_id: nil, target_event: nil, sender_id: nil)
+      return if current_resolver.nil?
+
+      doc = {}
+      doc["conversation_id"] = conversation_id unless conversation_id.nil? || conversation_id.empty?
+      doc["target_event"] = target_event unless target_event.nil? || target_event.empty?
+      doc["sender_id"] = sender_id unless sender_id.nil? || sender_id.empty?
+      resolve_public_keys_for("send", nil, JSON.generate(doc))
+    end
+
     def resolve_public_keys_for(call_name, public_keys, params_json)
       resolver = current_resolver
       return if resolver.nil? || (public_keys && !public_keys.empty?)
@@ -1406,22 +1432,7 @@ module ChatXdk
         params.conversation_key,
         params.conversation_key_version
       )
-      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       JSON.generate(doc)
-    end
-
-    def effective_sender_id(sender_id, connected_app)
-      return connected_app.sender_id if connected_app.is_a?(ConnectedAppSender)
-
-      sender_id
-    end
-
-    def serialize_connected_app(connected_app)
-      unless connected_app.is_a?(ConnectedAppSender)
-        raise TypeError, "expected ConnectedAppSender, got #{connected_app.class.name}"
-      end
-
-      connected_app.to_h
     end
 
     def encode_conversation_keys(map)

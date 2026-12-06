@@ -622,25 +622,75 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("expected explicit ConnectedApps to encrypt, got %+v", direct.ConnectedAppConversationKeys)
 	}
 
-	// Connected-app send: appOwner signs a message and read receipt on behalf of member.
+	if rotated.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected RestConversationID %q", rotated.RestConversationID)
+	}
+	var kcBody map[string]any
+	if err := json.Unmarshal(rotated.RequestBody, &kcBody); err != nil {
+		t.Fatalf("unmarshal key change RequestBody: %v", err)
+	}
+	if _, hasSecret := kcBody["conversation_key"]; hasSecret {
+		t.Fatalf("RequestBody must not contain conversation_key")
+	}
+	if _, hasApps := kcBody["connected_app_conversation_keys"]; !hasApps {
+		t.Fatalf("expected connected_app_conversation_keys in RequestBody: %v", kcBody)
+	}
+
+	// Broken connected-app entry is skipped and reported in SkippedConnectedApps.
+	badApp := resp.Data[0].ConnectedApps[0]
+	badApp.IdentityPublicKeySignature = "AAAA"
+	memberWithBadApp := member.publicKey
+	memberWithBadApp.ConnectedApps = []ConnectedApp{badApp}
+	skippedRes, err := fresh.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberWithBadApp},
+	})
+	if err != nil {
+		t.Fatalf("expected broken app to be skipped, got error: %v", err)
+	}
+	if len(skippedRes.ConnectedAppConversationKeys) != 0 || len(skippedRes.SkippedConnectedApps) != 1 || skippedRes.SkippedConnectedApps[0].ClientAppID != "app-1" {
+		t.Fatalf("unexpected skipped result: %+v", skippedRes.SkippedConnectedApps)
+	}
+
+	// Connected-app mode via SetIdentity(ClientAppID): missing keys errors, hook resolves.
 	if err := appOwner.chat.SetIdentity(SetIdentityParams{
 		UserID:            appOwner.userID,
 		SigningKeyVersion: signerKeyVersion,
+		ClientAppID:       "app-1",
 	}); err != nil {
 		t.Fatalf("appOwner SetIdentity failed: %v", err)
 	}
+	if _, err := appOwner.chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         rotated.ConversationID,
+		Text:                   "missing keys",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: rotated.ConversationKeyVersion,
+	}); err == nil {
+		t.Fatalf("expected error when participant public keys are missing")
+	}
+
+	appOwner.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		out := map[string][]PublicKeyRecord{}
+		for _, uid := range userIDs {
+			switch uid {
+			case admin.userID:
+				out[uid] = []PublicKeyRecord{publicKeyRecordOf(admin)}
+			case member.userID:
+				out[uid] = resp.Data
+			}
+		}
+		return out, nil
+	})
 	sent, err := appOwner.chat.EncryptMessage(EncryptMessageParams{
 		ConversationID:         rotated.ConversationID,
 		Text:                   "hello from connected app",
 		ConversationKey:        ckey,
 		ConversationKeyVersion: rotated.ConversationKeyVersion,
-		ConnectedApp: &ConnectedAppSender{
-			ClientAppID: "app-1",
-			SenderID:    member.userID,
-		},
 	})
 	if err != nil {
 		t.Fatalf("connected-app EncryptMessage failed: %v", err)
+	}
+	if sent.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected send RestConversationID %q", sent.RestConversationID)
 	}
 	decEv, err := admin.chat.DecryptEvent(DecryptEventParams{
 		EventB64: sent.EventB64,
@@ -662,34 +712,42 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	readAction, err := appOwner.chat.PrepareMarkConversationRead(MarkConversationReadParams{
 		ConversationID:      rotated.ConversationID,
 		SeenUntilSequenceID: "2011626338877079553",
-		ConnectedApp: &ConnectedAppSender{
-			ClientAppID: "app-1",
-			SenderID:    member.userID,
-		},
 	})
 	if err != nil {
 		t.Fatalf("connected-app PrepareMarkConversationRead failed: %v", err)
 	}
-	sig := readAction.ActionSignatures[0].MessageEventSignature
-	if sig.Signature != "" {
-		t.Fatalf("expected empty direct signature, got %q", sig.Signature)
+	if readAction.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected read RestConversationID %q", readAction.RestConversationID)
 	}
+	sig := readAction.ActionSignatures[0].MessageEventSignature
 	if sig.ConnectedAppSignature == nil || sig.ConnectedAppSignature.ClientAppID != "app-1" || sig.ConnectedAppSignature.OwnerID != appOwner.userID || sig.ConnectedAppSignature.Signature == "" {
 		t.Fatalf("unexpected ConnectedAppSignature: %+v", sig.ConnectedAppSignature)
 	}
+	if sig.Signature != sig.ConnectedAppSignature.Signature || sig.SignatureVersion != sig.ConnectedAppSignature.SignatureVersion || sig.PublicKeyVersion != sig.ConnectedAppSignature.PublicKeyVersion {
+		t.Fatalf("expected valid top-level signature fields alongside ConnectedAppSignature, got %+v", sig)
+	}
 
-	_, err = appOwner.chat.EncryptMessage(EncryptMessageParams{
-		ConversationID:         rotated.ConversationID,
-		Text:                   "bad",
+	// Misuse cases: non-participant, owner as sender, group, self-DM, wrong sender on business path.
+	for _, p := range []EncryptMessageParams{
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: "8888", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: appOwner.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: "g123", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: "5002:5002", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+	} {
+		_, err = appOwner.chat.EncryptMessage(p)
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for %+v, got %v", p, err)
+		}
+	}
+	_, err = admin.chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         "5002:5003",
+		Text:                   "not my chat",
 		ConversationKey:        ckey,
 		ConversationKeyVersion: rotated.ConversationKeyVersion,
-		ConnectedApp: &ConnectedAppSender{
-			ClientAppID: "",
-			SenderID:    member.userID,
-		},
 	})
 	var chatErr *Error
 	if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
-		t.Fatalf("expected invalidInput error for empty client_app_id, got %v", err)
+		t.Fatalf("expected invalidInput for non-participant business send, got %v", err)
 	}
 }

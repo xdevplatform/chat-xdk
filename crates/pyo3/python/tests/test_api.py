@@ -52,7 +52,7 @@ def _key_kwargs(keys):
 
 def _only_action(prepared):
     """The one ``action_signatures`` entry of a prepared delete or read receipt."""
-    assert list(prepared) == ["action_signatures"], prepared
+    assert set(prepared) == {"action_signatures", "rest_conversation_id", "request_body"}, prepared
     (entry,) = prepared["action_signatures"]
     return entry
 
@@ -961,7 +961,13 @@ class TestApiShapes(unittest.TestCase):
             )
         )
         self.assertEqual(
-            set(change) | {"encrypted_title", "encrypted_description", "connected_app_conversation_keys"},
+            set(change)
+            | {
+                "encrypted_title",
+                "encrypted_description",
+                "connected_app_conversation_keys",
+                "skipped_connected_apps",
+            },
             declared(chat_xdk.PreparedConversationChange),
         )
         self.assertEqual(
@@ -1360,7 +1366,14 @@ class TestApiShapes(unittest.TestCase):
         ]
         for prepared, prefix, plaintext in metadata:
             self.assertEqual(
-                set(prepared), {"encrypted_value", "conversation_key_version", "action_signatures"}
+                set(prepared),
+                {
+                    "encrypted_value",
+                    "conversation_key_version",
+                    "action_signatures",
+                    "rest_conversation_id",
+                    "request_body",
+                },
             )
             self.assertEqual(prepared["conversation_key_version"], "4")
             sig = prepared["action_signatures"][0]
@@ -1376,7 +1389,7 @@ class TestApiShapes(unittest.TestCase):
         avatar = chat.prepare_group_avatar_change(
             GroupAvatarChangeParams("g100", avatar_url, "4", **ident)
         )
-        self.assertEqual(set(avatar), {"action_signatures"})
+        self.assertEqual(set(avatar), {"action_signatures", "rest_conversation_id", "request_body"})
         sig = avatar["action_signatures"][0]
         self.assertTrue(
             _signs(

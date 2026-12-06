@@ -41,8 +41,6 @@ pub(crate) struct FfiEncryptMessageParams {
     pub(crate) ctas: Option<serde_json::Value>,
     pub(crate) should_notify: Option<bool>,
     pub(crate) ttl_msec: Option<i64>,
-    #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -64,8 +62,6 @@ pub(crate) struct FfiEncryptForwardParams {
     pub(crate) attachments: Option<serde_json::Value>,
     pub(crate) should_notify: Option<bool>,
     pub(crate) ttl_msec: Option<i64>,
-    #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -102,8 +98,6 @@ pub(crate) struct FfiEncryptReplyParams {
     pub(crate) reply_to_attachment_id: Option<String>,
     pub(crate) should_notify: Option<bool>,
     pub(crate) ttl_msec: Option<i64>,
-    #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -125,8 +119,6 @@ pub(crate) struct FfiEncryptReactionParams {
     pub(crate) conversation_key_version: Option<String>,
     #[serde(default)]
     pub(crate) target_attachment_id: Option<String>,
-    #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -150,8 +142,6 @@ pub(crate) struct FfiEncryptEditParams {
     pub(crate) conversation_key: Option<String>,
     #[serde(default)]
     pub(crate) conversation_key_version: Option<String>,
-    #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -361,8 +351,16 @@ pub(crate) struct FfiMarkConversationReadParams {
     pub(crate) sender_id: Option<String>,
     #[serde(default)]
     pub(crate) signing_key_version: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct FfiSendPublicKeyLookupParams {
     #[serde(default)]
-    pub(crate) connected_app: Option<ConnectedAppSender>,
+    pub(crate) conversation_id: Option<String>,
+    #[serde(default)]
+    pub(crate) target_event: Option<String>,
+    #[serde(default)]
+    pub(crate) sender_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -422,6 +420,8 @@ pub(crate) struct FfiGroupCreateParams {
 pub(crate) struct FfiSetIdentityParams {
     pub(crate) user_id: String,
     pub(crate) signing_key_version: String,
+    #[serde(default)]
+    pub(crate) client_app_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

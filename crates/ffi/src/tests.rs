@@ -1428,20 +1428,53 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         "9001"
     );
 
-    // 5. Connected-app send: app_owner encrypts a message and prepares a read
-    //    receipt acting as member ("5002"); admin verifies the message.
+    // Verify request_body & rest_conversation_id on key change (includes connected_app_conversation_keys, never conversation_key).
+    assert_eq!(rotated["rest_conversation_id"], "5001-5002");
+    assert_eq!(
+        rotated["request_body"]["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
+    assert!(rotated["request_body"].get("conversation_key").is_none());
+
+    // 5. Connected-app mode via set_identity(client_app_id): sender is inferred from stored public keys.
+    let app_identity = c(&serde_json::json!({
+        "user_id": "9001",
+        "signing_key_version": "1",
+        "client_app_id": "app-1",
+    })
+    .to_string());
+    data(chat_xdk_set_identity(app_owner, app_identity.as_ptr()));
+    // Missing keys reported via missing_public_keys_for("send", ...) and sync send rejects.
+    let send_lookup = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+    })
+    .to_string());
+    let send_call = c("send");
+    let missing_for_send = document(prepare::chat_xdk_missing_public_keys_for(
+        app_owner,
+        send_call.as_ptr(),
+        send_lookup.as_ptr(),
+    ));
+    assert_eq!(missing_for_send, serde_json::json!(["5001", "5002"]));
     let enc_params = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
         "text": "hello from connected app over FFI",
         "conversation_key": dec,
         "conversation_key_version": rotated["conversation_key_version"],
-        "connected_app": {
-            "client_app_id": "app-1",
-            "sender_id": "5002",
-        },
     })
     .to_string());
+    let missing_err = error(chat_xdk_encrypt_message(app_owner, enc_params.as_ptr()));
+    assert_eq!(missing_err["kind"], "invalid_input");
+
+    // Load both participants' public keys into app_owner and send without passing sender_id.
+    data(chat_xdk_add_public_keys(app_owner, records.as_ptr()));
     let sent = document(chat_xdk_encrypt_message(app_owner, enc_params.as_ptr()));
+    assert_eq!(sent["rest_conversation_id"], "5001-5002");
+    assert_eq!(sent["request_body"]["message_id"], sent["message_id"]);
+    assert_eq!(
+        sent["request_body"]["encoded_message_create_event"],
+        sent["encoded_message_create_event"]
+    );
     let dec_params = c(&serde_json::json!({
         "event_b64": sent["event_b64"],
         "conversation_keys": {
@@ -1460,24 +1493,62 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     let read_params = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
         "seen_until_sequence_id": "2011626338877079553",
-        "connected_app": {
-            "client_app_id": "app-1",
-            "sender_id": "5002",
-        },
     })
     .to_string());
     let read_action = document(prepare::chat_xdk_prepare_mark_conversation_read(
         app_owner,
         read_params.as_ptr(),
     ));
+    assert_eq!(read_action["rest_conversation_id"], "5001-5002");
+    assert_eq!(
+        read_action["request_body"]["action_signatures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let read_sig = &read_action["action_signatures"][0]["message_event_signature"];
-    assert_eq!(read_sig["signature"], "");
     assert_eq!(
         read_sig["connected_app_signature"]["client_app_id"],
         "app-1"
     );
     assert_eq!(read_sig["connected_app_signature"]["owner_id"], "9001");
     assert!(!read_sig["connected_app_signature"]["signature"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        read_sig["signature"],
+        read_sig["connected_app_signature"]["signature"]
+    );
+    assert_eq!(
+        read_sig["signature_version"],
+        read_sig["connected_app_signature"]["signature_version"]
+    );
+    assert_eq!(
+        read_sig["public_key_version"],
+        read_sig["connected_app_signature"]["public_key_version"]
+    );
+
+    // 6. Broken connected app entry is skipped and reported in skipped_connected_apps.
+    let mut bad_app = app_json.clone();
+    bad_app["identity_public_key_signature"] = serde_json::json!("AAAA");
+    let mut member_with_bad_app = public_key_input(&member_keys);
+    member_with_bad_app["connected_apps"] = serde_json::json!([bad_app]);
+    let with_bad = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_with_bad_app],
+    })
+    .to_string());
+    let skipped_res = document(chat_xdk_prepare_conversation_key_change(
+        fresh,
+        with_bad.as_ptr(),
+    ));
+    assert!(skipped_res.get("connected_app_conversation_keys").is_none());
+    assert_eq!(
+        skipped_res["skipped_connected_apps"][0]["client_app_id"],
+        "app-1"
+    );
+    assert!(!skipped_res["skipped_connected_apps"][0]["reason"]
         .as_str()
         .unwrap()
         .is_empty());

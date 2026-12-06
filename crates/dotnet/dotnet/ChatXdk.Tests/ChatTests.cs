@@ -1411,7 +1411,7 @@ namespace ChatXdk.Tests
                     var json = JsonSerializer.SerializeToElement(change, options);
                     Assert.False(json.TryGetProperty("conversation_key", out _), json.GetRawText());
                     Assert.Equal(
-                        new[] { "conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures" },
+                        new[] { "conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures", "rest_conversation_id", "request_body" },
                         json.EnumerateObject().Select(p => p.Name).ToArray());
                 }
             }

@@ -57,16 +57,13 @@ pub struct EncryptMessageParams {
     pub(crate) should_notify: Option<bool>,
     /// TTL in milliseconds for disappearing messages.
     pub(crate) ttl_msec: Option<i64>,
-    /// ``ConnectedAppSender`` dict (``{"client_app_id", "sender_id", "owner_id"?}``)
-    /// to sign this message with the app owner's key on behalf of ``sender_id``.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl EncryptMessageParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, text, *, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, entities=None, attachments=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None, connected_app=None))]
+    #[pyo3(signature = (conversation_id, text, *, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, entities=None, attachments=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         text: String,
@@ -80,7 +77,6 @@ impl EncryptMessageParams {
         ctas: Option<Py<PyAny>>,
         should_notify: Option<bool>,
         ttl_msec: Option<i64>,
-        connected_app: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             conversation_id,
@@ -95,7 +91,6 @@ impl EncryptMessageParams {
             ctas,
             should_notify,
             ttl_msec,
-            connected_app,
         }
     }
 }
@@ -116,7 +111,6 @@ impl EncryptMessageParams {
         params.ctas = ctas_field(py, &self.ctas)?;
         params.should_notify = self.should_notify;
         params.ttl_msec = self.ttl_msec;
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }
@@ -160,15 +154,13 @@ pub struct EncryptForwardParams {
     pub(crate) should_notify: Option<bool>,
     /// TTL in milliseconds for disappearing messages.
     pub(crate) ttl_msec: Option<i64>,
-    /// ``ConnectedAppSender`` dict to sign this forward as a connected app.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl EncryptForwardParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, forwarded_text, *, forwarded_entities=None, text=None, entities=None, attachments=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, should_notify=None, ttl_msec=None, connected_app=None))]
+    #[pyo3(signature = (conversation_id, forwarded_text, *, forwarded_entities=None, text=None, entities=None, attachments=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         forwarded_text: String,
@@ -182,7 +174,6 @@ impl EncryptForwardParams {
         conversation_key_version: Option<String>,
         should_notify: Option<bool>,
         ttl_msec: Option<i64>,
-        connected_app: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             conversation_id,
@@ -197,7 +188,6 @@ impl EncryptForwardParams {
             conversation_key_version,
             should_notify,
             ttl_msec,
-            connected_app,
         }
     }
 }
@@ -219,7 +209,6 @@ impl EncryptForwardParams {
         params.conversation_key_version = self.conversation_key_version.clone();
         params.should_notify = self.should_notify;
         params.ttl_msec = self.ttl_msec;
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }
@@ -295,15 +284,13 @@ pub struct EncryptReplyParams {
     pub(crate) should_notify: Option<bool>,
     /// TTL in milliseconds for disappearing messages.
     pub(crate) ttl_msec: Option<i64>,
-    /// ``ConnectedAppSender`` dict to sign this reply as a connected app.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl EncryptReplyParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None, connected_app=None))]
+    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         text: String,
@@ -327,7 +314,6 @@ impl EncryptReplyParams {
         ctas: Option<Py<PyAny>>,
         should_notify: Option<bool>,
         ttl_msec: Option<i64>,
-        connected_app: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             conversation_id,
@@ -352,7 +338,6 @@ impl EncryptReplyParams {
             ctas,
             should_notify,
             ttl_msec,
-            connected_app,
         }
     }
 }
@@ -386,7 +371,6 @@ impl EncryptReplyParams {
         params.ctas = ctas_field(py, &self.ctas)?;
         params.should_notify = self.should_notify;
         params.ttl_msec = self.ttl_msec;
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }
@@ -424,15 +408,13 @@ pub struct EncryptReactionParams {
     /// ``attachment_id`` of the attachment of the target the reaction is
     /// for; ``None`` reacts to the whole message. Needs ``target_event``.
     pub(crate) target_attachment_id: Option<String>,
-    /// ``ConnectedAppSender`` dict to sign this reaction as a connected app.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl EncryptReactionParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (target_event=None, emoji=None, *, conversation_id=None, target_message_sequence_id=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, target_attachment_id=None, connected_app=None))]
+    #[pyo3(signature = (target_event=None, emoji=None, *, conversation_id=None, target_message_sequence_id=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, target_attachment_id=None))]
     pub(crate) fn new(
         target_event: Option<String>,
         emoji: Option<String>,
@@ -443,7 +425,6 @@ impl EncryptReactionParams {
         conversation_key: Option<Vec<u8>>,
         conversation_key_version: Option<String>,
         target_attachment_id: Option<String>,
-        connected_app: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         Ok(Self {
             target_event,
@@ -455,13 +436,15 @@ impl EncryptReactionParams {
             conversation_key,
             conversation_key_version,
             target_attachment_id,
-            connected_app,
         })
     }
 }
 
 impl EncryptReactionParams {
-    pub(crate) fn to_core(&self, py: Python<'_>) -> PyResult<chat_xdk_core::EncryptReactionParams> {
+    pub(crate) fn to_core(
+        &self,
+        _py: Python<'_>,
+    ) -> PyResult<chat_xdk_core::EncryptReactionParams> {
         let mut params = chat_xdk_core::EncryptReactionParams::new(
             self.target_event.clone().unwrap_or_default(),
             self.emoji.as_str(),
@@ -473,7 +456,6 @@ impl EncryptReactionParams {
         params.conversation_key = self.conversation_key.clone();
         params.conversation_key_version = self.conversation_key_version.clone();
         params.target_attachment_id = self.target_attachment_id.clone();
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }
@@ -516,15 +498,13 @@ pub struct EncryptEditParams {
     pub(crate) conversation_key: Option<Vec<u8>>,
     /// Version of the conversation key, as its key-change event carries it.
     pub(crate) conversation_key_version: Option<String>,
-    /// ``ConnectedAppSender`` dict to sign this edit as a connected app.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl EncryptEditParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (target_event=None, updated_text=None, *, entities=None, conversation_id=None, target_message_sequence_id=None, target_message_id=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, connected_app=None))]
+    #[pyo3(signature = (target_event=None, updated_text=None, *, entities=None, conversation_id=None, target_message_sequence_id=None, target_message_id=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None))]
     pub(crate) fn new(
         target_event: Option<String>,
         updated_text: Option<String>,
@@ -536,7 +516,6 @@ impl EncryptEditParams {
         signing_key_version: Option<String>,
         conversation_key: Option<Vec<u8>>,
         conversation_key_version: Option<String>,
-        connected_app: Option<Py<PyAny>>,
     ) -> PyResult<Self> {
         Ok(Self {
             target_event,
@@ -549,7 +528,6 @@ impl EncryptEditParams {
             signing_key_version,
             conversation_key,
             conversation_key_version,
-            connected_app,
         })
     }
 }
@@ -568,7 +546,6 @@ impl EncryptEditParams {
         params.signing_key_version = self.signing_key_version.clone();
         params.conversation_key = self.conversation_key.clone();
         params.conversation_key_version = self.conversation_key_version.clone();
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }
@@ -1637,21 +1614,29 @@ impl ConversationArchiveParams {
 /// Parameters for ``Chat.set_identity``.
 #[pyclass(get_all, set_all)]
 pub struct SetIdentityParams {
-    /// Your user ID: the sender of everything this chat signs.
+    /// Your user ID (or the app owner's user ID in connected-app mode).
     pub(crate) user_id: String,
     /// The ``public_key_version`` the X API returned when your keys were
     /// registered.
     pub(crate) signing_key_version: String,
+    /// Client application ID. When set, turns on connected-app mode for 1:1
+    /// sends and read receipts.
+    pub(crate) client_app_id: Option<String>,
 }
 
 #[pymethods]
 impl SetIdentityParams {
     #[new]
-    #[pyo3(signature = (user_id, signing_key_version))]
-    pub(crate) fn new(user_id: String, signing_key_version: String) -> Self {
+    #[pyo3(signature = (user_id, signing_key_version, *, client_app_id=None))]
+    pub(crate) fn new(
+        user_id: String,
+        signing_key_version: String,
+        client_app_id: Option<String>,
+    ) -> Self {
         Self {
             user_id,
             signing_key_version,
+            client_app_id,
         }
     }
 }
@@ -1698,21 +1683,18 @@ pub struct MarkConversationReadParams {
     /// Your registered signing public key version; defaults to the
     /// ``set_identity`` value.
     pub(crate) signing_key_version: Option<String>,
-    /// ``ConnectedAppSender`` dict to sign this read receipt as a connected app.
-    pub(crate) connected_app: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl MarkConversationReadParams {
     #[new]
-    #[pyo3(signature = (conversation_id, seen_until_sequence_id, *, seen_at_msec=None, sender_id=None, signing_key_version=None, connected_app=None))]
+    #[pyo3(signature = (conversation_id, seen_until_sequence_id, *, seen_at_msec=None, sender_id=None, signing_key_version=None))]
     pub(crate) fn new(
         conversation_id: String,
         seen_until_sequence_id: String,
         seen_at_msec: Option<i64>,
         sender_id: Option<String>,
         signing_key_version: Option<String>,
-        connected_app: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             conversation_id,
@@ -1720,7 +1702,6 @@ impl MarkConversationReadParams {
             seen_at_msec,
             sender_id,
             signing_key_version,
-            connected_app,
         }
     }
 }
@@ -1728,7 +1709,7 @@ impl MarkConversationReadParams {
 impl MarkConversationReadParams {
     pub(crate) fn to_core(
         &self,
-        py: Python<'_>,
+        _py: Python<'_>,
     ) -> PyResult<chat_xdk_core::MarkConversationReadParams> {
         let mut params = chat_xdk_core::MarkConversationReadParams::new(
             self.conversation_id.as_str(),
@@ -1737,7 +1718,6 @@ impl MarkConversationReadParams {
         params.seen_at_msec = self.seen_at_msec;
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
-        params.connected_app = connected_app_field(py, &self.connected_app)?;
         Ok(params)
     }
 }

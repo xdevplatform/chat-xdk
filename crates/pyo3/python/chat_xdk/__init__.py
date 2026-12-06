@@ -488,22 +488,15 @@ class ConnectedApp(TypedDict, total=False):
     identity_public_key_signature: str
 
 
-class ConnectedAppSender(TypedDict, total=False):
-    """Connected-app signing context for sending a message or read receipt on
-    behalf of another user (``sender_id``).
-
-    ``client_app_id`` and ``sender_id`` are required; ``owner_id`` defaults to
-    the session identity set via ``Chat.set_identity``.
-    """
+class SkippedConnectedApp(TypedDict):
+    """A connected-app entry skipped when preparing conversation keys."""
 
     client_app_id: str
-    sender_id: str
-    owner_id: str
+    reason: str
 
 
 class ConnectedAppSignature(TypedDict):
-    """Third-party app signature on a signed action prepared with
-    ``connected_app``."""
+    """Connected-app signature included on a signed action in connected-app mode."""
 
     client_app_id: str
     owner_id: str
@@ -755,6 +748,8 @@ class PreparedAction(TypedDict):
     """The signed actions of a ``prepare_*`` call that changes no key."""
 
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 
 class PreparedGroupMetadataChange(TypedDict):
@@ -764,6 +759,8 @@ class PreparedGroupMetadataChange(TypedDict):
     encrypted_value: str
     conversation_key_version: str
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 
 class ConversationParticipantKey(TypedDict):
@@ -776,9 +773,8 @@ class ConversationParticipantKey(TypedDict):
 
 class PreparedConversationChange(TypedDict, total=False):
     """A new conversation key, encrypted to every participant, with the
-    signed actions that carry it. ``encrypted_title`` and
-    ``encrypted_description`` are set for a title and description the
-    params set."""
+    signed actions that carry it. Prefer forwarding ``request_body`` directly
+    to the endpoint using ``rest_conversation_id`` in the URL path."""
 
     conversation_id: str
     conversation_key: bytes
@@ -788,6 +784,9 @@ class PreparedConversationChange(TypedDict, total=False):
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
+    rest_conversation_id: str
+    request_body: dict[str, Any]
+    skipped_connected_apps: list[SkippedConnectedApp]
 
 
 class SendRecovery(TypedDict, total=False):
@@ -957,80 +956,96 @@ class Chat(_native.Chat):
         if rest_id is not None:
             self.add_conversation_keys(hook(rest_id, []))
 
-    @staticmethod
-    def _effective_sender_id(params):
-        if params.connected_app is not None:
-            return params.connected_app.sender_id
-        return params.sender_id
+    def _resolve_public_keys_for_send(self, conversation_id=None, target_event=None, sender_id=None):
+        hook = self._resolve_public_keys
+        if hook is None:
+            return
+        missing = self._missing_public_keys_for_send(conversation_id, target_event, sender_id)
+        if missing:
+            self.add_public_keys(hook(missing))
 
     @_documented_natively
     def encrypt_message(self, params):
-        if (
-            isinstance(params, EncryptMessageParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
+        if isinstance(params, EncryptMessageParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_message(params)
 
     @_documented_natively
     def encrypt_forward(self, params):
-        if (
-            isinstance(params, EncryptForwardParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
+        if isinstance(params, EncryptForwardParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_forward(params)
 
     @_documented_natively
     def encrypt_reply(self, params):
-        if (
-            isinstance(params, EncryptReplyParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
+        if isinstance(params, EncryptReplyParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().encrypt_reply(params)
 
     @_documented_natively
     def encrypt_add_reaction(self, params):
-        if (
-            isinstance(params, EncryptReactionParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+        if isinstance(params, EncryptReactionParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id,
+                target_event=params.target_event,
+                sender_id=params.sender_id,
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                if params.conversation_id:
+                    self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                elif params.target_event:
+                    self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_add_reaction(params)
 
     @_documented_natively
     def encrypt_remove_reaction(self, params):
-        if (
-            isinstance(params, EncryptReactionParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+        if isinstance(params, EncryptReactionParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id,
+                target_event=params.target_event,
+                sender_id=params.sender_id,
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                if params.conversation_id:
+                    self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                elif params.target_event:
+                    self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_remove_reaction(params)
 
     @_documented_natively
     def encrypt_edit(self, params):
-        if (
-            isinstance(params, EncryptEditParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
-            elif params.target_event:
-                self._ensure_conversation_key_for_event(params.target_event)
+        if isinstance(params, EncryptEditParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id,
+                target_event=params.target_event,
+                sender_id=params.sender_id,
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                if params.conversation_id:
+                    self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                elif params.target_event:
+                    self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_edit(params)
+
+    @_documented_natively
+    def prepare_mark_conversation_read(self, params):
+        if isinstance(params, MarkConversationReadParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_mark_conversation_read(params)
 
     @_documented_natively
     def encrypt_file(self, params):
@@ -1225,8 +1240,8 @@ __all__ = [
     "PublicKeys",
     "CallToAction",
     "ConnectedApp",
-    "ConnectedAppSender",
     "ConnectedAppSignature",
+    "SkippedConnectedApp",
     "QuickReply",
     "QuickReplyOption",
     "QuickReplyOptionsRequest",

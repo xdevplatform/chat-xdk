@@ -1285,7 +1285,8 @@ class ChatTest {
                     json.fieldNames().forEachRemaining(fields::add);
                     assertEquals(
                             listOf("conversation_id", "conversation_key_version",
-                                    "conversation_participant_keys", "action_signatures"),
+                                    "conversation_participant_keys", "action_signatures",
+                                    "rest_conversation_id", "request_body"),
                             fields);
                 }
             }
