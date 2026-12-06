@@ -1366,6 +1366,10 @@ public final class Chat implements AutoCloseable {
         }
     }
 
+    private static String effectiveSenderId(String senderId, ConnectedAppSender connectedApp) {
+        return connectedApp != null ? connectedApp.senderId : senderId;
+    }
+
     /**
      * Encrypt a message for the X API.
      * POST the returned {@link SendPayload} fields to
@@ -1378,7 +1382,8 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            resolveConversationKeyFor(
+                    parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
         }
         return callEncrypt(buildEncryptMessageJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_message);
     }
@@ -1392,7 +1397,8 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            resolveConversationKeyFor(
+                    parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
         }
         return callEncrypt(buildEncryptForwardJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_forward);
     }
@@ -1406,7 +1412,8 @@ public final class Chat implements AutoCloseable {
         throwIfDisposed();
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
-            resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+            resolveConversationKeyFor(
+                    parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
         }
         return callEncrypt(buildEncryptReplyJson(parameters), ChatNative.INSTANCE::chat_xdk_encrypt_reply);
     }
@@ -1417,7 +1424,8 @@ public final class Chat implements AutoCloseable {
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
-                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+                resolveConversationKeyFor(
+                        parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
             } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
                 resolveConversationKeyForEvent(parameters.targetEvent);
             }
@@ -1431,7 +1439,8 @@ public final class Chat implements AutoCloseable {
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
-                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+                resolveConversationKeyFor(
+                        parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
             } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
                 resolveConversationKeyForEvent(parameters.targetEvent);
             }
@@ -1445,7 +1454,8 @@ public final class Chat implements AutoCloseable {
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
-                resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
+                resolveConversationKeyFor(
+                        parameters.conversationId, effectiveSenderId(parameters.senderId, parameters.connectedApp));
             } else if (parameters.targetEvent != null && !parameters.targetEvent.isEmpty()) {
                 resolveConversationKeyForEvent(parameters.targetEvent);
             }
@@ -1860,6 +1870,9 @@ public final class Chat implements AutoCloseable {
         if (p.ttlMsec != null) {
             n.put("ttl_msec", p.ttlMsec);
         }
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
+        }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 
@@ -1885,6 +1898,9 @@ public final class Chat implements AutoCloseable {
         }
         if (p.ttlMsec != null) {
             n.put("ttl_msec", p.ttlMsec);
+        }
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
         }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
@@ -1942,6 +1958,9 @@ public final class Chat implements AutoCloseable {
         if (p.ttlMsec != null) {
             n.put("ttl_msec", p.ttlMsec);
         }
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
+        }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 
@@ -1961,6 +1980,9 @@ public final class Chat implements AutoCloseable {
             n.put("target_attachment_id", p.targetAttachmentId);
         }
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, p.conversationKey, p.conversationKeyVersion);
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
+        }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 
@@ -1983,6 +2005,9 @@ public final class Chat implements AutoCloseable {
             n.put("target_message_id", p.targetMessageId);
         }
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, p.conversationKey, p.conversationKeyVersion);
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
+        }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 
@@ -2196,6 +2221,9 @@ public final class Chat implements AutoCloseable {
             n.put("seen_at_msec", p.seenAtMsec);
         }
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
+        if (p.connectedApp != null) {
+            n.set("connected_app", ChatJson.MAPPER.valueToTree(p.connectedApp));
+        }
         return ChatJson.MAPPER.writeValueAsString(n);
     }
 

@@ -971,7 +971,7 @@ class TestApiShapes(unittest.TestCase):
         signature = change["action_signatures"][0]
         self.assertEqual(set(signature), declared(chat_xdk.ActionSignature))
         self.assertEqual(
-            set(signature["message_event_signature"]),
+            set(signature["message_event_signature"]) | {"connected_app_signature"},
             declared(chat_xdk.MessageEventSignature),
         )
         title = chat.prepare_group_title_change(

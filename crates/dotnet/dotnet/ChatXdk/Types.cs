@@ -145,24 +145,87 @@ namespace ChatXdk
         public MessageEventSignature MessageEventSignature { get; init; } = new();
     }
 
-    /// <summary>The signature of an <see cref="ActionSignature"/>.</summary>
-    public sealed class MessageEventSignature
+    /// <summary>
+    /// Third-party app signature on a <see cref="MessageEventSignature"/> prepared with
+    /// <see cref="ConnectedAppSender"/>.
+    /// </summary>
+    public sealed class ConnectedAppSignature
     {
+        /// <summary>Client application ID of the connected app.</summary>
+        [JsonPropertyName("client_app_id")]
+        public string ClientAppId { get; init; } = "";
+
+        /// <summary>User ID of the account that owns the connected app.</summary>
+        [JsonPropertyName("owner_id")]
+        public string OwnerId { get; init; } = "";
+
         /// <summary>Base64 ECDSA signature of the payload.</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
+
+        /// <summary>Version of the app owner's signing public key.</summary>
+        [JsonPropertyName("public_key_version")]
+        public string PublicKeyVersion { get; init; } = "";
 
         /// <summary>Signature protocol version.</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>Version of the signing public key.</summary>
+        /// <summary>The app owner's base64 signing public key, as <see cref="Chat.GetPublicKeys"/> returns it.</summary>
+        [JsonPropertyName("signing_public_key")]
+        public string SigningPublicKey { get; init; } = "";
+    }
+
+    /// <summary>
+    /// Connected-app signing context for sending a message or read receipt on behalf of
+    /// <see cref="SenderId"/> using this chat's app-owner signing key.
+    /// </summary>
+    public sealed class ConnectedAppSender
+    {
+        /// <summary>Create a connected-app sender for <paramref name="clientAppId"/> acting as <paramref name="senderId"/>.</summary>
+        public ConnectedAppSender(string clientAppId, string senderId)
+        {
+            ClientAppId = clientAppId;
+            SenderId = senderId;
+        }
+
+        /// <summary>Client application ID of the connected app.</summary>
+        [JsonPropertyName("client_app_id")]
+        public string ClientAppId { get; }
+
+        /// <summary>User ID of the account acted for (e.g. a business account in a 1:1).</summary>
+        [JsonPropertyName("sender_id")]
+        public string SenderId { get; }
+
+        /// <summary>User ID of the app owner; resolves from the session identity when null.</summary>
+        [JsonPropertyName("owner_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? OwnerId { get; init; }
+    }
+
+    /// <summary>The signature of an <see cref="ActionSignature"/>.</summary>
+    public sealed class MessageEventSignature
+    {
+        /// <summary>Base64 ECDSA signature of the payload (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
+        [JsonPropertyName("signature")]
+        public string Signature { get; init; } = "";
+
+        /// <summary>Signature protocol version (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
+        [JsonPropertyName("signature_version")]
+        public string SignatureVersion { get; init; } = "";
+
+        /// <summary>Version of the signing public key (empty when <see cref="ConnectedAppSignature"/> is set).</summary>
         [JsonPropertyName("public_key_version")]
         public string PublicKeyVersion { get; init; } = "";
 
         /// <summary>The signer's base64 signing public key, as <see cref="Chat.GetPublicKeys"/> returns it.</summary>
         [JsonPropertyName("signing_public_key")]
         public string SigningPublicKey { get; init; } = "";
+
+        /// <summary>Set instead of the direct fields when signing as a connected app.</summary>
+        [JsonPropertyName("connected_app_signature")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ConnectedAppSignature? ConnectedAppSignature { get; init; }
     }
 
     /// <summary>
@@ -1259,6 +1322,8 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
+        /// <summary>Sign this message with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1310,6 +1375,8 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
+        /// <summary>Sign this forward with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1402,6 +1469,8 @@ namespace ChatXdk
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
         public long? TtlMsec { get; init; }
+        /// <summary>Sign this reply with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1451,6 +1520,8 @@ namespace ChatXdk
         /// attachment belongs to it.
         /// </summary>
         public string? TargetAttachmentId { get; init; }
+        /// <summary>Sign this reaction with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -1509,6 +1580,8 @@ namespace ChatXdk
         public byte[]? ConversationKey { get; init; }
         /// <summary>Version of the conversation key; resolves from the key cache when null.</summary>
         public string? ConversationKeyVersion { get; init; }
+        /// <summary>Sign this edit with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>
@@ -2100,6 +2173,8 @@ namespace ChatXdk
         public string? SenderId { get; init; }
         /// <summary>Version of the sender's signing key; resolves from the session identity when null.</summary>
         public string? SigningKeyVersion { get; init; }
+        /// <summary>Sign this read receipt with the app owner's key on behalf of <see cref="ConnectedAppSender.SenderId"/>.</summary>
+        public ConnectedAppSender? ConnectedApp { get; init; }
     }
 
     /// <summary>

@@ -117,6 +117,16 @@ pub(crate) fn action_signature_to_pydict<'py>(
     message_event_signature.set_item("signature_version", &signed.signature_version)?;
     message_event_signature.set_item("public_key_version", &signed.public_key_version)?;
     message_event_signature.set_item("signing_public_key", &signed.signing_public_key)?;
+    if let Some(app_sig) = &signed.connected_app_signature {
+        let app_dict = pyo3::types::PyDict::new(py);
+        app_dict.set_item("client_app_id", &app_sig.client_app_id)?;
+        app_dict.set_item("owner_id", &app_sig.owner_id)?;
+        app_dict.set_item("signature", &app_sig.signature)?;
+        app_dict.set_item("public_key_version", &app_sig.public_key_version)?;
+        app_dict.set_item("signature_version", &app_sig.signature_version)?;
+        app_dict.set_item("signing_public_key", &app_sig.signing_public_key)?;
+        message_event_signature.set_item("connected_app_signature", app_dict)?;
+    }
     dict.set_item("message_event_signature", message_event_signature)?;
     Ok(dict)
 }

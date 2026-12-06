@@ -868,6 +868,7 @@ pub extern "C" fn chat_xdk_prepare_mark_conversation_read(
         params.seen_at_msec = p.seen_at_msec;
         params.sender_id = p.sender_id;
         params.signing_key_version = p.signing_key_version;
+        params.connected_app = p.connected_app;
 
         match h.inner.prepare_mark_conversation_read(&params) {
             Ok(prepared) => match serde_json::to_string(&prepared) {

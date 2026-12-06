@@ -603,7 +603,10 @@ export class ChatWithJuicebox {
   /** `encryptMessage`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptMessageAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.connectedApp?.senderId ?? params?.senderId,
+      );
     }
     return this.encryptMessage(params);
   }
@@ -611,7 +614,10 @@ export class ChatWithJuicebox {
   /** `encryptForward`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptForwardAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.connectedApp?.senderId ?? params?.senderId,
+      );
     }
     return this.encryptForward(params);
   }
@@ -619,7 +625,10 @@ export class ChatWithJuicebox {
   /** `encryptReply`, fetching the conversation's latest key through the hook on a cold cache. */
   async encryptReplyAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.connectedApp?.senderId ?? params?.senderId,
+      );
     }
     return this.encryptReply(params);
   }
@@ -628,7 +637,10 @@ export class ChatWithJuicebox {
   async encryptAddReactionAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.connectedApp?.senderId ?? params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }
@@ -640,7 +652,10 @@ export class ChatWithJuicebox {
   async encryptRemoveReactionAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.connectedApp?.senderId ?? params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }
@@ -652,7 +667,10 @@ export class ChatWithJuicebox {
   async encryptEditAsync(params) {
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.connectedApp?.senderId ?? params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }

@@ -104,6 +104,25 @@ func (a *ConnectedApp) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ConnectedAppSender signs an outgoing message or read receipt with the app
+// owner's signing key on behalf of SenderID (e.g. a business account in a 1:1).
+type ConnectedAppSender struct {
+	ClientAppID string `json:"client_app_id"`
+	SenderID    string `json:"sender_id"`
+	OwnerID     string `json:"owner_id,omitempty"` // empty = session identity
+}
+
+// ConnectedAppSignature is the third-party app signature on a
+// MessageEventSignature prepared with ConnectedApp.
+type ConnectedAppSignature struct {
+	ClientAppID      string `json:"client_app_id"`
+	OwnerID          string `json:"owner_id"`
+	Signature        string `json:"signature"`
+	PublicKeyVersion string `json:"public_key_version"`
+	SignatureVersion string `json:"signature_version"`
+	SigningPublicKey string `json:"signing_public_key"`
+}
+
 // SigningKeyEntry is used for signature verification in DecryptEvent and DecryptEvents.
 // Every field maps to one entry of the X API public keys response, so the API
 // data can be passed through unchanged.
@@ -632,6 +651,7 @@ type EncryptMessageParams struct {
 	CTAs                   []CallToAction         `json:"ctas,omitempty"`
 	ShouldNotify           *bool                  `json:"should_notify,omitempty"`
 	TTLMsec                *int64                 `json:"ttl_msec,omitempty"`
+	ConnectedApp           *ConnectedAppSender    `json:"connected_app,omitempty"`
 }
 
 // EncryptForwardParams are the parameters for EncryptForward.
@@ -655,6 +675,7 @@ type EncryptForwardParams struct {
 	ConversationKeyVersion string                 `json:"conversation_key_version,omitempty"` // empty = key cache
 	ShouldNotify           *bool                  `json:"should_notify,omitempty"`
 	TTLMsec                *int64                 `json:"ttl_msec,omitempty"`
+	ConnectedApp           *ConnectedAppSender    `json:"connected_app,omitempty"`
 }
 
 // EntityTuple represents a text entity: [start, end, type]. start and end
@@ -818,11 +839,12 @@ type EncryptReplyParams struct {
 	// original being replied to; empty replies to the whole message. It
 	// needs ReplyToEvent, and ReplyToAttachments must stay nil: the preview
 	// quotes only that attachment.
-	ReplyToAttachmentID string         `json:"reply_to_attachment_id,omitempty"`
-	QuickReply          *QuickReply    `json:"quick_reply,omitempty"`
-	CTAs                []CallToAction `json:"ctas,omitempty"`
-	ShouldNotify        *bool          `json:"should_notify,omitempty"`
-	TTLMsec             *int64         `json:"ttl_msec,omitempty"`
+	ReplyToAttachmentID string              `json:"reply_to_attachment_id,omitempty"`
+	QuickReply          *QuickReply         `json:"quick_reply,omitempty"`
+	CTAs                []CallToAction      `json:"ctas,omitempty"`
+	ShouldNotify        *bool               `json:"should_notify,omitempty"`
+	TTLMsec             *int64              `json:"ttl_msec,omitempty"`
+	ConnectedApp        *ConnectedAppSender `json:"connected_app,omitempty"`
 }
 
 // EncryptReactionParams are the parameters for EncryptAddReaction/EncryptRemoveReaction.
@@ -849,7 +871,8 @@ type EncryptReactionParams struct {
 	// target the reaction is for; empty reacts to the whole message. It
 	// needs TargetEvent, which the SDK decrypts to check the attachment
 	// belongs to it.
-	TargetAttachmentID string `json:"target_attachment_id,omitempty"`
+	TargetAttachmentID string              `json:"target_attachment_id,omitempty"`
+	ConnectedApp       *ConnectedAppSender `json:"connected_app,omitempty"`
 }
 
 // EncryptEditParams are the parameters for EncryptEdit.
@@ -872,14 +895,15 @@ type EncryptEditParams struct {
 	UpdatedText string `json:"updated_text"`
 	// Entities are rich-text entities for the replacement text; nil clears
 	// any entities the original carried.
-	Entities                []EntityTuple `json:"entities,omitempty"`
-	ConversationID          string        `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
-	TargetMessageSequenceID string        `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
-	TargetMessageID         string        `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent
-	SenderID                string        `json:"sender_id,omitempty"`                  // empty = session identity
-	SigningKeyVersion       string        `json:"signing_key_version,omitempty"`        // empty = session identity
-	ConversationKey         []byte        `json:"conversation_key,omitempty"`           // raw 32-byte key; nil = key cache
-	ConversationKeyVersion  string        `json:"conversation_key_version,omitempty"`   // empty = key cache
+	Entities                []EntityTuple       `json:"entities,omitempty"`
+	ConversationID          string              `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
+	TargetMessageSequenceID string              `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
+	TargetMessageID         string              `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent
+	SenderID                string              `json:"sender_id,omitempty"`                  // empty = session identity
+	SigningKeyVersion       string              `json:"signing_key_version,omitempty"`        // empty = session identity
+	ConversationKey         []byte              `json:"conversation_key,omitempty"`           // raw 32-byte key; nil = key cache
+	ConversationKeyVersion  string              `json:"conversation_key_version,omitempty"`   // empty = key cache
+	ConnectedApp            *ConnectedAppSender `json:"connected_app,omitempty"`
 }
 
 // ScreenCaptureChange is the setting signed by PrepareScreenCapture.
@@ -1107,9 +1131,10 @@ type MarkConversationReadParams struct {
 	SeenUntilSequenceID string `json:"seen_until_sequence_id"`
 	// SeenAtMsec is when the conversation was read, in milliseconds since
 	// the Unix epoch; nil takes the current time.
-	SeenAtMsec        *int64 `json:"seen_at_msec,omitempty"`
-	SenderID          string `json:"sender_id,omitempty"`           // empty = session identity
-	SigningKeyVersion string `json:"signing_key_version,omitempty"` // empty = session identity
+	SeenAtMsec        *int64              `json:"seen_at_msec,omitempty"`
+	SenderID          string              `json:"sender_id,omitempty"`           // empty = session identity
+	SigningKeyVersion string              `json:"signing_key_version,omitempty"` // empty = session identity
+	ConnectedApp      *ConnectedAppSender `json:"connected_app,omitempty"`
 }
 
 // DecryptEventParams are the parameters for DecryptEvent.
@@ -1227,6 +1252,9 @@ type MessageEventSignature struct {
 	// SigningPublicKey is the signer's base64 signing public key, as
 	// GetPublicKeys returns it.
 	SigningPublicKey string `json:"signing_public_key"`
+	// ConnectedAppSignature is set instead of the direct fields when signing
+	// as a connected app.
+	ConnectedAppSignature *ConnectedAppSignature `json:"connected_app_signature,omitempty"`
 }
 
 // PreparedAction holds the signed actions for a request that does not rotate a

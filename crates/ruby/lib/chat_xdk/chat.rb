@@ -587,6 +587,7 @@ module ChatXdk
       }
       doc["seen_at_msec"] = params.seen_at_msec unless params.seen_at_msec.nil?
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_action(JSON.generate(doc), :chat_xdk_prepare_mark_conversation_read)
     end
 
@@ -851,7 +852,7 @@ module ChatXdk
     def encrypt_message(params)
       require_params!(params, EncryptMessageParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -870,6 +871,7 @@ module ChatXdk
       doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_message)
     end
 
@@ -880,7 +882,7 @@ module ChatXdk
     def encrypt_forward(params)
       require_params!(params, EncryptForwardParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -899,6 +901,7 @@ module ChatXdk
       )
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_forward)
     end
 
@@ -909,7 +912,7 @@ module ChatXdk
     def encrypt_reply(params)
       require_params!(params, EncryptReplyParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
-        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
       end
       doc = {
         "conversation_id" => params.conversation_id,
@@ -938,6 +941,7 @@ module ChatXdk
       doc["ctas"] = serialize_ctas(params.ctas) unless params.ctas.nil?
       doc["should_notify"] = params.should_notify unless params.should_notify.nil?
       doc["ttl_msec"] = params.ttl_msec unless params.ttl_msec.nil?
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_reply)
     end
 
@@ -949,7 +953,7 @@ module ChatXdk
       require_params!(params, EncryptReactionParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -965,7 +969,7 @@ module ChatXdk
       require_params!(params, EncryptReactionParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -981,7 +985,7 @@ module ChatXdk
       require_params!(params, EncryptEditParams)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
-          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+          resolve_conversation_key_for(params.conversation_id, effective_sender_id(params.sender_id, params.connected_app))
         elsif params.target_event && !params.target_event.empty?
           resolve_conversation_key_for_event(params.target_event)
         end
@@ -999,6 +1003,7 @@ module ChatXdk
         params.conversation_key,
         params.conversation_key_version
       )
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       call_encrypt(JSON.generate(doc), :chat_xdk_encrypt_edit)
     end
 
@@ -1401,7 +1406,22 @@ module ChatXdk
         params.conversation_key,
         params.conversation_key_version
       )
+      doc["connected_app"] = serialize_connected_app(params.connected_app) unless params.connected_app.nil?
       JSON.generate(doc)
+    end
+
+    def effective_sender_id(sender_id, connected_app)
+      return connected_app.sender_id if connected_app.is_a?(ConnectedAppSender)
+
+      sender_id
+    end
+
+    def serialize_connected_app(connected_app)
+      unless connected_app.is_a?(ConnectedAppSender)
+        raise TypeError, "expected ConnectedAppSender, got #{connected_app.class.name}"
+      end
+
+      connected_app.to_h
     end
 
     def encode_conversation_keys(map)

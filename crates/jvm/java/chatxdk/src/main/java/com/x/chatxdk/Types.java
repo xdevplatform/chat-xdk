@@ -156,23 +156,88 @@ public final class Types {
         public MessageEventSignature messageEventSignature = new MessageEventSignature();
     }
 
-    /** The signature of an {@link ActionSignature}. */
-    public static final class MessageEventSignature {
+    /**
+     * Third-party app signature on a {@link MessageEventSignature} prepared with
+     * {@link ConnectedAppSender}.
+     */
+    public static final class ConnectedAppSignature {
+        /** Client application ID of the connected app. */
+        @JsonProperty("client_app_id")
+        public String clientAppId = "";
+
+        /** User ID of the account that owns the connected app. */
+        @JsonProperty("owner_id")
+        public String ownerId = "";
+
         /** Base64-encoded raw r||s signature over the action payload. */
         @JsonProperty("signature")
         public String signature = "";
+
+        /** Version of the app owner's signing public key used. */
+        @JsonProperty("public_key_version")
+        public String publicKeyVersion = "";
 
         /** Signature scheme version. */
         @JsonProperty("signature_version")
         public String signatureVersion = "";
 
-        /** Version of the signing public key used. */
+        /** The app owner's base64 signing public key, as {@link Chat#getPublicKeys} returns it. */
+        @JsonProperty("signing_public_key")
+        public String signingPublicKey = "";
+    }
+
+    /**
+     * Connected-app signing context for sending a message or read receipt on behalf of
+     * {@link #senderId} using this chat's app-owner signing key.
+     */
+    public static final class ConnectedAppSender {
+        /** Client application ID of the connected app. */
+        @JsonProperty("client_app_id")
+        public final String clientAppId;
+
+        /** User ID of the account acted for (e.g. a business account in a 1:1). */
+        @JsonProperty("sender_id")
+        public final String senderId;
+
+        /** User ID of the app owner; resolves from the session identity when null. */
+        @JsonProperty("owner_id")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String ownerId;
+
+        /**
+         * Create a connected-app sender for {@code clientAppId} acting as {@code senderId}.
+         *
+         * @param clientAppId Client application ID of the connected app.
+         * @param senderId User ID of the account acted for.
+         */
+        public ConnectedAppSender(String clientAppId, String senderId) {
+            this.clientAppId = clientAppId;
+            this.senderId = senderId;
+        }
+    }
+
+    /** The signature of an {@link ActionSignature}. */
+    public static final class MessageEventSignature {
+        /** Base64-encoded raw r||s signature over the action payload (empty when {@link #connectedAppSignature} is set). */
+        @JsonProperty("signature")
+        public String signature = "";
+
+        /** Signature scheme version (empty when {@link #connectedAppSignature} is set). */
+        @JsonProperty("signature_version")
+        public String signatureVersion = "";
+
+        /** Version of the signing public key used (empty when {@link #connectedAppSignature} is set). */
         @JsonProperty("public_key_version")
         public String publicKeyVersion = "";
 
         /** The signer's base64 signing public key, as {@link Chat#getPublicKeys} returns it. */
         @JsonProperty("signing_public_key")
         public String signingPublicKey = "";
+
+        /** Set instead of the direct fields when signing as a connected app. */
+        @JsonProperty("connected_app_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public ConnectedAppSignature connectedAppSignature;
     }
 
     /**
@@ -1367,6 +1432,9 @@ public final class Types {
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
 
+        /** Sign this message with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
+
         /**
          * Create params with the required fields; all optional fields default to null.
          *
@@ -1429,6 +1497,9 @@ public final class Types {
 
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
+
+        /** Sign this forward with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -1540,6 +1611,9 @@ public final class Types {
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
 
+        /** Sign this reply with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
+
         /**
          * Create params with the required fields; all optional fields default to null.
          *
@@ -1599,6 +1673,9 @@ public final class Types {
          * attachment belongs to it.
          */
         public String targetAttachmentId;
+
+        /** Sign this reaction with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -1666,6 +1743,9 @@ public final class Types {
 
         /** Version of the conversation key; resolves from the key cache when null. */
         public String conversationKeyVersion;
+
+        /** Sign this edit with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -2278,6 +2358,9 @@ public final class Types {
 
         /** Version of the sender's signing key; resolves from the session identity when null. */
         public String signingKeyVersion;
+
+        /** Sign this read receipt with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.

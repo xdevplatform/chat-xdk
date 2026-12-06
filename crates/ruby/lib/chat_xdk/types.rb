@@ -212,33 +212,119 @@ module ChatXdk
     end
   end
 
-  # The signature of an {ActionSignature}.
-  class MessageEventSignature
-    attr_reader :signature, :signature_version, :public_key_version, :signing_public_key
+  # Third-party app signature on a {MessageEventSignature} prepared with
+  # {ConnectedAppSender}.
+  class ConnectedAppSignature
+    attr_reader :client_app_id, :owner_id, :signature, :public_key_version,
+                :signature_version, :signing_public_key
 
-    def initialize(signature:, signature_version:, public_key_version:, signing_public_key:)
+    def initialize(
+      client_app_id:,
+      owner_id:,
+      signature:,
+      public_key_version:,
+      signature_version:,
+      signing_public_key: ""
+    )
+      @client_app_id = client_app_id
+      @owner_id = owner_id
       @signature = signature
-      @signature_version = signature_version
       @public_key_version = public_key_version
+      @signature_version = signature_version
       @signing_public_key = signing_public_key
     end
 
     def self.from_h(hash)
       new(
+        client_app_id: hash["client_app_id"].to_s,
+        owner_id: hash["owner_id"].to_s,
         signature: hash["signature"].to_s,
-        signature_version: hash["signature_version"].to_s,
         public_key_version: hash["public_key_version"].to_s,
+        signature_version: hash["signature_version"].to_s,
         signing_public_key: hash["signing_public_key"].to_s
       )
     end
 
     def to_h
       {
+        "client_app_id" => @client_app_id,
+        "owner_id" => @owner_id,
+        "signature" => @signature,
+        "public_key_version" => @public_key_version,
+        "signature_version" => @signature_version,
+        "signing_public_key" => @signing_public_key
+      }
+    end
+
+    def to_json(*args)
+      to_h.to_json(*args)
+    end
+  end
+
+  # Connected-app signing context for sending a message or read receipt on
+  # behalf of {sender_id} using this chat's app-owner signing key.
+  class ConnectedAppSender
+    attr_accessor :client_app_id, :sender_id, :owner_id
+
+    def initialize(client_app_id:, sender_id:, owner_id: nil)
+      @client_app_id = client_app_id
+      @sender_id = sender_id
+      @owner_id = owner_id
+    end
+
+    def to_h
+      h = {
+        "client_app_id" => @client_app_id,
+        "sender_id" => @sender_id
+      }
+      h["owner_id"] = @owner_id unless @owner_id.nil?
+      h
+    end
+
+    def to_json(*args)
+      to_h.to_json(*args)
+    end
+  end
+
+  # The signature of an {ActionSignature}.
+  class MessageEventSignature
+    attr_reader :signature, :signature_version, :public_key_version, :signing_public_key,
+                :connected_app_signature
+
+    def initialize(
+      signature:,
+      signature_version:,
+      public_key_version:,
+      signing_public_key:,
+      connected_app_signature: nil
+    )
+      @signature = signature
+      @signature_version = signature_version
+      @public_key_version = public_key_version
+      @signing_public_key = signing_public_key
+      @connected_app_signature = connected_app_signature
+    end
+
+    def self.from_h(hash)
+      raw_app = hash["connected_app_signature"]
+      new(
+        signature: hash["signature"].to_s,
+        signature_version: hash["signature_version"].to_s,
+        public_key_version: hash["public_key_version"].to_s,
+        signing_public_key: hash["signing_public_key"].to_s,
+        connected_app_signature: raw_app.nil? ? nil : ConnectedAppSignature.from_h(raw_app)
+      )
+    end
+
+    def to_h
+      h = {
         "signature" => @signature,
         "signature_version" => @signature_version,
         "public_key_version" => @public_key_version,
         "signing_public_key" => @signing_public_key
       }
+      h["connected_app_signature"] = @connected_app_signature.to_h unless @connected_app_signature.nil?
+      h
     end
 
     def to_json(*args)
@@ -1380,7 +1466,8 @@ module ChatXdk
   class EncryptMessageParams
     attr_accessor :conversation_id, :text, :sender_id, :signing_key_version,
                   :conversation_key, :conversation_key_version, :entities,
-                  :attachments, :quick_reply, :ctas, :should_notify, :ttl_msec
+                  :attachments, :quick_reply, :ctas, :should_notify, :ttl_msec,
+                  :connected_app
 
     def initialize(
       conversation_id:,
@@ -1394,7 +1481,8 @@ module ChatXdk
       quick_reply: nil,
       ctas: nil,
       should_notify: nil,
-      ttl_msec: nil
+      ttl_msec: nil,
+      connected_app: nil
     )
       @conversation_id = conversation_id
       @text = text
@@ -1408,6 +1496,7 @@ module ChatXdk
       @ctas = ctas
       @should_notify = should_notify
       @ttl_msec = ttl_msec
+      @connected_app = connected_app
     end
 
     def inspect
@@ -1421,7 +1510,8 @@ module ChatXdk
   class EncryptForwardParams
     attr_accessor :conversation_id, :forwarded_text, :forwarded_entities,
                   :text, :entities, :attachments, :sender_id, :signing_key_version,
-                  :conversation_key, :conversation_key_version, :should_notify, :ttl_msec
+                  :conversation_key, :conversation_key_version, :should_notify, :ttl_msec,
+                  :connected_app
 
     def initialize(
       conversation_id:,
@@ -1435,7 +1525,8 @@ module ChatXdk
       conversation_key: nil,
       conversation_key_version: nil,
       should_notify: nil,
-      ttl_msec: nil
+      ttl_msec: nil,
+      connected_app: nil
     )
       @conversation_id = conversation_id
       @forwarded_text = forwarded_text
@@ -1449,6 +1540,7 @@ module ChatXdk
       @conversation_key_version = conversation_key_version
       @should_notify = should_notify
       @ttl_msec = ttl_msec
+      @connected_app = connected_app
     end
 
     def inspect
@@ -1465,7 +1557,7 @@ module ChatXdk
                   :reply_to_sequence_id, :reply_to_message_id, :reply_to_sender_id,
                   :reply_to_text, :entities, :attachments, :reply_to_entities,
                   :reply_to_attachments, :reply_to_attachment_id, :quick_reply,
-                  :ctas, :should_notify, :ttl_msec
+                  :ctas, :should_notify, :ttl_msec, :connected_app
 
     def initialize(
       conversation_id:,
@@ -1489,7 +1581,8 @@ module ChatXdk
       quick_reply: nil,
       ctas: nil,
       should_notify: nil,
-      ttl_msec: nil
+      ttl_msec: nil,
+      connected_app: nil
     )
       @conversation_id = conversation_id
       @text = text
@@ -1513,6 +1606,7 @@ module ChatXdk
       @ctas = ctas
       @should_notify = should_notify
       @ttl_msec = ttl_msec
+      @connected_app = connected_app
     end
 
     def inspect
@@ -1525,7 +1619,7 @@ module ChatXdk
   class EncryptReactionParams
     attr_accessor :emoji, :target_event, :conversation_id, :target_message_sequence_id,
                   :sender_id, :signing_key_version, :conversation_key,
-                  :conversation_key_version, :target_attachment_id
+                  :conversation_key_version, :target_attachment_id, :connected_app
 
     def initialize(
       emoji:,
@@ -1536,7 +1630,8 @@ module ChatXdk
       signing_key_version: nil,
       conversation_key: nil,
       conversation_key_version: nil,
-      target_attachment_id: nil
+      target_attachment_id: nil,
+      connected_app: nil
     )
       @emoji = emoji
       @target_event = target_event.nil? || target_event.empty? ? nil : target_event
@@ -1547,6 +1642,7 @@ module ChatXdk
       @conversation_key = conversation_key
       @conversation_key_version = conversation_key_version
       @target_attachment_id = target_attachment_id
+      @connected_app = connected_app
     end
 
     def inspect
@@ -1559,7 +1655,8 @@ module ChatXdk
   class EncryptEditParams
     attr_accessor :updated_text, :target_event, :entities, :conversation_id,
                   :target_message_sequence_id, :target_message_id, :sender_id,
-                  :signing_key_version, :conversation_key, :conversation_key_version
+                  :signing_key_version, :conversation_key, :conversation_key_version,
+                  :connected_app
 
     def initialize(
       updated_text:,
@@ -1571,7 +1668,8 @@ module ChatXdk
       sender_id: nil,
       signing_key_version: nil,
       conversation_key: nil,
-      conversation_key_version: nil
+      conversation_key_version: nil,
+      connected_app: nil
     )
       @updated_text = updated_text
       @target_event = target_event.nil? || target_event.empty? ? nil : target_event
@@ -1583,6 +1681,7 @@ module ChatXdk
       @signing_key_version = signing_key_version
       @conversation_key = conversation_key
       @conversation_key_version = conversation_key_version
+      @connected_app = connected_app
     end
 
     def inspect
@@ -2067,20 +2166,22 @@ module ChatXdk
   # Parameters for {Chat#prepare_mark_conversation_read}.
   class MarkConversationReadParams
     attr_accessor :conversation_id, :seen_until_sequence_id, :seen_at_msec,
-                  :sender_id, :signing_key_version
+                  :sender_id, :signing_key_version, :connected_app
 
     def initialize(
       conversation_id:,
       seen_until_sequence_id:,
       seen_at_msec: nil,
       sender_id: nil,
-      signing_key_version: nil
+      signing_key_version: nil,
+      connected_app: nil
     )
       @conversation_id = conversation_id
       @seen_until_sequence_id = seen_until_sequence_id
       @seen_at_msec = seen_at_msec
       @sender_id = sender_id
       @signing_key_version = signing_key_version
+      @connected_app = connected_app
     end
   end
 end

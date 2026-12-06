@@ -78,16 +78,47 @@ export interface ActionSignature {
   messageEventSignature: MessageEventSignature;
 }
 
-/** The signature of an ActionSignature. */
-export interface MessageEventSignature {
+/** Third-party app signature on an ActionSignature prepared with `connectedApp`. */
+export interface ConnectedAppSignature {
+  /** Client application ID of the connected app. */
+  clientAppId: string;
+  /** User ID of the account that owns the connected app. */
+  ownerId: string;
   /** Base64 ECDSA signature of the payload. */
   signature: string;
+  /** Version of the app owner's signing public key. */
+  publicKeyVersion: string;
   /** Signature protocol version. */
   signatureVersion: string;
-  /** Version of the signing public key. */
-  publicKeyVersion: string;
-  /** The signer's base64 signing public key, as getPublicKeys returns it. */
+  /** The app owner's base64 signing public key, as getPublicKeys returns it. */
   signingPublicKey: string;
+}
+
+/**
+ * Connected-app signing context for sending a message or read receipt on behalf
+ * of another user (`senderId`) using this chat's app-owner signing key.
+ */
+export interface ConnectedAppSender {
+  /** Client application ID of the connected app. */
+  clientAppId: string;
+  /** User ID of the account acted for (e.g. a business account in a 1:1). */
+  senderId: string;
+  /** User ID of the app owner; resolves from the session identity (`setIdentity`) when omitted. */
+  ownerId?: string | null;
+}
+
+/** The signature of an ActionSignature. */
+export interface MessageEventSignature {
+  /** Base64 ECDSA signature of the payload (empty when `connectedAppSignature` is set). */
+  signature: string;
+  /** Signature protocol version (empty when `connectedAppSignature` is set). */
+  signatureVersion: string;
+  /** Version of the signing public key (empty when `connectedAppSignature` is set). */
+  publicKeyVersion: string;
+  /** The signer's base64 signing public key, as getPublicKeys returns it (empty when `connectedAppSignature` is set). */
+  signingPublicKey: string;
+  /** Set instead of the direct fields when signing as a connected app. */
+  connectedAppSignature?: ConnectedAppSignature | null;
 }
 
 /**
@@ -722,6 +753,8 @@ export interface EncryptMessageParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this message with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -762,6 +795,8 @@ export interface EncryptForwardParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this forward with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -842,6 +877,8 @@ export interface EncryptReplyParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this reply with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -879,6 +916,8 @@ export interface EncryptReactionParams {
    * decrypts to check the attachment belongs to it.
    */
   targetAttachmentId?: string | null;
+  /** Sign this reaction with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -922,6 +961,8 @@ export interface EncryptEditParams {
   conversationKey?: Uint8Array | null;
   /** Version of the conversation key used for encryption; resolves from the key cache when omitted. */
   conversationKeyVersion?: string | null;
+  /** Sign this edit with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -962,6 +1003,8 @@ export interface MarkConversationReadParams {
   senderId?: string | null;
   /** Version of the signing key used to sign the read receipt; resolves from the session identity when omitted. */
   signingKeyVersion?: string | null;
+  /** Sign this read receipt with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
