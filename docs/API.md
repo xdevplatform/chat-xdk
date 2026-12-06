@@ -457,9 +457,9 @@ interface PreparedConversationChange {
   conversationId: string;           // derived (one-to-one) or the id you passed
   conversationKey: Uint8Array;      // raw 32-byte key — store locally
   conversationKeyVersion: string;   // timestamp-based version
-  conversationParticipantKeys: ConversationParticipantKey[];  // ready to POST
-  thirdPartyAppKeys?: ConversationParticipantKey[];           // connected-app owner copies, when present
-  actionSignatures: ActionSignature[];                        // ready to POST
+  conversationParticipantKeys: ConversationParticipantKey[];    // ready to POST
+  connectedAppConversationKeys?: ConversationParticipantKey[];  // connected-app owner copies, when present
+  actionSignatures: ActionSignature[];                          // ready to POST
 }
 ```
 
@@ -470,7 +470,7 @@ interface PreparedConversationChange {
     "conversation_key": b"...",              # raw 32 bytes
     "conversation_key_version": "171000...", # timestamp string
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
-    "third_party_app_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present when any participant has connected apps
+    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present when any participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
 }
 ```
@@ -492,6 +492,9 @@ const result = chat.prepareConversationKeyChange({ publicKeys });
 await api.post(`/2/chat/conversations/${result.conversationId.replaceAll(":", "-")}/keys`, {
   conversation_key_version: result.conversationKeyVersion,
   conversation_participant_keys: result.conversationParticipantKeys,
+  ...(result.connectedAppConversationKeys?.length
+    ? { connected_app_conversation_keys: result.connectedAppConversationKeys }
+    : {}),
   action_signatures: result.actionSignatures,
 });
 
@@ -1887,14 +1890,24 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 `GET /2/users/{id}/public_keys`. Preserved on `PublicKeyRecord`,
 `PublicKeyInput`, and `SigningKeyEntry` (accepting either the API's
 `snake_case` names or `camelCase` in JS). When preparing a new conversation
-key, the SDK encrypts a copy of the key for each connected app's `owner_id`
-and puts those copies in `third_party_app_keys` (field 6 of
-`ConversationKeyChangeEvent`) and `PreparedConversationChange.third_party_app_keys`.
-When a slim `PublicKeyInput` omits `connected_apps`, the SDK fills them in
+key, the SDK verifies each app's `identity_public_key_signature` via
+`verify_key_binding`, encrypts a copy of the conversation key for each
+verified connected app's `owner_id` (deduplicated by `owner_id`, keeping the
+highest `public_key_version`), embeds those copies in the signed
+`ConversationKeyChangeEvent` (Thrift field 6), and returns them on
+`PreparedConversationChange.connected_app_conversation_keys` (JS/Java:
+`connectedAppConversationKeys`, Go/.NET: `ConnectedAppConversationKeys`), ready
+to forward to `POST /2/chat/conversations/{id}/keys` as
+`connected_app_conversation_keys` when non-empty. When a slim `PublicKeyInput`
+omits `connected_apps` (`None` / `null` / `undefined`), the SDK enriches it
 from stored public keys (`add_public_keys` / `add_signing_keys` /
-`resolve_public_keys`) when present. On decrypt, `third_party_app_signature`
-events verify against the app owner's `signing_public_key` from the sender's
-`connected_apps`:
+`resolve_public_keys`) when present; passing an explicit empty list (`[]`)
+opts out of enrichment. On decrypt, events carrying a third-party app
+signature verify against the matching connected app's verified
+`signing_public_key` from the sender's `connected_apps`. List-level
+`connected_apps_version` and `connected_apps_binding_signature` are preserved
+on stored records (store-only; individual apps are verified via each app's
+`identity_public_key_signature`):
 ```typescript
 // JS
 interface ConnectedApp {
@@ -3928,7 +3941,7 @@ interface KeyChangeEvent {
   conversationKeyVersion: string;
   verified: boolean;
   conversationParticipantKeys: ConversationParticipantKey[];
-  thirdPartyAppKeys?: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];
 }
 
 // The same type a prepared change carries in conversationParticipantKeys.

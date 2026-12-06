@@ -552,6 +552,9 @@ export function prepToRequest(prep) {
   return {
     conversationKeyVersion: prep.conversationKeyVersion,
     conversationParticipantKeys: prep.conversationParticipantKeys,
+    ...(prep.connectedAppConversationKeys?.length
+      ? { connectedAppConversationKeys: prep.connectedAppConversationKeys }
+      : {}),
     actionSignatures: prep.actionSignatures,
   };
 }

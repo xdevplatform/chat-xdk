@@ -189,7 +189,10 @@ No other method calls the hook: `decrypt_event` fetches no keys.
 
 The hook is called with a list of user ids and returns a dict from user id
 to that user's records, leaving out a user it has nothing for. A record is
-read as the X API sends it; other fields, such as `juicebox_config`, are
+read as the X API sends it — including optional `connected_apps` metadata,
+so key-change prepares encrypt copies for connected-app owners into
+`connected_app_conversation_keys` and decrypt verifies connected-app
+signatures — while other fields, such as `juicebox_config`, are
 ignored. The hook runs on the calling thread, and an exception it raises
 reaches the caller. Setting a hook turns the key cache on. A lookup that
 brought no key is not repeated for a minute.

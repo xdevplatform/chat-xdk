@@ -606,6 +606,11 @@ public final class ChatCore implements AutoCloseable {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("conversation_key_version", prep.conversationKeyVersion);
         body.set("conversation_participant_keys", MAPPER.valueToTree(prep.conversationParticipantKeys));
+        if (prep.connectedAppConversationKeys != null && !prep.connectedAppConversationKeys.isEmpty()) {
+            body.set(
+                    "connected_app_conversation_keys",
+                    MAPPER.valueToTree(prep.connectedAppConversationKeys));
+        }
         body.set("action_signatures", MAPPER.valueToTree(prep.actionSignatures));
         return body;
     }

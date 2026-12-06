@@ -169,7 +169,9 @@ var created = await chat.PrepareGroupCreateAsync(
 - With no `PublicKeys`, the prepare calls, synchronous or `Async`, read the
   stored keys of `MemberIds` and `AdminIds` (create), `CurrentMemberIds` and
   `NewMemberIds` (members change), `RemainingMemberIds` (members remove), and
-  `MemberIds` or the two users of a one-to-one `ConversationId` (key change).
+  `MemberIds` or the two users of a one-to-one `ConversationId` (key change),
+  including any verified `ConnectedApps` on those records (returned in
+  `ConnectedAppConversationKeys` when present).
   A member with no stored key fails the call with a `ChatXdkException` of
   kind `InvalidInput` that names the member.
 - A call that passes `SigningKeys` or `PublicKeys` uses them as is and never

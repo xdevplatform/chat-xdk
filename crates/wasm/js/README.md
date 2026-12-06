@@ -215,7 +215,9 @@ const group = await chat.prepareGroupCreateAsync({
   without keys does not cost a request with every batch.
 
 With `publicKeys` omitted, a prepare call encrypts to the stored keys of the
-members its params name, and throws when one of them has none:
+members its params name (and to their verified `connected_apps` owners,
+returning those copies in `connectedAppConversationKeys` when present), and
+throws when one of them has none:
 
 | Call | Members it reads keys for |
 |---|---|

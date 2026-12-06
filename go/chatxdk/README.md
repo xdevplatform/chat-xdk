@@ -170,7 +170,9 @@ With a hook set:
 - `PrepareConversationKeyChange`, `PrepareGroupCreate`,
   `PrepareGroupMembersChange` and `PrepareGroupMembersRemove`, when
   `PublicKeys` is nil, call the hook for the members with no stored key and
-  encrypt the new key to the stored keys. The members are the users in
+  encrypt the new key to the stored keys (plus any verified `ConnectedApps`
+  owners on those records, returned in `ConnectedAppConversationKeys`). The
+  members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and
   `NewMemberIDs` for a member add, in `RemainingMemberIDs` for a removal, and
   in `MemberIDs` for a key change; a key change of a one-to-one needs only

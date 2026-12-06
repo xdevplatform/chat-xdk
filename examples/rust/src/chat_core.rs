@@ -685,11 +685,15 @@ pub fn message_text(event: &Event) -> Option<&str> {
 /// (two signatures). The participant keys and action signatures already have
 /// the request's shape.
 pub fn prep_to_request(prep: &PreparedConversationChange) -> Value {
-    json!({
+    let mut body = json!({
         "conversation_key_version": prep.conversation_key_version,
         "conversation_participant_keys": prep.conversation_participant_keys,
         "action_signatures": prep.action_signatures,
-    })
+    });
+    if !prep.connected_app_conversation_keys.is_empty() {
+        body["connected_app_conversation_keys"] = json!(prep.connected_app_conversation_keys);
+    }
+    body
 }
 
 /// Map a rotating member removal into the members/remove request.

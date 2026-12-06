@@ -123,7 +123,9 @@ const result = await chat.decryptEventsAsync({ events });
 The hook also supplies the keys a new conversation key is encrypted to:
 `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
 `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync` need no
-`publicKeys`, only the members' user ids. Only these five `Async` methods
+`publicKeys`, only the members' user ids (and preserve any `connected_apps`
+on the fetched records so key changes include `connectedAppConversationKeys`
+and decrypt verifies connected-app signatures). Only these five `Async` methods
 call the hook. Setting it turns the key cache on, and a lookup that did not
 bring a key is not repeated for a minute. `setResolvePublicKeys` sets or
 removes the hook on a chat that exists. See

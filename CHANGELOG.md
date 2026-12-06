@@ -4,6 +4,22 @@
 
 ### Added
 
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): support
+  connected apps (`connected_apps`, `connected_apps_version`,
+  `connected_apps_binding_signature`) on public-key records (`PublicKeyRecord`,
+  `SigningKeyEntry`, `PublicKeyInput`). Preparing a conversation-key change
+  verifies each connected app's `identity_public_key_signature`, encrypts a
+  copy of the conversation key for each connected-app owner into the signed
+  `ConversationKeyChangeEvent` (Thrift field 6), and returns those copies as
+  `connected_app_conversation_keys` (`connectedAppConversationKeys` in JS/Java,
+  `ConnectedAppConversationKeys` in Go/.NET) on `PreparedConversationChange`
+  and `KeyChangeEvent`. Slim `PublicKeyInput` values that omit `connected_apps`
+  are enriched from stored public keys while an explicit empty list opts out.
+  Decryption extracts keys from connected-app entries and verifies
+  `ThirdPartyAppSignature` events against the sender's verified connected-app
+  owner signing key. List-level `connected_apps_version` and
+  `connected_apps_binding_signature` are preserved on stored records
+  (store-only).
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
   optional `ctas` (`CallToAction` buttons with `label` and `url`) to
   `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text
