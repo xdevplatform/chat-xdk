@@ -2285,6 +2285,123 @@ impl<'de> Deserialize<'de> for RecordValue {
     }
 }
 
+/// A conversation key record carrying a signed `ConversationKeyChangeEvent`.
+///
+/// Deserializes under snake_case names or their camelCase equivalents, accepts
+/// whole numbers for `key_version`, and ignores unknown fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ConversationKeyRecord {
+    /// The conversation key version (positive 64-bit integer string).
+    pub key_version: String,
+    /// The conversation id (e.g. `A:B`, `A-B`, or `g…`).
+    pub conversation_id: String,
+    /// Base64-encoded Thrift `MessageEvent` wrapping the signed
+    /// `ConversationKeyChangeEvent` payload.
+    pub encoded_event: String,
+}
+
+impl ConversationKeyRecord {
+    /// Construct a conversation key record.
+    pub fn new(
+        key_version: impl Into<String>,
+        conversation_id: impl Into<String>,
+        encoded_event: impl Into<String>,
+    ) -> Self {
+        Self {
+            key_version: key_version.into(),
+            conversation_id: conversation_id.into(),
+            encoded_event: encoded_event.into(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ConversationKeyRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RecordVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for RecordVisitor {
+            type Value = ConversationKeyRecord;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a conversation key record")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut record = ConversationKeyRecord::default();
+                while let Some(name) = map.next_key::<String>()? {
+                    let field = match name.as_str() {
+                        "key_version" | "keyVersion" => &mut record.key_version,
+                        "conversation_id" | "conversationId" => &mut record.conversation_id,
+                        "encoded_event" | "encodedEvent" => &mut record.encoded_event,
+                        _ => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    let RecordValue(value) = map.next_value()?;
+                    if field.is_empty() {
+                        *field = value;
+                    }
+                }
+                Ok(record)
+            }
+        }
+
+        deserializer.deserialize_map(RecordVisitor)
+    }
+}
+
+/// Send failure problem types that [`crate::ChatCore::recover_send`] can
+/// recover from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SendProblem {
+    /// The conversation key used to encrypt the message is older than the
+    /// conversation's latest key.
+    ConversationKeyOutOfDate,
+    /// A recipient registered a newer public key that the current
+    /// conversation key is not encrypted to.
+    RecipientKeyChanged,
+}
+
+/// What the app should do after [`crate::ChatCore::recover_send`] succeeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SendRecoveryAction {
+    /// Re-encrypt the message (the store now holds the latest verified
+    /// conversation key) and retry the send.
+    Reencrypt,
+    /// Publish `key_change` to the conversation first, then re-encrypt the
+    /// message under the new key and retry the send.
+    RotateKey,
+}
+
+/// Outcome of [`crate::ChatCore::recover_send`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[non_exhaustive]
+pub struct SendRecovery {
+    /// Next step the app should take before retrying the send.
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub action: SendRecoveryAction,
+    /// The conversation key version now active in the store for this
+    /// conversation.
+    pub conversation_key_version: String,
+    /// The signed key rotation to publish when recovering from
+    /// [`SendProblem::RecipientKeyChanged`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub key_change: Option<PreparedConversationChange>,
+}
+
 /// Result from `decrypt_events` batch API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
@@ -3464,6 +3581,108 @@ mod tests {
         assert_eq!(
             sk_entry.connected_apps_binding_signature.as_deref(),
             Some("apps-sig")
+        );
+    }
+
+    #[test]
+    fn test_conversation_key_record_reads_the_api_record_under_either_casing() {
+        let expected = ConversationKeyRecord::new("42", "100-200", "ZW5jb2RlZA==");
+
+        let snake: ConversationKeyRecord = serde_json::from_value(serde_json::json!({
+            "key_version": "42",
+            "conversation_id": "100-200",
+            "encoded_event": "ZW5jb2RlZA==",
+            "extra_field": true,
+        }))
+        .unwrap();
+        assert_eq!(snake, expected);
+
+        let camel: ConversationKeyRecord = serde_json::from_value(serde_json::json!({
+            "keyVersion": 42,
+            "conversationId": "100-200",
+            "encodedEvent": "ZW5jb2RlZA==",
+        }))
+        .unwrap();
+        assert_eq!(camel, expected);
+
+        let partial: ConversationKeyRecord =
+            serde_json::from_value(serde_json::json!({ "key_version": 1.5 })).unwrap();
+        assert_eq!(partial, ConversationKeyRecord::default());
+    }
+
+    #[test]
+    fn test_send_problem_and_recovery_action_use_snake_case() {
+        assert_eq!(
+            serde_json::to_value(SendProblem::ConversationKeyOutOfDate).unwrap(),
+            serde_json::json!("conversation_key_out_of_date")
+        );
+        assert_eq!(
+            serde_json::to_value(SendProblem::RecipientKeyChanged).unwrap(),
+            serde_json::json!("recipient_key_changed")
+        );
+        assert_eq!(
+            serde_json::from_value::<SendProblem>(serde_json::json!(
+                "conversation_key_out_of_date"
+            ))
+            .unwrap(),
+            SendProblem::ConversationKeyOutOfDate
+        );
+        assert_eq!(
+            serde_json::from_value::<SendProblem>(serde_json::json!("recipient_key_changed"))
+                .unwrap(),
+            SendProblem::RecipientKeyChanged
+        );
+        assert!(
+            serde_json::from_value::<SendProblem>(serde_json::json!("something_else")).is_err()
+        );
+
+        assert_eq!(
+            serde_json::to_value(SendRecoveryAction::Reencrypt).unwrap(),
+            serde_json::json!("reencrypt")
+        );
+        assert_eq!(
+            serde_json::to_value(SendRecoveryAction::RotateKey).unwrap(),
+            serde_json::json!("rotate_key")
+        );
+        assert_eq!(
+            serde_json::from_value::<SendRecoveryAction>(serde_json::json!("rotate_key")).unwrap(),
+            SendRecoveryAction::RotateKey
+        );
+    }
+
+    #[cfg(feature = "js")]
+    #[test]
+    fn test_js_send_problem_and_send_recovery_use_camel_case() {
+        assert_eq!(
+            serde_json::to_value(JsSendProblem::from(SendProblem::ConversationKeyOutOfDate))
+                .unwrap(),
+            serde_json::json!("conversationKeyOutOfDate")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendProblem::from(SendProblem::RecipientKeyChanged)).unwrap(),
+            serde_json::json!("recipientKeyChanged")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendRecoveryAction::from(SendRecoveryAction::Reencrypt))
+                .unwrap(),
+            serde_json::json!("reencrypt")
+        );
+        assert_eq!(
+            serde_json::to_value(JsSendRecoveryAction::from(SendRecoveryAction::RotateKey))
+                .unwrap(),
+            serde_json::json!("rotateKey")
+        );
+        let recovery = SendRecovery {
+            action: SendRecoveryAction::Reencrypt,
+            conversation_key_version: "42".to_string(),
+            key_change: None,
+        };
+        assert_eq!(
+            serde_json::to_value(JsSendRecovery::from(recovery)).unwrap(),
+            serde_json::json!({
+                "action": "reencrypt",
+                "conversationKeyVersion": "42",
+            })
         );
     }
 

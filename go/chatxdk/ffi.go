@@ -588,3 +588,22 @@ func ffiMatchesRegisteredKey(h handle, publicKeyB64 string) (bool, error) {
 	defer C.free(unsafe.Pointer(cPK))
 	return ffiBool(C.chat_xdk_matches_registered_key(h, cPK))
 }
+
+func ffiAddConversationKeys(h handle, recordsJSON string) error {
+	c := C.CString(recordsJSON)
+	defer C.free(unsafe.Pointer(c))
+	_, err := ffiResult(C.chat_xdk_add_conversation_keys(h, c))
+	return err
+}
+
+func ffiConversationKeyFetchPlan(h handle, requestJSON string) (string, error) {
+	c := C.CString(requestJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_conversation_key_fetch_plan(h, c))
+}
+
+func ffiRecoverSend(h handle, paramsJSON string) (string, error) {
+	c := C.CString(paramsJSON)
+	defer C.free(unsafe.Pointer(c))
+	return ffiResult(C.chat_xdk_recover_send(h, c))
+}

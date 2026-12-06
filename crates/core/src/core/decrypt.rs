@@ -175,7 +175,7 @@ impl CheckedSigningKeys {
 
 /// The conversation an event belongs to, as
 /// [`canonical_event_conversation_id`] files it.
-fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
+pub(super) fn conversation_of(event: &MessageEvent) -> Option<Cow<'_, str>> {
     event
         .conversation_id
         .as_deref()
@@ -344,7 +344,7 @@ impl ChatCore {
 
     /// Why [`Self::decrypt_key_change_ckey`] finds no key for this identity
     /// in `key_change`.
-    fn undecryptable_reason(
+    pub(super) fn undecryptable_reason(
         &self,
         key_change: &crate::thrift::event::ConversationKeyChangeEvent,
     ) -> UndecryptableKeyChangeReason {
@@ -455,7 +455,7 @@ impl ChatCore {
     /// Check `event`'s signature against its sender's keys among
     /// `signing_keys`, as [`Self::check_event_signature`] does. A signing
     /// key that was given and rejected is reported as such, not as missing.
-    fn check_sender_signature(
+    pub(super) fn check_sender_signature(
         &self,
         event: &MessageEvent,
         detail: &MessageEventDetail,
@@ -815,29 +815,47 @@ impl ChatCore {
     /// * `missing_signing_keys` - The signing keys the batch's events name
     ///   that were not among the keys the call verified with
     ///
-    /// With a hook set ([`Self::set_resolve_public_keys`]) and no signing
-    /// keys passed, the call fetches the public keys of
-    /// [`Self::missing_public_keys`] of its result through the hook, adds
-    /// them to the stored keys, and returns the result of decrypting the
-    /// batch once more.
+    /// With hooks set ([`Self::set_resolve_public_keys`] and/or
+    /// [`Self::set_resolve_conversation_keys`]), the call fetches missing
+    /// public keys (when no `signing_keys` were passed) and missing
+    /// conversation keys, stores them, and retries decryption for up to two
+    /// passes (stopping early once nothing new is fetched).
     pub fn decrypt_events(&self, params: &DecryptEventsParams) -> DecryptEventsResult {
         let events: Vec<&str> = params.events.iter().map(String::as_str).collect();
         let signing_keys = params.signing_keys.as_deref().unwrap_or_default();
-        let result = self.decrypt_events_with(&events, signing_keys);
-        // The hook fills the stored keys, which only a call that is passed
-        // no signing keys verifies with.
-        if !signing_keys.is_empty() {
-            return result;
+        let mut result = self.decrypt_events_with(&events, signing_keys);
+
+        for _pass in 0..2 {
+            let mut fetched_any = false;
+
+            // The public-key hook fills the stored keys, which only a call passed
+            // no signing keys verifies with.
+            if signing_keys.is_empty() {
+                if let Some(resolve) = self.public_keys_hook() {
+                    let missing = self.missing_public_keys(&result);
+                    if !missing.is_empty() {
+                        self.add_public_keys(&resolve(&missing));
+                        fetched_any = true;
+                    }
+                }
+            }
+
+            if let Some(resolve_ckeys) = self.conversation_keys_hook() {
+                let missing_ckeys = self.missing_conversation_keys_in_events(&events);
+                for (rest_conv_id, versions) in missing_ckeys {
+                    let records = resolve_ckeys(&rest_conv_id, &versions);
+                    if !records.is_empty() && self.add_conversation_keys(&records).is_ok() {
+                        fetched_any = true;
+                    }
+                }
+            }
+
+            if !fetched_any {
+                break;
+            }
+            result = self.decrypt_events_with(&events, signing_keys);
         }
-        let Some(resolve) = self.public_keys_hook() else {
-            return result;
-        };
-        let missing = self.missing_public_keys(&result);
-        if missing.is_empty() {
-            return result;
-        }
-        self.add_public_keys(&resolve(&missing));
-        self.decrypt_events_with(&events, signing_keys)
+        result
     }
 
     /// [`Self::decrypt_events`] over borrowed inputs.

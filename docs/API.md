@@ -207,9 +207,9 @@ document's `guesses_remaining`. The message reads
 | 20 | **prepare_group_create** | `prepare_group_create(&GroupCreateParams) → PreparedConversationChange` | `prepareGroupCreate(params: GroupCreateParams) → PreparedConversationChange` | `prepare_group_create(GroupCreateParams) → dict` | `PrepareGroupCreate(GroupCreateParams) (*PreparedConversationChange, error)` | `prepareGroupCreate(GroupCreateParams)` | `PrepareGroupCreate(GroupCreateParams)` | `prepare_group_create(GroupCreateParams)` → `PreparedConversationChange` |
 | 49 | **prepare_group_members_remove** | `prepare_group_members_remove(&GroupMembersRemoveParams) → PreparedConversationChange` | `prepareGroupMembersRemove(params) → PreparedConversationChange` | `prepare_group_members_remove(GroupMembersRemoveParams) → dict` | `PrepareGroupMembersRemove(GroupMembersRemoveParams) (*PreparedConversationChange, error)` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` | `PrepareGroupMembersRemove(GroupMembersRemoveParams)` | `prepare_group_members_remove(GroupMembersRemoveParams)` → `PreparedConversationChange` |
 | 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params) → PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` |
-| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params) → PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
-| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params) → PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
-| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params) → PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
+| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params)` / `prepareGroupTitleChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` / `PrepareGroupTitleChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
+| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params)` / `prepareGroupAvatarChangeAsync(params)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` / `PrepareGroupAvatarChangeAsync(…)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
+| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params)` / `prepareGroupDescriptionChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` / `PrepareGroupDescriptionChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
 | 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params) → PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` |
 | 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params) → PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` |
 | 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params) → PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` |
@@ -256,8 +256,11 @@ hook](#public-keys-and-the-hook).
 | 23b | **add_public_keys** | `add_public_keys(&HashMap<String, Vec<PublicKeyRecord>>)` | `addPublicKeys(records: PublicKeyRecords)` | `add_public_keys(dict[str, list[dict]])` | `AddPublicKeys(records map[string][]PublicKeyRecord) error` | `addPublicKeys(Map<String, List<PublicKeyRecord>>)` | `AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>)` | `add_public_keys(records)` |
 | 23c | **missing_public_keys** | `missing_public_keys(&DecryptEventsResult) → Vec<String>` | `missingPublicKeys(result) → string[]` | `missing_public_keys(result) → list[str]` | `MissingPublicKeys(*DecryptEventsResult) ([]string, error)` | `missingPublicKeys(DecryptEventsResult)` → `List<String>` | `MissingPublicKeys(DecryptEventsResult)` → `IReadOnlyList<string>` | `missing_public_keys(result)` → `Array<String>` |
 | 23d | **set_resolve_public_keys** | `set_resolve_public_keys(Option<ResolvePublicKeys>)` | `createChat({ resolvePublicKeys })`, `setResolvePublicKeys(hook)` | `set_resolve_public_keys(hook)` | `SetResolvePublicKeys(hook)` | `setResolvePublicKeys(PublicKeyResolver)` | `ResolvePublicKeys` property | `set_resolve_public_keys(resolver = nil, &block)` |
+| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → Result<()>` | `addConversationKeys(records: ConversationKeyRecord[])` | `add_conversation_keys(records) → None` | `AddConversationKeys([]ConversationKeyRecord) error` | `addConversationKeys(List<ConversationKeyRecord>)` | `AddConversationKeys(IReadOnlyList<ConversationKeyRecord>?)` | `add_conversation_keys(records)` |
+| 23f | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` |
+| 23g | **recover_send** | `recover_send(&RecoverSendParams) → SendRecovery` (+ `recover_send_with_version`) | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams) (*SendRecovery, error)` | `recoverSend(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams) → SendRecovery` |
 | 24 | **decrypt_events** | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `decryptEvents(params: DecryptEventsParams) → DecryptEventsResult` | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `DecryptEvents(DecryptEventsParams) (*DecryptEventsResult, error)` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `DecryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `decrypt_events(DecryptEventsParams)` → `DecryptEventsResult` |
-| 24a | **decrypt_events**, fetching missing public keys through the hook | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
+| 24a | **decrypt_events**, fetching missing public keys and conversation keys through the hooks | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
 | 25 | **decrypt_event** | `decrypt_event(DecryptEventParams) → Event` | `decryptEvent(params: DecryptEventParams) → Event` | `decrypt_event(DecryptEventParams) → dict` | `DecryptEvent(DecryptEventParams) (*Event, error)` | `decryptEvent(DecryptEventParams)` → `JsonNode` | `DecryptEvent(DecryptEventParams)` → `JsonElement` | `decrypt_event(DecryptEventParams)` → `Hash` |
 
 **Session stores for the decrypt/encrypt paths.** Both decrypt methods accept
@@ -278,17 +281,22 @@ unset or empty key fields and fall back to the chat's opt-in session stores:
   is given, by key version:
 
   - the key of each key change whose signature verified, from
-    `decrypt_events` and from `decrypt_event`;
+    `decrypt_events` and from `decrypt_event` (send-eligible);
+  - the key of each v6+ key change verified by `add_conversation_keys` or
+    `recover_send` (send-eligible), and historical pre-v6 key changes
+    accepted by `add_conversation_keys` as decrypt-only (subject to the
+    conversation's verified v6+ signature-version floor);
   - the key each prepare call makes: `prepare_conversation_key_change`,
     `prepare_group_create`, `prepare_group_members_change` and
-    `prepare_group_members_remove`.
+    `prepare_group_members_remove` (send-eligible).
 
   A call that omits its conversation key reads it from the cache. The
   `encrypt_*` methods, the group title and description prepares and
-  `prepare_group_avatar_change` use the conversation's newest key.
-  `decrypt_event`, `decrypt_file` and `file_decryptor` use the key at the
-  version the event names, so a message under an older key still decrypts.
-  Disabling clears the cache; the cached keys zeroize on drop.
+  `prepare_group_avatar_change` use the conversation's newest send-eligible
+  key (never a decrypt-only pre-v6 key). `decrypt_event`, `decrypt_file` and
+  `file_decryptor` use the key at the version the event names, so a message
+  under an older or historical pre-v6 key still decrypts. Disabling clears
+  the cache; the cached keys zeroize on drop.
 
   `extract_conversation_keys` never feeds the cache: that method adopts
   every decryptable key without signature checks, and the cache holds
@@ -306,6 +314,11 @@ unset or empty key fields and fall back to the chat's opt-in session stores:
   signing keys, in the shape the X API returns them, and
   `set_resolve_public_keys(hook)` sets a hook that fetches them when a call
   lacks them. See [Public keys and the hook](#public-keys-and-the-hook).
+- `add_conversation_keys(records)` verifies and caches `ConversationKeyRecord`s
+  from `GET /2/chat/conversations/:id/keys`, and
+  `set_resolve_conversation_keys(hook)` sets a hook that fetches them on a
+  cold cache or during `decrypt_events` / `recover_send`. See
+  [Conversation keys and send recovery](#conversation-keys-get-2chatconversationsidkeys-and-send-recovery).
 
 An explicit non-empty value always wins over the stores. The stores do not
 change the two decrypt contracts: `decrypt_events` collects per-event errors
@@ -1574,13 +1587,13 @@ each user's records, by user id; leave out a user it has nothing for.
 
 | | Set it | Calls that use it |
 |---|---|---|
-| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync` |
-| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync` |
-| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events` and the four prepare calls |
-| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents` and the four prepare calls |
-| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents` and the four prepare calls |
-| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events` and the four prepare calls |
-| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events` and the four prepare calls |
+| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `resolveConversationKeys` fetches records with missing signer keys |
+| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `ResolveConversationKeys` fetches records with missing signer keys |
+| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents`, the four prepare calls, `AddConversationKeys`, `RecoverSend`, and cold-cache sends when `SetResolveConversationKeys` is also set |
+| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
+| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 
 In JS and .NET the hook is asynchronous, so only the `Async` methods call
 it; the methods without `Async` never do. In the other languages the hook
@@ -1608,6 +1621,88 @@ With a hook set:
   remembered either way.
 
 Without a hook, nothing changes: the methods behave as they did.
+
+### Conversation keys (`GET /2/chat/conversations/:id/keys`) and send recovery
+
+Apps that send without pulling full message history — or recover after a key
+rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`,
+`encoded_event`) into `add_conversation_keys`, or register a fetch hook via
+`set_resolve_conversation_keys` (`ResolveConversationKeys` in .NET,
+`createChat({ resolveConversationKeys })` in JS):
+
+- The hook receives `(conversation_id, key_versions)` where `conversation_id`
+  is the REST conversation id (`A-B` for 1:1, `g…` for groups) — ready to
+  interpolate directly into `GET /2/chat/conversations/:id/keys` with no
+  `:` → `-` conversion — and `key_versions` is empty for the latest key or
+  lists specific missing key versions. Signing and the key cache stay on the
+  canonical colon form (`A:B`). Setting the hook turns the key cache on
+  (`set_cache_keys(true)`).
+- `add_conversation_keys(records)` returns `()` / `void` / `None` / `nil` /
+  `error` and validates every record atomically: every `encoded_event` is
+  parsed, checked against any outer `key_version` and `conversation_id`, and
+  decrypted with this chat's identity key. Key changes signed at v6+ are
+  strictly verified against an identity-bound stored signing key, cached as
+  send-eligible, and advance the monotonic per-conversation high-water mark and
+  signature-version floor. Historical pre-v6 key changes are accepted for
+  decryption only (never for sending or `recover_send`) unless they violate an
+  established signature-version floor (for example, a pre-v6 key at a newer
+  sequence number than a verified v6+ key) or fail 1:1 signature verification.
+  Any tampered, mismatched, unsigned, downgraded, or undecryptable record fails
+  the call without caching any key.
+- With a conversation-keys hook set, cold-cache sends fetch the latest key
+  automatically — via existing send/file/group-metadata methods in blocking
+  bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS
+  and .NET (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
+  `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
+  `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
+  `prepareGroupDescriptionChangeAsync`, `prepareGroupAvatarChangeAsync` /
+  PascalCase equivalents in .NET) — and `decrypt_events` (`decryptEventsAsync`
+  / `DecryptEventsAsync` in JS and .NET) resolves missing conversation keys
+  automatically.
+- `recover_send(RecoverSendParams)` (`recoverSendAsync` / `RecoverSendAsync`
+  in JS and .NET for hook-backed async recovery) takes a typed `SendProblem`
+  and returns `SendRecovery { action: SendRecoveryAction, conversation_key_version, key_change? }`:
+  - `SendProblem::ConversationKeyOutOfDate` (`"conversation_key_out_of_date"`,
+    JS `"conversationKeyOutOfDate"`): fetches (or uses supplied
+    `conversation_keys`), verifies a strictly newer conversation key (rejecting
+    stale/downgrade replays), updates the cache, and returns
+    `SendRecoveryAction::Reencrypt` (`"reencrypt"`) so the caller can
+    re-encrypt and retry the send.
+  - `SendProblem::RecipientKeyChanged` (`"recipient_key_changed"`, JS
+    `"recipientKeyChanged"`): clears public-key lookup cooldowns, fetches (or
+    uses supplied `public_keys`) for all participants, prepares and caches a
+    rotated conversation key change, and returns
+    `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
+    `key_change` to publish before retrying.
+
+```typescript
+const chat = await createChat({
+  resolvePublicKeys: async (userIds) => {
+    const out = {};
+    for (const id of userIds) out[id] = await api.getPublicKeys(id);
+    return out;
+  },
+  // `conversationId` is already in REST form (`A-B` for 1:1, `g…` for groups).
+  resolveConversationKeys: async (conversationId, keyVersions) => {
+    const qs = keyVersions.length ? `?key_versions=${keyVersions.join(",")}` : "";
+    const resp = await api.get(`/2/chat/conversations/${conversationId}/keys${qs}`);
+    return resp.data ?? [];
+  },
+});
+
+// Cold cache: fetches the conversation's latest key automatically.
+const payload = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+
+// On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+const recovery = await chat.recoverSendAsync({
+  conversationId: "100:200",
+  problem: "conversationKeyOutOfDate",
+});
+if (recovery.action === "rotateKey") {
+  // POST recovery.keyChange to /2/chat/conversations/{id}/keys first.
+}
+const retried = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+```
 
 **Public keys for prepare calls.** `prepare_conversation_key_change`,
 `prepare_group_create`, `prepare_group_members_change` and
@@ -2011,12 +2106,12 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 
 | # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
 |---|--------|------|-----|--------|-----|------|------|------|
-| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params: EncryptMessageParams) → SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
-| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params: EncryptForwardParams) → SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
-| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params: EncryptReplyParams) → SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
-| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params: EncryptReactionParams) → SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
-| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params: EncryptReactionParams) → SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
-| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params: EncryptEditParams) → SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
+| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params)` / `encryptMessageAsync(params)` → `SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` / `EncryptMessageAsync(…)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
+| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params)` / `encryptForwardAsync(params)` → `SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` / `EncryptForwardAsync(…)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
+| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params)` / `encryptReplyAsync(params)` → `SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` / `EncryptReplyAsync(…)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
+| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params)` / `encryptAddReactionAsync(params)` → `SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` / `EncryptAddReactionAsync(…)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
+| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
+| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
 | 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params: MessageDeleteParams) → PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
 | 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params: MarkConversationReadParams) → PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
 
@@ -2493,8 +2588,8 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 
 | # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
 |---|--------|------|-----|--------|-----|------|------|------|
-| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params: EncryptFileParams) → Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` |
-| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params: FileEncryptorParams) → FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) |
+| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params)` / `encryptFileAsync(params)` → `Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` / `EncryptFileAsync(…)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` |
+| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params)` / `fileEncryptorAsync(params)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` / `FileEncryptorAsync(…)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) |
 | 35 | **decrypt_file** | `decrypt_file(DecryptFileParams) → Vec<u8>` | `decryptFile(params: DecryptFileParams) → Uint8Array` | `decrypt_file(DecryptFileParams) → bytes` | `DecryptFile(DecryptFileParams) ([]byte, error)` | `decryptFile(DecryptFileParams)` → `byte[]` | `DecryptFile(DecryptFileParams)` → `byte[]` | `decrypt_file(DecryptFileParams)` → binary `String` |
 | 36 | **file_decryptor** | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `fileDecryptor(params: FileDecryptorParams) → FileDecryptor` | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `FileDecryptor(FileDecryptorParams) (*FileDecryptor, error)` | `fileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `FileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `file_decryptor(FileDecryptorParams)` → `FileDecryptor` (or block) |
 | 63 | **encrypt_file_with_key** | `encrypt_file_with_key(&EncryptFileWithKeyParams) → Vec<u8>` | `encryptFileWithKey(params: EncryptFileWithKeyParams) → Uint8Array` | `encrypt_file_with_key(EncryptFileWithKeyParams) → bytes` | `EncryptFileWithKey(EncryptFileWithKeyParams) ([]byte, error)` | `encryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `EncryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `encrypt_file_with_key(EncryptFileWithKeyParams)` → binary `String` |

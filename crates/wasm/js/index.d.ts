@@ -393,6 +393,63 @@ export interface DecryptEventsResult {
 }
 
 /**
+ * One conversation key record returned for a conversation.
+ */
+export interface ConversationKeyRecord {
+  key_version?: string | number | null;
+  conversation_id?: string | null;
+  encoded_event?: string | null;
+  keyVersion?: string | number | null;
+  conversationId?: string | null;
+  encodedEvent?: string | null;
+}
+
+/**
+ * Send failure problem kind passed to `recoverSend` / `recoverSendAsync`.
+ */
+export type SendProblem = "conversationKeyOutOfDate" | "recipientKeyChanged";
+
+/** Next step after `recoverSend` / `recoverSendAsync` succeeds. */
+export type SendRecoveryAction = "reencrypt" | "rotateKey";
+
+/** Params for `recoverSend` and `recoverSendAsync`. */
+export interface RecoverSendParams {
+  /** Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`). */
+  conversationId: string;
+  /** Send problem returned when attempting to send. */
+  problem: SendProblem;
+  /** Group member ids for `recipientKeyChanged` in a group conversation. */
+  memberIds?: string[];
+  /** Explicit conversation key records for `conversationKeyOutOfDate`. */
+  conversationKeys?: ConversationKeyRecord[];
+  /** Explicit public key records keyed by user id for `recipientKeyChanged`. */
+  publicKeys?: PublicKeyRecords;
+  /** Optional sender user id override. */
+  senderId?: string | null;
+  /** Optional signing key version override. */
+  signingKeyVersion?: string | null;
+}
+
+/** Outcome of `recoverSend` / `recoverSendAsync`. */
+export interface SendRecovery {
+  action: SendRecoveryAction;
+  conversationKeyVersion: string;
+  keyChange?: PreparedConversationChange;
+}
+
+/**
+ * A hook that fetches conversation keys: given a REST conversation id
+ * (`A-B` for one-to-one, `g…` for groups) — ready to pass straight to
+ * `GET /2/chat/conversations/:id/keys` — and any specific key versions needed
+ * (empty for latest), returns the matching `ConversationKeyRecord`s. Signing
+ * and the key cache stay on the canonical colon form (`A:B`).
+ */
+export type ResolveConversationKeys = (
+  conversationId: string,
+  keyVersions: string[],
+) => ConversationKeyRecord[] | Promise<ConversationKeyRecord[]>;
+
+/**
  * One of a user's public keys, as the X API returns it in the `data` of
  * `GET /2/users/{id}/public_keys`: pass the API's records as they are.
  *
@@ -1701,6 +1758,13 @@ export interface CreateChatOptions {
    * }
    */
   resolvePublicKeys?: ResolvePublicKeys | null;
+  /**
+   * Hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, as passed to
+   * `setResolveConversationKeys`. Setting it turns the key cache on
+   * (`setCacheKeys`).
+   */
+  resolveConversationKeys?: ResolveConversationKeys | null;
 }
 
 /**
@@ -1816,6 +1880,15 @@ interface ChatCrypto {
    * members' identity keys from them when they are passed no `publicKeys`.
    */
   addPublicKeys(records: PublicKeyRecords | null | undefined): void;
+
+  /** Verify and store conversation key records. */
+  addConversationKeys(records: ConversationKeyRecord[]): void;
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`).
+   */
+  recoverSend(params: RecoverSendParams): SendRecovery;
 
   /** Get current public keys. */
   getPublicKeys(): PublicKeys;
@@ -2288,6 +2361,97 @@ export declare class ChatWithJuicebox implements ChatCrypto {
    * function or `null`.
    */
   setResolvePublicKeys(resolvePublicKeys: ResolvePublicKeys | null): void;
+
+  /**
+   * Set the hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, or remove it with `null`.
+   *
+   * The hook receives the REST conversation id (`A-B` for 1:1, `g…` for groups)
+   * and requested key versions (`[]` for latest). Signing and the key cache
+   * stay on the canonical colon form (`A:B`). Setting a hook turns the key
+   * cache on (`setCacheKeys`).
+   */
+  setResolveConversationKeys(resolveConversationKeys: ResolveConversationKeys | null): void;
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`), invoking `resolveConversationKeys` /
+   * `resolvePublicKeys` when explicit keys are not supplied.
+   */
+  recoverSendAsync(params: RecoverSendParams): Promise<SendRecovery>;
+
+  /**
+   * `encryptMessage`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptMessageAsync(params: EncryptMessageParams): Promise<SendPayload>;
+
+  /**
+   * `encryptForward`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptForwardAsync(params: EncryptForwardParams): Promise<SendPayload>;
+
+  /**
+   * `encryptReply`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptReplyAsync(params: EncryptReplyParams): Promise<SendPayload>;
+
+  /**
+   * `encryptAddReaction`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptAddReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptRemoveReaction`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptRemoveReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptEdit`, fetching the conversation's latest key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
+
+  /**
+   * `encryptFile`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptFileAsync(params: EncryptFileParams): Promise<Uint8Array>;
+
+  /**
+   * `fileEncryptor`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
+
+  /**
+   * `prepareGroupTitleChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  prepareGroupTitleChangeAsync(
+    params: GroupTitleChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupDescriptionChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  prepareGroupDescriptionChangeAsync(
+    params: GroupDescriptionChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupAvatarChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted.
+   */
+  prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
+
+  addConversationKeys(records: ConversationKeyRecord[]): void;
+  recoverSend(params: RecoverSendParams): SendRecovery;
 
   /**
    * The users whose public keys a decryptEvents result was missing: the

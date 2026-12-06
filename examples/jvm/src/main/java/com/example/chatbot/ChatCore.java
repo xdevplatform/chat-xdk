@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.x.chatxdk.Chat;
+import com.x.chatxdk.ConversationKeyResolver;
 import com.x.chatxdk.FileDecryptor;
 import com.x.chatxdk.FileEncryptor;
 import com.x.chatxdk.PublicKeyResolver;
@@ -142,6 +143,33 @@ public final class ChatCore implements AutoCloseable {
      */
     public void resolvePublicKeysWith(PublicKeyResolver resolver) {
         chat.setResolvePublicKeys(resolver);
+    }
+
+    /**
+     * Have the SDK fetch conversation keys on a cold cache (or missing keys
+     * during {@link #decryptBatch(List)} / {@link #recoverSend}) with
+     * {@code resolver}, which receives the REST conversation id ({@code A-B}
+     * for 1:1, {@code g…} for groups) ready to interpolate directly into
+     * {@code GET /2/chat/conversations/{id}/keys}. Signing and the key cache
+     * stay on canonical {@code A:B}.
+     */
+    public void fetchConversationKeysWith(ConversationKeyResolver resolver) {
+        chat.setResolveConversationKeys(resolver);
+    }
+
+    /** Enable or disable the opt-in conversation-key cache. */
+    public void setCacheKeys(boolean enabled) {
+        chat.setCacheKeys(enabled);
+    }
+
+    /** Recover from a send problem through the registered resolvers. */
+    public SendRecovery recoverSend(String conversationId, SendProblem problem, List<String> memberIds)
+            throws Exception {
+        RecoverSendParams params = new RecoverSendParams(conversationId, problem);
+        if (memberIds != null) {
+            params.memberIds(memberIds);
+        }
+        return chat.recoverSend(params);
     }
 
     // -- Conversation keys --------------------------------------------------

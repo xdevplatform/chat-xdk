@@ -247,6 +247,14 @@ function publicKeysHook(resolvePublicKeys) {
   return resolvePublicKeys;
 }
 
+function conversationKeysHook(resolveConversationKeys) {
+  if (resolveConversationKeys == null) return null;
+  if (typeof resolveConversationKeys !== "function") {
+    throw new ChatXdkError("invalidInput", "resolveConversationKeys must be a function, or null to remove it");
+  }
+  return resolveConversationKeys;
+}
+
 // ChatWithJuicebox — JS wrapper that owns both a WasmChat and a Juicebox client
 
 /**
@@ -276,6 +284,7 @@ export class ChatWithJuicebox {
   // methods call it; the engine never does, and remembers on its own which
   // lookups not to repeat.
   #resolvePublicKeys = null;
+  #resolveConversationKeys = null;
 
   constructor(
     wasmChat,
@@ -437,6 +446,12 @@ export class ChatWithJuicebox {
   addSigningKeys(signingKeys) { return this.#inner.addSigningKeys(signingKeys); }
   addPublicKeys(records) { return this.#inner.addPublicKeys(records); }
   missingPublicKeys(result) { return this.#inner.missingPublicKeys(result); }
+  addConversationKeys(records) { return this.#inner.addConversationKeys(records); }
+  recoverSend(params) {
+    const res = this.#inner.recoverSend(params);
+    if (res?.keyChange) keepKeyOutOfJson(res.keyChange);
+    return res;
+  }
   getPublicKeys() { return this.#inner.getPublicKeys(); }
   getPublicKeyFingerprint() { return this.#inner.getPublicKeyFingerprint(); }
   isUnlocked() { return this.#inner.isUnlocked(); }
@@ -506,22 +521,235 @@ export class ChatWithJuicebox {
   }
 
   /**
-   * `decryptEvents`, fetching the public keys the batch is missing through
-   * the hook: when a hook is set and `params` passes no signing keys, the
-   * hook is called once for `missingPublicKeys` of the result, what it
-   * returns is added with `addPublicKeys`, and the batch is decrypted once
-   * more. What the hook throws rejects the promise.
+   * Set the hook that fetches conversation keys, or remove it with `null`:
+   * `(conversationId, keyVersions) => records`.
+   *
+   * Setting a hook turns the key cache on (`setCacheKeys`). `conversationId`
+   * is the REST conversation id (`A-B` for one-to-one, `g…` for groups),
+   * ready to interpolate straight into `GET /2/chat/conversations/:id/keys`.
+   * Signing and the key cache stay on the canonical colon form (`A:B`).
+   */
+  setResolveConversationKeys(resolveConversationKeys) {
+    this.#resolveConversationKeys = conversationKeysHook(resolveConversationKeys);
+    if (this.#resolveConversationKeys) this.#inner.setCacheKeys(true);
+  }
+
+  async #resolveSignerPublicKeysForRecords(records) {
+    const resolvePublicKeys = this.#resolvePublicKeys;
+    if (!resolvePublicKeys || records == null) return;
+    const missing = this.#inner.missingPublicKeysForConversationKeyRecords(records);
+    if (missing.length > 0) {
+      this.#inner.addPublicKeys(await resolvePublicKeys(missing));
+    }
+  }
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`), invoking `resolveConversationKeys` /
+   * `resolvePublicKeys` when explicit keys are not supplied in `params`.
+   */
+  async recoverSendAsync(params) {
+    const plan = this.#inner.sendRecoveryFetchPlan(params);
+    const nextParams = { ...params };
+    if (plan.fetchConversationKeys) {
+      const resolveConversationKeys = this.#resolveConversationKeys;
+      if (!resolveConversationKeys) {
+        throw new ChatXdkError(
+          "invalidState",
+          "no conversationKeys provided and no resolveConversationKeys hook is set",
+        );
+      }
+      nextParams.conversationKeys = await resolveConversationKeys(plan.conversationId, []);
+    }
+    if (plan.problem === "conversationKeyOutOfDate" && nextParams.conversationKeys != null) {
+      await this.#resolveSignerPublicKeysForRecords(nextParams.conversationKeys);
+    }
+    if (plan.fetchPublicKeys.length > 0) {
+      const resolvePublicKeys = this.#resolvePublicKeys;
+      if (!resolvePublicKeys) {
+        throw new ChatXdkError(
+          "invalidState",
+          "no publicKeys provided and no resolvePublicKeys hook is set",
+        );
+      }
+      nextParams.publicKeys = await resolvePublicKeys(plan.fetchPublicKeys);
+    }
+    return this.recoverSend(nextParams);
+  }
+
+  async #ensureConversationKey(conversationId, senderId) {
+    const resolveConversationKeys = this.#resolveConversationKeys;
+    if (!resolveConversationKeys) return;
+    const restId = this.#inner.needsConversationKey(
+      conversationId ?? "",
+      senderId ?? undefined,
+    );
+    if (!restId) return;
+    const records = await resolveConversationKeys(restId, []);
+    await this.#resolveSignerPublicKeysForRecords(records);
+    this.#inner.addConversationKeys(records);
+  }
+
+  async #ensureConversationKeyForEvent(eventB64) {
+    const resolveConversationKeys = this.#resolveConversationKeys;
+    if (!resolveConversationKeys || !eventB64) return;
+    const restId = this.#inner.needsConversationKeyForEvent(eventB64);
+    if (!restId) return;
+    const records = await resolveConversationKeys(restId, []);
+    await this.#resolveSignerPublicKeysForRecords(records);
+    this.#inner.addConversationKeys(records);
+  }
+
+  /** `encryptMessage`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptMessageAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.encryptMessage(params);
+  }
+
+  /** `encryptForward`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptForwardAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.encryptForward(params);
+  }
+
+  /** `encryptReply`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptReplyAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.encryptReply(params);
+  }
+
+  /** `encryptAddReaction`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptAddReactionAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptAddReaction(params);
+  }
+
+  /** `encryptRemoveReaction`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptRemoveReactionAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptRemoveReaction(params);
+  }
+
+  /** `encryptEdit`, fetching the conversation's latest key through the hook on a cold cache. */
+  async encryptEditAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      if (params?.conversationId) {
+        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+      } else if (params?.targetEvent) {
+        await this.#ensureConversationKeyForEvent(params.targetEvent);
+      }
+    }
+    return this.encryptEdit(params);
+  }
+
+  /** `encryptFile`, fetching the message's conversation key through the hook on a cold cache. */
+  async encryptFileAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
+      await this.#ensureConversationKeyForEvent(params.eventB64);
+    }
+    return this.encryptFile(params);
+  }
+
+  /** `fileEncryptor`, fetching the message's conversation key through the hook on a cold cache. */
+  async fileEncryptorAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion && params?.eventB64) {
+      await this.#ensureConversationKeyForEvent(params.eventB64);
+    }
+    return this.fileEncryptor(params);
+  }
+
+  /** `prepareGroupTitleChange`, fetching the group's latest key through the hook on a cold cache. */
+  async prepareGroupTitleChangeAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupTitleChange(params);
+  }
+
+  /** `prepareGroupDescriptionChange`, fetching the group's latest key through the hook on a cold cache. */
+  async prepareGroupDescriptionChangeAsync(params) {
+    if (!params?.conversationKey && !params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupDescriptionChange(params);
+  }
+
+  /** `prepareGroupAvatarChange`, fetching the group's latest key through the hook on a cold cache. */
+  async prepareGroupAvatarChangeAsync(params) {
+    if (!params?.conversationKeyVersion) {
+      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+    }
+    return this.prepareGroupAvatarChange(params);
+  }
+
+  /**
+   * `decryptEvents`, fetching missing public keys (`resolvePublicKeys`) and
+   * missing conversation keys (`resolveConversationKeys`) through the hooks
+   * and retrying decryption (up to two passes). What a hook throws rejects
+   * the promise.
    */
   async decryptEventsAsync(params) {
-    const result = this.#inner.decryptEvents(params);
+    let result = this.#inner.decryptEvents(params);
+
     const resolvePublicKeys = this.#resolvePublicKeys;
-    // The hook fills the stored keys, which only a call that is passed no
-    // signing keys verifies with.
-    if (!resolvePublicKeys || !passesNone(params.signingKeys)) return result;
-    const missing = this.#inner.missingPublicKeys(result);
-    if (missing.length === 0) return result;
-    this.#inner.addPublicKeys(await resolvePublicKeys(missing));
-    return this.#inner.decryptEvents(params);
+    const resolveConversationKeys = this.#resolveConversationKeys;
+
+    for (let pass = 0; pass < 2; pass++) {
+      let fetchedAny = false;
+
+      if (resolvePublicKeys && passesNone(params.signingKeys)) {
+        const missing = this.#inner.missingPublicKeys(result);
+        if (missing.length > 0) {
+          this.#inner.addPublicKeys(await resolvePublicKeys(missing));
+          fetchedAny = true;
+        }
+      }
+
+      if (resolveConversationKeys && Array.isArray(params?.events) && params.events.length > 0) {
+        const missingCkeys = this.#inner.missingConversationKeysInEvents(params.events);
+        for (const [convId, versions] of Object.entries(missingCkeys)) {
+          const response = await resolveConversationKeys(convId, versions);
+          const records = Array.isArray(response)
+            ? response
+            : response && Array.isArray(response.data)
+              ? response.data
+              : [];
+          if (records.length > 0) {
+            await this.#resolveSignerPublicKeysForRecords(records);
+            try {
+              this.#inner.addConversationKeys(records);
+              fetchedAny = true;
+            } catch {
+              // Invalid/unverified fetched records for one conversation stay uncached
+              // without poisoning other conversations in the batch.
+            }
+          }
+        }
+      }
+
+      if (!fetchedAny) break;
+      result = this.#inner.decryptEvents(params);
+    }
+
+    return result;
   }
 
   /**
@@ -800,6 +1028,7 @@ export async function newChat(ChatClass, options = {}) {
     throw new ChatXdkError('invalidInput', 'getAuthToken must be an async function');
   }
   const resolvePublicKeys = publicKeysHook(options.resolvePublicKeys);
+  const resolveConversationKeys = conversationKeysHook(options.resolveConversationKeys);
 
   const wasmModule = await initWasmModule();
   const juicebox = getAuthToken ? await juiceboxRuntime(options, getAuthToken) : null;
@@ -827,6 +1056,7 @@ export async function newChat(ChatClass, options = {}) {
     juicebox?.armAuthTokenHook ?? null,
   );
   if (resolvePublicKeys) chat.setResolvePublicKeys(resolvePublicKeys);
+  if (resolveConversationKeys) chat.setResolveConversationKeys(resolveConversationKeys);
   return chat;
 }
 

@@ -153,11 +153,13 @@ var created = await chat.PrepareGroupCreateAsync(
     new GroupCreateParams(groupId, memberIds, adminIds));
 ```
 
-- Only `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
-  `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync` and
-  `PrepareGroupMembersRemoveAsync` call the hook, at most once per call. An
-  exception it throws is thrown by that call. The synchronous methods never
-  call it.
+- `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
+  `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`,
+  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and the cold-cache
+  send/file/group-metadata `*Async` wrappers (when `ResolveConversationKeys`
+  fetches records whose signer's public key is missing) call the hook. An
+  exception it throws is thrown by that call. Synchronous methods (including
+  `AddConversationKeys` and `RecoverSend`) never call it.
 - Setting a hook turns the key cache on (`SetCacheKeys(true)`).
 - `page.MissingSigningKeys` lists, by event index, the user id and key
   version of each signing key the page still lacks. A lookup that did not
@@ -176,6 +178,38 @@ var created = await chat.PrepareGroupCreateAsync(
   kind `InvalidInput` that names the member.
 - A call that passes `SigningKeys` or `PublicKeys` uses them as is and never
   calls the hook.
+
+### Conversation keys and send recovery
+
+Set `ResolveConversationKeys` to fetch conversation keys from
+`GET /2/chat/conversations/:id/keys` on a cold cache or during
+`DecryptEventsAsync` / `RecoverSendAsync`:
+
+```csharp
+// `conversationId` is already in REST form (`A-B` for 1:1, `g…` for groups).
+chat.ResolveConversationKeys = async (conversationId, keyVersions) =>
+{
+    var qs = keyVersions.Count > 0 ? "?key_versions=" + string.Join(",", keyVersions) : "";
+    JsonElement data = await FetchConversationKeysAsync($"/2/chat/conversations/{conversationId}/keys{qs}");
+    return data.Deserialize<List<ConversationKeyRecord>>();
+};
+
+var sent = await chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "hello"));
+var recovery = await chat.RecoverSendAsync(
+    new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate));
+```
+
+- The hook receives the REST id (`A-B` for 1:1, `g…` for groups) with no
+  `:` → `-` conversion needed; signing and the key cache stay on canonical `A:B`.
+- Cold-cache async wrappers: `EncryptMessageAsync`, `EncryptForwardAsync`,
+  `EncryptReplyAsync`, `EncryptAddReactionAsync`, `EncryptRemoveReactionAsync`,
+  `EncryptEditAsync`, `EncryptFileAsync`, `FileEncryptorAsync`,
+  `PrepareGroupTitleChangeAsync`, `PrepareGroupDescriptionChangeAsync`, and
+  `PrepareGroupAvatarChangeAsync`.
+- `chat.AddConversationKeys(records)` verifies and caches records directly:
+  v6+ verified keys are send-eligible, while historical pre-v6 keys are cached
+  for decryption only (unless they downgrade an established v6+ sequence
+  floor); sending and `RecoverSend` / `RecoverSendAsync` require v6+.
 
 ### Many users, many conversations
 

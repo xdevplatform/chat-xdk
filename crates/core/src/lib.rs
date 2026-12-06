@@ -195,7 +195,10 @@ pub mod keys;
 // Public re-exports — the user-facing API.
 #[cfg(feature = "juicebox")]
 pub use chat::Chat;
-pub use core::{ChatCore, KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
+pub use core::{
+    ChatCore, KeyChangeCall, ResolveConversationKeys, ResolvePublicKeys,
+    CONVERSATION_KEYS_RETRY_MS, PUBLIC_KEYS_RETRY_MS,
+};
 pub use crypto::encryption::{FileDecryptor, FileEncryptor};
 pub use features::{
     FEATURES_ENDPOINT, FEATURES_MAX_BODY, FEATURES_REFRESH_MS, FEATURES_TIMEOUT_MS,
@@ -210,7 +213,7 @@ pub use params::{
     GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams,
     GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams,
     MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
+    MessageTtlRemoveParams, RecoverSendParams, ScreenCaptureParams, SetIdentityParams,
 };
 pub use types::*;
 
@@ -264,6 +267,9 @@ pub mod js {
         // Send/receive types
         JsScreenCaptureChange,
         JsSendPayload,
+        JsSendProblem,
+        JsSendRecovery,
+        JsSendRecoveryAction,
         JsSettingsChange,
         JsSettingsChangeEvent,
         JsSignatureInfo,
@@ -297,7 +303,7 @@ pub mod prelude {
         GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams,
         GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams,
         ImportKeysParams, MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-        MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
+        MessageTtlRemoveParams, RecoverSendParams, ScreenCaptureParams, SetIdentityParams,
     };
 
     // Types (always available)

@@ -859,6 +859,94 @@ module ChatXdk
     private_class_method :parse_indexed
   end
 
+  # One conversation key record.
+  class ConversationKeyRecord
+    attr_reader :key_version, :conversation_id, :encoded_event
+
+    def initialize(key_version: "", conversation_id: "", encoded_event: "")
+      @key_version = key_version.nil? ? "" : key_version.to_s
+      @conversation_id = conversation_id.nil? ? "" : conversation_id.to_s
+      @encoded_event = encoded_event.nil? ? "" : encoded_event.to_s
+    end
+
+    def self.from_h(hash)
+      h = hash || {}
+      new(
+        key_version: h["key_version"] || h[:key_version],
+        conversation_id: h["conversation_id"] || h[:conversation_id],
+        encoded_event: h["encoded_event"] || h[:encoded_event]
+      )
+    end
+
+    def to_h
+      {
+        "key_version" => @key_version,
+        "conversation_id" => @conversation_id,
+        "encoded_event" => @encoded_event
+      }
+    end
+
+    def to_json(*args)
+      to_h.to_json(*args)
+    end
+  end
+
+  # Send problem passed to {Chat#recover_send}.
+  module SendProblem
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
+  end
+
+  # Action returned by {Chat#recover_send}.
+  module SendRecoveryAction
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
+  end
+
+  # Parameters for {Chat#recover_send}.
+  class RecoverSendParams
+    attr_reader :conversation_id, :problem, :member_ids, :conversation_keys,
+                :public_keys, :sender_id, :signing_key_version
+
+    def initialize(
+      conversation_id:,
+      problem:,
+      member_ids: nil,
+      conversation_keys: nil,
+      public_keys: nil,
+      sender_id: nil,
+      signing_key_version: nil
+    )
+      @conversation_id = conversation_id
+      @problem = problem
+      @member_ids = member_ids
+      @conversation_keys = conversation_keys
+      @public_keys = public_keys
+      @sender_id = sender_id
+      @signing_key_version = signing_key_version
+    end
+  end
+
+  # Result of {Chat#recover_send}.
+  class SendRecovery
+    attr_reader :action, :conversation_key_version, :key_change
+
+    def initialize(action:, conversation_key_version:, key_change: nil)
+      @action = action
+      @conversation_key_version = conversation_key_version
+      @key_change = key_change
+    end
+
+    def self.from_h(hash)
+      h = hash || {}
+      new(
+        action: h["action"].to_s,
+        conversation_key_version: h["conversation_key_version"].to_s,
+        key_change: h["key_change"].nil? ? nil : PreparedConversationChange.from_h(h["key_change"])
+      )
+    end
+  end
+
   # A group title or description as carried by a received group change event.
   class GroupText
     attr_reader :kind, :text, :raw

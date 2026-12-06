@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Threading.Tasks;
+
+namespace ChatXdk
+{
+    public sealed partial class Chat
+    {
+        private async Task ResolveSignerPublicKeysForRecordsAsync(
+            IReadOnlyList<ConversationKeyRecord>? records)
+        {
+            var pkResolve = _resolvePublicKeys;
+            if (pkResolve == null || records == null || records.Count == 0)
+                return;
+            var missing = MissingPublicKeysForRecords(records);
+            if (missing.Count > 0)
+                await ResolveAsync(pkResolve, missing).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Recover from a send problem (<see cref="SendProblem.ConversationKeyOutOfDate"/> or
+        /// <see cref="SendProblem.RecipientKeyChanged"/>), invoking
+        /// <see cref="ResolveConversationKeys"/> and/or <see cref="ResolvePublicKeys"/> when needed.
+        /// </summary>
+        public async Task<SendRecovery> RecoverSendAsync(RecoverSendParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            var (problem, needCk, needPk) = FetchPlanForRecovery(parameters);
+            IReadOnlyList<ConversationKeyRecord>? resolvedKeys = null;
+            if (needCk != null)
+            {
+                var ckResolve = _resolveConversationKeys;
+                if (ckResolve == null)
+                {
+                    throw new ChatXdkException(
+                        ChatXdkErrorKind.InvalidState,
+                        "cannot recover from conversation_key_out_of_date without ConversationKeys or a ResolveConversationKeys hook");
+                }
+                var pending = ckResolve(needCk, Array.Empty<string>());
+                resolvedKeys = (pending == null ? null : await pending.ConfigureAwait(false))
+                    ?? Array.Empty<ConversationKeyRecord>();
+            }
+            var effectiveKeys = resolvedKeys ?? parameters.ConversationKeys;
+            if (problem == "conversation_key_out_of_date" && effectiveKeys != null && effectiveKeys.Count > 0)
+                await ResolveSignerPublicKeysForRecordsAsync(effectiveKeys).ConfigureAwait(false);
+
+            IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? resolvedPublicKeys = null;
+            if (needPk.Count > 0)
+            {
+                var pkResolve = _resolvePublicKeys;
+                if (pkResolve == null)
+                {
+                    throw new ChatXdkException(
+                        ChatXdkErrorKind.InvalidState,
+                        "cannot recover from recipient_key_changed without PublicKeys or a ResolvePublicKeys hook");
+                }
+                var pending = pkResolve(needPk);
+                resolvedPublicKeys = (pending == null ? null : await pending.ConfigureAwait(false))
+                    ?? new Dictionary<string, IReadOnlyList<PublicKeyRecord>>();
+            }
+
+            var payload = BuildRecoverSendPayload(parameters, resolvedKeys, resolvedPublicKeys);
+            return RecoverSendFromJson(JsonSerializer.Serialize(payload, JsonOpts));
+        }
+
+        private async Task ResolveConversationKeyForAsync(string? conversationId, string? senderId = null)
+        {
+            var resolve = _resolveConversationKeys;
+            if (resolve == null || string.IsNullOrEmpty(conversationId))
+                return;
+            var restId = NeedsConversationKey(conversationId!, senderId);
+            if (restId == null)
+                return;
+            var pending = resolve(restId, Array.Empty<string>());
+            var fetched = pending == null ? null : await pending.ConfigureAwait(false);
+            if (fetched == null || fetched.Count == 0)
+                return;
+            await ResolveSignerPublicKeysForRecordsAsync(fetched).ConfigureAwait(false);
+            AddConversationKeys(fetched);
+        }
+
+        private async Task ResolveConversationKeyForEventAsync(string? eventB64)
+        {
+            var resolve = _resolveConversationKeys;
+            if (resolve == null || string.IsNullOrEmpty(eventB64))
+                return;
+            var restId = NeedsConversationKeyForEvent(eventB64!);
+            if (restId == null)
+                return;
+            var pending = resolve(restId, Array.Empty<string>());
+            var fetched = pending == null ? null : await pending.ConfigureAwait(false);
+            if (fetched == null || fetched.Count == 0)
+                return;
+            await ResolveSignerPublicKeysForRecordsAsync(fetched).ConfigureAwait(false);
+            AddConversationKeys(fetched);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptMessage"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptMessageAsync(EncryptMessageParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return EncryptMessage(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptForward"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptForwardAsync(EncryptForwardParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return EncryptForward(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptReply"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptReplyAsync(EncryptReplyParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return EncryptReply(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptAddReaction"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptAddReactionAsync(EncryptReactionParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptAddReaction(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptRemoveReaction"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptRemoveReactionAsync(EncryptReactionParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptRemoveReaction(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptEdit"/>, fetching the latest conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<SendPayload> EncryptEditAsync(EncryptEditParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+            {
+                if (!string.IsNullOrEmpty(parameters.ConversationId))
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                else if (!string.IsNullOrEmpty(parameters.TargetEvent))
+                    await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
+            }
+            return EncryptEdit(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="EncryptFile"/>, fetching the message's conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<byte[]> EncryptFileAsync(EncryptFileParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForEventAsync(parameters.EventB64).ConfigureAwait(false);
+            return EncryptFile(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="FileEncryptor"/>, fetching the message's conversation key through
+        /// <see cref="ResolveConversationKeys"/> when the key cache is cold for the conversation.
+        /// </summary>
+        public async Task<FileEncryptor> FileEncryptorAsync(FileEncryptorParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForEventAsync(parameters.EventB64).ConfigureAwait(false);
+            return FileEncryptor(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupTitleChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
+        public async Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
+            GroupTitleChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupTitleChange(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupDescriptionChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
+        public async Task<PreparedGroupMetadataChange> PrepareGroupDescriptionChangeAsync(
+            GroupDescriptionChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupDescriptionChange(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupAvatarChange"/>, fetching the group's latest conversation key
+        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupAvatarChangeAsync(GroupAvatarChangeParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            if (string.IsNullOrEmpty(parameters.ConversationKeyVersion))
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupAvatarChange(parameters);
+        }
+    }
+}

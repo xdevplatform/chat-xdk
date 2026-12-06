@@ -589,3 +589,91 @@ test("media from the fixture message opens", async () => {
     );
   }
 });
+
+test("sender-only cold-cache async sends and recovery pass REST 1:1 and group ids", async () => {
+  const alice = await party("100");
+  const bob = await party("200");
+  const makeRecord = async (signer, members, conversationId) => {
+    const prepared = await signer.core.prepareConversationKeyChangeAsync({
+      publicKeys: members.map((m) => m.publicKey),
+      conversationId,
+    });
+    const encoded = deliveredAction(
+      prepared.actionSignatures[0],
+      signer.userId,
+      conversationId,
+      "2100000000000000000",
+    );
+    return {
+      version: prepared.conversationKeyVersion,
+      record: {
+        key_version: prepared.conversationKeyVersion,
+        conversation_id: conversationId,
+        encoded_event: encoded,
+      },
+    };
+  };
+
+  const dm1 = await makeRecord(bob, [alice, bob], "100:200");
+  await new Promise((r) => setTimeout(r, 5));
+  const dm2 = await makeRecord(bob, [alice, bob], "100:200");
+  const group1 = await makeRecord(bob, [alice, bob], "g900");
+
+  let latestDm = dm1.record;
+  const asked = [];
+  const pks = { [alice.userId]: [alice.record], [bob.userId]: [bob.record] };
+  alice.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
+  alice.core.fetchConversationKeysWith(async (convId, versions) => {
+    asked.push([convId, [...versions]]);
+    if (convId === "100-200") return [latestDm];
+    if (convId === "g900") return [group1.record];
+    return [];
+  });
+
+  // Cold-cache 1:1 message passes REST "100-200" to the hook, while signing stays "100:200".
+  const sent = await alice.core.encryptReplyAsync({
+    conversationId: "100:200",
+    text: "sender-only hello",
+  });
+  assert.deepEqual(asked, [["100-200", []]]);
+
+  bob.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
+  bob.core.fetchConversationKeysWith(async (convId) =>
+    convId === "100-200" ? [dm1.record] : [],
+  );
+  const bobDec = await bob.core.decryptBatchAsync([sent.event_b64]);
+  assert.deepEqual(bobDec.errors, {});
+  assert.equal(bobDec.events.length, 1);
+  assert.equal(bobDec.events[0].event.conversationId, "100:200");
+  assert.equal(messageText(bobDec.events[0].event), "sender-only hello");
+
+  // Cold-cache forward and group metadata async wrappers pass REST "100-200" and "g900".
+  asked.length = 0;
+  alice.core.setCacheKeys(false);
+  alice.core.setCacheKeys(true);
+  const fwd = await alice.core.encryptForwardAsync({
+    conversationId: "100:200",
+    forwardedText: "forwarded",
+  });
+  assert.ok(fwd.event_b64);
+  assert.deepEqual(asked, [["100-200", []]]);
+
+  asked.length = 0;
+  const title = await alice.core.prepareGroupTitleChangeAsync({
+    conversationId: "g900",
+    title: "Cold Group Title",
+  });
+  assert.ok(title.encryptedValue);
+  assert.deepEqual(asked, [["g900", []]]);
+
+  // Recovery on conversationKeyOutOfDate fetches newer key via REST "100-200".
+  asked.length = 0;
+  latestDm = dm2.record;
+  const recovery = await alice.core.recoverSendAsync({
+    conversationId: "100:200",
+    problem: "conversationKeyOutOfDate",
+  });
+  assert.equal(recovery.action, "reencrypt");
+  assert.equal(recovery.conversationKeyVersion, dm2.version);
+  assert.deepEqual(asked, [["100-200", []]]);
+});

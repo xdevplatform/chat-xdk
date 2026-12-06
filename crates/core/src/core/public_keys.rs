@@ -386,7 +386,10 @@ impl ChatCore {
 
     /// The stored public keys of `user_ids` whose identity binding verifies,
     /// every key version of each, and the users among them with none.
-    fn stored_public_keys(&self, user_ids: &[String]) -> (Vec<PublicKeyInput>, Vec<String>) {
+    pub(super) fn stored_public_keys(
+        &self,
+        user_ids: &[String],
+    ) -> (Vec<PublicKeyInput>, Vec<String>) {
         let stored = self
             .signing_key_cache
             .read()
@@ -458,5 +461,19 @@ impl ChatCore {
             lookups.insert(need, now.saturating_add(PUBLIC_KEYS_RETRY_MS));
         }
         users
+    }
+
+    /// Clear any remembered negative-lookup cooldown entries for `user_ids`
+    /// so subsequent lookups (such as `recover_send(RecipientKeyChanged)`)
+    /// fetch fresh keys immediately.
+    pub(super) fn clear_public_key_lookups(&self, user_ids: &[String]) {
+        if user_ids.is_empty() {
+            return;
+        }
+        let mut lookups = self
+            .public_key_lookups
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        lookups.retain(|(uid, _), _| !user_ids.iter().any(|target| target == uid));
     }
 }

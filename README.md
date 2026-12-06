@@ -49,6 +49,11 @@ Python/Rust, PascalCase in .NET/Go):
    key-change prepares emit `connected_app_conversation_keys` and decrypt
    verifies connected-app signatures), and the key cache is on (see
    [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
+   Sender-only apps can also set a `resolveConversationKeys` hook backed by
+   `GET /2/chat/conversations/:id/keys` (or feed records directly via
+   `addConversationKeys`) so cold-cache sends and `decryptEvents` fetch
+   missing conversation keys automatically (see
+   [Conversation keys and send recovery](docs/API.md#conversation-keys-get-2chatconversationsidkeys-and-send-recovery)).
 3. **Initial load** — `decryptEvents({events})`: batch-decrypts a backlog,
    extracting conversation keys from `KeyChange` events and matching signing
    keys by user automatically. With a hook set, it fetches the public keys the
@@ -71,7 +76,9 @@ Python/Rust, PascalCase in .NET/Go):
    verifies here is cached as one in a batch is.
 5. **Reply** — `encryptMessage({conversationId, text})` or
    `encryptReply({conversationId, text, replyToEvent})` → POST the result to
-   the X Chat API.
+   the X Chat API. If a send is rejected with `ConversationKeyOutOfDate` or
+   `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
+   `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — a message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's

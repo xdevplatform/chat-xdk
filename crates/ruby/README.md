@@ -120,6 +120,34 @@ Records preserve any `connected_apps` from the X API so prepared key changes
 emit `connected_app_conversation_keys` and decrypt verifies connected-app
 signatures.
 
+## Conversation keys and send recovery
+
+Set a resolver block or callable with `set_resolve_conversation_keys` to fetch
+keys from `GET /2/chat/conversations/:id/keys` on a cold cache or during
+`decrypt_events` / `recover_send`:
+
+```ruby
+# conversation_id is already in REST form ("A-B" for 1:1, "g..." for groups).
+chat.set_resolve_conversation_keys do |conversation_id, key_versions|
+  fetch_conversation_keys(conversation_id, key_versions)
+end
+
+sent = chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "hello"))
+recovery = chat.recover_send(
+  ChatXdk::RecoverSendParams.new(
+    conversation_id: "100:200",
+    problem: ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+  )
+)
+```
+
+The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while
+signing and the key cache stay on canonical `A:B`. Use
+`add_conversation_keys(records)` to verify and cache records directly: v6+
+verified keys are send-eligible, while historical pre-v6 keys are cached for
+decryption only (unless they downgrade an established v6+ sequence floor);
+sending and `recover_send` require v6+.
+
 ## API
 
 See the **Ruby** column of the unified tables in [`docs/API.md`](../../docs/API.md) for the full method list, parameters, and return types. Files (media) are covered under [Files (Media)](../../docs/API.md#files-media).

@@ -247,6 +247,33 @@ impl Chat {
     pub fn set_resolve_public_keys(&self, hook: Option<crate::ResolvePublicKeys>) {
         self.inner.set_resolve_public_keys(hook);
     }
+    /// Verify and store conversation keys; see
+    /// [`crate::ChatCore::add_conversation_keys`].
+    pub fn add_conversation_keys(&self, records: &[ConversationKeyRecord]) -> Result<(), SdkError> {
+        self.inner.add_conversation_keys(records)
+    }
+    /// Set the hook that fetches conversation keys, or remove it; see
+    /// [`crate::ChatCore::set_resolve_conversation_keys`].
+    pub fn set_resolve_conversation_keys(&self, hook: Option<crate::ResolveConversationKeys>) {
+        self.inner.set_resolve_conversation_keys(hook);
+    }
+    /// Recover from a send problem; see [`crate::ChatCore::recover_send`].
+    pub fn recover_send(
+        &self,
+        params: &crate::RecoverSendParams,
+    ) -> Result<SendRecovery, SdkError> {
+        self.inner.recover_send(params)
+    }
+    /// Like [`Self::recover_send`] with a caller-supplied conversation key
+    /// version; see [`crate::ChatCore::recover_send_with_version`].
+    pub fn recover_send_with_version(
+        &self,
+        params: &crate::RecoverSendParams,
+        conversation_key_version: &str,
+    ) -> Result<SendRecovery, SdkError> {
+        self.inner
+            .recover_send_with_version(params, conversation_key_version)
+    }
     /// The URL of this chat's feature switches; see
     /// [`crate::ChatCore::feature_switches_url`].
     pub fn feature_switches_url(&self) -> String {

@@ -199,11 +199,14 @@ const group = await chat.prepareGroupCreateAsync({
 - The hook takes user ids and returns, or resolves to, each user's records
   by user id. Leave out a user it has nothing for. What it throws rejects
   the call that asked.
-- Only five methods call the hook: `decryptEventsAsync`,
+- The hook is called by `decryptEventsAsync`,
   `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
-  `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync`.
-  Each returns a Promise of what the method it is named after returns. The
-  other methods never call it.
+  `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`,
+  `recoverSendAsync`, and the cold-cache send/file/group-metadata `*Async`
+  wrappers when `resolveConversationKeys` fetches records whose signer's
+  public key is missing. Each returns a Promise of what the method it is
+  named after returns. Synchronous methods (including `addConversationKeys`
+  and `recoverSend`) never call it.
 - `decryptEventsAsync` calls the hook only when it is passed no
   `signingKeys`, and the prepare methods only when they are passed no
   `publicKeys`.
@@ -248,6 +251,47 @@ same missing key again for a minute.
 `setSigningKeys` replaces them all. With a hook set, add: `setSigningKeys`
 also drops the keys the hook fetched, and the chat waits a minute before it
 asks the hook for them again.
+
+### Conversation keys and send recovery
+
+Apps that send without pulling full message history — or recover from key
+rotations — can set `resolveConversationKeys` (`createChat({ resolveConversationKeys })`
+or `chat.setResolveConversationKeys(hook)`):
+
+```typescript
+const chat = await createChat({
+  getAuthToken,
+  resolvePublicKeys,
+  // `conversationId` is already in REST form (`A-B` for 1:1, `g…` for groups).
+  resolveConversationKeys: async (conversationId, keyVersions) => {
+    const qs = keyVersions.length ? `?key_versions=${keyVersions.join(",")}` : "";
+    return await xApi.getConversationKeys(`/2/chat/conversations/${conversationId}/keys${qs}`);
+  },
+});
+
+// Cold cache: fetches the conversation's latest key automatically.
+const sent = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+
+// On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+const recovery = await chat.recoverSendAsync({
+  conversationId: "100:200",
+  problem: "conversationKeyOutOfDate",
+});
+```
+
+- The hook receives the REST conversation id (`A-B` for 1:1, `g…` for groups)
+  with no `:` → `-` conversion needed; signing and the key cache stay on the
+  canonical colon form (`A:B`).
+- Cold-cache async wrappers: `encryptMessageAsync`, `encryptForwardAsync`,
+  `encryptReplyAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`,
+  `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`,
+  `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
+  `prepareGroupAvatarChangeAsync`. `decryptEventsAsync` also resolves missing
+  conversation keys automatically.
+- `chat.addConversationKeys(records)` verifies and caches records directly:
+  v6+ verified keys are send-eligible, while historical pre-v6 keys are cached
+  for decryption only (unless they downgrade an established v6+ sequence
+  floor); sending and `recoverSend` / `recoverSendAsync` require v6+.
 
 ### Many users, many conversations
 

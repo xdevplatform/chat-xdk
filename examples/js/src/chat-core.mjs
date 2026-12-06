@@ -140,6 +140,31 @@ export class ChatCore {
   }
 
   /**
+   * Have the SDK fetch conversation keys on a cold cache (or missing keys
+   * during `decryptBatchAsync` / `recoverSendAsync`) using `getConversationKeys`,
+   * which takes `(conversationId, keyVersions)` and resolves to the `data`
+   * array of `GET /2/chat/conversations/{id}/keys`.
+   *
+   * The SDK passes `conversationId` in REST form (`A-B` for 1:1, `g…` for
+   * groups) so `getConversationKeys` can interpolate it straight into the URL
+   * path; signing and the key cache stay on canonical `A:B`.
+   */
+  fetchConversationKeysWith(getConversationKeys) {
+    this.#chat.setResolveConversationKeys((conversationId, keyVersions) =>
+      getConversationKeys(conversationId, keyVersions),
+    );
+  }
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`) using the registered conversation-key and
+   * public-key hooks.
+   */
+  recoverSendAsync({ conversationId, problem, memberIds }) {
+    return this.#chat.recoverSendAsync({ conversationId, problem, memberIds });
+  }
+
+  /**
    * Store the participants' signing keys by hand; decrypt calls that omit
    * their signingKeys argument verify against this store. Each call replaces
    * every stored key, the ones a public-keys hook fetched included, so a
@@ -269,6 +294,102 @@ export class ChatCore {
       xdk_version: payload.xdkVersion,
       event_b64: payload.eventB64,
     };
+  }
+
+  /**
+   * Async version of `encryptReply`: awaits `resolveConversationKeys` on a
+   * cold cache before encrypting when no explicit conversation key is passed.
+   */
+  async encryptReplyAsync({
+    conversationId,
+    text,
+    conversationKey,
+    conversationKeyVersion,
+    replyToEvent,
+    replyToSequenceId,
+    replyToAttachmentId,
+    entities,
+    attachments,
+    quickReply,
+    ttlMsec,
+  }) {
+    const params = {
+      conversationId,
+      text,
+      conversationKey,
+      conversationKeyVersion,
+      entities,
+      attachments,
+      quickReply,
+      ttlMsec,
+    };
+    const payload =
+      replyToEvent || replyToSequenceId || replyToAttachmentId
+        ? await this.#chat.encryptReplyAsync({
+            ...params,
+            replyToEvent,
+            replyToSequenceId,
+            replyToAttachmentId,
+          })
+        : await this.#chat.encryptMessageAsync(params);
+    return {
+      message_id: payload.messageId,
+      encoded_message_create_event: payload.encodedMessageCreateEvent,
+      encoded_message_event_signature: payload.encodedMessageEventSignature,
+      xdk_version: payload.xdkVersion,
+      event_b64: payload.eventB64,
+    };
+  }
+
+  /**
+   * Async version of `encryptForward`: awaits `resolveConversationKeys` on a
+   * cold cache before encrypting when no explicit conversation key is passed.
+   */
+  async encryptForwardAsync({
+    conversationId,
+    forwardedText,
+    forwardedEntities,
+    text,
+    entities,
+    attachments,
+    conversationKey,
+    conversationKeyVersion,
+  }) {
+    const payload = await this.#chat.encryptForwardAsync({
+      conversationId,
+      forwardedText,
+      forwardedEntities,
+      text,
+      entities,
+      attachments,
+      conversationKey,
+      conversationKeyVersion,
+    });
+    return {
+      message_id: payload.messageId,
+      encoded_message_create_event: payload.encodedMessageCreateEvent,
+      encoded_message_event_signature: payload.encodedMessageEventSignature,
+      xdk_version: payload.xdkVersion,
+      event_b64: payload.eventB64,
+    };
+  }
+
+  /**
+   * Async version of `prepareGroupTitleChange`: awaits `resolveConversationKeys`
+   * on a cold cache when no explicit conversation key is passed.
+   */
+  prepareGroupTitleChangeAsync({
+    conversationId,
+    title,
+    conversationKey,
+    conversationKeyVersion,
+  }) {
+    return this.#chat.prepareGroupTitleChangeAsync({
+      conversationId,
+      newTitle: title,
+      conversationKey,
+      conversationKeyVersion,
+    });
   }
 
   /**
