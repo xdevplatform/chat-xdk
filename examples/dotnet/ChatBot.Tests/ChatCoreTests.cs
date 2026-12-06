@@ -131,10 +131,11 @@ public class ChatCoreTests
         core.SetIdentity("12345");
         var key = Convert.FromBase64String(v.ConversationKeyB64);
         var body = core.EncryptReply("6789:12345", "pong", key, "1710000000000");
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageEventSignature));
-        Assert.False(string.IsNullOrEmpty(body.MessageId));
-        Assert.False(string.IsNullOrEmpty(body.XdkVersion));
+        Assert.Equal("6789-12345", body.RestConversationId);
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_event_signature").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("message_id").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("xdk_version").GetString()));
     }
 
     /// <summary>A Thrift string field: its id, then the value's length and bytes.</summary>
@@ -445,7 +446,7 @@ public class ChatCoreTests
         }, "g123", new[] { "2000" });
 
         using var doc = JsonDocument.Parse(
-            JsonSerializer.Serialize(EventHelpers.RemovalToRequest(new[] { "2000" }, prep)));
+            JsonSerializer.Serialize(EventHelpers.RemovalToRequest(prep)));
         var body = doc.RootElement;
 
         Assert.Equal("2000", Assert.Single(body.GetProperty("user_ids").EnumerateArray()).GetString());
@@ -513,9 +514,9 @@ public class ChatCoreTests
             conversationKey: convKey,
             conversationKeyVersion: v.EventConversationKeyVersion);
         Assert.False(string.IsNullOrEmpty(body.MessageId));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageEventSignature));
-        Assert.False(string.IsNullOrEmpty(body.XdkVersion));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_event_signature").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("xdk_version").GetString()));
     }
 
     [Fact]
@@ -639,7 +640,7 @@ public class ChatCoreTests
             replyToEvent: v.EventMessageB64,
             entities: new[] { new EntityDescriptor(0, 5, "mention") },
             ttlMsec: 60_000);
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
     }
 
     [Fact]

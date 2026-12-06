@@ -86,7 +86,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/api/send" && req.method === "POST") {
         const body = await readBody(req);
-        const result = await api.sendMessage(body.conversation_id, body);
+        const result = await api.sendMessage(body.conversation_id, body.request_body ?? body);
         return sendJson(res, 200, result ?? {});
       }
       return sendJson(res, 404, { error: "unknown route" });

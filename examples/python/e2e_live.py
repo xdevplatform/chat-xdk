@@ -184,10 +184,12 @@ def main() -> None:
         entities=[(0, 5, "mention")],
         ttl_msec=24 * 60 * 60 * 1000,
     )
-    api.send_message(canonical_conv, body)
+    api.send_message(canonical_conv, body["request_body"])
     print(f"sent live encrypted message: {marker!r}")
 
-    one = _await_decrypted(api, core, conversation_id, conv_keys, body["message_id"])
+    one = _await_decrypted(
+        api, core, conversation_id, conv_keys, body["request_body"]["message_id"]
+    )
     assert message_text(one) == f"@user {marker}", f"round-trip text mismatch: {one}"
     assert one.get("verified") is True, "own sent message failed signature verification"
     seq = str(one.get("sequence_id") or "")
@@ -203,8 +205,10 @@ def main() -> None:
         conversation_key=key,
         conversation_key_version=kv,
     )
-    api.send_message(canonical_conv, add)
-    one = _await_decrypted(api, core, conversation_id, conv_keys, add["message_id"])
+    api.send_message(canonical_conv, add["request_body"])
+    one = _await_decrypted(
+        api, core, conversation_id, conv_keys, add["request_body"]["message_id"]
+    )
     content = one.get("content") or {}
     assert content.get("content_type") == "Reaction" and content.get("emoji") == "\U0001f44d", (
         f"expected a Reaction event, got {content}"
@@ -220,7 +224,7 @@ def main() -> None:
         conversation_key=key,
         conversation_key_version=kv,
     )
-    api.send_message(canonical_conv, remove)
+    api.send_message(canonical_conv, remove["request_body"])
     print("reaction remove sent")
 
     # -- 5. Optional: media — start upload, build message, encrypt, finish, send
@@ -252,8 +256,10 @@ def main() -> None:
         ciphertext = core.encrypt_media(plaintext, media_msg["event_b64"], key, kv, media_hash_key)
         api.finish_media_upload(canonical_conv, session_id, media_hash_key, ciphertext)
         print(f"encrypted media uploaded: {media_hash_key} ({len(ciphertext)} bytes)")
-        api.send_message(canonical_conv, media_msg)
-        one = _await_decrypted(api, core, conversation_id, conv_keys, media_msg["message_id"])
+        api.send_message(canonical_conv, media_msg["request_body"])
+        one = _await_decrypted(
+            api, core, conversation_id, conv_keys, media_msg["request_body"]["message_id"]
+        )
         assert one.get("verified") is True, "media message failed signature verification"
         atts = (one.get("content") or {}).get("attachments") or []
         got_key = next(
@@ -293,15 +299,8 @@ def _groups_flow(api: XChatClient, core: ChatCore, my_id: str, partner_id: str) 
     # Create with the caller as sole member/admin so the member add below
     # exercises prepare_group_members_change with the partner.
     prep = core.prepare_group_create(None, group_id, [my_id], [my_id], title="chat-xdk e2e")
-    body = {
-        "conversation_id": group_id,
-        "group_members": [my_id],
-        "group_admins": [my_id],
-        "group_name": prep["encrypted_title"],
-        **prep_to_request(prep),
-    }
     try:
-        api.create_conversation(body)
+        api.create_conversation(prep_to_request(prep))
         members = [my_id]
     except Exception:
         # Some deployments reject single-member groups; fall back to creating
@@ -309,14 +308,7 @@ def _groups_flow(api: XChatClient, core: ChatCore, my_id: str, partner_id: str) 
         prep = core.prepare_group_create(
             None, group_id, [my_id, partner_id], [my_id], title="chat-xdk e2e"
         )
-        body = {
-            "conversation_id": group_id,
-            "group_members": [my_id, partner_id],
-            "group_admins": [my_id],
-            "group_name": prep["encrypted_title"],
-            **prep_to_request(prep),
-        }
-        api.create_conversation(body)
+        api.create_conversation(prep_to_request(prep))
         members = [my_id, partner_id]
     kv = prep["conversation_key_version"]
     key = bytes(prep["conversation_key"])
@@ -329,9 +321,11 @@ def _groups_flow(api: XChatClient, core: ChatCore, my_id: str, partner_id: str) 
         conversation_key=key,
         conversation_key_version=kv,
     )
-    api.send_message(group_id, msg)
+    api.send_message(group_id, msg["request_body"])
     conv_keys = {kv: key}
-    one = _await_decrypted(api, core, group_id, conv_keys, msg["message_id"])
+    one = _await_decrypted(
+        api, core, group_id, conv_keys, msg["request_body"]["message_id"]
+    )
     assert message_text(one) == marker and one.get("verified") is True, (
         f"group message round-trip failed: {one}"
     )
@@ -339,16 +333,13 @@ def _groups_flow(api: XChatClient, core: ChatCore, my_id: str, partner_id: str) 
 
     if partner_id not in members:
         prep = core.prepare_group_members_change(None, group_id, [partner_id], members, [my_id])
-        api.add_group_members(
-            group_id,
-            {"user_ids": [partner_id], **prep_to_request(prep)},
-        )
+        api.add_group_members(group_id, prep_to_request(prep))
         print(f"group member add: {partner_id} added (key rotated to {prep['conversation_key_version']})")
 
     prep = core.prepare_group_members_remove(
         None, group_id, [partner_id], remaining_member_ids=[my_id]
     )
-    api.remove_group_members(group_id, removal_to_request([partner_id], prep))
+    api.remove_group_members(group_id, removal_to_request(prep))
     print(
         f"group member remove: {partner_id} removed "
         f"(key rotated to {prep['conversation_key_version']})"

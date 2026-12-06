@@ -90,16 +90,24 @@ test("conversation key prepare -> decrypt round-trip", async () => {
 test("encryptReply produces a sendable payload", async () => {
   const core = await loadedCore();
   core.setIdentity("12345");
-  const body = core.encryptReply({
+  const { requestBody, restConversationId, eventB64 } = core.encryptReply({
     conversationId: "6789:12345",
     text: "pong",
     conversationKey: convKey(),
     conversationKeyVersion: "1710000000000",
   });
-  assert.ok(body.encoded_message_create_event);
-  assert.ok(body.encoded_message_event_signature);
-  assert.ok(body.message_id);
-  assert.ok(body.xdk_version);
+  assert.equal(restConversationId, "6789-12345");
+  assert.ok(eventB64);
+  assert.deepEqual(Object.keys(requestBody).sort(), [
+    "encoded_message_create_event",
+    "encoded_message_event_signature",
+    "message_id",
+    "xdk_version",
+  ]);
+  assert.ok(requestBody.encoded_message_create_event);
+  assert.ok(requestBody.encoded_message_event_signature);
+  assert.ok(requestBody.message_id);
+  assert.ok(requestBody.xdk_version);
 });
 
 test("session cache: decryptBatch feeds the key cache, encryptReply omits the key", async () => {
@@ -110,13 +118,13 @@ test("session cache: decryptBatch feeds the key cache, encryptReply omits the ke
   // the cache.
   const batch = core.decryptBatch([vectors.event_key_change_b64]);
   assert.deepEqual(batch.errors, {});
-  const body = core.encryptReply({
+  const { requestBody } = core.encryptReply({
     conversationId: vectors.event_conversation_id,
     text: "pong from the cache",
   });
-  assert.ok(body.encoded_message_create_event);
-  assert.ok(body.message_id);
-  assert.ok(body.xdk_version);
+  assert.ok(requestBody.encoded_message_create_event);
+  assert.ok(requestBody.message_id);
+  assert.ok(requestBody.xdk_version);
 });
 
 /**
@@ -159,7 +167,7 @@ async function groupPage(admin, member, bot) {
     conversationKey: prepared.conversationKey,
     conversationKeyVersion: prepared.conversationKeyVersion,
   });
-  return [keyChange, delivered(body.event_b64, "2100000000000000001")];
+  return [keyChange, delivered(body.eventB64, "2100000000000000001")];
 }
 
 test("decryptBatchAsync fetches the keys of the member who made a key change", async () => {
@@ -286,7 +294,7 @@ test("prepareConversationArchive signs an archive and an unarchive", async () =>
   }
 });
 
-test("prepToRequest maps the X API request shape", async () => {
+test("prepToRequest returns the SDK requestBody", async () => {
   const { prepToRequest } = await import("../src/chat-core.mjs");
   const core = await loadedCore();
   const prep = await core.prepareConversationKeyChangeAsync({
@@ -301,22 +309,22 @@ test("prepToRequest maps the X API request shape", async () => {
   });
   const body = prepToRequest(prep);
 
-  assert.equal(body.conversationKeyVersion, prep.conversationKeyVersion);
-  assert.equal(body.conversationParticipantKeys.length, 1);
-  assert.deepEqual(Object.keys(body.conversationParticipantKeys[0]).sort(), [
-    "encryptedConversationKey",
-    "publicKeyVersion",
-    "userId",
+  assert.equal(body.conversation_key_version, prep.conversationKeyVersion);
+  assert.equal(body.conversation_participant_keys.length, 1);
+  assert.deepEqual(Object.keys(body.conversation_participant_keys[0]).sort(), [
+    "encrypted_conversation_key",
+    "public_key_version",
+    "user_id",
   ]);
-  assert.equal(body.actionSignatures.length, 1);
-  const sig = body.actionSignatures[0];
-  assert.equal(sig.messageId, prep.actionSignatures[0].messageId);
-  assert.ok(sig.encodedMessageEventDetail);
-  assert.equal(sig.messageEventSignature.signingPublicKey, core.publicKeys().signing);
-  assert.ok(sig.messageEventSignature.signature);
+  assert.equal(body.action_signatures.length, 1);
+  const sig = body.action_signatures[0];
+  assert.equal(sig.message_id, prep.actionSignatures[0].messageId);
+  assert.ok(sig.encoded_message_event_detail);
+  assert.equal(sig.message_event_signature.signing_public_key, core.publicKeys().signing);
+  assert.ok(sig.message_event_signature.signature);
 });
 
-test("removalToRequest rotates the key for the members who stay", async () => {
+test("removalToRequest returns the SDK requestBody for member removal", async () => {
   const { removalToRequest } = await import("../src/chat-core.mjs");
   const core = await loadedCore();
   const prep = await core.prepareGroupMembersRemoveAsync({
@@ -330,26 +338,25 @@ test("removalToRequest rotates the key for the members who stay", async () => {
     conversationId: "g123",
     userIds: ["2000"],
   });
-  const body = removalToRequest(["2000"], prep);
+  const body = removalToRequest(prep);
 
-  assert.deepEqual(body.userIds, ["2000"]);
-  assert.equal(body.actionSignatures.length, 2);
-  assert.equal(body.actionSignatures, prep.actionSignatures);
+  assert.deepEqual(body.user_ids, ["2000"]);
+  assert.equal(body.action_signatures.length, 2);
   assert.equal(
-    body.groupKeyRotationData.conversationKeyVersion,
+    body.group_key_rotation_data.conversation_key_version,
     prep.conversationKeyVersion,
   );
-  assert.equal(body.groupKeyRotationData.conversationParticipantKeys.length, 1);
+  assert.equal(body.group_key_rotation_data.conversation_participant_keys.length, 1);
   assert.equal(
-    body.groupKeyRotationData.conversationParticipantKeys[0].userId,
+    body.group_key_rotation_data.conversation_participant_keys[0].user_id,
     vectors.event_sender_id,
   );
   assert.deepEqual(
-    Object.keys(body.groupKeyRotationData.conversationParticipantKeys[0]).sort(),
-    ["encryptedConversationKey", "publicKeyVersion", "userId"],
+    Object.keys(body.group_key_rotation_data.conversation_participant_keys[0]).sort(),
+    ["encrypted_conversation_key", "public_key_version", "user_id"],
   );
-  assert.equal(body.conversationKeyVersion, undefined);
-  assert.equal(body.conversationParticipantKeys, undefined);
+  assert.equal(body.conversation_key_version, undefined);
+  assert.equal(body.conversation_participant_keys, undefined);
 });
 
 test("prepareGroupCreateAsync yields the two required signatures", async () => {
@@ -389,19 +396,19 @@ test("prepareConversationMute signs a mute and an unmute", async () => {
 
 test("encryptReaction targeting a raw event produces a sendable payload", async () => {
   const core = await loadedCore();
-  const body = core.encryptReaction({
+  const { requestBody, restConversationId, eventB64 } = core.encryptReaction({
     add: true,
     targetEvent: vectors.event_message_b64,
     emoji: "\u{1f44d}",
     conversationKey: convKey(),
     conversationKeyVersion: "1",
   });
-  assert.deepEqual(Object.keys(body).sort(), [
+  assert.equal(restConversationId, vectors.event_conversation_id.replace(":", "-"));
+  assert.ok(eventB64);
+  assert.deepEqual(Object.keys(requestBody).sort(), [
     "encoded_message_create_event",
     "encoded_message_event_signature",
-    "event_b64",
     "message_id",
-    "rest_conversation_id",
     "xdk_version",
   ]);
 });
@@ -453,7 +460,7 @@ test("a reply and a reaction can target one attachment", async () => {
         ...key,
         attachments: [photo("photo-1"), photo("photo-2")],
       });
-      album = delivered(body.event_b64, "2100000000000000001");
+      album = delivered(body.eventB64, "2100000000000000001");
       attachmentIds = core
         .decryptOne(album, keys, fixtureSigningKeys())
         .attachments.map((attachment) => attachment.attachmentId);
@@ -472,7 +479,7 @@ test("a reply and a reaction can target one attachment", async () => {
       replyToAttachmentId: second,
     });
     const decryptedReply = core.decryptOne(
-      delivered(reply.event_b64, "2100000000000000002"),
+      delivered(reply.eventB64, "2100000000000000002"),
       keys,
       fixtureSigningKeys(),
     );
@@ -489,7 +496,7 @@ test("a reply and a reaction can target one attachment", async () => {
         emoji: "\u{1f44d}",
         ...key,
       });
-      const { content } = core.decryptOne(delivered(reaction.event_b64, sequenceId), keys, fixtureSigningKeys());
+      const { content } = core.decryptOne(delivered(reaction.eventB64, sequenceId), keys, fixtureSigningKeys());
       assert.equal(content.contentType, contentType);
       assert.equal(content.targetAttachmentId, second);
     }
@@ -507,7 +514,7 @@ test("threaded reply by raw event with entities and TTL encrypts", async () => {
     entities: [[0, 5, "mention"]],
     ttlMsec: 60_000,
   });
-  assert.ok(body.encoded_message_create_event);
+  assert.ok(body.requestBody.encoded_message_create_event);
 });
 
 test("encryptForward round-trips the original and the comment", async () => {
@@ -520,7 +527,7 @@ test("encryptForward round-trips the original and the comment", async () => {
     conversationKeyVersion: vectors.event_conversation_key_version,
   });
   const event = core.decryptOne(
-    delivered(body.event_b64, "2100000000000000001"),
+    delivered(body.eventB64, "2100000000000000001"),
     { [vectors.event_conversation_key_version]: convKey() },
     fixtureSigningKeys(),
   );
@@ -532,7 +539,7 @@ test("encryptForward round-trips the original and the comment", async () => {
 test("media encrypt -> decrypt round-trip and truncation", async () => {
   // The message-first media flow: the message names the file by the media
   // hash key its upload started with, the file is encrypted from the
-  // message's event_b64 in chunks, and it decrypts through that event. A
+  // message's eventB64 in chunks, and it decrypts through that event. A
   // truncated file is detected.
   const core = await loadedCore();
   core.setIdentity("1000");
@@ -556,16 +563,16 @@ test("media encrypt -> decrypt round-trip and truncation", async () => {
       },
     ],
   });
-  assert.ok(body.event_b64);
+  assert.ok(body.eventB64);
 
-  const ciphertext = core.encryptMedia(plaintext, body.event_b64, key, "1", "photo");
+  const ciphertext = core.encryptMedia(plaintext, body.eventB64, key, "1", "photo");
   assert.equal(ciphertext.length, ChatCore.encryptedFileSize(plaintext.length));
-  const decrypted = core.decryptMedia(ciphertext, body.event_b64, keys, "photo");
+  const decrypted = core.decryptMedia(ciphertext, body.eventB64, keys, "photo");
   assert.equal(decrypted.length, plaintext.length);
   assert.ok(decrypted.every((b, i) => b === plaintext[i]));
 
   assert.throws(
-    () => core.decryptMedia(ciphertext.subarray(0, ciphertext.length - 4), body.event_b64, keys, "photo"),
+    () => core.decryptMedia(ciphertext.subarray(0, ciphertext.length - 4), body.eventB64, keys, "photo"),
     /truncated/,
   );
 });
@@ -643,7 +650,7 @@ test("sender-only cold-cache async sends and recovery pass REST 1:1 and group id
   bob.core.fetchConversationKeysWith(async (convId) =>
     convId === "100-200" ? [dm1.record] : [],
   );
-  const bobDec = await bob.core.decryptBatchAsync([sent.event_b64]);
+  const bobDec = await bob.core.decryptBatchAsync([sent.eventB64]);
   assert.deepEqual(bobDec.errors, {});
   assert.equal(bobDec.events.length, 1);
   assert.equal(bobDec.events[0].event.conversationId, "100:200");
@@ -657,7 +664,7 @@ test("sender-only cold-cache async sends and recovery pass REST 1:1 and group id
     conversationId: "100:200",
     forwardedText: "forwarded",
   });
-  assert.ok(fwd.event_b64);
+  assert.ok(fwd.eventB64);
   assert.deepEqual(asked, [["100-200", []]]);
 
   asked.length = 0;
@@ -714,20 +721,20 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   assert.equal(dmPrep.requestBody.connected_app_conversation_keys.length, 1);
   assert.equal(dmPrep.requestBody.connected_app_conversation_keys[0].user_id, appOwner.userId);
   const dmBody = prepToRequest(dmPrep);
-  assert.equal(dmBody.connectedAppConversationKeys.length, 1);
-  assert.equal(dmBody.connectedAppConversationKeys[0].userId, appOwner.userId);
+  assert.equal(dmBody.connected_app_conversation_keys.length, 1);
+  assert.equal(dmBody.connected_app_conversation_keys[0].user_id, appOwner.userId);
   const ckey = appOwner.core.decryptConversationKey(
-    dmBody.connectedAppConversationKeys[0].encryptedConversationKey,
+    dmBody.connected_app_conversation_keys[0].encrypted_conversation_key,
   );
   assert.deepEqual(ckey, dmPrep.conversationKey);
 
-  // Group create omits connectedAppConversationKeys (1:1 only).
+  // Group create omits connected_app_conversation_keys (1:1 only).
   const groupPrep = await customer.core.prepareGroupCreateAsync({
     conversationId: "g123",
     memberIds: [customer.userId, business.userId],
     adminIds: [customer.userId],
   });
-  assert.equal(prepToRequest(groupPrep).connectedAppConversationKeys, undefined);
+  assert.equal(prepToRequest(groupPrep).connected_app_conversation_keys, undefined);
   assert.equal(groupPrep.requestBody.connected_app_conversation_keys, undefined);
 
   // Connected app enables connected-app mode once via setIdentity({ clientAppId })
@@ -740,9 +747,11 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
     conversationKey: ckey,
     conversationKeyVersion: dmPrep.conversationKeyVersion,
   });
-  assert.equal(sent.rest_conversation_id, "100-200");
+  assert.equal(sent.restConversationId, "100-200");
+  assert.equal(sent.requestBody.rest_conversation_id, undefined);
+  assert.equal(sent.requestBody.event_b64, undefined);
   const received = customer.core.decryptOne(
-    sent.event_b64,
+    sent.eventB64,
     { [dmPrep.conversationKeyVersion]: ckey },
   );
   assert.equal(received.verified, true);

@@ -123,10 +123,11 @@ class ChatCoreTest {
             core.setIdentity("12345");
             byte[] key = Base64.getDecoder().decode(v.get("conversation_key_b64").asText());
             ChatCore.SendBody body = core.encryptReply("6789:12345", "pong", key, "1710000000000");
-            assertFalse(body.encodedMessageCreateEvent().isEmpty());
-            assertFalse(body.encodedMessageEventSignature().isEmpty());
-            assertFalse(body.messageId().isEmpty());
-            assertFalse(body.xdkVersion().isEmpty());
+            assertEquals("6789-12345", body.restConversationId());
+            assertFalse(body.requestBody().path("encoded_message_create_event").asText().isEmpty());
+            assertFalse(body.requestBody().path("encoded_message_event_signature").asText().isEmpty());
+            assertFalse(body.requestBody().path("message_id").asText().isEmpty());
+            assertFalse(body.requestBody().path("xdk_version").asText().isEmpty());
         }
     }
 
@@ -404,7 +405,7 @@ class ChatCoreTest {
             core.setIdentity("1000");
             PreparedConversationChange prep =
                     core.prepareGroupMembersRemove(fixtureKeys(v), "g123", List.of("2000"));
-            ObjectNode body = ChatCore.removalToRequest(List.of("2000"), prep);
+            ObjectNode body = ChatCore.removalToRequest(prep);
 
             assertEquals("2000", body.path("user_ids").get(0).asText());
             assertEquals(2, body.path("action_signatures").size());
@@ -504,9 +505,9 @@ class ChatCoreTest {
                     key,
                     v.get("event_conversation_key_version").asText());
             assertFalse(body.messageId().isEmpty());
-            assertFalse(body.encodedMessageCreateEvent().isEmpty());
-            assertFalse(body.encodedMessageEventSignature().isEmpty());
-            assertFalse(body.xdkVersion().isEmpty());
+            assertFalse(body.requestBody().path("encoded_message_create_event").asText().isEmpty());
+            assertFalse(body.requestBody().path("encoded_message_event_signature").asText().isEmpty());
+            assertFalse(body.requestBody().path("xdk_version").asText().isEmpty());
         }
     }
 
@@ -584,7 +585,7 @@ class ChatCoreTest {
                     null,
                     60_000L,
                     null);
-            assertFalse(body.encodedMessageCreateEvent().isEmpty());
+            assertFalse(body.requestBody().path("encoded_message_create_event").asText().isEmpty());
         }
     }
 

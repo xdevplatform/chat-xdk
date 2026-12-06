@@ -93,8 +93,8 @@ func TestASignedInUserHasOneChatForEveryConversation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EncryptReply in %s: %v", conversationID, err)
 		}
-		if body.EncodedMessageCreateEvent == "" {
-			t.Errorf("%s: empty encoded_message_create_event", conversationID)
+		if len(body.RequestBody) == 0 {
+			t.Errorf("%s: empty request_body", conversationID)
 		}
 	}
 	// The chat holds no key for a conversation it has not read.

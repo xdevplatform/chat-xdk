@@ -138,10 +138,24 @@ fn encrypt_reply_produces_sendable_payload() {
             ReplyOptions::default().with_conversation_key(&key, "1710000000000"),
         )
         .expect("encrypt_reply");
-    assert!(!body.encoded_message_create_event.is_empty());
-    assert!(!body.encoded_message_event_signature.is_empty());
+    assert_eq!(body.rest_conversation_id, "6789-12345");
     assert!(!body.message_id.is_empty());
-    assert!(!body.xdk_version.is_empty());
+    assert!(!body.request_body["encoded_message_create_event"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["encoded_message_event_signature"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["message_id"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["xdk_version"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 }
 
 #[test]
@@ -232,7 +246,7 @@ fn removal_to_request_rotates_for_members_who_stay() {
     let prep = core
         .prepare_group_members_remove(&keys, "g123", &[removed.clone()], &[])
         .expect("prepare_group_members_remove");
-    let body = removal_to_request(&[removed.clone()], &prep);
+    let body = removal_to_request(&prep);
 
     assert_eq!(body["user_ids"], json!([removed]));
     let sigs = body["action_signatures"].as_array().unwrap();
@@ -366,9 +380,8 @@ fn encrypt_reaction_produces_sendable_payload() {
             "1",
         )
         .expect("encrypt_reaction");
-    let json = serde_json::to_value(&body).unwrap();
     assert_eq!(
-        sorted_keys(&json),
+        sorted_keys(&body.request_body),
         [
             "encoded_message_create_event",
             "encoded_message_event_signature",
@@ -591,7 +604,10 @@ fn threaded_reply_with_entities_and_ttl() {
             .with_conversation_key(&key, v["event_conversation_key_version"].as_str().unwrap()),
         )
         .expect("encrypt_reply");
-    assert!(!body.encoded_message_create_event.is_empty());
+    assert!(!body.request_body["encoded_message_create_event"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 }
 
 #[test]

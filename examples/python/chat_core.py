@@ -331,7 +331,7 @@ class ChatCore:
         attachments: list[dict[str, Any]] | None = None,
         quick_reply: QuickReply | None = None,
         ttl_msec: int | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a message, returning fields ready for the X API send.
 
         Without a reply target this sends a fresh message via
@@ -389,11 +389,8 @@ class ChatCore:
                 )
             )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -408,7 +405,7 @@ class ChatCore:
         attachments: list[dict[str, Any]] | None = None,
         conversation_key: bytes | None = None,
         conversation_key_version: str | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a forward of an existing message, as the X apps'
         forward sheet sends it.
 
@@ -435,11 +432,8 @@ class ChatCore:
             )
         )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -454,7 +448,7 @@ class ChatCore:
         target_message_sequence_id: str | None = None,
         target_event: str | None = None,
         target_attachment_id: str | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a reaction add/remove.
 
         The target is ``conversation_id`` and ``target_message_sequence_id``,
@@ -480,11 +474,8 @@ class ChatCore:
             )
         )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -702,6 +693,6 @@ def prep_to_request(prep: dict[str, Any]) -> dict[str, Any]:
     return dict(prep["request_body"])
 
 
-def removal_to_request(_user_ids: list[str], prep: dict[str, Any]) -> dict[str, Any]:
+def removal_to_request(prep: dict[str, Any]) -> dict[str, Any]:
     """Return the SDK's ready-to-POST snake_case request body for a member removal."""
     return dict(prep["request_body"])

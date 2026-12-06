@@ -97,7 +97,7 @@ class TestMultiUser(unittest.TestCase):
             self.assertEqual(page["errors"], {})
             # The reply takes the conversation's key from the chat's key cache.
             body = chat.encrypt_reply(conversation_id=conversation_id, text="hi")
-            self.assertTrue(body["encoded_message_create_event"])
+            self.assertTrue(body["request_body"]["encoded_message_create_event"])
         # The chat holds no key for a conversation it has not read.
         with self.assertRaisesRegex(ValueError, "no cached conversation key for 'g902'"):
             chat.encrypt_reply(conversation_id="g902", text="hi")

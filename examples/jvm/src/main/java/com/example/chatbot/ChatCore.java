@@ -238,16 +238,22 @@ public final class ChatCore implements AutoCloseable {
     // -- Message encryption -------------------------------------------------
 
     /**
-     * Fields the X API expects for an encrypted message send, plus the
-     * message's {@code eventB64}, which stays local: the message as recipients
-     * receive it, to encrypt the message's files from with {@link #encryptMedia}.
+     * Ready-to-POST encrypted message body plus local metadata: {@code eventB64}
+     * stays local to encrypt the message's files from with {@link #encryptMedia}.
      */
     public record SendBody(
+            JsonNode requestBody,
+            String restConversationId,
             String messageId,
-            String encodedMessageCreateEvent,
-            String encodedMessageEventSignature,
-            String xdkVersion,
-            String eventB64) {}
+            String eventB64) {
+        static SendBody from(SendPayload payload) {
+            return new SendBody(
+                    payload.requestBody,
+                    payload.restConversationId,
+                    payload.messageId,
+                    payload.eventB64);
+        }
+    }
 
     /**
      * Encrypt + sign a fresh message ({@code encryptMessage}); returns fields
@@ -362,13 +368,7 @@ public final class ChatCore implements AutoCloseable {
             params.ttlMsec = ttlMsec;
             payload = chat.encryptReply(params);
         }
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     /**
@@ -401,13 +401,7 @@ public final class ChatCore implements AutoCloseable {
         params.conversationKey = conversationKey;
         params.conversationKeyVersion = conversationKeyVersion;
         SendPayload payload = chat.encryptForward(params);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     /** Encrypt + sign a reaction add/remove targeting a raw event
@@ -442,13 +436,7 @@ public final class ChatCore implements AutoCloseable {
         params.conversationKeyVersion = conversationKeyVersion;
         params.targetAttachmentId = targetAttachmentId;
         SendPayload payload = add ? chat.encryptAddReaction(params) : chat.encryptRemoveReaction(params);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     // -- Group management -----------------------------------------------------
@@ -633,7 +621,7 @@ public final class ChatCore implements AutoCloseable {
     /**
      * Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
      */
-    public static ObjectNode removalToRequest(List<String> userIds, PreparedConversationChange prep) {
+    public static ObjectNode removalToRequest(PreparedConversationChange prep) {
         return (ObjectNode) prep.requestBody.deepCopy();
     }
 

@@ -60,7 +60,7 @@ async function groupPage(admin, member, readers, conversationId, text) {
     conversationKey: prepared.conversationKey,
     conversationKeyVersion: prepared.conversationKeyVersion,
   });
-  return [keyChange, delivered(body.event_b64, "2100000000000000001")];
+  return [keyChange, delivered(body.eventB64, "2100000000000000001")];
 }
 
 test("the chats of two signed-in users fetch the keys of a user they both meet once", async () => {
@@ -109,7 +109,7 @@ test("a signed-in user has one chat, which serves every conversation of the user
     assert.deepEqual(page.errors, {});
     // The reply takes the conversation's key from the chat's key cache.
     const body = chat.encryptReply({ conversationId, text: "hi" });
-    assert.ok(body.encoded_message_create_event);
+    assert.ok(body.requestBody.encoded_message_create_event);
   }
   // The chat holds no key for a conversation it has not read.
   assert.throws(() => chat.encryptReply({ conversationId: "g902", text: "hi" }));

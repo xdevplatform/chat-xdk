@@ -173,16 +173,20 @@ func TestEncryptReplyProducesPayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptReply: %v", err)
 	}
-	if body.EncodedMessageCreateEvent == "" {
+	var fields map[string]string
+	if err := json.Unmarshal(body.RequestBody, &fields); err != nil {
+		t.Fatalf("unmarshal request_body: %v", err)
+	}
+	if fields["encoded_message_create_event"] == "" {
 		t.Error("empty encoded_message_create_event")
 	}
-	if body.EncodedMessageEventSignature == "" {
+	if fields["encoded_message_event_signature"] == "" {
 		t.Error("empty encoded_message_event_signature")
 	}
-	if body.MessageID == "" {
+	if fields["message_id"] == "" {
 		t.Error("empty message_id")
 	}
-	if body.XdkVersion == "" {
+	if fields["xdk_version"] == "" {
 		t.Error("empty xdk_version")
 	}
 }
@@ -284,7 +288,7 @@ func TestRemovalToRequestRotatesForMembersWhoStay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareGroupMembersRemove: %v", err)
 	}
-	data, err := json.Marshal(RemovalToRequest([]string{"2000"}, prep))
+	data, err := json.Marshal(RemovalToRequest(prep))
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
@@ -360,16 +364,20 @@ func TestEncryptReactionProducesSendablePayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptAddReaction: %v", err)
 	}
-	if body.MessageID == "" {
+	var fields map[string]string
+	if err := json.Unmarshal(body.RequestBody, &fields); err != nil {
+		t.Fatalf("unmarshal request_body: %v", err)
+	}
+	if fields["message_id"] == "" {
 		t.Error("empty message_id")
 	}
-	if body.EncodedMessageCreateEvent == "" {
+	if fields["encoded_message_create_event"] == "" {
 		t.Error("empty encoded_message_create_event")
 	}
-	if body.EncodedMessageEventSignature == "" {
+	if fields["encoded_message_event_signature"] == "" {
 		t.Error("empty encoded_message_event_signature")
 	}
-	if body.XdkVersion == "" {
+	if fields["xdk_version"] == "" {
 		t.Error("empty xdk_version")
 	}
 	if _, err := core.EncryptRemoveReaction(v.EventMessageB64, "\U0001f44d", v.conversationKey(t), v.EventConversationKeyVersion); err != nil {
@@ -506,8 +514,8 @@ func TestThreadedReplyWithEntitiesAndTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptReply: %v", err)
 	}
-	if body.EncodedMessageCreateEvent == "" {
-		t.Error("empty encoded_message_create_event")
+	if len(body.RequestBody) == 0 {
+		t.Error("empty request_body")
 	}
 }
 
@@ -745,7 +753,7 @@ func TestCachedKeyReplyFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncryptReply (cached key): %v", err)
 	}
-	if body.MessageID == "" || body.EncodedMessageCreateEvent == "" {
+	if body.MessageID == "" || len(body.RequestBody) == 0 {
 		t.Errorf("incomplete send body: %+v", body)
 	}
 }
@@ -1125,10 +1133,10 @@ func TestPrepareCallsFetchThePublicKeysTheyAreNotPassed(t *testing.T) {
 }
 
 // sentMessage is one message posted to the fake X API: the path it was
-// posted to and its body.
+// posted to and its JSON body.
 type sentMessage struct {
 	path string
-	body SendBody
+	body map[string]any
 }
 
 // fakeXAPI is the X API as the bot sees it, offline: users' public keys, one
@@ -1173,7 +1181,7 @@ func (api *fakeXAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"meta": map[string]any{"conversation_key_events": api.keyEvents},
 		})
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/messages"):
-		var body SendBody
+		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -1235,7 +1243,7 @@ func TestBotRepliesToAMessageUnderAKeyChangeWhoseSignerSentNoMessage(t *testing.
 		t.Errorf("reply posted to %q, want %q", sent[0].path, want)
 	}
 	reply := sent[0].body
-	if reply.MessageID == "" || reply.EncodedMessageCreateEvent == "" || reply.EncodedMessageEventSignature == "" {
+	if reply["message_id"] == "" || reply["encoded_message_create_event"] == "" || reply["encoded_message_event_signature"] == "" {
 		t.Errorf("incomplete reply: %+v", reply)
 	}
 

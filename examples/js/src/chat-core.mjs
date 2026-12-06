@@ -260,9 +260,9 @@ export class ChatCore {
    * attachment of `replyToEvent`, such as one photo of an album: its
    * `attachmentId`, which the preview quotes alone.
    *
-   * The result also carries `event_b64`, the outgoing message as an event:
-   * it is not sent, but `encryptMedia` takes it to encrypt the message's
-   * files.
+   * Returns `{ requestBody, restConversationId, eventB64 }`: post
+   * `requestBody` verbatim to `/2/chat/conversations/{restConversationId}/messages`
+   * and pass `eventB64` to `encryptMedia` when attaching files.
    */
   encryptReply({
     conversationId,
@@ -293,9 +293,9 @@ export class ChatCore {
         ? this.#chat.encryptReply({ ...params, replyToEvent, replyToAttachmentId })
         : this.#chat.encryptMessage(params);
     return {
-      ...payload.requestBody,
-      rest_conversation_id: payload.restConversationId,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -338,9 +338,9 @@ export class ChatCore {
           })
         : await this.#chat.encryptMessageAsync(params);
     return {
-      ...payload.requestBody,
-      rest_conversation_id: payload.restConversationId,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -371,9 +371,9 @@ export class ChatCore {
       senderId,
     });
     return {
-      ...payload.requestBody,
-      rest_conversation_id: payload.restConversationId,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -427,12 +427,9 @@ export class ChatCore {
       conversationKeyVersion,
     });
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -442,8 +439,7 @@ export class ChatCore {
    * derived from it. `targetAttachmentId` reacts to one attachment of
    * `targetEvent`, such as one photo of an album: its `attachmentId`, which
    * the SDK checks against the decrypted event. Remove the reaction with the
-   * same `targetAttachmentId`. The result also carries `event_b64`, the
-   * reaction as an event.
+   * same `targetAttachmentId`.
    */
   encryptReaction({ add, targetEvent, targetAttachmentId, emoji, conversationKey, conversationKeyVersion, senderId }) {
     const params = { emoji, targetEvent, targetAttachmentId, conversationKey, conversationKeyVersion, senderId };
@@ -451,9 +447,9 @@ export class ChatCore {
       ? this.#chat.encryptAddReaction(params)
       : this.#chat.encryptRemoveReaction(params);
     return {
-      ...payload.requestBody,
-      rest_conversation_id: payload.restConversationId,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -472,8 +468,9 @@ export class ChatCore {
       senderId,
     });
     return {
-      ...payload.requestBody,
-      rest_conversation_id: payload.restConversationId,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -596,7 +593,7 @@ export class ChatCore {
   /**
    * Encrypt a media file of an outgoing message with the incremental API.
    *
-   * `eventB64` is the `event_b64` that `encryptReply` returned for the
+   * `eventB64` is the `eventB64` that `encryptReply` returned for the
    * message, `conversationKey` and `conversationKeyVersion` the key the
    * message was encrypted under, and `mediaHashKey` the hash key the file's
    * upload started with, as listed in the message's attachments; the SDK
@@ -687,37 +684,18 @@ export function messageText(event) {
 }
 
 /**
- * Map a prepared conversation change into the X API request shape.
- *
- * Works for 1:1 key changes (one signature, plus `connectedAppConversationKeys`
- * when a non-self 1:1 participant has connected apps) and group create / member
- * add (two signatures; groups omit connected apps).
+ * Return the SDK's ready-to-POST snake_case JSON request body for a prepared
+ * conversation change (includes `connected_app_conversation_keys` when present
+ * and never includes the secret `conversationKey`).
  */
 export function prepToRequest(prep) {
-  return {
-    conversationKeyVersion: prep.conversationKeyVersion,
-    conversationParticipantKeys: prep.conversationParticipantKeys,
-    ...(prep.connectedAppConversationKeys?.length
-      ? { connectedAppConversationKeys: prep.connectedAppConversationKeys }
-      : {}),
-    actionSignatures: prep.actionSignatures,
-  };
+  return prep.requestBody;
 }
 
 /**
- * Map a rotating member removal into the members/remove request.
- *
- * Both signatures go in `actionSignatures`. The new key version and the
- * participant keys for the members who stay go in `groupKeyRotationData`
- * (`group_key_rotation_data` on the wire).
+ * Return the SDK's ready-to-POST snake_case JSON request body for a rotating
+ * member removal.
  */
-export function removalToRequest(userIds, prep) {
-  return {
-    userIds,
-    actionSignatures: prep.actionSignatures,
-    groupKeyRotationData: {
-      conversationKeyVersion: prep.conversationKeyVersion,
-      conversationParticipantKeys: prep.conversationParticipantKeys,
-    },
-  };
+export function removalToRequest(prep) {
+  return prep.requestBody;
 }
