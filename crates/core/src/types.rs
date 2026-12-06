@@ -2075,6 +2075,44 @@ impl From<JsConnectedApp> for ConnectedApp {
     }
 }
 
+/// Identifies the connected app and the account it acts on behalf of when
+/// signing a message or read receipt with the app owner's signing key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[non_exhaustive]
+pub struct ConnectedAppSender {
+    /// The connected app's client application id (`client_app_id`).
+    pub client_app_id: String,
+    /// User id of the account the connected app is acting on behalf of (the
+    /// event's `sender_id`).
+    pub sender_id: String,
+    /// User id of the app owner whose signing key signs the event; resolves
+    /// from the chat's session identity (`set_identity`) when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+}
+
+impl ConnectedAppSender {
+    /// Create connected-app signing parameters with `client_app_id` and the
+    /// account `sender_id` being acted for; `owner_id` resolves from the
+    /// session identity unless set with [`Self::with_owner_id`].
+    pub fn new(client_app_id: impl Into<String>, sender_id: impl Into<String>) -> Self {
+        Self {
+            client_app_id: client_app_id.into(),
+            sender_id: sender_id.into(),
+            owner_id: None,
+        }
+    }
+
+    /// Override the app owner's user id instead of reading it from the session
+    /// identity.
+    pub fn with_owner_id(mut self, owner_id: impl Into<String>) -> Self {
+        let owner_id = owner_id.into();
+        self.owner_id = (!owner_id.is_empty()).then_some(owner_id);
+        self
+    }
+}
+
 /// One of a user's public keys, as the X API returns it in the `data` of
 /// `GET /2/users/{id}/public_keys`.
 ///

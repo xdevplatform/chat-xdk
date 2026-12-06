@@ -222,11 +222,14 @@ pub use types::*;
 // The derive macro JsCamelCase generates Js* types alongside each annotated type.
 #[cfg(feature = "js")]
 pub mod js {
-    pub use crate::signatures::{JsActionSignature, JsMessageEventSignature};
+    pub use crate::signatures::{
+        JsActionSignature, JsConnectedAppSignature, JsMessageEventSignature,
+    };
     pub use crate::types::{
         JsAttachmentInfo,
         JsCallToAction,
         JsConnectedApp,
+        JsConnectedAppSender,
         JsConversationDeletedEvent,
         JsConversationKeyResult,
         JsConversationParticipantKey,

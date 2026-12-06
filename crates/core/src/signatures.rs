@@ -75,12 +75,35 @@ pub struct ActionSignature {
     pub(crate) signature_payload: String,
 }
 
+/// Connected-app owner signature carried inside a [`MessageEventSignature`]
+/// when a connected app signs an action (such as a read receipt) on behalf of
+/// another account.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[non_exhaustive]
+pub struct ConnectedAppSignature {
+    /// The connected app's client application id.
+    pub client_app_id: String,
+    /// User id of the app owner whose signing key signed the action.
+    pub owner_id: String,
+    /// Base64 ECDSA signature of the payload.
+    pub signature: String,
+    /// Version of the app owner's signing public key.
+    pub public_key_version: String,
+    /// Signature protocol version.
+    pub signature_version: String,
+    /// The app owner's base64 signing public key, as `get_public_keys` returns
+    /// it.
+    pub signing_public_key: String,
+}
+
 /// The signature of an [`ActionSignature`].
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
 pub struct MessageEventSignature {
-    /// Base64 ECDSA signature of the payload.
+    /// Base64 ECDSA signature of the payload. Empty when signed by a
+    /// connected app (`connected_app_signature` is set instead).
     pub signature: String,
     /// Signature protocol version.
     pub signature_version: String,
@@ -89,6 +112,11 @@ pub struct MessageEventSignature {
     /// The signer's base64 signing public key, as `get_public_keys` returns
     /// it.
     pub signing_public_key: String,
+    /// Connected-app owner signature, present when a connected app signs the
+    /// action on behalf of `sender_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub connected_app_signature: Option<ConnectedAppSignature>,
 }
 
 impl MessageEventSignature {
@@ -119,6 +147,39 @@ impl MessageEventSignature {
             signature_version: signature_version.to_string(),
             public_key_version: public_key_version.to_string(),
             signing_public_key: base64_encode(signing_keypair.public.encoded()),
+            connected_app_signature: None,
+        })
+    }
+
+    /// Sign `payload` at `signature_version` using a connected app owner's
+    /// signing key, leaving the direct sender signature fields empty.
+    fn sign_as_connected_app_at(
+        signing_key: &XChatPrivateKey,
+        public_key_version: &str,
+        client_app_id: &str,
+        owner_id: &str,
+        payload: &[u8],
+        signature_version: &str,
+    ) -> Result<Self, SdkError> {
+        let signature = KeyFactory::sign(signing_key, payload).map_err(SdkError::Crypto)?;
+        let signing_keypair = KeyFactory::get_keypair_from_private_key_bytes(
+            signing_key.encoded(),
+            KeypairPurpose::Signing,
+        )
+        .map_err(SdkError::Crypto)?;
+        Ok(Self {
+            signature: String::new(),
+            signature_version: String::new(),
+            public_key_version: String::new(),
+            signing_public_key: String::new(),
+            connected_app_signature: Some(ConnectedAppSignature {
+                client_app_id: client_app_id.to_string(),
+                owner_id: owner_id.to_string(),
+                signature: STANDARD_NO_PAD.encode(&signature),
+                public_key_version: public_key_version.to_string(),
+                signature_version: signature_version.to_string(),
+                signing_public_key: base64_encode(signing_keypair.public.encoded()),
+            }),
         })
     }
 }
@@ -415,6 +476,50 @@ pub(crate) fn sign_event(
             Some(_) => String::new(),
             None => String::from_utf8_lossy(&payload).into_owned(),
         },
+    })
+}
+
+/// Sign `detail` on behalf of `sender_id` using a connected app owner's
+/// signing key, placing the signature in `connected_app_signature` and leaving
+/// the direct sender signature empty.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sign_event_as_connected_app(
+    signing_key: &XChatPrivateKey,
+    public_key_version: &str,
+    client_app_id: &str,
+    owner_id: &str,
+    message_id: &str,
+    sender_id: &str,
+    conversation_id: &str,
+    signature_version: i32,
+    detail: MessageEventDetail,
+) -> Result<ActionSignature, SdkError> {
+    let event = MessageEvent {
+        message_id: Some(message_id.to_string()),
+        sender_id: Some(sender_id.to_string()),
+        conversation_id: Some(conversation_id.to_string()),
+        message_event_signature: Some(crate::thrift::event::MessageEventSignature {
+            signature_version: Some(signature_version.to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let payload =
+        crate::core::build_event_signature_payload(&event, &detail, None).ok_or_else(|| {
+            SdkError::InvalidInput("Signature payload contains comma-separated component".into())
+        })?;
+    Ok(ActionSignature {
+        message_id: message_id.to_string(),
+        encoded_message_event_detail: base64_encode(&crate::pipeline::serialize_thrift(&detail)?),
+        message_event_signature: MessageEventSignature::sign_as_connected_app_at(
+            signing_key,
+            public_key_version,
+            client_app_id,
+            owner_id,
+            &payload,
+            &signature_version.to_string(),
+        )?,
+        signature_payload: String::from_utf8_lossy(&payload).into_owned(),
     })
 }
 

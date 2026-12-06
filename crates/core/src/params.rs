@@ -41,8 +41,9 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, CallToAction, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
-    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, ConnectedAppSender, ConversationKeyRecord,
+    EntityDescriptor, PublicKeyInput, PublicKeyRecord, QuickReply, ScreenCaptureChange,
+    SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -161,6 +162,9 @@ pub struct EncryptMessageParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
+    /// When set, signs the message with the app owner's signing key on behalf
+    /// of `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptMessageParams {
@@ -179,6 +183,7 @@ impl EncryptMessageParams {
             ctas: None,
             should_notify: None,
             ttl_msec: None,
+            connected_app: None,
         }
     }
 
@@ -245,6 +250,13 @@ impl EncryptMessageParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Sign this message as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
+        self
+    }
 }
 
 impl Drop for EncryptMessageParams {
@@ -271,6 +283,7 @@ impl std::fmt::Debug for EncryptMessageParams {
             .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
+            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -320,6 +333,9 @@ pub struct EncryptForwardParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
+    /// When set, signs the forward with the app owner's signing key on behalf
+    /// of `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptForwardParams {
@@ -341,6 +357,7 @@ impl EncryptForwardParams {
             conversation_key_version: None,
             should_notify: None,
             ttl_msec: None,
+            connected_app: None,
         }
     }
 
@@ -406,6 +423,13 @@ impl EncryptForwardParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Sign this forward as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
+        self
+    }
 }
 
 impl Drop for EncryptForwardParams {
@@ -432,6 +456,7 @@ impl std::fmt::Debug for EncryptForwardParams {
             .field("conversation_key_version", &self.conversation_key_version)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
+            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -521,6 +546,9 @@ pub struct EncryptReplyParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
+    /// When set, signs the reply with the app owner's signing key on behalf
+    /// of `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptReplyParams {
@@ -556,6 +584,7 @@ impl EncryptReplyParams {
             ctas: None,
             should_notify: None,
             ttl_msec: None,
+            connected_app: None,
         }
     }
 
@@ -689,6 +718,13 @@ impl EncryptReplyParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Sign this reply as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
+        self
+    }
 }
 
 impl Drop for EncryptReplyParams {
@@ -725,6 +761,7 @@ impl std::fmt::Debug for EncryptReplyParams {
             .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
+            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -771,6 +808,9 @@ pub struct EncryptReactionParams {
     /// is for; unset reacts to the whole message. Requires `target_event`,
     /// which the SDK decrypts to check the attachment belongs to it.
     pub target_attachment_id: Option<String>,
+    /// When set, signs the reaction with the app owner's signing key on behalf
+    /// of `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptReactionParams {
@@ -789,6 +829,7 @@ impl EncryptReactionParams {
             conversation_key: None,
             conversation_key_version: None,
             target_attachment_id: None,
+            connected_app: None,
         }
     }
 
@@ -840,6 +881,13 @@ impl EncryptReactionParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Sign this reaction as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
+        self
+    }
 }
 
 impl Drop for EncryptReactionParams {
@@ -866,6 +914,7 @@ impl std::fmt::Debug for EncryptReactionParams {
             )
             .field("conversation_key_version", &self.conversation_key_version)
             .field("target_attachment_id", &self.target_attachment_id)
+            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -915,6 +964,9 @@ pub struct EncryptEditParams {
     /// Version of the conversation key used for encryption; resolves from the
     /// key cache when unset (set together with `conversation_key`).
     pub conversation_key_version: Option<String>,
+    /// When set, signs the edit with the app owner's signing key on behalf of
+    /// `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptEditParams {
@@ -934,6 +986,7 @@ impl EncryptEditParams {
             signing_key_version: None,
             conversation_key: None,
             conversation_key_version: None,
+            connected_app: None,
         }
     }
 
@@ -991,6 +1044,13 @@ impl EncryptEditParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Sign this edit as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
+        self
+    }
 }
 
 impl Drop for EncryptEditParams {
@@ -1018,6 +1078,7 @@ impl std::fmt::Debug for EncryptEditParams {
                 &self.conversation_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("conversation_key_version", &self.conversation_key_version)
+            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -1094,6 +1155,9 @@ pub struct MarkConversationReadParams {
     /// Version of the signing key used to sign the read receipt; resolves
     /// from the session identity when unset.
     pub signing_key_version: Option<String>,
+    /// When set, signs the read receipt with the app owner's signing key on
+    /// behalf of `connected_app.sender_id`.
+    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl MarkConversationReadParams {
@@ -1108,6 +1172,7 @@ impl MarkConversationReadParams {
             seen_at_msec: None,
             sender_id: None,
             signing_key_version: None,
+            connected_app: None,
         }
     }
 
@@ -1126,6 +1191,13 @@ impl MarkConversationReadParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Sign this read receipt as a connected app acting on behalf of
+    /// `connected_app.sender_id`.
+    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
+        self.connected_app = Some(connected_app);
         self
     }
 }

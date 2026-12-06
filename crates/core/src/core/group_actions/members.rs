@@ -82,7 +82,7 @@ impl ChatCore {
             ));
         }
         let (ckey, participant_keys, connected_app_conversation_keys) =
-            self.build_participant_keys(&public_keys)?;
+            self.build_participant_keys(&public_keys, false)?;
         let mut action_signatures = vec![sign_member_remove(
             &ctx,
             &params.user_ids,
