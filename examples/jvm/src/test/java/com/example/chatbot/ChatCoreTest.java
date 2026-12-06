@@ -493,7 +493,7 @@ class ChatCoreTest {
     void encryptReactionProducesSendablePayload() throws Exception {
         JsonNode v = vectors();
         try (ChatCore core = loadedCore(v)) {
-            core.setIdentity("1000");
+            core.setIdentity(v.get("event_sender_id").asText());
             byte[] key = Base64.getDecoder().decode(v.get("conversation_key_b64").asText());
             // React to the fixture raw event: the conversation id and target
             // sequence id are derived from it by the SDK.
@@ -517,7 +517,7 @@ class ChatCoreTest {
         // carries no attachment, so the SDK rejects the id, naming it.
         JsonNode v = vectors();
         try (ChatCore core = loadedCore(v)) {
-            core.setIdentity("1000");
+            core.setIdentity(v.get("event_sender_id").asText());
             byte[] key = Base64.getDecoder().decode(v.get("conversation_key_b64").asText());
             String version = v.get("event_conversation_key_version").asText();
             String original = v.get("event_message_b64").asText();
@@ -569,7 +569,7 @@ class ChatCoreTest {
     void threadedReplyWithEntitiesAndTtl() throws Exception {
         JsonNode v = vectors();
         try (ChatCore core = loadedCore(v)) {
-            core.setIdentity("1000");
+            core.setIdentity(v.get("event_sender_id").asText());
             byte[] key = Base64.getDecoder().decode(v.get("conversation_key_b64").asText());
             EntityDescriptor mention = new EntityDescriptor(0, 5, "mention");
             // Reply by raw event: the preview is derived from the fixture event,

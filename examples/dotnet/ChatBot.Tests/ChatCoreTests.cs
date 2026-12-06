@@ -20,6 +20,7 @@ public class ChatCoreTests
         string IdentityPublicB64,
         string SigningPublicB64,
         string EventMessageB64,
+        string EventSenderId,
         string EventConversationId,
         string EventConversationKeyVersion,
         string EventMessageKeyB64,
@@ -51,6 +52,7 @@ public class ChatCoreTests
             r.GetProperty("identity_public_b64").GetString()!,
             r.GetProperty("signing_public_b64").GetString()!,
             r.GetProperty("event_message_b64").GetString()!,
+            r.GetProperty("event_sender_id").GetString()!,
             r.GetProperty("event_conversation_id").GetString()!,
             r.GetProperty("event_conversation_key_version").GetString()!,
             r.GetProperty("event_message_key_b64").GetString()!,
@@ -500,7 +502,7 @@ public class ChatCoreTests
     {
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         // React to the fixture raw event: the conversation id and target
         // sequence id are derived from it by the SDK.
@@ -524,7 +526,7 @@ public class ChatCoreTests
         // message carries no attachment, so the SDK rejects the id, naming it.
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         foreach (var add in new[] { true, false })
         {
@@ -625,7 +627,7 @@ public class ChatCoreTests
     {
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         // Reply by raw event: the preview is derived from the fixture event,
         // which was encrypted under the same fixture key + version.
