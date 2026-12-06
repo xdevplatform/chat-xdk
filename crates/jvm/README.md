@@ -149,12 +149,11 @@ PreparedConversationChange created =
 - With no `publicKeys`, the prepare calls read the stored keys of
   `memberIds` and `adminIds` (create), `currentMemberIds` and `newMemberIds`
   (members change), `remainingMemberIds` (members remove), and `memberIds`
-  or the two users of a one-to-one `conversationId` (key change); non-self
-  1:1 key changes also encrypt copies to verified non-participant
-  `connectedApps` owners (returned in `connectedAppConversationKeys` when
-  present; groups and self-DMs omit them). Connected apps can also send
-  messages and read receipts on behalf of another user via `connectedApp`
-  (`ConnectedAppSender`). A member
+  or the two users of a one-to-one `conversationId` (key change). Connected
+  apps on those records are handled automatically — forward
+  `connectedAppConversationKeys` on non-self 1:1 key changes, and pass
+  `connectedApp` (`ConnectedAppSender`) when sending as a connected app (see
+  [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.
 - A call that passes `signingKeys` or `publicKeys` uses them as is and never

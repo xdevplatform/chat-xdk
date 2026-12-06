@@ -173,15 +173,14 @@ identity). `state/` is gitignored — never commit key material.
 
 ## Connected apps
 
-When a user's `GET /2/users/{id}/public_keys` record includes `connected_apps`,
-non-self 1:1 `prepareConversationKeyChange` calls automatically encrypt a copy
-of the conversation key for each verified non-participant app owner and return
-them in `connectedAppConversationKeys` (`prepToRequest` forwards them on
-`POST /2/chat/conversations/{id}/keys`). Group conversations and self-DMs
-never emit `connectedAppConversationKeys`.
+Pass `GET /2/users/{id}/public_keys` records to the SDK as usual — the SDK
+verifies connected apps' keys and signatures for you. When you prepare a
+non-self 1:1 key change, forward `connectedAppConversationKeys` on
+`POST /2/chat/conversations/{id}/keys` (`prepToRequest` does this for you).
+Group conversations and self-DMs omit it.
 
-A connected app holding its app owner's identity keypair can decrypt that copy
-with `decryptConversationKey` and send messages or read receipts on the user's
+A connected app initialized with the app owner's own identity decrypts the
+conversation automatically and sends messages or read receipts on the user's
 behalf by passing `connectedApp: { clientAppId, senderId }`:
 
 ```js
@@ -197,6 +196,9 @@ const readAction = appOwnerChat.prepareMarkConversationRead({
   connectedApp: { clientAppId, senderId: businessId },
 });
 ```
+
+See [Connected apps](../../docs/API.md#connected-apps) for the full
+walkthrough.
 
 ## Key generation in the browser
 

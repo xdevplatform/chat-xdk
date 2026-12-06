@@ -169,12 +169,11 @@ With a hook set:
   `MissingSigningKeys`.
 - `PrepareConversationKeyChange`, `PrepareGroupCreate`,
   `PrepareGroupMembersChange` and `PrepareGroupMembersRemove`, when
-  `PublicKeys` is nil, call the hook for the members with no stored key and
-  encrypt the new key to the stored keys (plus, for non-self 1:1 key changes,
-  any verified non-participant `ConnectedApps` owners on those records,
-  returned in `ConnectedAppConversationKeys`; groups and self-DMs omit them).
-  Connected apps can also send messages and read receipts on behalf of another
-  user via `ConnectedApp: &ConnectedAppSender{...}`. The
+  `PublicKeys` is nil, call the hook for the members with no stored key
+  (connected apps on those records are handled automatically — forward
+  `ConnectedAppConversationKeys` on non-self 1:1 key changes, and pass
+  `ConnectedApp: &ConnectedAppSender{...}` when sending as a connected app; see
+  [Connected apps](../../docs/API.md#connected-apps)). The
   members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and
   `NewMemberIDs` for a member add, in `RemainingMemberIDs` for a removal, and

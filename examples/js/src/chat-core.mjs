@@ -685,8 +685,8 @@ export function messageText(event) {
  * Map a prepared conversation change into the X API request shape.
  *
  * Works for 1:1 key changes (one signature, plus `connectedAppConversationKeys`
- * when a non-self 1:1 participant has verified connected apps) and group create
- * / member add (two signatures; groups never emit connected-app key copies).
+ * when a non-self 1:1 participant has connected apps) and group create / member
+ * add (two signatures; groups omit connected apps).
  */
 export function prepToRequest(prep) {
   return {

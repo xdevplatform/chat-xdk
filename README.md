@@ -45,9 +45,8 @@ Python/Rust, PascalCase in .NET/Go):
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
    later without replacing the set. Or set a `resolvePublicKeys` hook that
    fetches `GET /2/users/{id}/public_keys`: the SDK then fetches the public
-   keys a call lacks itself (keeping any `connected_apps` on those records so
-   non-self 1:1 key-change prepares emit `connected_app_conversation_keys` and
-   decrypt verifies connected-app signatures), and the key cache is on (see
+   keys a call lacks itself (including any connected apps — see
+   [Connected apps](docs/API.md#connected-apps)), and the key cache is on (see
    [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
    Sender-only apps can also set a `resolveConversationKeys` hook backed by
    `GET /2/chat/conversations/:id/keys` (or feed records directly via
