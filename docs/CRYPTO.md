@@ -1127,20 +1127,26 @@ key map is empty. Its guardrails:
   passed-in and stored/hook paths and reported in `skipped_connected_apps`
   instead of aborting the 1:1 key change.
   Connected-app mode is enabled once via `set_identity` with `client_app_id`.
-  On each 1:1 send (`MessageCreateEvent`) or read receipt
-  (`MarkConversationReadEvent`), the SDK loads both participants' public keys
-  and infers the event's `sender_id` from the participant whose verified
-  `connected_apps` authorizes `client_app_id` for the session's `owner_id`
-  (requiring an explicit `sender_id` only if both participants authorize it,
-  and rejecting groups, self-DMs, non-participants, and the app owner). On
-  encrypted messages, the direct `MessageEventSignature` fields are omitted and
-  Thrift field 6 (`third_party_app_signature`) carries the app owner's ECDSA
-  signature over the same payload; on prepared read receipts
-  (`PreparedAction`), the JSON `message_event_signature` carries both the
-  required top-level signature/version fields and `connected_app_signature`
-  with the same signature bytes (and decryption treats a `ThirdPartyAppSignature`
-  whose signature matches the top-level signature as a connected-app
-  signature). A `ThirdPartyAppSignature` only verifies against a bound
+  App-signed events are valid only in **non-self 1:1** conversations (groups,
+  self-DMs, and unencrypted messages are rejected). In connected-app mode, this
+  SDK signs 1:1 encrypted messages (`MessageCreateEvent`) and 1:1 read receipts
+  (`MarkConversationReadEvent`) and rejects other `prepare_*` actions so the
+  session never falls back to signing directly as the app owner. On each 1:1
+  send or read receipt, the SDK loads both participants' public keys and infers
+  the event's `sender_id` from the participant whose verified `connected_apps`
+  authorizes `client_app_id` for the session's `owner_id` (requiring an
+  explicit `sender_id` only if both participants authorize it, and rejecting
+  groups, self-DMs, non-participants, and the app owner). On both encrypted
+  messages (Thrift `MessageEventSignature` field 6) and prepared read receipts
+  (`PreparedAction`, JSON `action_signatures[].message_event_signature`), all
+  four outer signature fields (`signature`, `public_key_version`,
+  `signature_version`, `signing_public_key`) are omitted and
+  `third_party_app_signature` (`ThirdPartyAppSignature`) carries the app
+  owner's base64 ECDSA-P1363 `signature` over the canonical payload (with
+  `sender_id` set to the acted-for participant), `public_key_version`,
+  `signature_version` (`>= 1`), and optional `client_application_id` and
+  `owner_user_id` (without `signing_public_key`). A `ThirdPartyAppSignature`
+  only verifies when no outer direct `signature` is present and against a bound
   connected app listed on the event's `sender_id` matching `owner_user_id`,
   `public_key_version`, and (when present) `client_application_id`; an
   embedded `signing_public_key` inside the event is never trusted, and an

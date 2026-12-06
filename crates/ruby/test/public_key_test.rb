@@ -477,13 +477,20 @@ class PublicKeyTest < Minitest::Test
       assert_equal "5001-5002", read_action.rest_conversation_id
       assert_equal 1, read_action.request_body["action_signatures"].length
       sig = read_action.action_signatures.first.message_event_signature
-      refute_nil sig.connected_app_signature
-      assert_equal "app-1", sig.connected_app_signature.client_app_id
-      assert_equal app_owner.user_id, sig.connected_app_signature.owner_id
-      refute_empty sig.connected_app_signature.signature
-      assert_equal sig.connected_app_signature.signature, sig.signature
-      assert_equal sig.connected_app_signature.signature_version, sig.signature_version
-      assert_equal sig.connected_app_signature.public_key_version, sig.public_key_version
+      refute_nil sig.third_party_app_signature
+      assert_equal "app-1", sig.third_party_app_signature.client_application_id
+      assert_equal app_owner.user_id, sig.third_party_app_signature.owner_user_id
+      refute_empty sig.third_party_app_signature.signature
+      refute_empty sig.third_party_app_signature.signature_version
+      refute_empty sig.third_party_app_signature.public_key_version
+      assert_empty sig.signature
+      assert_empty sig.signature_version
+      assert_empty sig.public_key_version
+      assert_empty sig.signing_public_key
+      assert_equal ["third_party_app_signature"], sig.to_h.keys
+      body_sig = read_action.request_body["action_signatures"].first["message_event_signature"]
+      assert_equal ["third_party_app_signature"], body_sig.keys
+      refute body_sig["third_party_app_signature"].key?("signing_public_key")
 
       unauth_err = assert_raises(ChatXdk::InvalidInputError) do
         app_owner.chat.encrypt_message(

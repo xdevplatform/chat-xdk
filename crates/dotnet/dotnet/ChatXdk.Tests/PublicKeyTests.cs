@@ -713,13 +713,20 @@ namespace ChatXdk.Tests
             Assert.Equal("5001-5002", readAction.RestConversationId);
             Assert.Equal(1, readAction.RequestBody.GetProperty("action_signatures").GetArrayLength());
             var sig = readAction.ActionSignatures[0].MessageEventSignature;
-            Assert.NotNull(sig.ConnectedAppSignature);
-            Assert.Equal("app-1", sig.ConnectedAppSignature!.ClientAppId);
-            Assert.Equal(appOwner.UserId, sig.ConnectedAppSignature.OwnerId);
-            Assert.NotEmpty(sig.ConnectedAppSignature.Signature);
-            Assert.Equal(sig.ConnectedAppSignature.Signature, sig.Signature);
-            Assert.Equal(sig.ConnectedAppSignature.SignatureVersion, sig.SignatureVersion);
-            Assert.Equal(sig.ConnectedAppSignature.PublicKeyVersion, sig.PublicKeyVersion);
+            Assert.NotNull(sig.ThirdPartyAppSignature);
+            Assert.Equal("app-1", sig.ThirdPartyAppSignature!.ClientApplicationId);
+            Assert.Equal(appOwner.UserId, sig.ThirdPartyAppSignature.OwnerUserId);
+            Assert.NotEmpty(sig.ThirdPartyAppSignature.Signature);
+            Assert.NotEmpty(sig.ThirdPartyAppSignature.PublicKeyVersion);
+            Assert.NotEmpty(sig.ThirdPartyAppSignature.SignatureVersion);
+            Assert.Equal("", sig.Signature);
+            Assert.Equal("", sig.SignatureVersion);
+            Assert.Equal("", sig.PublicKeyVersion);
+            Assert.Equal("", sig.SigningPublicKey);
+            var bodySig = readAction.RequestBody.GetProperty("action_signatures")[0].GetProperty("message_event_signature");
+            var propNames = bodySig.EnumerateObject().Select(p => p.Name).ToArray();
+            Assert.Equal(new[] { "third_party_app_signature" }, propNames);
+            Assert.False(bodySig.GetProperty("third_party_app_signature").TryGetProperty("signing_public_key", out _));
 
             // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
             // wrong sender on business path.

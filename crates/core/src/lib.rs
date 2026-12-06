@@ -223,7 +223,7 @@ pub use types::*;
 #[cfg(feature = "js")]
 pub mod js {
     pub use crate::signatures::{
-        JsActionSignature, JsConnectedAppSignature, JsMessageEventSignature,
+        JsActionSignature, JsMessageEventSignature, JsThirdPartyAppSignature,
     };
     pub use crate::types::{
         JsAttachmentInfo,

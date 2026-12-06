@@ -527,12 +527,27 @@ class TestPreparePublicKeys(_PublicKeysTest):
         self.assertEqual(read_action["rest_conversation_id"], "5001-5002")
         self.assertEqual(len(read_action["request_body"]["action_signatures"]), 1)
         sig = read_action["action_signatures"][0]["message_event_signature"]
-        self.assertEqual(sig["connected_app_signature"]["client_app_id"], "app-1")
-        self.assertEqual(sig["connected_app_signature"]["owner_id"], app_owner.user_id)
-        self.assertTrue(sig["connected_app_signature"]["signature"])
-        self.assertEqual(sig["signature"], sig["connected_app_signature"]["signature"])
-        self.assertEqual(sig["signature_version"], sig["connected_app_signature"]["signature_version"])
-        self.assertEqual(sig["public_key_version"], sig["connected_app_signature"]["public_key_version"])
+        self.assertEqual(list(sig.keys()), ["third_party_app_signature"])
+        tp = sig["third_party_app_signature"]
+        self.assertEqual(
+            sorted(tp.keys()),
+            [
+                "client_application_id",
+                "owner_user_id",
+                "public_key_version",
+                "signature",
+                "signature_version",
+            ],
+        )
+        self.assertEqual(tp["client_application_id"], "app-1")
+        self.assertEqual(tp["owner_user_id"], app_owner.user_id)
+        self.assertTrue(tp["signature"])
+        self.assertTrue(tp["signature_version"])
+        self.assertTrue(tp["public_key_version"])
+        self.assertEqual(
+            read_action["request_body"]["action_signatures"][0]["message_event_signature"],
+            sig,
+        )
 
         # Misuse cases: non-participant, participant who doesn't list app, owner as sender_id,
         # group, self-DM, unsupported prepare actions, both listed, business-key wrong sender.

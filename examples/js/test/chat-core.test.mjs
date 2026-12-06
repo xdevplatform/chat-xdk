@@ -765,11 +765,14 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   assert.equal(readAction.restConversationId, "100-200");
   assert.equal(readAction.requestBody.action_signatures.length, 1);
   const sig = readAction.actionSignatures[0].messageEventSignature;
-  assert.equal(sig.connectedAppSignature.clientAppId, "app-1");
-  assert.equal(sig.connectedAppSignature.ownerId, appOwner.userId);
-  assert.ok(sig.connectedAppSignature.signature);
-  assert.equal(sig.signature, sig.connectedAppSignature.signature);
-  assert.equal(sig.signatureVersion, sig.connectedAppSignature.signatureVersion);
-  assert.equal(sig.publicKeyVersion, sig.connectedAppSignature.publicKeyVersion);
+  assert.deepEqual(Object.keys(sig), ["thirdPartyAppSignature"]);
+  assert.equal(sig.thirdPartyAppSignature.clientApplicationId, "app-1");
+  assert.equal(sig.thirdPartyAppSignature.ownerUserId, appOwner.userId);
+  assert.ok(sig.thirdPartyAppSignature.signature);
+  assert.ok(sig.thirdPartyAppSignature.signatureVersion);
+  assert.ok(sig.thirdPartyAppSignature.publicKeyVersion);
+  assert.equal(sig.thirdPartyAppSignature.signingPublicKey, undefined);
+  const bodySig = readAction.requestBody.action_signatures[0].message_event_signature;
+  assert.deepEqual(Object.keys(bodySig), ["third_party_app_signature"]);
 });
 

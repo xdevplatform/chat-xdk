@@ -1229,14 +1229,14 @@ fn read_receipt_event_b64(
     let detail = ThriftDetail::read_from_in_protocol(&mut protocol).unwrap();
 
     let sig = &action_sig.message_event_signature;
-    let third_party = sig.connected_app_signature.as_ref().map(|app_sig| {
+    let third_party = sig.third_party_app_signature.as_ref().map(|app_sig| {
         crate::thrift::event::ThirdPartyAppSignature {
-            client_application_id: Some(app_sig.client_app_id.clone()),
-            owner_user_id: Some(app_sig.owner_id.clone()),
+            client_application_id: app_sig.client_application_id.clone(),
+            owner_user_id: app_sig.owner_user_id.clone(),
             public_key_version: Some(app_sig.public_key_version.clone()),
             signature_version: Some(app_sig.signature_version.clone()),
             signature: Some(app_sig.signature.clone()),
-            signing_public_key: Some(app_sig.signing_public_key.clone()),
+            signing_public_key: None,
         }
     });
     let mes = crate::thrift::event::MessageEventSignature {
@@ -1460,9 +1460,10 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         }
     }
 
-    // 3. prepare_mark_conversation_read populates valid top-level signature and
-    //    version fields alongside connected_app_signature, and round-trips through
-    //    decrypt_event.
+    // 3. prepare_mark_conversation_read leaves all outer signature fields
+    //    empty/omitted, places the signature exclusively in
+    //    third_party_app_signature (without signing_public_key), and
+    //    round-trips through decrypt_event.
     let read_action = app_owner
         .core
         .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
@@ -1478,30 +1479,53 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     let read_sig = &read_action.action_signatures[0];
     let app_read_sig = read_sig
         .message_event_signature
-        .connected_app_signature
+        .third_party_app_signature
         .as_ref()
-        .expect("connected_app_signature populated");
-    assert_eq!(app_read_sig.client_app_id, "app-1");
-    assert_eq!(app_read_sig.owner_id, "9001");
+        .expect("third_party_app_signature populated");
+    assert_eq!(app_read_sig.client_application_id.as_deref(), Some("app-1"));
+    assert_eq!(app_read_sig.owner_user_id.as_deref(), Some("9001"));
     assert_eq!(app_read_sig.public_key_version, SIGNING_KEY_VERSION);
     assert_eq!(app_read_sig.signature_version, "7");
     assert!(!app_read_sig.signature.is_empty());
-    // Top-level fields required by POST /2/chat/conversations/{id}/read are valid too.
+    // All four outer fields must be empty on the struct and omitted in JSON.
+    assert!(read_sig.message_event_signature.signature.is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .signature_version
+        .is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .public_key_version
+        .is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .signing_public_key
+        .is_empty());
+    let read_body_sig = read_action.request_body["action_signatures"][0]["message_event_signature"]
+        .as_object()
+        .expect("message_event_signature object");
     assert_eq!(
-        read_sig.message_event_signature.signature,
-        app_read_sig.signature
+        read_body_sig.keys().cloned().collect::<Vec<_>>(),
+        vec!["third_party_app_signature".to_string()],
+        "outer signature fields must be omitted in connected-app mode: {read_body_sig:?}"
     );
+    let mut tp_keys: Vec<String> = read_body_sig["third_party_app_signature"]
+        .as_object()
+        .expect("third_party_app_signature object")
+        .keys()
+        .cloned()
+        .collect();
+    tp_keys.sort();
     assert_eq!(
-        read_sig.message_event_signature.signature_version,
-        app_read_sig.signature_version
-    );
-    assert_eq!(
-        read_sig.message_event_signature.public_key_version,
-        app_read_sig.public_key_version
-    );
-    assert_eq!(
-        read_sig.message_event_signature.signing_public_key,
-        app_read_sig.signing_public_key
+        tp_keys,
+        vec![
+            "client_application_id",
+            "owner_user_id",
+            "public_key_version",
+            "signature",
+            "signature_version",
+        ],
+        "unexpected keys on third_party_app_signature"
     );
 
     let read_event = read_receipt_event_b64(&business.user_id, &cid, read_sig, ENFORCED_SEQUENCE);
@@ -1567,11 +1591,20 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
         .unwrap();
     let v1_read = &v1_read_action.action_signatures[0];
-    assert_eq!(v1_read.message_event_signature.signature_version, "10");
+    assert!(v1_read.message_event_signature.signature.is_empty());
+    assert!(v1_read.message_event_signature.signature_version.is_empty());
+    assert!(v1_read
+        .message_event_signature
+        .public_key_version
+        .is_empty());
+    assert!(v1_read
+        .message_event_signature
+        .signing_public_key
+        .is_empty());
     assert_eq!(
         v1_read
             .message_event_signature
-            .connected_app_signature
+            .third_party_app_signature
             .as_ref()
             .unwrap()
             .signature_version,

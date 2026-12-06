@@ -557,12 +557,22 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.equal(readAction.restConversationId, "5001-5002");
   assert.equal(readAction.requestBody.action_signatures.length, 1);
   const sig = readAction.actionSignatures[0].messageEventSignature;
-  assert.equal(sig.connectedAppSignature.clientAppId, "app-1");
-  assert.equal(sig.connectedAppSignature.ownerId, appOwner.userId);
-  assert.ok(sig.connectedAppSignature.signature.length > 0);
-  assert.equal(sig.signature, sig.connectedAppSignature.signature);
-  assert.equal(sig.signatureVersion, sig.connectedAppSignature.signatureVersion);
-  assert.equal(sig.publicKeyVersion, sig.connectedAppSignature.publicKeyVersion);
+  assert.deepEqual(Object.keys(sig), ["thirdPartyAppSignature"]);
+  assert.equal(sig.thirdPartyAppSignature.clientApplicationId, "app-1");
+  assert.equal(sig.thirdPartyAppSignature.ownerUserId, appOwner.userId);
+  assert.ok(sig.thirdPartyAppSignature.signature.length > 0);
+  assert.ok(sig.thirdPartyAppSignature.publicKeyVersion.length > 0);
+  assert.ok(sig.thirdPartyAppSignature.signatureVersion.length > 0);
+  assert.equal(sig.thirdPartyAppSignature.signingPublicKey, undefined);
+  const bodySig = readAction.requestBody.action_signatures[0].message_event_signature;
+  assert.deepEqual(Object.keys(bodySig), ["third_party_app_signature"]);
+  assert.deepEqual(Object.keys(bodySig.third_party_app_signature).sort(), [
+    "client_application_id",
+    "owner_user_id",
+    "public_key_version",
+    "signature",
+    "signature_version",
+  ]);
 
   // Misuse cases in connected-app mode: non-participant, participant who doesn't
   // list the app, owner as senderId, group, self-DM, unsupported prepare actions.

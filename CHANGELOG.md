@@ -38,9 +38,12 @@
     hook paths and reported in `PreparedConversationChange.skipped_connected_apps`
     (`SkippedConnectedApp`: `client_app_id`, `reason`).
   - **App-signed read receipts:** `prepare_mark_conversation_read` in
-    connected-app mode populates top-level signature and version fields
-    alongside `connected_app_signature` (carrying the same signature bytes),
-    and decryption verifies the connected-app signature.
+    connected-app mode omits all four outer signature fields (`signature`,
+    `public_key_version`, `signature_version`, `signing_public_key`) and places
+    the signature in `third_party_app_signature` (`ThirdPartyAppSignature`:
+    `signature`, `public_key_version`, `signature_version`,
+    `client_application_id`, `owner_user_id`, without `signing_public_key`),
+    matching encrypted messages.
   - **Strict connected-app action guard:** in connected-app mode, actions not
     supported on behalf of another user (`prepare_message_delete`, conversation
     key-change prepares, and all group/settings prepares) fail with an explicit

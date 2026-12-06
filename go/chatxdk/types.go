@@ -117,15 +117,14 @@ type SkippedConnectedApp struct {
 	Reason      string `json:"reason"`
 }
 
-// ConnectedAppSignature is the connected-app signature included on a
+// ThirdPartyAppSignature is the connected-app signature included on a
 // MessageEventSignature prepared in connected-app mode.
-type ConnectedAppSignature struct {
-	ClientAppID      string `json:"client_app_id"`
-	OwnerID          string `json:"owner_id"`
-	Signature        string `json:"signature"`
-	PublicKeyVersion string `json:"public_key_version"`
-	SignatureVersion string `json:"signature_version"`
-	SigningPublicKey string `json:"signing_public_key"`
+type ThirdPartyAppSignature struct {
+	Signature           string `json:"signature"`
+	PublicKeyVersion    string `json:"public_key_version"`
+	SignatureVersion    string `json:"signature_version"`
+	ClientApplicationID string `json:"client_application_id,omitempty"`
+	OwnerUserID         string `json:"owner_user_id,omitempty"`
 }
 
 // SigningKeyEntry is used for signature verification in DecryptEvent and DecryptEvents.
@@ -1257,16 +1256,20 @@ type ActionSignature struct {
 }
 
 // MessageEventSignature is the signature of an ActionSignature.
+// For direct user actions, the four top-level fields are populated and
+// ThirdPartyAppSignature is nil. In connected-app mode, all four top-level
+// fields are empty (omitted in JSON) and ThirdPartyAppSignature carries the
+// signature.
 type MessageEventSignature struct {
-	Signature        string `json:"signature"`
-	SignatureVersion string `json:"signature_version"`
-	PublicKeyVersion string `json:"public_key_version"`
+	Signature        string `json:"signature,omitempty"`
+	SignatureVersion string `json:"signature_version,omitempty"`
+	PublicKeyVersion string `json:"public_key_version,omitempty"`
 	// SigningPublicKey is the signer's base64 signing public key, as
 	// GetPublicKeys returns it.
-	SigningPublicKey string `json:"signing_public_key"`
-	// ConnectedAppSignature is present alongside the top-level fields when
-	// prepared in connected-app mode.
-	ConnectedAppSignature *ConnectedAppSignature `json:"connected_app_signature,omitempty"`
+	SigningPublicKey string `json:"signing_public_key,omitempty"`
+	// ThirdPartyAppSignature is set when prepared in connected-app mode (all
+	// top-level signature fields are empty/omitted).
+	ThirdPartyAppSignature *ThirdPartyAppSignature `json:"third_party_app_signature,omitempty"`
 }
 
 // PreparedAction holds the signed actions for a request that does not rotate a

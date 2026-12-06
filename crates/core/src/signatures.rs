@@ -81,41 +81,53 @@ pub struct ActionSignature {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
-pub struct ConnectedAppSignature {
-    /// The connected app's client application id.
-    pub client_app_id: String,
-    /// User id of the app owner whose signing key signed the action.
-    pub owner_id: String,
-    /// Base64 ECDSA signature of the payload.
+pub struct ThirdPartyAppSignature {
+    /// Base64 ECDSA-P1363 signature over the canonical payload.
     pub signature: String,
-    /// Version of the app owner's signing public key.
+    /// Version of the app owner's X Chat public key.
     pub public_key_version: String,
-    /// Signature protocol version.
+    /// Signature protocol version (`>= 1`).
     pub signature_version: String,
-    /// The app owner's base64 signing public key, as `get_public_keys` returns
-    /// it.
-    pub signing_public_key: String,
+    /// Client application id of the connected app (optional on the wire).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_application_id: Option<String>,
+    /// User id of the app owner (optional on the wire).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_user_id: Option<String>,
 }
 
 /// The signature of an [`ActionSignature`].
+///
+/// For direct user actions, the four top-level fields are populated and
+/// `third_party_app_signature` is `None`. When a connected app signs an action
+/// on behalf of another account, all four top-level fields are empty (omitted
+/// in JSON) and `third_party_app_signature` carries the signature.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
 pub struct MessageEventSignature {
-    /// Base64 signature over the signed action payload.
+    /// Base64 signature over the signed action payload. Omitted when
+    /// `third_party_app_signature` is set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature: String,
-    /// Signature protocol version.
+    /// Signature protocol version. Omitted when `third_party_app_signature` is
+    /// set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature_version: String,
-    /// Version of the signing public key.
+    /// Version of the signing public key. Omitted when
+    /// `third_party_app_signature` is set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub public_key_version: String,
     /// The signer's base64 signing public key, as `get_public_keys` returns
-    /// it.
+    /// it. Omitted when `third_party_app_signature` is set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signing_public_key: String,
     /// Connected-app owner signature, present when a connected app signs the
-    /// action on behalf of `sender_id`.
+    /// action on behalf of `sender_id`. When set, all top-level signature
+    /// fields are omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub connected_app_signature: Option<ConnectedAppSignature>,
+    pub third_party_app_signature: Option<ThirdPartyAppSignature>,
 }
 
 impl MessageEventSignature {
@@ -146,13 +158,13 @@ impl MessageEventSignature {
             signature_version: signature_version.to_string(),
             public_key_version: public_key_version.to_string(),
             signing_public_key: base64_encode(signing_keypair.public.encoded()),
-            connected_app_signature: None,
+            third_party_app_signature: None,
         })
     }
 
     /// Sign `payload` at `signature_version` using a connected app owner's
-    /// signing key. Populates both the top-level signature fields (required by
-    /// `POST /2/chat/conversations/{id}/read`) and `connected_app_signature`.
+    /// signing key. All outer signature fields are left empty/omitted; the
+    /// signature material lives exclusively in `third_party_app_signature`.
     fn sign_as_connected_app_at(
         signing_key: &XChatPrivateKey,
         public_key_version: &str,
@@ -162,25 +174,17 @@ impl MessageEventSignature {
         signature_version: &str,
     ) -> Result<Self, SdkError> {
         let signature = KeyFactory::sign(signing_key, payload).map_err(SdkError::Crypto)?;
-        let signing_keypair = KeyFactory::get_keypair_from_private_key_bytes(
-            signing_key.encoded(),
-            KeypairPurpose::Signing,
-        )
-        .map_err(SdkError::Crypto)?;
-        let signature_b64 = STANDARD_NO_PAD.encode(&signature);
-        let signing_public_key_b64 = base64_encode(signing_keypair.public.encoded());
         Ok(Self {
-            signature: signature_b64.clone(),
-            signature_version: signature_version.to_string(),
-            public_key_version: public_key_version.to_string(),
-            signing_public_key: signing_public_key_b64.clone(),
-            connected_app_signature: Some(ConnectedAppSignature {
-                client_app_id: client_app_id.to_string(),
-                owner_id: owner_id.to_string(),
-                signature: signature_b64,
+            signature: String::new(),
+            signature_version: String::new(),
+            public_key_version: String::new(),
+            signing_public_key: String::new(),
+            third_party_app_signature: Some(ThirdPartyAppSignature {
+                signature: STANDARD_NO_PAD.encode(&signature),
                 public_key_version: public_key_version.to_string(),
                 signature_version: signature_version.to_string(),
-                signing_public_key: signing_public_key_b64,
+                client_application_id: Some(client_app_id.to_string()),
+                owner_user_id: Some(owner_id.to_string()),
             }),
         })
     }
@@ -482,8 +486,8 @@ pub(crate) fn sign_event(
 }
 
 /// Sign `detail` on behalf of `sender_id` using a connected app owner's
-/// signing key, populating both the top-level signature fields and
-/// `connected_app_signature`.
+/// signing key, leaving all outer signature fields empty/omitted and placing
+/// the signature exclusively in `third_party_app_signature`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sign_event_as_connected_app(
     signing_key: &XChatPrivateKey,

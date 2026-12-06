@@ -167,30 +167,28 @@ public final class Types {
     /**
      * Connected-app signature included on a {@link MessageEventSignature} in connected-app mode.
      */
-    public static final class ConnectedAppSignature {
-        /** Client application ID of the connected app. */
-        @JsonProperty("client_app_id")
-        public String clientAppId = "";
-
-        /** User ID of the account that owns the connected app. */
-        @JsonProperty("owner_id")
-        public String ownerId = "";
-
-        /** Base64 signature produced by the connected app owner. */
+    public static final class ThirdPartyAppSignature {
+        /** Base64 ECDSA signature produced by the connected app owner. */
         @JsonProperty("signature")
         public String signature = "";
 
-        /** Key version of the app owner's public key. */
+        /** Key version of the app owner's X Chat public key. */
         @JsonProperty("public_key_version")
         public String publicKeyVersion = "";
 
-        /** Signature version. */
+        /** Signature protocol version. */
         @JsonProperty("signature_version")
         public String signatureVersion = "";
 
-        /** Base64 signing public key of the app owner. */
-        @JsonProperty("signing_public_key")
-        public String signingPublicKey = "";
+        /** Client application ID of the connected app. */
+        @JsonProperty("client_application_id")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String clientApplicationId;
+
+        /** User ID of the account that owns the connected app. */
+        @JsonProperty("owner_user_id")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String ownerUserId;
     }
 
     /** A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid. */
@@ -204,28 +202,38 @@ public final class Types {
         public String reason = "";
     }
 
-    /** The signature of an {@link ActionSignature}. */
+    /**
+     * The signature of an {@link ActionSignature}.
+     *
+     * <p>For direct user actions, the top-level fields are populated and {@link #thirdPartyAppSignature}
+     * is null. In connected-app mode, all top-level fields are empty (omitted in JSON) and
+     * {@link #thirdPartyAppSignature} carries the signature.
+     */
     public static final class MessageEventSignature {
-        /** Base64 signature for this action. */
+        /** Base64 signature for this action (empty/omitted when {@link #thirdPartyAppSignature} is set). */
         @JsonProperty("signature")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
         public String signature = "";
 
-        /** Signature version. */
+        /** Signature version (empty/omitted when {@link #thirdPartyAppSignature} is set). */
         @JsonProperty("signature_version")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
         public String signatureVersion = "";
 
-        /** Key version of the signer's public key. */
+        /** Key version of the signer's public key (empty/omitted when {@link #thirdPartyAppSignature} is set). */
         @JsonProperty("public_key_version")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
         public String publicKeyVersion = "";
 
-        /** Base64 signing public key of the signer. */
+        /** Base64 signing public key of the signer (empty/omitted when {@link #thirdPartyAppSignature} is set). */
         @JsonProperty("signing_public_key")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
         public String signingPublicKey = "";
 
-        /** Present alongside the top-level fields when prepared in connected-app mode. */
-        @JsonProperty("connected_app_signature")
+        /** Present when prepared in connected-app mode (all top-level signature fields are omitted). */
+        @JsonProperty("third_party_app_signature")
         @JsonInclude(JsonInclude.Include.NON_NULL)
-        public ConnectedAppSignature connectedAppSignature;
+        public ThirdPartyAppSignature thirdPartyAppSignature;
     }
 
     /**

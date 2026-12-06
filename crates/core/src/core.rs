@@ -812,16 +812,14 @@ fn now_msec() -> i64 {
         .as_millis() as i64
 }
 /// The third-party app signature on `sig_data`, when the event carries no
-/// distinct direct sender signature of its own.
+/// direct sender signature of its own.
 pub(crate) fn active_third_party_app_signature(
     sig_data: &crate::thrift::event::MessageEventSignature,
 ) -> Option<&crate::thrift::event::ThirdPartyAppSignature> {
-    let app_sig = sig_data.third_party_app_signature.as_ref()?;
-    match sig_data.signature.as_deref().filter(|s| !s.is_empty()) {
-        None => Some(app_sig),
-        Some(direct) if app_sig.signature.as_deref() == Some(direct) => Some(app_sig),
-        Some(_) => None,
+    if sig_data.signature.as_deref().is_some_and(|s| !s.is_empty()) {
+        return None;
     }
+    sig_data.third_party_app_signature.as_ref()
 }
 
 /// Split a one-to-one conversation id (`userA:userB` or `userA-userB`) into its

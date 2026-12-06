@@ -611,13 +611,20 @@ class PublicKeyTest {
             assertEquals("5001-5002", readAction.restConversationId);
             assertEquals(1, readAction.requestBody.get("action_signatures").size());
             MessageEventSignature sig = readAction.actionSignatures.get(0).messageEventSignature;
-            assertNotNull(sig.connectedAppSignature);
-            assertEquals("app-1", sig.connectedAppSignature.clientAppId);
-            assertEquals(appOwner.userId, sig.connectedAppSignature.ownerId);
-            assertFalse(sig.connectedAppSignature.signature.isEmpty());
-            assertEquals(sig.connectedAppSignature.signature, sig.signature);
-            assertEquals(sig.connectedAppSignature.signatureVersion, sig.signatureVersion);
-            assertEquals(sig.connectedAppSignature.publicKeyVersion, sig.publicKeyVersion);
+            assertNotNull(sig.thirdPartyAppSignature);
+            assertEquals("app-1", sig.thirdPartyAppSignature.clientApplicationId);
+            assertEquals(appOwner.userId, sig.thirdPartyAppSignature.ownerUserId);
+            assertFalse(sig.thirdPartyAppSignature.signature.isEmpty());
+            assertFalse(sig.thirdPartyAppSignature.publicKeyVersion.isEmpty());
+            assertFalse(sig.thirdPartyAppSignature.signatureVersion.isEmpty());
+            assertTrue(sig.signature.isEmpty());
+            assertTrue(sig.signatureVersion.isEmpty());
+            assertTrue(sig.publicKeyVersion.isEmpty());
+            assertTrue(sig.signingPublicKey.isEmpty());
+            JsonNode bodySig = readAction.requestBody.get("action_signatures").get(0).get("message_event_signature");
+            assertEquals(1, bodySig.size());
+            assertTrue(bodySig.has("third_party_app_signature"));
+            assertFalse(bodySig.get("third_party_app_signature").has("signing_public_key"));
 
             // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
             // wrong sender on business path.

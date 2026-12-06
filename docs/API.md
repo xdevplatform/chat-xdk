@@ -2625,8 +2625,12 @@ automatically includes the app in `GET /2/users/{id}/public_keys`. Pass that
 response straight to the SDK as usual — the SDK verifies the app's keys and
 signatures for you.
 
-Only **non-self 1:1** conversations include connected apps; group conversations
-and self-DMs never do.
+Only **non-self 1:1** encrypted conversations support connected apps; group
+conversations, self-DMs, and unencrypted messages never do. In connected-app
+mode, this SDK supports signing 1:1 encrypted messages (messages, replies,
+forwards, reactions, and edits) and 1:1 read receipts, and rejects other
+`prepare_*` actions so a connected-app session never falls back to signing as
+the app owner.
 
 #### 1. Set up the connected app's session once
 

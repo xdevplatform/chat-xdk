@@ -156,31 +156,29 @@ namespace ChatXdk
     /// <summary>
     /// Connected-app signature included on a <see cref="MessageEventSignature"/> in connected-app mode.
     /// </summary>
-    public sealed class ConnectedAppSignature
+    public sealed class ThirdPartyAppSignature
     {
-        /// <summary>Client application ID of the connected app.</summary>
-        [JsonPropertyName("client_app_id")]
-        public string ClientAppId { get; init; } = "";
-
-        /// <summary>User ID of the account that owns the connected app.</summary>
-        [JsonPropertyName("owner_id")]
-        public string OwnerId { get; init; } = "";
-
-        /// <summary>Base64 signature produced by the connected app owner.</summary>
+        /// <summary>Base64 ECDSA signature produced by the connected app owner.</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
 
-        /// <summary>Key version of the app owner's public key.</summary>
+        /// <summary>Key version of the app owner's X Chat public key.</summary>
         [JsonPropertyName("public_key_version")]
         public string PublicKeyVersion { get; init; } = "";
 
-        /// <summary>Signature version.</summary>
+        /// <summary>Signature protocol version.</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>Base64 signing public key of the app owner.</summary>
-        [JsonPropertyName("signing_public_key")]
-        public string SigningPublicKey { get; init; } = "";
+        /// <summary>Client application ID of the connected app.</summary>
+        [JsonPropertyName("client_application_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ClientApplicationId { get; init; }
+
+        /// <summary>User ID of the account that owns the connected app.</summary>
+        [JsonPropertyName("owner_user_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? OwnerUserId { get; init; }
     }
 
     /// <summary>A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid.</summary>
@@ -195,29 +193,34 @@ namespace ChatXdk
         public string Reason { get; init; } = "";
     }
 
-    /// <summary>The signature of an <see cref="ActionSignature"/>.</summary>
+    /// <summary>
+    /// The signature of an <see cref="ActionSignature"/>.
+    /// For direct user actions, the top-level fields are populated and <see cref="ThirdPartyAppSignature"/>
+    /// is null. In connected-app mode, all top-level fields are empty (omitted in <see cref="PreparedAction.RequestBody"/>)
+    /// and <see cref="ThirdPartyAppSignature"/> carries the signature.
+    /// </summary>
     public sealed class MessageEventSignature
     {
-        /// <summary>Base64 signature for this action.</summary>
+        /// <summary>Base64 signature for this action (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
 
-        /// <summary>Signature version.</summary>
+        /// <summary>Signature version (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>Key version of the signer's public key.</summary>
+        /// <summary>Key version of the signer's public key (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
         [JsonPropertyName("public_key_version")]
         public string PublicKeyVersion { get; init; } = "";
 
-        /// <summary>Base64 signing public key of the signer.</summary>
+        /// <summary>Base64 signing public key of the signer (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
         [JsonPropertyName("signing_public_key")]
         public string SigningPublicKey { get; init; } = "";
 
-        /// <summary>Present alongside the top-level fields when prepared in connected-app mode.</summary>
-        [JsonPropertyName("connected_app_signature")]
+        /// <summary>Present when prepared in connected-app mode (all top-level signature fields are omitted in RequestBody).</summary>
+        [JsonPropertyName("third_party_app_signature")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public ConnectedAppSignature? ConnectedAppSignature { get; init; }
+        public ThirdPartyAppSignature? ThirdPartyAppSignature { get; init; }
     }
 
     /// <summary>

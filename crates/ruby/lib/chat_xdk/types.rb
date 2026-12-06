@@ -221,46 +221,43 @@ module ChatXdk
   end
 
   # Connected-app signature included on a {MessageEventSignature} in connected-app mode.
-  class ConnectedAppSignature
-    attr_reader :client_app_id, :owner_id, :signature, :public_key_version,
-                :signature_version, :signing_public_key
+  class ThirdPartyAppSignature
+    attr_reader :signature, :public_key_version, :signature_version,
+                :client_application_id, :owner_user_id
 
     def initialize(
-      client_app_id:,
-      owner_id:,
       signature:,
       public_key_version:,
       signature_version:,
-      signing_public_key: ""
+      client_application_id: nil,
+      owner_user_id: nil
     )
-      @client_app_id = client_app_id
-      @owner_id = owner_id
       @signature = signature
       @public_key_version = public_key_version
       @signature_version = signature_version
-      @signing_public_key = signing_public_key
+      @client_application_id = client_application_id
+      @owner_user_id = owner_user_id
     end
 
     def self.from_h(hash)
       new(
-        client_app_id: hash["client_app_id"].to_s,
-        owner_id: hash["owner_id"].to_s,
         signature: hash["signature"].to_s,
         public_key_version: hash["public_key_version"].to_s,
         signature_version: hash["signature_version"].to_s,
-        signing_public_key: hash["signing_public_key"].to_s
+        client_application_id: hash["client_application_id"]&.to_s,
+        owner_user_id: hash["owner_user_id"]&.to_s
       )
     end
 
     def to_h
-      {
-        "client_app_id" => @client_app_id,
-        "owner_id" => @owner_id,
+      h = {
         "signature" => @signature,
         "public_key_version" => @public_key_version,
-        "signature_version" => @signature_version,
-        "signing_public_key" => @signing_public_key
+        "signature_version" => @signature_version
       }
+      h["client_application_id"] = @client_application_id unless @client_application_id.nil?
+      h["owner_user_id"] = @owner_user_id unless @owner_user_id.nil?
+      h
     end
 
     def to_json(*args)
@@ -300,41 +297,40 @@ module ChatXdk
   # The signature of an {ActionSignature}.
   class MessageEventSignature
     attr_reader :signature, :signature_version, :public_key_version, :signing_public_key,
-                :connected_app_signature
+                :third_party_app_signature
 
     def initialize(
-      signature:,
-      signature_version:,
-      public_key_version:,
-      signing_public_key:,
-      connected_app_signature: nil
+      signature: "",
+      signature_version: "",
+      public_key_version: "",
+      signing_public_key: "",
+      third_party_app_signature: nil
     )
       @signature = signature
       @signature_version = signature_version
       @public_key_version = public_key_version
       @signing_public_key = signing_public_key
-      @connected_app_signature = connected_app_signature
+      @third_party_app_signature = third_party_app_signature
     end
 
     def self.from_h(hash)
-      raw_app = hash["connected_app_signature"]
+      raw_app = hash["third_party_app_signature"]
       new(
         signature: hash["signature"].to_s,
         signature_version: hash["signature_version"].to_s,
         public_key_version: hash["public_key_version"].to_s,
         signing_public_key: hash["signing_public_key"].to_s,
-        connected_app_signature: raw_app.nil? ? nil : ConnectedAppSignature.from_h(raw_app)
+        third_party_app_signature: raw_app.nil? ? nil : ThirdPartyAppSignature.from_h(raw_app)
       )
     end
 
     def to_h
-      h = {
-        "signature" => @signature,
-        "signature_version" => @signature_version,
-        "public_key_version" => @public_key_version,
-        "signing_public_key" => @signing_public_key
-      }
-      h["connected_app_signature"] = @connected_app_signature.to_h unless @connected_app_signature.nil?
+      h = {}
+      h["signature"] = @signature unless @signature.nil? || @signature.empty?
+      h["signature_version"] = @signature_version unless @signature_version.nil? || @signature_version.empty?
+      h["public_key_version"] = @public_key_version unless @public_key_version.nil? || @public_key_version.empty?
+      h["signing_public_key"] = @signing_public_key unless @signing_public_key.nil? || @signing_public_key.empty?
+      h["third_party_app_signature"] = @third_party_app_signature.to_h unless @third_party_app_signature.nil?
       h
     end
 

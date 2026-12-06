@@ -1509,26 +1509,23 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     );
     let read_sig = &read_action["action_signatures"][0]["message_event_signature"];
     assert_eq!(
-        read_sig["connected_app_signature"]["client_app_id"],
-        "app-1"
+        read_sig
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec!["third_party_app_signature".to_string()]
     );
-    assert_eq!(read_sig["connected_app_signature"]["owner_id"], "9001");
-    assert!(!read_sig["connected_app_signature"]["signature"]
-        .as_str()
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        read_sig["signature"],
-        read_sig["connected_app_signature"]["signature"]
-    );
-    assert_eq!(
-        read_sig["signature_version"],
-        read_sig["connected_app_signature"]["signature_version"]
-    );
-    assert_eq!(
-        read_sig["public_key_version"],
-        read_sig["connected_app_signature"]["public_key_version"]
-    );
+    let tp = &read_sig["third_party_app_signature"];
+    assert_eq!(tp["client_application_id"], "app-1");
+    assert_eq!(tp["owner_user_id"], "9001");
+    assert!(!tp["signature"].as_str().unwrap().is_empty());
+    assert!(!tp["signature_version"].as_str().unwrap().is_empty());
+    assert!(!tp["public_key_version"].as_str().unwrap().is_empty());
+    assert!(tp.get("signing_public_key").is_none());
+    let body_sig = &read_action["request_body"]["action_signatures"][0]["message_event_signature"];
+    assert_eq!(body_sig, read_sig);
 
     // 6. Broken connected app entry is skipped and reported in skipped_connected_apps.
     let mut bad_app = app_json.clone();

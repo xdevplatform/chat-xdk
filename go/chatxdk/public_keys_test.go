@@ -720,11 +720,29 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("unexpected read RestConversationID %q", readAction.RestConversationID)
 	}
 	sig := readAction.ActionSignatures[0].MessageEventSignature
-	if sig.ConnectedAppSignature == nil || sig.ConnectedAppSignature.ClientAppID != "app-1" || sig.ConnectedAppSignature.OwnerID != appOwner.userID || sig.ConnectedAppSignature.Signature == "" {
-		t.Fatalf("unexpected ConnectedAppSignature: %+v", sig.ConnectedAppSignature)
+	if sig.ThirdPartyAppSignature == nil || sig.ThirdPartyAppSignature.ClientApplicationID != "app-1" || sig.ThirdPartyAppSignature.OwnerUserID != appOwner.userID || sig.ThirdPartyAppSignature.Signature == "" || sig.ThirdPartyAppSignature.PublicKeyVersion == "" || sig.ThirdPartyAppSignature.SignatureVersion == "" {
+		t.Fatalf("unexpected ThirdPartyAppSignature: %+v", sig.ThirdPartyAppSignature)
 	}
-	if sig.Signature != sig.ConnectedAppSignature.Signature || sig.SignatureVersion != sig.ConnectedAppSignature.SignatureVersion || sig.PublicKeyVersion != sig.ConnectedAppSignature.PublicKeyVersion {
-		t.Fatalf("expected valid top-level signature fields alongside ConnectedAppSignature, got %+v", sig)
+	if sig.Signature != "" || sig.SignatureVersion != "" || sig.PublicKeyVersion != "" || sig.SigningPublicKey != "" {
+		t.Fatalf("expected empty top-level signature fields in connected-app mode, got %+v", sig)
+	}
+	var readBody struct {
+		ActionSignatures []struct {
+			MessageEventSignature map[string]any `json:"message_event_signature"`
+		} `json:"action_signatures"`
+	}
+	if err := json.Unmarshal(readAction.RequestBody, &readBody); err != nil {
+		t.Fatalf("unmarshal read RequestBody: %v", err)
+	}
+	if len(readBody.ActionSignatures) != 1 || len(readBody.ActionSignatures[0].MessageEventSignature) != 1 {
+		t.Fatalf("expected only third_party_app_signature in RequestBody, got %+v", readBody.ActionSignatures)
+	}
+	tpMap, ok := readBody.ActionSignatures[0].MessageEventSignature["third_party_app_signature"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing third_party_app_signature in RequestBody: %+v", readBody.ActionSignatures[0].MessageEventSignature)
+	}
+	if _, hasKey := tpMap["signing_public_key"]; hasKey {
+		t.Fatalf("signing_public_key must not be sent on third_party_app_signature: %+v", tpMap)
 	}
 
 	// Misuse cases: non-participant, participant who doesn't list app, owner as sender,

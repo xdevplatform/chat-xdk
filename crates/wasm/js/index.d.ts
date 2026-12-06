@@ -82,19 +82,17 @@ export interface ActionSignature {
 }
 
 /** Connected-app signature included on an ActionSignature prepared in connected-app mode. */
-export interface ConnectedAppSignature {
-  /** Client application ID of the connected app. */
-  clientAppId: string;
-  /** User ID of the account that owns the connected app. */
-  ownerId: string;
-  /** Base64 signature produced by the connected app owner. */
+export interface ThirdPartyAppSignature {
+  /** Base64 ECDSA signature produced by the connected app owner. */
   signature: string;
-  /** Key version of the app owner's public key. */
+  /** Key version of the app owner's X Chat public key. */
   publicKeyVersion: string;
-  /** Signature version. */
+  /** Signature protocol version. */
   signatureVersion: string;
-  /** Base64 signing public key of the app owner. */
-  signingPublicKey: string;
+  /** Client application ID of the connected app. */
+  clientApplicationId?: string | null;
+  /** User ID of the account that owns the connected app. */
+  ownerUserId?: string | null;
 }
 
 /** A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid. */
@@ -105,18 +103,25 @@ export interface SkippedConnectedApp {
   reason: string;
 }
 
-/** The signature of an ActionSignature. */
+/**
+ * The signature of an ActionSignature.
+ *
+ * For direct user actions, the top-level signature fields are populated and
+ * `thirdPartyAppSignature` is omitted. In connected-app mode, all top-level
+ * signature fields are omitted and `thirdPartyAppSignature` carries the
+ * signature.
+ */
 export interface MessageEventSignature {
-  /** Base64 signature for this action. */
-  signature: string;
-  /** Signature version. */
-  signatureVersion: string;
-  /** Key version of the signer's public key. */
-  publicKeyVersion: string;
-  /** Base64 signing public key of the signer. */
-  signingPublicKey: string;
-  /** Present alongside the top-level fields when prepared in connected-app mode. */
-  connectedAppSignature?: ConnectedAppSignature | null;
+  /** Base64 signature for this action (omitted when `thirdPartyAppSignature` is set). */
+  signature?: string;
+  /** Signature version (omitted when `thirdPartyAppSignature` is set). */
+  signatureVersion?: string;
+  /** Key version of the signer's public key (omitted when `thirdPartyAppSignature` is set). */
+  publicKeyVersion?: string;
+  /** Base64 signing public key of the signer (omitted when `thirdPartyAppSignature` is set). */
+  signingPublicKey?: string;
+  /** Present when prepared in connected-app mode (all top-level signature fields are omitted). */
+  thirdPartyAppSignature?: ThirdPartyAppSignature | null;
 }
 
 /**

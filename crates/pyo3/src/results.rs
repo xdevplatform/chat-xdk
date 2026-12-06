@@ -143,19 +143,30 @@ pub(crate) fn action_signature_to_pydict<'py>(
     )?;
     let signed = &sig.message_event_signature;
     let message_event_signature = pyo3::types::PyDict::new(py);
-    message_event_signature.set_item("signature", &signed.signature)?;
-    message_event_signature.set_item("signature_version", &signed.signature_version)?;
-    message_event_signature.set_item("public_key_version", &signed.public_key_version)?;
-    message_event_signature.set_item("signing_public_key", &signed.signing_public_key)?;
-    if let Some(app_sig) = &signed.connected_app_signature {
+    if !signed.signature.is_empty() {
+        message_event_signature.set_item("signature", &signed.signature)?;
+    }
+    if !signed.signature_version.is_empty() {
+        message_event_signature.set_item("signature_version", &signed.signature_version)?;
+    }
+    if !signed.public_key_version.is_empty() {
+        message_event_signature.set_item("public_key_version", &signed.public_key_version)?;
+    }
+    if !signed.signing_public_key.is_empty() {
+        message_event_signature.set_item("signing_public_key", &signed.signing_public_key)?;
+    }
+    if let Some(app_sig) = &signed.third_party_app_signature {
         let app_dict = pyo3::types::PyDict::new(py);
-        app_dict.set_item("client_app_id", &app_sig.client_app_id)?;
-        app_dict.set_item("owner_id", &app_sig.owner_id)?;
         app_dict.set_item("signature", &app_sig.signature)?;
         app_dict.set_item("public_key_version", &app_sig.public_key_version)?;
         app_dict.set_item("signature_version", &app_sig.signature_version)?;
-        app_dict.set_item("signing_public_key", &app_sig.signing_public_key)?;
-        message_event_signature.set_item("connected_app_signature", app_dict)?;
+        if let Some(app_id) = &app_sig.client_application_id {
+            app_dict.set_item("client_application_id", app_id)?;
+        }
+        if let Some(owner_id) = &app_sig.owner_user_id {
+            app_dict.set_item("owner_user_id", owner_id)?;
+        }
+        message_event_signature.set_item("third_party_app_signature", app_dict)?;
     }
     dict.set_item("message_event_signature", message_event_signature)?;
     Ok(dict)

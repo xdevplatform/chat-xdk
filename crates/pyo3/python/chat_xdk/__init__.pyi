@@ -133,15 +133,14 @@ class SkippedConnectedApp(TypedDict):
     client_app_id: str
     reason: str
 
-class ConnectedAppSignature(TypedDict):
+class ThirdPartyAppSignature(TypedDict, total=False):
     """Connected-app signature included on a signed action in connected-app mode."""
 
-    client_app_id: str
-    owner_id: str
     signature: str
     public_key_version: str
     signature_version: str
-    signing_public_key: str
+    client_application_id: str
+    owner_user_id: str
 
 class SigningKeyEntry(TypedDict, total=False):
     """A participant's signing key, as ``GET /2/users/:id/public_keys``
@@ -374,7 +373,7 @@ class MessageEventSignature(TypedDict, total=False):
     signature_version: str
     public_key_version: str
     signing_public_key: str
-    connected_app_signature: ConnectedAppSignature
+    third_party_app_signature: ThirdPartyAppSignature
 
 class ActionSignature(TypedDict):
     """A signed action, ready to send in a request's ``action_signatures``."""
