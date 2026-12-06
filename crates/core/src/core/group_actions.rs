@@ -73,6 +73,7 @@ impl ChatCore {
         sender_id: Option<&str>,
         signing_key_version: Option<&str>,
     ) -> Result<ActionCtx, SdkError> {
+        self.reject_if_connected_app_mode("This prepare action")?;
         if conversation_id.is_empty() {
             return Err(SdkError::InvalidInput(
                 "conversation_id is empty: pass the conversation this action belongs to".into(),

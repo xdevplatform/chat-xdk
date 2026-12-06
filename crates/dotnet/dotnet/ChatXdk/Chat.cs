@@ -2017,6 +2017,7 @@ namespace ChatXdk
             {
                 ["conversation_id"] = p.ConversationId,
                 ["requesting_user_id"] = p.RequestingUserId,
+                ["token"] = p.Token,
             }, p.SenderId, p.SigningKeyVersion);
         }
 

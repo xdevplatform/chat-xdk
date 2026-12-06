@@ -886,6 +886,7 @@ class GroupInviteDisableParams:
 class GroupJoinRequestParams:
     conversation_id: str
     requesting_user_id: Optional[str]
+    token: Optional[str]
     sender_id: Optional[str]
     signing_key_version: Optional[str]
     def __init__(
@@ -893,6 +894,7 @@ class GroupJoinRequestParams:
         conversation_id: str,
         *,
         requesting_user_id: Optional[str] = None,
+        token: Optional[str] = None,
         sender_id: Optional[str] = None,
         signing_key_version: Optional[str] = None,
     ) -> None: ...

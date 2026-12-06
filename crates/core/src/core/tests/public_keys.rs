@@ -6,9 +6,11 @@ use super::key_change_signers::{message_texts, recipient, Group, ENFORCED_SEQUEN
 use super::*;
 use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use crate::params::{
-    ConversationMuteParams, GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
-    GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
-    GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams, ScreenCaptureParams,
+    ConversationArchiveParams, ConversationMuteParams, GroupAdminsAddParams,
+    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
 };
 use std::sync::{Arc, Mutex};
 
@@ -1795,6 +1797,227 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         Some("5001")
     );
     assert_eq!(*calls.lock().unwrap(), [["5001", "5002"]]);
+
+    // 10. Explicit sender_id override who is a participant of the 1:1 (and differs
+    //     from the app owner) but does NOT list the app is rejected.
+    let err = hook_app
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "customer does not list app")
+                .with_sender_id(&customer.user_id)
+                .with_conversation_key(ckey.to_bytes().to_vec(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(
+        err.to_string().contains("does not list connected app"),
+        "{err}"
+    );
+
+    // 11. Unsupported actions in connected-app mode throw InvalidInput instead of
+    //     falling back to signing as the app owner.
+    let ckey_vec = ckey.to_bytes().to_vec();
+    let unsupported: Vec<(&str, SdkError)> = vec![
+        (
+            "prepare_message_delete",
+            app_owner
+                .core
+                .prepare_message_delete(&MessageDeleteParams::new(&cid, vec!["10".into()], true))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_conversation_key_change",
+            app_owner
+                .core
+                .prepare_conversation_key_change_with_version(
+                    &ConversationKeyChangeParams::new(vec![
+                        recipient(&customer),
+                        recipient(&business),
+                    ]),
+                    "4701",
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_create",
+            app_owner
+                .core
+                .prepare_group_create_with_version(
+                    &GroupCreateParams::new(
+                        vec![recipient(&customer), recipient(&business)],
+                        "g999",
+                        vec!["5001".into(), "5002".into()],
+                        vec!["5001".into()],
+                    ),
+                    "4702",
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_members_change",
+            app_owner
+                .core
+                .prepare_group_members_change_with_version(
+                    &GroupMembersChangeParams::new(
+                        vec![recipient(&customer), recipient(&business)],
+                        "g999",
+                        vec!["5002".into()],
+                        vec!["5001".into()],
+                        vec!["5001".into()],
+                        vec![],
+                    ),
+                    "4703",
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_members_remove",
+            app_owner
+                .core
+                .prepare_group_members_remove_with_version(
+                    &GroupMembersRemoveParams::new(
+                        vec![recipient(&business)],
+                        "g999",
+                        vec!["5002".into()],
+                    ),
+                    "4704",
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_leave",
+            app_owner
+                .core
+                .prepare_group_leave(&GroupLeaveParams::new("g999"))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_title_change",
+            app_owner
+                .core
+                .prepare_group_title_change(
+                    &GroupTitleChangeParams::new("g999", "T")
+                        .with_conversation_key(ckey_vec.clone(), "4601"),
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_avatar_change",
+            app_owner
+                .core
+                .prepare_group_avatar_change(&GroupAvatarChangeParams::new(
+                    "g999",
+                    "https://example.com/a.png",
+                    "4601",
+                ))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_description_change",
+            app_owner
+                .core
+                .prepare_group_description_change(
+                    &GroupDescriptionChangeParams::new("g999", "D")
+                        .with_conversation_key(ckey_vec, "4601"),
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_admins_add",
+            app_owner
+                .core
+                .prepare_group_admins_add(&GroupAdminsAddParams::new("g999", vec!["5002".into()]))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_admins_remove",
+            app_owner
+                .core
+                .prepare_group_admins_remove(&GroupAdminsRemoveParams::new(
+                    "g999",
+                    vec!["5002".into()],
+                ))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_invite_enable",
+            app_owner
+                .core
+                .prepare_group_invite_enable(&GroupInviteEnableParams::new(
+                    "g999",
+                    "https://x.com/i/chat/group_join/g999/abcdefghij",
+                ))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_invite_disable",
+            app_owner
+                .core
+                .prepare_group_invite_disable(&GroupInviteDisableParams::new("g999"))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_join_request",
+            app_owner
+                .core
+                .prepare_group_join_request(&GroupJoinRequestParams::new("g999"))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_group_join_reject",
+            app_owner
+                .core
+                .prepare_group_join_reject(&GroupJoinRejectParams::new("g999", vec!["5002".into()]))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_message_ttl_change",
+            app_owner
+                .core
+                .prepare_message_ttl_change(&MessageTtlChangeParams::new("g999", 60_000))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_message_ttl_remove",
+            app_owner
+                .core
+                .prepare_message_ttl_remove(&MessageTtlRemoveParams::new("g999"))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_conversation_mute",
+            app_owner
+                .core
+                .prepare_conversation_mute(&ConversationMuteParams::new(&cid, true))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_screen_capture",
+            app_owner
+                .core
+                .prepare_screen_capture(&ScreenCaptureParams::new(
+                    "g999",
+                    ScreenCaptureChange::BlockingEnabled,
+                ))
+                .unwrap_err(),
+        ),
+        (
+            "prepare_conversation_archive",
+            app_owner
+                .core
+                .prepare_conversation_archive(&ConversationArchiveParams::new(&cid, true))
+                .unwrap_err(),
+        ),
+    ];
+    for (name, err) in unsupported {
+        assert!(
+            matches!(err, SdkError::InvalidInput(_))
+                && err
+                    .to_string()
+                    .contains("not supported in connected-app mode"),
+            "{name}: got {err:?}"
+        );
+    }
 }
 
 #[test]
@@ -2009,6 +2232,20 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
         .unwrap();
     assert_eq!(inv_off.rest_conversation_id, group_id);
     assert!(inv_off.request_body["action_signatures"].is_array());
+
+    let join_with_token = admin
+        .core
+        .prepare_group_join_request(&GroupJoinRequestParams::new(group_id).with_token("AbCdEf1234"))
+        .unwrap();
+    assert_eq!(join_with_token.rest_conversation_id, group_id);
+    assert_eq!(join_with_token.request_body["token"], "AbCdEf1234");
+    assert!(join_with_token.request_body["action_signatures"].is_array());
+
+    let join_no_token = admin
+        .core
+        .prepare_group_join_request(&GroupJoinRequestParams::new(group_id))
+        .unwrap();
+    assert!(join_no_token.request_body.get("token").is_none());
 
     let mute = admin
         .core

@@ -485,6 +485,19 @@ class PublicKeyTest < Minitest::Test
       assert_equal sig.connected_app_signature.signature_version, sig.signature_version
       assert_equal sig.connected_app_signature.public_key_version, sig.public_key_version
 
+      unauth_err = assert_raises(ChatXdk::InvalidInputError) do
+        app_owner.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: rotated.conversation_id,
+            text: "bad",
+            sender_id: admin.user_id,
+            conversation_key: ckey,
+            conversation_key_version: rotated.conversation_key_version
+          )
+        )
+      end
+      assert_equal :invalid_input, unauth_err.kind
+
       group_err = assert_raises(ChatXdk::InvalidInputError) do
         app_owner.chat.encrypt_message(
           ChatXdk::EncryptMessageParams.new(
@@ -496,6 +509,20 @@ class PublicKeyTest < Minitest::Test
         )
       end
       assert_equal :invalid_input, group_err.kind
+
+      [
+        -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)) },
+        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])) },
+        -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)) }
+      ].each do |call|
+        err = assert_raises(ChatXdk::InvalidInputError, &call)
+        assert_equal :invalid_input, err.kind
+      end
+
+      join_action = admin.chat.prepare_group_join_request(
+        ChatXdk::GroupJoinRequestParams.new(conversation_id: GROUP, token: "AbCdEf1234")
+      )
+      assert_equal "AbCdEf1234", join_action.request_body["token"]
 
       wrong_business = assert_raises(ChatXdk::InvalidInputError) do
         admin.chat.encrypt_message(

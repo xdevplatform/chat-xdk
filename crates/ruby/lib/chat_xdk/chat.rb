@@ -736,6 +736,7 @@ module ChatXdk
       require_params!(params, GroupJoinRequestParams)
       doc = { "conversation_id" => params.conversation_id }
       doc["requesting_user_id"] = params.requesting_user_id unless params.requesting_user_id.nil?
+      doc["token"] = params.token unless params.token.nil?
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_group_join_request)
     end

@@ -482,8 +482,8 @@ pub(crate) fn sign_event(
 }
 
 /// Sign `detail` on behalf of `sender_id` using a connected app owner's
-/// signing key, placing the signature in `connected_app_signature` and leaving
-/// the direct sender signature empty.
+/// signing key, populating both the top-level signature fields and
+/// `connected_app_signature`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sign_event_as_connected_app(
     signing_key: &XChatPrivateKey,

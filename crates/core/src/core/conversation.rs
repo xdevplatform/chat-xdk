@@ -331,6 +331,7 @@ impl ChatCore {
         params: &ConversationKeyChangeParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
+        self.reject_if_connected_app_mode("prepare_conversation_key_change")?;
         let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
@@ -562,6 +563,7 @@ impl ChatCore {
         params: &GroupCreateParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
+        self.reject_if_connected_app_mode("prepare_group_create")?;
         let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
@@ -697,6 +699,7 @@ impl ChatCore {
         params: &GroupMembersChangeParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
+        self.reject_if_connected_app_mode("prepare_group_members_change")?;
         let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;

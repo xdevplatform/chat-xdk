@@ -139,7 +139,7 @@ impl ChatCore {
     /// not returned again for [`PUBLIC_KEYS_RETRY_MS`] while the store still
     /// has no key for that user.
     pub fn missing_public_keys_for(&self, call: KeyChangeCall<'_>) -> Vec<String> {
-        if !call.public_keys().is_empty() {
+        if self.client_app_id().is_some() || !call.public_keys().is_empty() {
             return Vec::new();
         }
         let members = self.key_change_members(call);

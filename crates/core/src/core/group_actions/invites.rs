@@ -116,8 +116,16 @@ impl ChatCore {
                 requesting_user_id: Some(requesting),
             })),
         )?;
-        let request_body = action_signatures_only_body(&signature);
-        Ok(one_action(&ctx.conversation_id, signature, request_body))
+        let mut body = serde_json::Map::new();
+        if let Some(token) = params.token.as_deref().filter(|t| !t.is_empty()) {
+            body.insert("token".into(), serde_json::json!(token));
+        }
+        body.insert("action_signatures".into(), serde_json::json!([&signature]));
+        Ok(one_action(
+            &ctx.conversation_id,
+            signature,
+            serde_json::Value::Object(body),
+        ))
     }
 
     /// Sign rejecting group join requests.

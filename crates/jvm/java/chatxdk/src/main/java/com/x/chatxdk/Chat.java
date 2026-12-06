@@ -2155,6 +2155,9 @@ public final class Chat implements AutoCloseable {
         if (p.requestingUserId != null) {
             n.put("requesting_user_id", p.requestingUserId);
         }
+        if (p.token != null) {
+            n.put("token", p.token);
+        }
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         return ChatJson.MAPPER.writeValueAsString(n);
     }

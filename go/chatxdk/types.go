@@ -1050,10 +1050,12 @@ type GroupInviteDisableParams struct {
 }
 
 // GroupJoinRequestParams are the parameters for PrepareGroupJoinRequest.
-// An empty RequestingUserID uses the sender. An invite token is not signed.
+// An empty RequestingUserID uses the sender. Set Token so RequestBody is ready
+// to POST as is; the token is not signed.
 type GroupJoinRequestParams struct {
 	ConversationID    string `json:"conversation_id"`
 	RequestingUserID  string `json:"requesting_user_id,omitempty"`
+	Token             string `json:"token,omitempty"`
 	SenderID          string `json:"sender_id,omitempty"`
 	SigningKeyVersion string `json:"signing_key_version,omitempty"`
 }
@@ -1262,8 +1264,8 @@ type MessageEventSignature struct {
 	// SigningPublicKey is the signer's base64 signing public key, as
 	// GetPublicKeys returns it.
 	SigningPublicKey string `json:"signing_public_key"`
-	// ConnectedAppSignature is set instead of the direct fields when signing
-	// as a connected app.
+	// ConnectedAppSignature is present alongside the top-level fields when
+	// prepared in connected-app mode.
 	ConnectedAppSignature *ConnectedAppSignature `json:"connected_app_signature,omitempty"`
 }
 

@@ -534,9 +534,11 @@ class TestPreparePublicKeys(_PublicKeysTest):
         self.assertEqual(sig["signature_version"], sig["connected_app_signature"]["signature_version"])
         self.assertEqual(sig["public_key_version"], sig["connected_app_signature"]["public_key_version"])
 
-        # Misuse cases: non-participant, owner as sender_id, group, self-DM, both listed, business-key wrong sender.
+        # Misuse cases: non-participant, participant who doesn't list app, owner as sender_id,
+        # group, self-DM, unsupported prepare actions, both listed, business-key wrong sender.
         for cid, sid in [
             (rotated["conversation_id"], "8888"),
+            (rotated["conversation_id"], admin.user_id),
             (rotated["conversation_id"], app_owner.user_id),
             (GROUP, None),
             ("5002:5002", None),
@@ -551,6 +553,28 @@ class TestPreparePublicKeys(_PublicKeysTest):
                         conversation_key_version=rotated["conversation_key_version"],
                     )
                 )
+
+        for unsupported in [
+            lambda: app_owner.chat.prepare_message_delete(
+                chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
+            ),
+            lambda: app_owner.chat.prepare_conversation_key_change(
+                chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
+            ),
+            lambda: app_owner.chat.prepare_group_create(
+                chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+            ),
+            lambda: app_owner.chat.prepare_conversation_archive(
+                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+            ),
+        ]:
+            with self.assertRaises(chat_xdk.InvalidInputError):
+                unsupported()
+
+        join_req = admin.chat.prepare_group_join_request(
+            chat_xdk.GroupJoinRequestParams(GROUP, token="AbCdEf1234")
+        )
+        self.assertEqual(join_req["request_body"]["token"], "AbCdEf1234")
 
         app_owner.chat.add_public_keys({admin.user_id: [{**_record(admin), "connected_apps": [app]}]})
         with self.assertRaises(chat_xdk.InvalidInputError):

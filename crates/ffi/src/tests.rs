@@ -1553,6 +1553,73 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         .unwrap()
         .is_empty());
 
+    // 7. Participant sender_id who does not list the app is rejected, and
+    //    unsupported actions in connected-app mode fail with invalid_input.
+    let unauth_sender = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "text": "admin does not list app",
+        "sender_id": "5001",
+        "conversation_key": dec,
+        "conversation_key_version": rotated["conversation_key_version"],
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_encrypt_message(app_owner, unauth_sender.as_ptr()))["kind"],
+        "invalid_input"
+    );
+
+    let del_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "sequence_ids": ["10"],
+        "delete_for_all": true,
+    })
+    .to_string());
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_message_delete(
+            app_owner,
+            del_params.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    assert_eq!(
+        error(chat_xdk_prepare_conversation_key_change(
+            app_owner,
+            slim.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_group_create(
+            app_owner,
+            create.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    let archive_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "archived": true,
+    })
+    .to_string());
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_conversation_archive(
+            app_owner,
+            archive_params.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+
+    // 8. prepare_group_join_request with token includes token in request_body.
+    let join_params = c(&serde_json::json!({
+        "conversation_id": "g1",
+        "token": "AbCdEf1234",
+    })
+    .to_string());
+    let join_res = document(prepare::chat_xdk_prepare_group_join_request(
+        admin,
+        join_params.as_ptr(),
+    ));
+    assert_eq!(join_res["request_body"]["token"], "AbCdEf1234");
+
     for chat in [fresh, admin, member, app_owner] {
         chat_xdk_free(chat);
     }

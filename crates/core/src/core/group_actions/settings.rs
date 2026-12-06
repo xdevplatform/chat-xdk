@@ -83,6 +83,7 @@ impl ChatCore {
         &self,
         params: &ConversationMuteParams,
     ) -> Result<PreparedAction, SdkError> {
+        self.reject_if_connected_app_mode("prepare_conversation_mute")?;
         if params.conversation_id.is_empty() {
             return Err(SdkError::InvalidInput(
                 "conversation_id is empty: pass the conversation this action belongs to".into(),

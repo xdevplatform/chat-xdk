@@ -619,13 +619,40 @@ class PublicKeyTest {
             assertEquals(sig.connectedAppSignature.signatureVersion, sig.signatureVersion);
             assertEquals(sig.connectedAppSignature.publicKeyVersion, sig.publicKeyVersion);
 
-            // Misuse cases: group, self-DM, non-participant, owner as sender, wrong sender on business path.
+            // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
+            // wrong sender on business path.
+            EncryptMessageParams unauthSender = new EncryptMessageParams(rotated.conversationId, "bad");
+            unauthSender.senderId = admin.userId;
+            unauthSender.conversationKey = ckey;
+            unauthSender.conversationKeyVersion = rotated.conversationKeyVersion;
+            assertEquals(
+                    ChatXdkException.Kind.INVALID_INPUT,
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.encryptMessage(unauthSender)).getKind());
+
             EncryptMessageParams groupParams = new EncryptMessageParams(GROUP, "bad");
             groupParams.conversationKey = ckey;
             groupParams.conversationKeyVersion = rotated.conversationKeyVersion;
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.encryptMessage(groupParams)).getKind());
+
+            assertEquals(
+                    ChatXdkException.Kind.INVALID_INPUT,
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
+                            new MessageDeleteParams(rotated.conversationId, listOf("10"), true))).getKind());
+            assertEquals(
+                    ChatXdkException.Kind.INVALID_INPUT,
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(
+                            new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)))).getKind());
+            assertEquals(
+                    ChatXdkException.Kind.INVALID_INPUT,
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationArchive(
+                            new ConversationArchiveParams(rotated.conversationId, true))).getKind());
+
+            GroupJoinRequestParams joinParams = new GroupJoinRequestParams(GROUP);
+            joinParams.token = "AbCdEf1234";
+            PreparedAction joinAction = admin.chat.prepareGroupJoinRequest(joinParams);
+            assertEquals("AbCdEf1234", joinAction.requestBody.get("token").asText());
 
             EncryptMessageParams wrongBusiness = new EncryptMessageParams("5002:5003", "not my chat");
             wrongBusiness.conversationKey = ckey;

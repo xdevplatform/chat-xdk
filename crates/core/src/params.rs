@@ -2034,8 +2034,9 @@ impl GroupInviteDisableParams {
 
 /// Parameters for [`crate::ChatCore::prepare_group_join_request`].
 ///
-/// `requesting_user_id` defaults to the sender when unset or empty. The
-/// invite token a request carries is not part of the signature.
+/// `requesting_user_id` defaults to the sender when unset or empty. Pass the
+/// group's invite `token` so `request_body` is ready to POST directly; the
+/// token is not part of the signature.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct GroupJoinRequestParams {
@@ -2043,6 +2044,9 @@ pub struct GroupJoinRequestParams {
     pub conversation_id: String,
     /// User ID asking to join. The sender when unset.
     pub requesting_user_id: Option<String>,
+    /// Optional 10-character invite token from the group's invite link.
+    /// Included in `request_body` when set so the body can be POSTed as is.
+    pub token: Option<String>,
     /// User ID of the sender signing the request; resolves from the session
     /// identity when unset.
     pub sender_id: Option<String>,
@@ -2057,6 +2061,7 @@ impl GroupJoinRequestParams {
         Self {
             conversation_id: conversation_id.into(),
             requesting_user_id: None,
+            token: None,
             sender_id: None,
             signing_key_version: None,
         }
@@ -2065,6 +2070,12 @@ impl GroupJoinRequestParams {
     /// Set the user asking to join.
     pub fn with_requesting_user_id(mut self, requesting_user_id: impl Into<String>) -> Self {
         self.requesting_user_id = non_empty(requesting_user_id);
+        self
+    }
+
+    /// Set the group invite token to include in `request_body`.
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = non_empty(token);
         self
     }
 

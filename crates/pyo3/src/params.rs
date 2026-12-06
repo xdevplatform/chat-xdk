@@ -1318,11 +1318,13 @@ impl GroupInviteDisableParams {
 
 /// Parameters for ``Chat.prepare_group_join_request``.
 ///
-/// ``requesting_user_id`` defaults to the sender. An invite token is not signed.
+/// ``requesting_user_id`` defaults to the sender. Pass ``token`` so
+/// ``request_body`` is ready to POST as is; the token is not signed.
 #[pyclass(get_all, set_all)]
 pub struct GroupJoinRequestParams {
     pub(crate) conversation_id: String,
     pub(crate) requesting_user_id: Option<String>,
+    pub(crate) token: Option<String>,
     pub(crate) sender_id: Option<String>,
     pub(crate) signing_key_version: Option<String>,
 }
@@ -1330,16 +1332,18 @@ pub struct GroupJoinRequestParams {
 #[pymethods]
 impl GroupJoinRequestParams {
     #[new]
-    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, sender_id=None, signing_key_version=None))]
+    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, token=None, sender_id=None, signing_key_version=None))]
     pub(crate) fn new(
         conversation_id: String,
         requesting_user_id: Option<String>,
+        token: Option<String>,
         sender_id: Option<String>,
         signing_key_version: Option<String>,
     ) -> Self {
         Self {
             conversation_id,
             requesting_user_id,
+            token,
             sender_id,
             signing_key_version,
         }
@@ -1350,6 +1354,7 @@ impl GroupJoinRequestParams {
     pub(crate) fn to_core(&self) -> chat_xdk_core::GroupJoinRequestParams {
         let mut params = chat_xdk_core::GroupJoinRequestParams::new(self.conversation_id.as_str());
         params.requesting_user_id = self.requesting_user_id.clone();
+        params.token = self.token.clone();
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
         params

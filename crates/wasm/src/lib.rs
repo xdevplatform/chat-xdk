@@ -2362,6 +2362,7 @@ impl JsGroupInviteDisableParams {
 struct JsGroupJoinRequestParams {
     conversation_id: String,
     requesting_user_id: Option<String>,
+    token: Option<String>,
     sender_id: Option<String>,
     signing_key_version: Option<String>,
 }
@@ -2370,6 +2371,7 @@ impl JsGroupJoinRequestParams {
     fn into_core(self) -> chat_xdk_core::GroupJoinRequestParams {
         let mut params = chat_xdk_core::GroupJoinRequestParams::new(self.conversation_id);
         params.requesting_user_id = self.requesting_user_id;
+        params.token = self.token;
         params.sender_id = self.sender_id;
         params.signing_key_version = self.signing_key_version;
         params

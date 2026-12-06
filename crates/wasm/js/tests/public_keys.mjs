@@ -564,9 +564,11 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.equal(sig.signatureVersion, sig.connectedAppSignature.signatureVersion);
   assert.equal(sig.publicKeyVersion, sig.connectedAppSignature.publicKeyVersion);
 
-  // Misuse cases in connected-app mode: non-participant, owner as senderId, group, self-DM, both listed.
+  // Misuse cases in connected-app mode: non-participant, participant who doesn't
+  // list the app, owner as senderId, group, self-DM, unsupported prepare actions.
   for (const badParams of [
     { conversationId: rotated.conversationId, text: "bad", senderId: "8888" },
+    { conversationId: rotated.conversationId, text: "bad", senderId: admin.userId },
     { conversationId: rotated.conversationId, text: "bad", senderId: appOwner.userId },
     { conversationId: GROUP, text: "bad" },
     { conversationId: "5002:5002", text: "bad" },
@@ -581,6 +583,39 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       { name: "ChatXdkError", kind: "invalidInput" },
     );
   }
+  for (const fn of [
+    () =>
+      appOwner.chat.prepareMessageDelete({
+        conversationId: rotated.conversationId,
+        sequenceIds: ["10"],
+        deleteForAll: true,
+      }),
+    () =>
+      appOwner.chat.prepareConversationKeyChange({
+        publicKeys: [admin.publicKey, member.publicKey],
+      }),
+    () =>
+      appOwner.chat.prepareGroupCreate({
+        conversationId: GROUP,
+        memberIds: ["5001", "5002"],
+        adminIds: ["5001"],
+      }),
+    () =>
+      appOwner.chat.prepareConversationArchive({
+        conversationId: rotated.conversationId,
+        archived: true,
+      }),
+  ]) {
+    assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
+  }
+
+  // Group join request with optional invite token puts token in requestBody.
+  const joinReq = admin.chat.prepareGroupJoinRequest({
+    conversationId: GROUP,
+    token: "AbCdEf1234",
+  });
+  assert.equal(joinReq.requestBody.token, "AbCdEf1234");
+  assert.equal(joinReq.requestBody.action_signatures.length, 1);
 
   // Both participants list the app -> requires senderId; explicit senderId succeeds.
   appOwner.chat.addPublicKeys({

@@ -570,6 +570,7 @@ impl ChatCore {
         &self,
         params: &MessageDeleteParams,
     ) -> Result<PreparedAction, SdkError> {
+        self.reject_if_connected_app_mode("prepare_message_delete")?;
         if params.sequence_ids.is_empty() {
             return Err(SdkError::InvalidInput(
                 "sequence_ids is empty: pass at least one message to delete".into(),

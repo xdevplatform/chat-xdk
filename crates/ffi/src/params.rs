@@ -277,6 +277,8 @@ pub(crate) struct FfiGroupJoinRequestParams {
     #[serde(default)]
     pub(crate) requesting_user_id: Option<String>,
     #[serde(default)]
+    pub(crate) token: Option<String>,
+    #[serde(default)]
     pub(crate) sender_id: Option<String>,
     #[serde(default)]
     pub(crate) signing_key_version: Option<String>,

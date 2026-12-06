@@ -721,7 +721,17 @@ namespace ChatXdk.Tests
             Assert.Equal(sig.ConnectedAppSignature.SignatureVersion, sig.SignatureVersion);
             Assert.Equal(sig.ConnectedAppSignature.PublicKeyVersion, sig.PublicKeyVersion);
 
-            // Misuse cases: group, self-DM, wrong sender on business path.
+            // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
+            // wrong sender on business path.
+            var unauthErr = Assert.Throws<ChatXdkException>(() => appOwner.Chat.EncryptMessage(
+                new EncryptMessageParams(rotated.ConversationId, "bad")
+                {
+                    SenderId = admin.UserId,
+                    ConversationKey = ckey,
+                    ConversationKeyVersion = rotated.ConversationKeyVersion,
+                }));
+            Assert.Equal(ChatXdkErrorKind.InvalidInput, unauthErr.Kind);
+
             var groupErr = Assert.Throws<ChatXdkException>(() => appOwner.Chat.EncryptMessage(
                 new EncryptMessageParams(Group, "bad")
                 {
@@ -729,6 +739,22 @@ namespace ChatXdk.Tests
                     ConversationKeyVersion = rotated.ConversationKeyVersion,
                 }));
             Assert.Equal(ChatXdkErrorKind.InvalidInput, groupErr.Kind);
+
+            Assert.Equal(
+                ChatXdkErrorKind.InvalidInput,
+                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareMessageDelete(
+                    new MessageDeleteParams(rotated.ConversationId, new[] { "10" }, true))).Kind);
+            Assert.Equal(
+                ChatXdkErrorKind.InvalidInput,
+                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationKeyChange(
+                    new ConversationKeyChangeParams(new[] { admin.PublicKey, member.PublicKey }))).Kind);
+            Assert.Equal(
+                ChatXdkErrorKind.InvalidInput,
+                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationArchive(
+                    new ConversationArchiveParams(rotated.ConversationId, true))).Kind);
+
+            var joinAction = admin.Chat.PrepareGroupJoinRequest(new GroupJoinRequestParams(Group) { Token = "AbCdEf1234" });
+            Assert.Equal("AbCdEf1234", joinAction.RequestBody.GetProperty("token").GetString());
 
             var wrongBusinessErr = Assert.Throws<ChatXdkException>(() => admin.Chat.EncryptMessage(
                 new EncryptMessageParams("5002:5003", "not my chat")

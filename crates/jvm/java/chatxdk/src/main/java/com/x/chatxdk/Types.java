@@ -2627,10 +2627,11 @@ public final class Types {
         }
     }
 
-    /** Parameters for {@link Chat#prepareGroupJoinRequest}. A null requester uses the sender. */
+    /** Parameters for {@link Chat#prepareGroupJoinRequest}. A null requester uses the sender; set {@link #token} so {@code requestBody} is ready to POST as is. */
     public static final class GroupJoinRequestParams {
         public final String conversationId;
         public String requestingUserId;
+        public String token;
         public String senderId;
         public String signingKeyVersion;
 

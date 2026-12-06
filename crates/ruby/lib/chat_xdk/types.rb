@@ -2100,11 +2100,12 @@ module ChatXdk
 
   # Parameters for {Chat#prepare_group_join_request}.
   class GroupJoinRequestParams
-    attr_accessor :conversation_id, :requesting_user_id, :sender_id, :signing_key_version
+    attr_accessor :conversation_id, :requesting_user_id, :token, :sender_id, :signing_key_version
 
-    def initialize(conversation_id:, requesting_user_id: nil, sender_id: nil, signing_key_version: nil)
+    def initialize(conversation_id:, requesting_user_id: nil, token: nil, sender_id: nil, signing_key_version: nil)
       @conversation_id = conversation_id
       @requesting_user_id = requesting_user_id
+      @token = token
       @sender_id = sender_id
       @signing_key_version = signing_key_version
     end

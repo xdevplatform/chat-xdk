@@ -2429,6 +2429,8 @@ namespace ChatXdk
         public GroupJoinRequestParams(string conversationId) => ConversationId = conversationId;
         public string ConversationId { get; }
         public string? RequestingUserId { get; init; }
+        /// <summary>Optional 10-character invite token included in <see cref="PreparedAction.RequestBody"/> when set.</summary>
+        public string? Token { get; init; }
         public string? SenderId { get; init; }
         public string? SigningKeyVersion { get; init; }
     }

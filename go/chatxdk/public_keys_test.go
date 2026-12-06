@@ -727,9 +727,11 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("expected valid top-level signature fields alongside ConnectedAppSignature, got %+v", sig)
 	}
 
-	// Misuse cases: non-participant, owner as sender, group, self-DM, wrong sender on business path.
+	// Misuse cases: non-participant, participant who doesn't list app, owner as sender,
+	// group, self-DM, unsupported prepare actions, wrong sender on business path.
 	for _, p := range []EncryptMessageParams{
 		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: "8888", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: admin.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
 		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: appOwner.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
 		{ConversationID: "g123", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
 		{ConversationID: "5002:5002", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
@@ -739,6 +741,41 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
 			t.Fatalf("expected invalidInput for %+v, got %v", p, err)
 		}
+	}
+	for _, fn := range []func() error{
+		func() error {
+			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareGroupCreate(groupOfTwo())
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
+			return e
+		},
+	} {
+		err = fn()
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for unsupported action in connected-app mode, got %v", err)
+		}
+	}
+	joinReq, err := admin.chat.PrepareGroupJoinRequest(GroupJoinRequestParams{ConversationID: "g123", Token: "AbCdEf1234"})
+	if err != nil {
+		t.Fatalf("PrepareGroupJoinRequest failed: %v", err)
+	}
+	var joinBody map[string]any
+	if err := json.Unmarshal(joinReq.RequestBody, &joinBody); err != nil {
+		t.Fatalf("unmarshal join RequestBody: %v", err)
+	}
+	if joinBody["token"] != "AbCdEf1234" {
+		t.Fatalf("expected token in join RequestBody, got %v", joinBody)
 	}
 	_, err = admin.chat.EncryptMessage(EncryptMessageParams{
 		ConversationID:         "5002:5003",

@@ -485,7 +485,7 @@ export interface PublicKeyRecordSnake {
   connected_apps_version?: string | number | null;
   connected_apps_binding_signature?: string | null;
   /** Additional API fields (such as `juicebox_config`) are ignored. */
-  [field: string]: unknown;
+  [field: string]: any;
 }
 
 /** One public-key record from `GET /2/users/{id}/public_keys` in camelCase. */
@@ -498,7 +498,7 @@ export interface PublicKeyRecordCamel {
   connectedAppsVersion?: string | number | null;
   connectedAppsBindingSignature?: string | null;
   /** Additional API fields (such as `juiceboxConfig`) are ignored. */
-  [field: string]: unknown;
+  [field: string]: any;
 }
 
 /**
@@ -1144,10 +1144,12 @@ export interface GroupInviteDisableParams {
   signingKeyVersion?: string | null;
 }
 
-/** Parameters for prepareGroupJoinRequest. `requestingUserId` defaults to the sender. */
+/** Parameters for prepareGroupJoinRequest. `requestingUserId` defaults to the sender; pass `token` so `requestBody` is ready to POST as is. */
 export interface GroupJoinRequestParams {
   conversationId: string;
   requestingUserId?: string | null;
+  /** Optional 10-character invite token from the group's invite link, included in `requestBody` when set. */
+  token?: string | null;
   senderId?: string | null;
   signingKeyVersion?: string | null;
 }

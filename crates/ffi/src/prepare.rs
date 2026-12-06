@@ -679,6 +679,7 @@ pub extern "C" fn chat_xdk_prepare_group_join_request(
         };
         let mut params = GroupJoinRequestParams::new(p.conversation_id);
         params.requesting_user_id = p.requesting_user_id;
+        params.token = p.token;
         params.sender_id = p.sender_id;
         params.signing_key_version = p.signing_key_version;
         ffi_prepared_action(h.inner.prepare_group_join_request(&params))
