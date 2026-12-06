@@ -698,33 +698,10 @@ def message_text(event: dict[str, Any]) -> str | None:
 
 
 def prep_to_request(prep: dict[str, Any]) -> dict[str, Any]:
-    """Map a prepared conversation change into the X API request shape.
-
-    Works for 1:1 key changes (one signature) and group create / member add
-    (two signatures). The participant keys and action signatures already have
-    the request's shape.
-    """
-    body: dict[str, Any] = {
-        "conversation_key_version": prep["conversation_key_version"],
-        "conversation_participant_keys": prep["conversation_participant_keys"],
-        "action_signatures": prep["action_signatures"],
-    }
-    if prep.get("connected_app_conversation_keys"):
-        body["connected_app_conversation_keys"] = prep["connected_app_conversation_keys"]
-    return body
+    """Return the SDK's ready-to-POST snake_case request body for a prepared change."""
+    return dict(prep["request_body"])
 
 
-def removal_to_request(user_ids: list[str], prep: dict[str, Any]) -> dict[str, Any]:
-    """Map a rotating member removal into the members/remove request.
-
-    Both signatures go in ``action_signatures``. The new key version and the
-    participant keys for the members who stay go in ``group_key_rotation_data``.
-    """
-    return {
-        "user_ids": user_ids,
-        "action_signatures": prep["action_signatures"],
-        "group_key_rotation_data": {
-            "conversation_key_version": prep["conversation_key_version"],
-            "conversation_participant_keys": prep["conversation_participant_keys"],
-        },
-    }
+def removal_to_request(_user_ids: list[str], prep: dict[str, Any]) -> dict[str, Any]:
+    """Return the SDK's ready-to-POST snake_case request body for a member removal."""
+    return dict(prep["request_body"])

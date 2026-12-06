@@ -624,41 +624,17 @@ public final class ChatCore implements AutoCloseable {
     }
 
     /**
-     * Map a prepared conversation change into the X API request shape.
-     *
-     * <p>Works for 1:1 key changes (one signature) and group create / member add
-     * (two signatures). The participant keys and action signatures already have the
-     * request's shape.
+     * Return the SDK's ready-to-POST snake_case JSON request body for a prepared change.
      */
     public static ObjectNode prepToRequest(PreparedConversationChange prep) {
-        ObjectNode body = MAPPER.createObjectNode();
-        body.put("conversation_key_version", prep.conversationKeyVersion);
-        body.set("conversation_participant_keys", MAPPER.valueToTree(prep.conversationParticipantKeys));
-        if (prep.connectedAppConversationKeys != null && !prep.connectedAppConversationKeys.isEmpty()) {
-            body.set(
-                    "connected_app_conversation_keys",
-                    MAPPER.valueToTree(prep.connectedAppConversationKeys));
-        }
-        body.set("action_signatures", MAPPER.valueToTree(prep.actionSignatures));
-        return body;
+        return (ObjectNode) prep.requestBody.deepCopy();
     }
 
     /**
-     * Map a rotating member removal into the members/remove request.
-     *
-     * <p>Both signatures go in {@code action_signatures}. The new key version and the
-     * participant keys for the members who stay go in {@code group_key_rotation_data}.
+     * Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
      */
     public static ObjectNode removalToRequest(List<String> userIds, PreparedConversationChange prep) {
-        ObjectNode body = MAPPER.createObjectNode();
-        var ids = body.putArray("user_ids");
-        userIds.forEach(ids::add);
-        body.set("action_signatures", MAPPER.valueToTree(prep.actionSignatures));
-        ObjectNode rotation = body.putObject("group_key_rotation_data");
-        rotation.put("conversation_key_version", prep.conversationKeyVersion);
-        rotation.set(
-                "conversation_participant_keys", MAPPER.valueToTree(prep.conversationParticipantKeys));
-        return body;
+        return (ObjectNode) prep.requestBody.deepCopy();
     }
 
     @Override

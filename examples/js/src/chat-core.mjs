@@ -88,14 +88,18 @@ export class ChatCore {
    * Set the session identity once; every encrypt/prepare call afterwards
    * resolves its sender id and signing-key version from it.
    */
-  setIdentity(userId) {
+  setIdentity(userId, { clientAppId } = {}) {
     if (!this.signingKeyVersion) {
       throw new Error(
         "signing key version unknown: pass loadKeys the public_key_version " +
           "the X API returned when the keys were registered",
       );
     }
-    this.#chat.setIdentity({ userId: userId, signingKeyVersion: this.signingKeyVersion });
+    this.#chat.setIdentity({
+      userId,
+      signingKeyVersion: this.signingKeyVersion,
+      ...(clientAppId ? { clientAppId } : {}),
+    });
   }
 
   /**
@@ -271,7 +275,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
-    connectedApp,
+    senderId,
   }) {
     const params = {
       conversationId,
@@ -282,25 +286,22 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
-      connectedApp,
+      senderId,
     };
     const payload =
       replyToEvent || replyToAttachmentId
         ? this.#chat.encryptReply({ ...params, replyToEvent, replyToAttachmentId })
         : this.#chat.encryptMessage(params);
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      ...payload.requestBody,
+      rest_conversation_id: payload.restConversationId,
       event_b64: payload.eventB64,
     };
   }
 
   /**
-   * Async version of `encryptReply`: awaits `resolveConversationKeys` on a
-   * cold cache before encrypting when no explicit conversation key is passed.
+   * Async version of `encryptReply`: fetches missing participant public keys
+   * (in connected-app mode) and conversation keys through the hooks.
    */
   async encryptReplyAsync({
     conversationId,
@@ -314,7 +315,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
-    connectedApp,
+    senderId,
   }) {
     const params = {
       conversationId,
@@ -325,7 +326,7 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
-      connectedApp,
+      senderId,
     };
     const payload =
       replyToEvent || replyToSequenceId || replyToAttachmentId
@@ -337,17 +338,15 @@ export class ChatCore {
           })
         : await this.#chat.encryptMessageAsync(params);
     return {
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      ...payload.requestBody,
+      rest_conversation_id: payload.restConversationId,
       event_b64: payload.eventB64,
     };
   }
 
   /**
-   * Async version of `encryptForward`: awaits `resolveConversationKeys` on a
-   * cold cache before encrypting when no explicit conversation key is passed.
+   * Async version of `encryptForward`: fetches missing participant public keys
+   * (in connected-app mode) and conversation keys through the hooks.
    */
   async encryptForwardAsync({
     conversationId,
@@ -358,7 +357,7 @@ export class ChatCore {
     attachments,
     conversationKey,
     conversationKeyVersion,
-    connectedApp,
+    senderId,
   }) {
     const payload = await this.#chat.encryptForwardAsync({
       conversationId,
@@ -369,13 +368,11 @@ export class ChatCore {
       attachments,
       conversationKey,
       conversationKeyVersion,
-      connectedApp,
+      senderId,
     });
     return {
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      ...payload.requestBody,
+      rest_conversation_id: payload.restConversationId,
       event_b64: payload.eventB64,
     };
   }
@@ -448,17 +445,14 @@ export class ChatCore {
    * same `targetAttachmentId`. The result also carries `event_b64`, the
    * reaction as an event.
    */
-  encryptReaction({ add, targetEvent, targetAttachmentId, emoji, conversationKey, conversationKeyVersion }) {
-    const params = { emoji, targetEvent, targetAttachmentId, conversationKey, conversationKeyVersion };
+  encryptReaction({ add, targetEvent, targetAttachmentId, emoji, conversationKey, conversationKeyVersion, senderId }) {
+    const params = { emoji, targetEvent, targetAttachmentId, conversationKey, conversationKeyVersion, senderId };
     const payload = add
       ? this.#chat.encryptAddReaction(params)
       : this.#chat.encryptRemoveReaction(params);
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      ...payload.requestBody,
+      rest_conversation_id: payload.restConversationId,
       event_b64: payload.eventB64,
     };
   }
@@ -468,33 +462,44 @@ export class ChatCore {
    * the message being edited; the conversation id and target sequence id are
    * derived from it.
    */
-  encryptEdit({ targetEvent, updatedText, entities, conversationKey, conversationKeyVersion }) {
+  encryptEdit({ targetEvent, updatedText, entities, conversationKey, conversationKeyVersion, senderId }) {
     const payload = this.#chat.encryptEdit({
       targetEvent,
       updatedText,
       entities,
       conversationKey,
       conversationKeyVersion,
+      senderId,
     });
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      ...payload.requestBody,
+      rest_conversation_id: payload.restConversationId,
     };
   }
 
   /**
-   * Sign a read receipt. Pass `connectedApp` when signing on behalf of a
-   * business account with the app owner's identity key.
+   * Sign a read receipt. In connected-app mode, uses stored participant public
+   * keys to infer which account to mark read as.
    */
-  prepareMarkConversationRead({ conversationId, seenUntilSequenceId, seenAtMsec, connectedApp }) {
+  prepareMarkConversationRead({ conversationId, seenUntilSequenceId, seenAtMsec, senderId }) {
     return this.#chat.prepareMarkConversationRead({
       conversationId,
       seenUntilSequenceId,
       seenAtMsec,
-      connectedApp,
+      senderId,
+    });
+  }
+
+  /**
+   * Async version of `prepareMarkConversationRead`: fetches missing
+   * participant public keys via the hook in connected-app mode.
+   */
+  prepareMarkConversationReadAsync({ conversationId, seenUntilSequenceId, seenAtMsec, senderId }) {
+    return this.#chat.prepareMarkConversationReadAsync({
+      conversationId,
+      seenUntilSequenceId,
+      seenAtMsec,
+      senderId,
     });
   }
 

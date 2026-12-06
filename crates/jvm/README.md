@@ -150,9 +150,10 @@ PreparedConversationChange created =
   `memberIds` and `adminIds` (create), `currentMemberIds` and `newMemberIds`
   (members change), `remainingMemberIds` (members remove), and `memberIds`
   or the two users of a one-to-one `conversationId` (key change). Connected
-  apps on those records are handled automatically — forward
-  `connectedAppConversationKeys` on non-self 1:1 key changes, and pass
-  `connectedApp` (`ConnectedAppSender`) when sending as a connected app (see
+  apps on those records are handled automatically — post `requestBody` using
+  `restConversationId` in the URL path, and call
+  `new SetIdentityParams(...).withClientAppId(...)` once to enable
+  connected-app mode for 1:1 sends and read receipts (see
   [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.

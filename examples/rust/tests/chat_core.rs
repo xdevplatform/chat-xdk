@@ -129,6 +129,7 @@ fn conversation_key_prepare_and_decrypt_roundtrip() {
 fn encrypt_reply_produces_sendable_payload() {
     let v = load_vectors();
     let core = loaded_core(&v);
+    core.set_identity("12345").expect("set_identity");
     let key = conversation_key(&v);
     let body = core
         .encrypt_reply(
@@ -601,6 +602,7 @@ fn media_encrypt_decrypt_roundtrip() {
     // truncated file is detected.
     let v = load_vectors();
     let core = loaded_core(&v);
+    core.set_identity("1000").expect("set_identity");
     let key = conversation_key(&v);
     let keys = HashMap::from([("1".to_string(), key.clone())]);
     let plaintext: Vec<u8> = (0..300_000u32)

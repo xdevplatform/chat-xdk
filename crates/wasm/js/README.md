@@ -219,7 +219,8 @@ const group = await chat.prepareGroupCreateAsync({
 
 With `publicKeys` omitted, a prepare call uses the stored keys of the members
 its params name (and for non-self 1:1 key changes includes any connected apps
-in `connectedAppConversationKeys`; groups and self-DMs omit them — see
+in `requestBody` and `connectedAppConversationKeys`, skipping any broken
+entries into `skippedConnectedApps`; groups and self-DMs omit them — see
 [Connected apps](../../../docs/API.md#connected-apps)), and throws when a
 member has none:
 

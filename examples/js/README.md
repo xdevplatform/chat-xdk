@@ -175,30 +175,47 @@ identity). `state/` is gitignored — never commit key material.
 
 Pass `GET /2/users/{id}/public_keys` records to the SDK as usual — the SDK
 verifies connected apps' keys and signatures for you. When you prepare a
-non-self 1:1 key change, forward `connectedAppConversationKeys` on
-`POST /2/chat/conversations/{id}/keys` (`prepToRequest` does this for you).
-Group conversations and self-DMs omit it.
+non-self 1:1 key change, post `prep.requestBody` to
+`/2/chat/conversations/${prep.restConversationId}/keys` (it automatically
+includes `connected_app_conversation_keys` when present and never includes the
+secret `conversationKey`; any broken connected-app entries are skipped into
+`prep.skippedConnectedApps`). Group conversations and self-DMs omit them.
 
-A connected app initialized with the app owner's own identity decrypts the
-conversation automatically and sends messages or read receipts on the user's
-behalf by passing `connectedApp: { clientAppId, senderId }`:
+To send as a connected app, pass `clientAppId` once on `setIdentity`. The SDK
+automatically infers which 1:1 participant authorized your app (using the
+`resolvePublicKeys` hook on `*Async` calls, or stored keys on sync calls) and
+signs messages and read receipts on their behalf:
 
 ```js
-const sent = appOwnerChat.encryptMessage({
-  conversationId: `${customerId}:${businessId}`,
-  text: "Your order has shipped!",
-  connectedApp: { clientAppId, senderId: businessId },
+appOwnerChat.setIdentity({
+  userId: appOwnerId,
+  signingKeyVersion,
+  clientAppId,
 });
 
-const readAction = appOwnerChat.prepareMarkConversationRead({
+const sent = await appOwnerChat.encryptMessageAsync({
+  conversationId: `${customerId}:${businessId}`,
+  text: "Your order has shipped!",
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${sent.restConversationId}/messages`,
+  sent.requestBody,
+);
+
+const readAction = await appOwnerChat.prepareMarkConversationReadAsync({
   conversationId: `${customerId}:${businessId}`,
   seenUntilSequenceId: lastSequenceId,
-  connectedApp: { clientAppId, senderId: businessId },
 });
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
 ```
 
 See [Connected apps](../../docs/API.md#connected-apps) for the full
-walkthrough.
+walkthrough (including `resolvePublicKeys` vs `addPublicKeys`, sync vs async,
+handling `skippedConnectedApps`, and overriding `senderId` if both participants
+authorize the same app).
 
 ## Key generation in the browser
 

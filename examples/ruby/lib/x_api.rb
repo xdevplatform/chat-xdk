@@ -38,16 +38,8 @@ module ChatBot
     end
 
     def send_message(conversation_id, payload)
-      path_id = conversation_id.tr(":", "-")
-      post(
-        "/2/chat/conversations/#{path_id}/messages",
-        {
-          "message_id" => payload.message_id,
-          "encoded_message_create_event" => payload.encoded_message_create_event,
-          "encoded_message_event_signature" => payload.encoded_message_event_signature,
-          "xdk_version" => payload.xdk_version
-        }
-      )
+      path_id = payload.rest_conversation_id.empty? ? conversation_id.tr(":", "-") : payload.rest_conversation_id
+      post("/2/chat/conversations/#{path_id}/messages", payload.request_body)
     end
 
     private

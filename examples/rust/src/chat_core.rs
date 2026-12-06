@@ -32,7 +32,7 @@ use chat_xdk_core::{
     ResolveConversationKeys, ResolvePublicKeys, SendProblem, SendRecovery,
 };
 use chat_xdk_core::{ConversationKeyRecord, ImportKeysParams, SetIdentityParams};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Optional extras for [`ChatCore::encrypt_reply`].
 #[derive(Debug, Clone, Default)]
@@ -724,34 +724,15 @@ pub fn message_text(event: &Event) -> Option<&str> {
     }
 }
 
-/// Map a prepared conversation change into the X API request shape.
-///
-/// Works for 1:1 key changes (one signature) and group create / member add
-/// (two signatures). The participant keys and action signatures already have
-/// the request's shape.
+/// Return the SDK's ready-to-POST snake_case JSON request body for a prepared
+/// conversation change (includes `connected_app_conversation_keys` when present
+/// and never includes the secret `conversation_key`).
 pub fn prep_to_request(prep: &PreparedConversationChange) -> Value {
-    let mut body = json!({
-        "conversation_key_version": prep.conversation_key_version,
-        "conversation_participant_keys": prep.conversation_participant_keys,
-        "action_signatures": prep.action_signatures,
-    });
-    if !prep.connected_app_conversation_keys.is_empty() {
-        body["connected_app_conversation_keys"] = json!(prep.connected_app_conversation_keys);
-    }
-    body
+    prep.request_body.clone()
 }
 
-/// Map a rotating member removal into the members/remove request.
-///
-/// Both signatures go in `action_signatures`. The new key version and the
-/// participant keys for the members who stay go in `group_key_rotation_data`.
-pub fn removal_to_request(user_ids: &[String], prep: &PreparedConversationChange) -> Value {
-    json!({
-        "user_ids": user_ids,
-        "action_signatures": prep.action_signatures,
-        "group_key_rotation_data": {
-            "conversation_key_version": prep.conversation_key_version,
-            "conversation_participant_keys": prep.conversation_participant_keys,
-        },
-    })
+/// Return the SDK's ready-to-POST snake_case JSON request body for a rotating
+/// member removal.
+pub fn removal_to_request(_user_ids: &[String], prep: &PreparedConversationChange) -> Value {
+    prep.request_body.clone()
 }

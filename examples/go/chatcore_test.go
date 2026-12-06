@@ -163,6 +163,9 @@ func TestConversationKeyRoundtrip(t *testing.T) {
 func TestEncryptReplyProducesPayload(t *testing.T) {
 	core, v := loadedCore(t)
 	defer core.Close()
+	if err := core.SetIdentity("12345"); err != nil {
+		t.Fatalf("SetIdentity: %v", err)
+	}
 	body, err := core.EncryptReply("6789:12345", "pong", &ReplyOptions{
 		ConversationKey:        v.conversationKey(t),
 		ConversationKeyVersion: "1710000000000",
@@ -413,6 +416,9 @@ func TestMediaEncryptDecryptRoundtrip(t *testing.T) {
 		t.Fatalf("EncryptedFileSize: %v", err)
 	}
 	mediaType := int32(5)
+	if err := core.SetIdentity("1000"); err != nil {
+		t.Fatalf("SetIdentity: %v", err)
+	}
 	body, err := core.EncryptReply("1000:2000", "a photo", &ReplyOptions{
 		ConversationKey:        key,
 		ConversationKeyVersion: "1",

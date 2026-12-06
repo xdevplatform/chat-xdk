@@ -170,9 +170,10 @@ With a hook set:
 - `PrepareConversationKeyChange`, `PrepareGroupCreate`,
   `PrepareGroupMembersChange` and `PrepareGroupMembersRemove`, when
   `PublicKeys` is nil, call the hook for the members with no stored key
-  (connected apps on those records are handled automatically — forward
-  `ConnectedAppConversationKeys` on non-self 1:1 key changes, and pass
-  `ConnectedApp: &ConnectedAppSender{...}` when sending as a connected app; see
+  (connected apps on those records are handled automatically — post
+  `RequestBody` using `RestConversationID` in the URL path, and set
+  `ClientAppID` once on `SetIdentityParams` to enable connected-app mode for
+  1:1 sends and read receipts; see
   [Connected apps](../../docs/API.md#connected-apps)). The
   members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and

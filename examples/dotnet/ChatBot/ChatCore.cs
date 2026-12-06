@@ -627,41 +627,15 @@ public static class EventHelpers
     }
 
     /// <summary>
-    /// Map a prepared conversation change into the X API request shape
-    /// (snake_case field names, ready to serialize as the JSON body).
-    ///
-    /// Works for 1:1 key changes (one signature) and group create / member add
-    /// (two signatures). The participant keys and action signatures already
-    /// have the request's shape.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a prepared change.
     /// </summary>
-    public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep)
-    {
-        var body = new Dictionary<string, object?>
-        {
-            ["conversation_key_version"] = prep.ConversationKeyVersion,
-            ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            ["action_signatures"] = prep.ActionSignatures,
-        };
-        if (prep.ConnectedAppConversationKeys is { Count: > 0 })
-            body["connected_app_conversation_keys"] = prep.ConnectedAppConversationKeys;
-        return body;
-    }
+    public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep) =>
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 
     /// <summary>
-    /// Map a rotating member removal into the members/remove request.
-    /// Both signatures go in <c>action_signatures</c>. The new key version and
-    /// the participant keys for the members who stay go in <c>group_key_rotation_data</c>.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
     /// </summary>
     public static Dictionary<string, object?> RemovalToRequest(
         IReadOnlyList<string> userIds, PreparedConversationChange prep) =>
-        new()
-        {
-            ["user_ids"] = userIds,
-            ["action_signatures"] = prep.ActionSignatures,
-            ["group_key_rotation_data"] = new Dictionary<string, object?>
-            {
-                ["conversation_key_version"] = prep.ConversationKeyVersion,
-                ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            },
-        };
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 }

@@ -1123,19 +1123,31 @@ key map is empty. Its guardrails:
   owners who are already participants, deduplicated by `owner_id` keeping the
   highest `public_key_version`) or trusting the app owner's
   `signing_public_key` when verifying a `ThirdPartyAppSignature` on decrypt.
-  When a connected app sends a message (`MessageCreateEvent`) or read receipt
-  (`MarkConversationReadEvent`) on behalf of another user via `connected_app`,
-  the event's `sender_id` is the acted-for user, the normal
-  `MessageEventSignature` fields are left empty, and Thrift field 6
-  (`third_party_app_signature`) carries the app owner's ECDSA signature over
-  the same payload. A `ThirdPartyAppSignature` only verifies against a bound
+  Broken or invalid connected-app entries are skipped identically on both
+  passed-in and stored/hook paths and reported in `skipped_connected_apps`
+  instead of aborting the 1:1 key change.
+  Connected-app mode is enabled once via `set_identity` with `client_app_id`.
+  On each 1:1 send (`MessageCreateEvent`) or read receipt
+  (`MarkConversationReadEvent`), the SDK loads both participants' public keys
+  and infers the event's `sender_id` from the participant whose verified
+  `connected_apps` authorizes `client_app_id` for the session's `owner_id`
+  (requiring an explicit `sender_id` only if both participants authorize it,
+  and rejecting groups, self-DMs, non-participants, and the app owner). On
+  encrypted messages, the direct `MessageEventSignature` fields are omitted and
+  Thrift field 6 (`third_party_app_signature`) carries the app owner's ECDSA
+  signature over the same payload; on prepared read receipts
+  (`PreparedAction`), the JSON `message_event_signature` carries both the
+  required top-level signature/version fields and `connected_app_signature`
+  with the same signature bytes (and decryption treats a `ThirdPartyAppSignature`
+  whose signature matches the top-level signature as a connected-app
+  signature). A `ThirdPartyAppSignature` only verifies against a bound
   connected app listed on the event's `sender_id` matching `owner_user_id`,
   `public_key_version`, and (when present) `client_application_id`; an
   embedded `signing_public_key` inside the event is never trusted, and an
   unrelated `SigningKeyEntry` for the app owner does not authorize signing as
   the sender. List-level `connected_apps_version` and
-  `connected_apps_binding_signature` are currently preserved/stored only (there
-  is no list-level signing specification yet).
+  `connected_apps_binding_signature` are preserved on stored records without
+  client-side verification (validated by X).
 - A process with several signed-in users keeps one chat per user and may
   put one cache of fetched public-key records behind the hook of all of them
   ([API.md](API.md#many-users-many-conversations)). The records are public,

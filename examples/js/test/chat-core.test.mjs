@@ -89,6 +89,7 @@ test("conversation key prepare -> decrypt round-trip", async () => {
 
 test("encryptReply produces a sendable payload", async () => {
   const core = await loadedCore();
+  core.setIdentity("12345");
   const body = core.encryptReply({
     conversationId: "6789:12345",
     text: "pong",
@@ -703,10 +704,14 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   };
   customer.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
 
-  // Non-self 1:1 key change includes the connected-app owner's encrypted copy.
+  // Non-self 1:1 key change includes the connected-app copy in requestBody (and never conversation_key).
   const dmPrep = await customer.core.prepareConversationKeyChangeAsync({
     conversationId: `${customer.userId}:${business.userId}`,
   });
+  assert.equal(dmPrep.restConversationId, "100-200");
+  assert.equal(dmPrep.requestBody.conversation_key, undefined);
+  assert.equal(dmPrep.requestBody.connected_app_conversation_keys.length, 1);
+  assert.equal(dmPrep.requestBody.connected_app_conversation_keys[0].user_id, appOwner.userId);
   const dmBody = prepToRequest(dmPrep);
   assert.equal(dmBody.connectedAppConversationKeys.length, 1);
   assert.equal(dmBody.connectedAppConversationKeys[0].userId, appOwner.userId);
@@ -722,15 +727,19 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
     adminIds: [customer.userId],
   });
   assert.equal(prepToRequest(groupPrep).connectedAppConversationKeys, undefined);
+  assert.equal(groupPrep.requestBody.connected_app_conversation_keys, undefined);
 
-  // Connected app sends a message and read receipt as the business account.
-  const sent = appOwner.core.encryptReply({
+  // Connected app enables connected-app mode once via setIdentity({ clientAppId })
+  // and infers the business account automatically via the public-keys hook.
+  appOwner.core.setIdentity(appOwner.userId, { clientAppId: "app-1" });
+  appOwner.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
+  const sent = await appOwner.core.encryptReplyAsync({
     conversationId: dmPrep.conversationId,
     text: "Hello from connected app",
     conversationKey: ckey,
     conversationKeyVersion: dmPrep.conversationKeyVersion,
-    connectedApp: { clientAppId: "app-1", senderId: business.userId },
   });
+  assert.equal(sent.rest_conversation_id, "100-200");
   const received = customer.core.decryptOne(
     sent.event_b64,
     { [dmPrep.conversationKeyVersion]: ckey },
@@ -739,15 +748,18 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   assert.equal(received.senderId, business.userId);
   assert.equal(messageText(received), "Hello from connected app");
 
-  const readAction = appOwner.core.prepareMarkConversationRead({
+  const readAction = await appOwner.core.prepareMarkConversationReadAsync({
     conversationId: dmPrep.conversationId,
     seenUntilSequenceId: "2100000000000000000",
-    connectedApp: { clientAppId: "app-1", senderId: business.userId },
   });
+  assert.equal(readAction.restConversationId, "100-200");
+  assert.equal(readAction.requestBody.action_signatures.length, 1);
   const sig = readAction.actionSignatures[0].messageEventSignature;
-  assert.equal(sig.signature, "");
   assert.equal(sig.connectedAppSignature.clientAppId, "app-1");
   assert.equal(sig.connectedAppSignature.ownerId, appOwner.userId);
   assert.ok(sig.connectedAppSignature.signature);
+  assert.equal(sig.signature, sig.connectedAppSignature.signature);
+  assert.equal(sig.signatureVersion, sig.connectedAppSignature.signatureVersion);
+  assert.equal(sig.publicKeyVersion, sig.connectedAppSignature.publicKeyVersion);
 });
 

@@ -16,6 +16,7 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/base64"
 	"errors"
 	"log"
@@ -586,33 +587,19 @@ func MessageText(event *chatxdk.Event) string {
 	return msg.Text()
 }
 
-// PrepToRequest maps a prepared conversation change into the X API request shape.
-//
-// Works for 1:1 key changes (one signature) and group create / member add
-// (two signatures). The participant keys and action signatures already have
-// the request's shape.
+// PrepToRequest returns the SDK's ready-to-POST snake_case JSON request body
+// for a prepared conversation change (includes connected_app_conversation_keys
+// when present and never includes the secret conversation_key).
 func PrepToRequest(prep *chatxdk.PreparedConversationChange) map[string]any {
-	body := map[string]any{
-		"conversation_key_version":      prep.ConversationKeyVersion,
-		"conversation_participant_keys": prep.ConversationParticipantKeys,
-		"action_signatures":             prep.ActionSignatures,
-	}
-	if len(prep.ConnectedAppConversationKeys) > 0 {
-		body["connected_app_conversation_keys"] = prep.ConnectedAppConversationKeys
-	}
+	var body map[string]any
+	_ = json.Unmarshal(prep.RequestBody, &body)
 	return body
 }
 
-// RemovalToRequest maps a rotating member removal into the members/remove
-// request. Both signatures go in action_signatures. The new key version and
-// the participant keys for the members who stay go in group_key_rotation_data.
-func RemovalToRequest(userIDs []string, prep *chatxdk.PreparedConversationChange) map[string]any {
-	return map[string]any{
-		"user_ids":          userIDs,
-		"action_signatures": prep.ActionSignatures,
-		"group_key_rotation_data": map[string]any{
-			"conversation_key_version":      prep.ConversationKeyVersion,
-			"conversation_participant_keys": prep.ConversationParticipantKeys,
-		},
-	}
+// RemovalToRequest returns the SDK's ready-to-POST snake_case JSON request body
+// for a rotating member removal.
+func RemovalToRequest(_ []string, prep *chatxdk.PreparedConversationChange) map[string]any {
+	var body map[string]any
+	_ = json.Unmarshal(prep.RequestBody, &body)
+	return body
 }
