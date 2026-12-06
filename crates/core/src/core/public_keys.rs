@@ -89,20 +89,7 @@ impl ChatCore {
                             record.identity_public_key_signature.as_str(),
                         );
                         if !record.connected_apps.is_empty() {
-                            let apps: Vec<ConnectedApp> = record
-                                .connected_apps
-                                .iter()
-                                .filter(|app| {
-                                    !app.owner_id.is_empty()
-                                        && !app.public_key.is_empty()
-                                        && !app.public_key_version.is_empty()
-                                        && !app.signing_public_key.is_empty()
-                                })
-                                .cloned()
-                                .collect();
-                            if !apps.is_empty() {
-                                entry.connected_apps = Some(apps);
-                            }
+                            entry.connected_apps = Some(record.connected_apps.clone());
                         }
                         entry.connected_apps_version = record.connected_apps_version.clone();
                         entry.connected_apps_binding_signature =
@@ -225,6 +212,155 @@ impl ChatCore {
         Ok(Cow::Owned(public_keys))
     }
 
+    /// The users whose public keys a connected-app send or read receipt would
+    /// be missing: the participants of the 1:1 conversation (or the explicit
+    /// `sender_id` when given) who have no stored key with a valid identity
+    /// binding. Empty when not in connected-app mode or when the conversation
+    /// is not a non-self 1:1.
+    pub fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        if self.client_app_id().is_none() {
+            return Vec::new();
+        }
+        let conv_id: Cow<'_, str> = match conversation_id.filter(|s| !s.is_empty()) {
+            Some(id) => Cow::Borrowed(id),
+            None => match target_event
+                .filter(|s| !s.is_empty())
+                .and_then(|b64| Self::parse_event_b64(b64).ok())
+                .and_then(|ev| ev.conversation_id)
+                .filter(|s| !s.is_empty())
+            {
+                Some(id) => Cow::Owned(id),
+                None => return Vec::new(),
+            },
+        };
+        let explicit = sender_id.filter(|s| !s.is_empty());
+        let Some((p1, p2)) = resolve_one_to_one_pair(&conv_id, explicit) else {
+            return Vec::new();
+        };
+        if p1 == p2 {
+            return Vec::new();
+        }
+        let needed: Vec<String> = match explicit {
+            Some(s) if s == p1 || s == p2 => vec![s.to_string()],
+            Some(_) => return Vec::new(),
+            None => vec![p1, p2],
+        };
+        let (_, without) = self.stored_public_keys(&needed);
+        self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)))
+    }
+
+    /// Resolve which participant a connected-app send or read receipt acts on
+    /// behalf of using stored public keys (and the synchronous
+    /// `resolve_public_keys` hook when set).
+    pub(super) fn resolve_connected_app_sender_from_store(
+        &self,
+        p1: &str,
+        p2: &str,
+        client_app_id: &str,
+        owner_id: &str,
+        explicit_sender: Option<&str>,
+    ) -> Result<String, SdkError> {
+        let needed: Vec<String> = match explicit_sender {
+            Some(s) => vec![s.to_string()],
+            None => vec![p1.to_string(), p2.to_string()],
+        };
+        if let Some(resolve) = self.public_keys_hook() {
+            let (_, without) = self.stored_public_keys(&needed);
+            let missing = self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)));
+            if !missing.is_empty() {
+                self.add_public_keys(&resolve(&missing));
+            }
+        }
+        let stored = self
+            .signing_key_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+
+        let latest_bound_entry = |user_id: &str| -> Option<&SigningKeyEntry> {
+            stored
+                .iter()
+                .filter(|entry| {
+                    entry.user_id == user_id
+                        && self
+                            .verify_key_binding(
+                                &entry.identity_public_key,
+                                &entry.public_key,
+                                &entry.identity_public_key_signature,
+                            )
+                            .unwrap_or(false)
+                })
+                .max_by(|a, b| compare_key_versions(&a.public_key_version, &b.public_key_version))
+        };
+
+        let mut missing_users = Vec::new();
+        for uid in &needed {
+            if latest_bound_entry(uid).is_none() {
+                missing_users.push(uid.as_str());
+            }
+        }
+        if !missing_users.is_empty() {
+            return Err(SdkError::InvalidInput(format!(
+                "Missing public keys for participant(s) {} in connected-app mode: \
+                 load participants' public keys via add_public_keys or use an async call with \
+                 resolve_public_keys",
+                missing_users.join(", ")
+            )));
+        }
+
+        let authorizes_app = |user_id: &str| -> bool {
+            let Some(entry) = latest_bound_entry(user_id) else {
+                return false;
+            };
+            entry.connected_apps.iter().flatten().any(|app| {
+                app.client_app_id == client_app_id
+                    && app.owner_id == owner_id
+                    && crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)
+                        .is_ok()
+                    && crate::pipeline::validate_key_version(
+                        "connected_apps public_key_version",
+                        &app.public_key_version,
+                    )
+                    .is_ok()
+                    && self.connected_app_binding_valid(app)
+            })
+        };
+
+        if let Some(sender) = explicit_sender {
+            if !authorizes_app(sender) {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' does not list connected app '{client_app_id}' \
+                     with a valid key binding for owner '{owner_id}'"
+                )));
+            }
+            return Ok(sender.to_string());
+        }
+
+        let mut matches: Vec<&str> = Vec::new();
+        for participant in [p1, p2] {
+            if participant != owner_id && authorizes_app(participant) {
+                matches.push(participant);
+            }
+        }
+        match matches.as_slice() {
+            [only] => Ok((*only).to_string()),
+            [] => Err(SdkError::InvalidInput(format!(
+                "Neither participant in conversation '{p1}:{p2}' authorizes connected app \
+                 '{client_app_id}' for owner '{owner_id}'"
+            ))),
+            [first, second] => Err(SdkError::InvalidInput(format!(
+                "Both participants ('{first}' and '{second}') authorize connected app \
+                 '{client_app_id}': pass sender_id to choose which account to send as"
+            ))),
+            _ => unreachable!(),
+        }
+    }
+
     /// Whether a connected app's signing key vouches for its identity key.
     pub(super) fn connected_app_binding_valid(&self, app: &ConnectedApp) -> bool {
         !app.owner_id.is_empty()
@@ -239,30 +375,6 @@ impl ChatCore {
                     &app.identity_public_key_signature,
                 )
                 .unwrap_or(false)
-    }
-
-    /// Filter a stored entry's connected apps to those whose owner id, key
-    /// version, and identity binding are all valid.
-    fn verified_stored_connected_apps(&self, entry: &SigningKeyEntry) -> Option<Vec<ConnectedApp>> {
-        let apps = entry.connected_apps.as_ref()?;
-        let bound: Vec<ConnectedApp> = apps
-            .iter()
-            .filter(|app| {
-                crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id).is_ok()
-                    && crate::pipeline::validate_key_version(
-                        "connected_apps public_key_version",
-                        &app.public_key_version,
-                    )
-                    .is_ok()
-                    && self.connected_app_binding_valid(app)
-            })
-            .cloned()
-            .collect();
-        if bound.is_empty() {
-            None
-        } else {
-            Some(bound)
-        }
     }
 
     /// Fill in `connected_apps` on slim [`PublicKeyInput`] entries that omit
@@ -317,8 +429,8 @@ impl ChatCore {
                     });
                 let mut out = pk.clone();
                 if let Some(entry) = matched {
-                    if let Some(apps) = self.verified_stored_connected_apps(entry) {
-                        out.connected_apps = Some(apps);
+                    if let Some(apps) = entry.connected_apps.as_ref().filter(|a| !a.is_empty()) {
+                        out.connected_apps = Some(apps.clone());
                         enriched_any = true;
                     }
                 }
@@ -415,8 +527,8 @@ impl ChatCore {
                         entry.identity_public_key.as_str(),
                         entry.public_key_version.as_str(),
                     );
-                    if let Some(apps) = self.verified_stored_connected_apps(entry) {
-                        input.connected_apps = Some(apps);
+                    if let Some(apps) = entry.connected_apps.as_ref().filter(|a| !a.is_empty()) {
+                        input.connected_apps = Some(apps.clone());
                     }
                     public_keys.push(input);
                 }
@@ -476,4 +588,27 @@ impl ChatCore {
             .unwrap_or_else(|e| e.into_inner());
         lookups.retain(|(uid, _), _| !user_ids.iter().any(|target| target == uid));
     }
+}
+
+/// Split a conversation id into its two sorted numeric 1:1 participant user
+/// ids, allowing a bare numeric recipient id only when `explicit_sender` is
+/// also a numeric user id.
+pub(super) fn resolve_one_to_one_pair(
+    conversation_id: &str,
+    explicit_sender: Option<&str>,
+) -> Option<(String, String)> {
+    if let Some(pair) = one_to_one_participants(conversation_id) {
+        return Some(pair);
+    }
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if is_digits(conversation_id) {
+        if let Some(sender) = explicit_sender.filter(|s| is_digits(s)) {
+            return if (sender.len(), sender) <= (conversation_id.len(), conversation_id) {
+                Some((sender.to_string(), conversation_id.to_string()))
+            } else {
+                Some((conversation_id.to_string(), sender.to_string()))
+            };
+        }
+    }
+    None
 }

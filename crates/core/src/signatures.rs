@@ -102,8 +102,7 @@ pub struct ConnectedAppSignature {
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
 pub struct MessageEventSignature {
-    /// Base64 ECDSA signature of the payload. Empty when signed by a
-    /// connected app (`connected_app_signature` is set instead).
+    /// Base64 signature over the signed action payload.
     pub signature: String,
     /// Signature protocol version.
     pub signature_version: String,
@@ -152,7 +151,8 @@ impl MessageEventSignature {
     }
 
     /// Sign `payload` at `signature_version` using a connected app owner's
-    /// signing key, leaving the direct sender signature fields empty.
+    /// signing key. Populates both the top-level signature fields (required by
+    /// `POST /2/chat/conversations/{id}/read`) and `connected_app_signature`.
     fn sign_as_connected_app_at(
         signing_key: &XChatPrivateKey,
         public_key_version: &str,
@@ -167,18 +167,20 @@ impl MessageEventSignature {
             KeypairPurpose::Signing,
         )
         .map_err(SdkError::Crypto)?;
+        let signature_b64 = STANDARD_NO_PAD.encode(&signature);
+        let signing_public_key_b64 = base64_encode(signing_keypair.public.encoded());
         Ok(Self {
-            signature: String::new(),
-            signature_version: String::new(),
-            public_key_version: String::new(),
-            signing_public_key: String::new(),
+            signature: signature_b64.clone(),
+            signature_version: signature_version.to_string(),
+            public_key_version: public_key_version.to_string(),
+            signing_public_key: signing_public_key_b64.clone(),
             connected_app_signature: Some(ConnectedAppSignature {
                 client_app_id: client_app_id.to_string(),
                 owner_id: owner_id.to_string(),
-                signature: STANDARD_NO_PAD.encode(&signature),
+                signature: signature_b64,
                 public_key_version: public_key_version.to_string(),
                 signature_version: signature_version.to_string(),
-                signing_public_key: base64_encode(signing_keypair.public.encoded()),
+                signing_public_key: signing_public_key_b64,
             }),
         })
     }

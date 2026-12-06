@@ -1324,6 +1324,16 @@ pub struct SendPayload {
 
     /// Version of the Chat XDK that built this payload.
     pub xdk_version: String,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for
+    /// `POST /2/chat/conversations/{rest_conversation_id}/messages`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 fn default_true() -> bool {
@@ -2075,42 +2085,16 @@ impl From<JsConnectedApp> for ConnectedApp {
     }
 }
 
-/// Identifies the connected app and the account it acts on behalf of when
-/// signing a message or read receipt with the app owner's signing key.
+/// A connected-app entry skipped when preparing conversation keys because its
+/// fields or key binding were invalid.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
-pub struct ConnectedAppSender {
-    /// The connected app's client application id (`client_app_id`).
+pub struct SkippedConnectedApp {
+    /// The connected app's client application ID (empty if missing on the entry).
     pub client_app_id: String,
-    /// User id of the account the connected app is acting on behalf of (the
-    /// event's `sender_id`).
-    pub sender_id: String,
-    /// User id of the app owner whose signing key signs the event; resolves
-    /// from the chat's session identity (`set_identity`) when unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_id: Option<String>,
-}
-
-impl ConnectedAppSender {
-    /// Create connected-app signing parameters with `client_app_id` and the
-    /// account `sender_id` being acted for; `owner_id` resolves from the
-    /// session identity unless set with [`Self::with_owner_id`].
-    pub fn new(client_app_id: impl Into<String>, sender_id: impl Into<String>) -> Self {
-        Self {
-            client_app_id: client_app_id.into(),
-            sender_id: sender_id.into(),
-            owner_id: None,
-        }
-    }
-
-    /// Override the app owner's user id instead of reading it from the session
-    /// identity.
-    pub fn with_owner_id(mut self, owner_id: impl Into<String>) -> Self {
-        let owner_id = owner_id.into();
-        self.owner_id = (!owner_id.is_empty()).then_some(owner_id);
-        self
-    }
+    /// Short explanation of why the entry was skipped.
+    pub reason: String,
 }
 
 /// One of a user's public keys, as the X API returns it in the `data` of
@@ -2671,9 +2655,27 @@ pub struct PreparedConversationChange {
 
     /// The group's description encrypted under the new conversation key,
     /// base64, as the signed member add carries it. Set by
-    /// `prepare_group_members_change` when its params carry a description.
+    /// `prepare_group_members_change` and `prepare_group_members_remove` when
+    /// their params carry a description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_description: Option<String>,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for this change's X API
+    /// endpoint. Includes `connected_app_conversation_keys` when non-empty and
+    /// never includes the secret `conversation_key`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
+
+    /// Connected-app entries skipped during key preparation because their
+    /// fields or key binding were invalid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub skipped_connected_apps: Vec<SkippedConnectedApp>,
 }
 
 /// A signed group title or description change, ready to send to the X API.
@@ -2695,6 +2697,15 @@ pub struct PreparedGroupMetadataChange {
     /// The signed change, as the request's `action_signatures` entries.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub action_signatures: Vec<ActionSignature>,
+
+    /// Conversation ID in dash form (`g…`) for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for
+    /// `PUT /2/chat/conversations/{rest_conversation_id}`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 /// Signed actions for a request that does not rotate a conversation key.
@@ -2710,6 +2721,15 @@ pub struct PreparedAction {
     /// The signed action, as the request's `action_signatures` entries.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub action_signatures: Vec<ActionSignature>,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for the action's X API endpoint.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 /// A recipient entry for encrypting a conversation key per participant.
@@ -2918,6 +2938,13 @@ mod tests {
             conversation_key_version: "v1".to_string(),
             should_notify: true,
             xdk_version: "0.6.0".to_string(),
+            rest_conversation_id: "1-2".to_string(),
+            request_body: serde_json::json!({
+                "message_id": "mid",
+                "encoded_message_create_event": "enc",
+                "encoded_message_event_signature": "esig",
+                "xdk_version": "0.6.0",
+            }),
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("\"xdk_version\":\"0.6.0\""));
@@ -3152,6 +3179,9 @@ mod tests {
             action_signatures: vec![],
             encrypted_title: None,
             encrypted_description: None,
+            rest_conversation_id: "1-2".to_string(),
+            request_body: serde_json::json!({}),
+            skipped_connected_apps: vec![],
         }
     }
 

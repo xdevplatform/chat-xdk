@@ -361,10 +361,25 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
     outgoing.message_event_signature = Some(signature_struct);
     let event_b64 = base64_encode(&serialize_thrift(&outgoing)?);
 
+    let rest_conversation_id = crate::core::rest_conversation_id(
+        outgoing
+            .conversation_id
+            .as_deref()
+            .unwrap_or(params.conversation_id),
+    );
+    let encoded_message_create_event = base64_encode(&event_bytes);
+    let xdk_version = crate::XDK_VERSION.to_string();
+    let request_body = serde_json::json!({
+        "message_id": params.message_id,
+        "encoded_message_create_event": &encoded_message_create_event,
+        "encoded_message_event_signature": &encoded_message_event_signature,
+        "xdk_version": &xdk_version,
+    });
+
     Ok(SendPayload {
         message_id: params.message_id.to_string(),
         event_b64,
-        encoded_message_create_event: base64_encode(&event_bytes),
+        encoded_message_create_event,
         signature: signature_b64,
         encoded_message_event_signature,
         signature_info: SignatureInfo {
@@ -373,7 +388,9 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
         },
         conversation_key_version: params.conversation_key_version.to_string(),
         should_notify,
-        xdk_version: crate::XDK_VERSION.to_string(),
+        xdk_version,
+        rest_conversation_id,
+        request_body,
     })
 }
 

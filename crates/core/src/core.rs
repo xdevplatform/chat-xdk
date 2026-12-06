@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 
+pub(crate) use conversation_key_store::rest_conversation_id;
 #[cfg(feature = "bindings")]
 pub use conversation_key_store::SendRecoveryFetchPlan;
 #[cfg(feature = "bindings")]
@@ -81,6 +82,9 @@ pub struct ChatCore {
     /// User id of this instance's owner, set by [`Self::set_identity`] and
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
+    /// Client application id set by [`Self::set_identity`]. When set, turns on
+    /// connected-app mode for 1:1 sends and read receipts.
+    client_app_id: std::sync::RwLock<Option<String>>,
     /// Whether the conversation-key cache is enabled (off by default).
     cache_keys: std::sync::atomic::AtomicBool,
     /// Per-conversation cache of conversation keys, by key version. Keys from
@@ -148,6 +152,7 @@ impl ChatCore {
             key_change_signature_floor: std::sync::RwLock::new(HashMap::new()),
             ckce_verified_floor: std::sync::RwLock::new(HashMap::new()),
             owner_user_id: std::sync::RwLock::new(None),
+            client_app_id: std::sync::RwLock::new(None),
             cache_keys: std::sync::atomic::AtomicBool::new(false),
             conversation_key_cache: std::sync::RwLock::new(HashMap::new()),
             signing_key_cache: std::sync::RwLock::new(Vec::new()),
@@ -259,13 +264,35 @@ impl ChatCore {
     pub fn set_identity(&self, params: &SetIdentityParams) -> Result<(), SdkError> {
         crate::pipeline::validate_user_id("user_id", &params.user_id)?;
         crate::pipeline::validate_key_version("signing_key_version", &params.signing_key_version)?;
+        let client_app_id = match params.client_app_id.as_deref() {
+            Some("") | None => None,
+            Some(id) if id.trim().is_empty() => {
+                return Err(SdkError::InvalidInput(
+                    "client_app_id must not be blank".into(),
+                ));
+            }
+            Some(id) => Some(id.to_string()),
+        };
         *self
             .owner_user_id
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Some(params.user_id.clone());
+        *self
+            .client_app_id
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = client_app_id;
         self.keypair_manager
             .set_key_version(params.signing_key_version.clone());
         Ok(())
+    }
+
+    /// The connected-app client application ID configured via
+    /// [`Self::set_identity`], or `None` when not in connected-app mode.
+    pub fn client_app_id(&self) -> Option<String> {
+        self.client_app_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Enable or disable the conversation-key cache (off by default).
@@ -773,15 +800,50 @@ fn now_msec() -> i64 {
         .as_millis() as i64
 }
 /// The third-party app signature on `sig_data`, when the event carries no
-/// direct sender signature of its own.
+/// distinct direct sender signature of its own.
 pub(crate) fn active_third_party_app_signature(
     sig_data: &crate::thrift::event::MessageEventSignature,
 ) -> Option<&crate::thrift::event::ThirdPartyAppSignature> {
-    if sig_data.signature.as_deref().is_some_and(|s| !s.is_empty()) {
-        None
-    } else {
-        sig_data.third_party_app_signature.as_ref()
+    let app_sig = sig_data.third_party_app_signature.as_ref()?;
+    match sig_data.signature.as_deref().filter(|s| !s.is_empty()) {
+        None => Some(app_sig),
+        Some(direct) if app_sig.signature.as_deref() == Some(direct) => Some(app_sig),
+        Some(_) => None,
     }
+}
+
+/// Split a one-to-one conversation id (`userA:userB` or `userA-userB`) into its
+/// two sorted numeric participant user ids, or `None` for groups and other ids.
+pub(crate) fn one_to_one_participants(id: &str) -> Option<(String, String)> {
+    let (a, b) = id.split_once([':', '-'])?;
+    if a.is_empty()
+        || b.is_empty()
+        || !a.bytes().all(|byte| byte.is_ascii_digit())
+        || !b.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    if (a.len(), a) <= (b.len(), b) {
+        Some((a.to_string(), b.to_string()))
+    } else {
+        Some((b.to_string(), a.to_string()))
+    }
+}
+
+/// Reject sends and read receipts whose resolved `sender_id` is not one of the
+/// two participants of a one-to-one conversation id.
+pub(crate) fn check_one_to_one_participant(
+    canonical_conversation_id: &str,
+    sender_id: &str,
+) -> Result<(), SdkError> {
+    if let Some((a, b)) = one_to_one_participants(canonical_conversation_id) {
+        if sender_id != a && sender_id != b {
+            return Err(SdkError::InvalidInput(format!(
+                "sender_id '{sender_id}' is not a participant of 1:1 conversation '{a}:{b}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The signature version an event's signature carries; `None` when it

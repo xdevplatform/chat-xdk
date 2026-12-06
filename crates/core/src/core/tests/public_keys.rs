@@ -5,7 +5,11 @@
 use super::key_change_signers::{message_texts, recipient, Group, ENFORCED_SEQUENCE, GROUP};
 use super::*;
 use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
-use crate::params::GroupMembersRemoveParams;
+use crate::params::{
+    ConversationMuteParams, GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
+    GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
+    GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams, ScreenCaptureParams,
+};
 use std::sync::{Arc, Mutex};
 
 /// The record the X API returns for `party`'s keys.
@@ -816,21 +820,84 @@ fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_vali
         .third_party_app_keys
         .is_none());
 
-    // Invalid binding signature on an explicit connected app is rejected.
+    // Invalid binding signature on a connected app is skipped (not fatal) and
+    // reported identically in skipped_connected_apps on passed-in, stored, and
+    // hook paths.
     let mut bad_app = connected_app_for(&shared_app, "app-bad");
     bad_app.identity_public_key_signature = base64_encode(&[0u8; 64]);
-    let err = admin
+    let good_owner = Party::new("9009");
+    let good_app = connected_app_for(&good_owner, "app-good");
+    let passed_with_bad = admin
         .core
         .prepare_conversation_key_change_with_version(
             &ConversationKeyChangeParams::new(vec![
                 recipient(&admin),
-                recipient(&member).with_connected_apps(vec![bad_app]),
+                recipient(&member).with_connected_apps(vec![bad_app.clone(), good_app.clone()]),
             ]),
             "4204",
         )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
-    assert!(err.to_string().contains("Invalid connected app"), "{err}");
+        .unwrap();
+    assert_eq!(passed_with_bad.connected_app_conversation_keys.len(), 1);
+    assert_eq!(
+        passed_with_bad.connected_app_conversation_keys[0].user_id,
+        good_owner.user_id
+    );
+    assert_eq!(passed_with_bad.skipped_connected_apps.len(), 1);
+    assert_eq!(
+        passed_with_bad.skipped_connected_apps[0].client_app_id,
+        "app-bad"
+    );
+    assert!(
+        !passed_with_bad.skipped_connected_apps[0].reason.is_empty(),
+        "skipped reason must be non-empty"
+    );
+
+    // Same skip + report via stored add_public_keys path.
+    let stored_caller = with_identity(&admin.user_id);
+    stored_caller.core.add_public_keys(&HashMap::from([
+        (admin.user_id.clone(), vec![record(&admin)]),
+        (
+            member.user_id.clone(),
+            vec![record(&member).with_connected_apps(vec![bad_app.clone(), good_app.clone()])],
+        ),
+    ]));
+    let stored_with_bad = stored_caller
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new())
+                .with_conversation_id(format!("{}:{}", admin.user_id, member.user_id)),
+            "4205",
+        )
+        .unwrap();
+    assert_eq!(stored_with_bad.connected_app_conversation_keys.len(), 1);
+    assert_eq!(
+        stored_with_bad.skipped_connected_apps,
+        passed_with_bad.skipped_connected_apps
+    );
+
+    // Same skip + report via resolve_public_keys hook path.
+    let hook_caller = with_identity(&admin.user_id);
+    let mut hook_dir = HashMap::new();
+    hook_dir.insert(admin.user_id.clone(), vec![record(&admin)]);
+    hook_dir.insert(
+        member.user_id.clone(),
+        vec![record(&member).with_connected_apps(vec![bad_app, good_app])],
+    );
+    let (resolve, _) = hook(hook_dir);
+    hook_caller.core.set_resolve_public_keys(Some(resolve));
+    let hook_with_bad = hook_caller
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new())
+                .with_conversation_id(format!("{}:{}", admin.user_id, member.user_id)),
+            "4206",
+        )
+        .unwrap();
+    assert_eq!(hook_with_bad.connected_app_conversation_keys.len(), 1);
+    assert_eq!(
+        hook_with_bad.skipped_connected_apps,
+        passed_with_bad.skipped_connected_apps
+    );
 }
 
 #[test]
@@ -1197,13 +1264,30 @@ fn read_receipt_event_b64(
 fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     let business = with_identity("5001");
     let customer = with_identity("5002");
-    let app_owner = with_identity("9001");
+    let app_owner = Party::new("9001");
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    assert_eq!(app_owner.core.client_app_id().as_deref(), Some("app-1"));
 
     let app = connected_app_for(&app_owner, "app-1");
     let business_entry = business
         .entry
         .clone()
         .with_connected_apps(vec![app.clone()]);
+    let business_record = record(&business).with_connected_apps(vec![app.clone()]);
+    let customer_record = record(&customer);
+
+    // Load both participants' public keys into the connected-app session so it
+    // can infer which participant authorizes "app-1".
+    app_owner.core.add_public_keys(&HashMap::from([
+        (business.user_id.clone(), vec![business_record.clone()]),
+        (customer.user_id.clone(), vec![customer_record.clone()]),
+    ]));
 
     let prepared = customer
         .core
@@ -1216,6 +1300,16 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         )
         .unwrap();
     let cid = prepared.conversation_id.clone();
+    assert_eq!(prepared.rest_conversation_id, "5001-5002");
+    assert_eq!(prepared.request_body["conversation_key_version"], "4501");
+    assert!(prepared.request_body.get("conversation_key").is_none());
+    assert_eq!(
+        prepared.request_body["connected_app_conversation_keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let ckey = prepared.conversation_key.clone().unwrap();
     let ckey_bytes = ckey.to_bytes().to_vec();
     let kc_event = key_change_event_b64(&prepared, &customer.user_id, ENFORCED_SEQUENCE);
@@ -1230,19 +1324,30 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     let app_owner_ckey = extracted.conversation_keys.keys.get("4501").unwrap();
     assert_eq!(app_owner_ckey.to_bytes(), ckey.to_bytes());
 
-    let connected = ConnectedAppSender::new("app-1", &business.user_id);
     let mut ckeys = HashMap::new();
     ckeys.insert("4501".to_string(), ckey.clone());
 
-    // 1. encrypt_message (v0): check wire shape and decrypt verification.
+    // 1. encrypt_message (v0): sender is inferred as business ("5001"),
+    //    signed by app_owner ("9001"), and request_body is ready to POST.
     let encrypted = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "hello from connected app for business")
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
+    assert_eq!(encrypted.rest_conversation_id, "5001-5002");
+    assert_eq!(encrypted.request_body["message_id"], encrypted.message_id);
+    assert_eq!(
+        encrypted.request_body["encoded_message_create_event"],
+        encrypted.encoded_message_create_event
+    );
+    assert_eq!(
+        encrypted.request_body["encoded_message_event_signature"],
+        encrypted.encoded_message_event_signature
+    );
+    assert_eq!(encrypted.request_body["xdk_version"], encrypted.xdk_version);
+
     let wire = decode_wire_event(&encrypted.event_b64);
     assert_eq!(wire.sender_id.as_deref(), Some("5001"));
     let mes = wire.message_event_signature.as_ref().unwrap();
@@ -1276,45 +1381,40 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     }
 
     // 2. encrypt_reply, encrypt_forward, encrypt_add_reaction, encrypt_remove_reaction,
-    //    and encrypt_edit all round-trip with connected_app.
+    //    and encrypt_edit all infer the business sender without any per-send app param.
     let reply = app_owner
         .core
         .encrypt_reply(
             &EncryptReplyParams::new(&cid, "reply as business", &delivered)
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
     let forward = app_owner
         .core
         .encrypt_forward(
             &EncryptForwardParams::new(&cid, "forwarded as business")
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
     let add_rxn = app_owner
         .core
         .encrypt_add_reaction(
             &EncryptReactionParams::new(&delivered, "👍")
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
     let rem_rxn = app_owner
         .core
         .encrypt_remove_reaction(
             &EncryptReactionParams::new(&delivered, "👍")
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
     let edit = app_owner
         .core
         .encrypt_edit(
             &EncryptEditParams::new(&delivered, "edited as business")
-                .with_conversation_key(ckey_bytes.clone(), "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes.clone(), "4501"),
         )
         .unwrap();
 
@@ -1358,29 +1458,22 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         }
     }
 
-    // 3. prepare_mark_conversation_read signs into connected_app_signature with
-    //    empty normal signature fields, and round-trips through decrypt_event.
+    // 3. prepare_mark_conversation_read populates valid top-level signature and
+    //    version fields alongside connected_app_signature, and round-trips through
+    //    decrypt_event.
     let read_action = app_owner
         .core
-        .prepare_mark_conversation_read(
-            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
-                .with_connected_app(connected.clone()),
-        )
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
         .unwrap();
+    assert_eq!(read_action.rest_conversation_id, "5001-5002");
+    assert_eq!(
+        read_action.request_body["action_signatures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let read_sig = &read_action.action_signatures[0];
-    assert!(read_sig.message_event_signature.signature.is_empty());
-    assert!(read_sig
-        .message_event_signature
-        .signature_version
-        .is_empty());
-    assert!(read_sig
-        .message_event_signature
-        .public_key_version
-        .is_empty());
-    assert!(read_sig
-        .message_event_signature
-        .signing_public_key
-        .is_empty());
     let app_read_sig = read_sig
         .message_event_signature
         .connected_app_signature
@@ -1391,15 +1484,22 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     assert_eq!(app_read_sig.public_key_version, SIGNING_KEY_VERSION);
     assert_eq!(app_read_sig.signature_version, "7");
     assert!(!app_read_sig.signature.is_empty());
-    let normal_read_sig = app_owner
-        .core
-        .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
-        .unwrap();
+    // Top-level fields required by POST /2/chat/conversations/{id}/read are valid too.
     assert_eq!(
-        app_read_sig.signing_public_key,
-        normal_read_sig.action_signatures[0]
-            .message_event_signature
-            .signing_public_key
+        read_sig.message_event_signature.signature,
+        app_read_sig.signature
+    );
+    assert_eq!(
+        read_sig.message_event_signature.signature_version,
+        app_read_sig.signature_version
+    );
+    assert_eq!(
+        read_sig.message_event_signature.public_key_version,
+        app_read_sig.public_key_version
+    );
+    assert_eq!(
+        read_sig.message_event_signature.signing_public_key,
+        app_read_sig.signing_public_key
     );
 
     let read_event = read_receipt_event_b64(&business.user_id, &cid, read_sig, ENFORCED_SEQUENCE);
@@ -1429,8 +1529,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "v1 connected-app message")
-                .with_conversation_key(ckey_bytes, "4501")
-                .with_connected_app(connected.clone()),
+                .with_conversation_key(ckey_bytes, "4501"),
         )
         .unwrap();
     let v1_wire = decode_wire_event(&v1_msg.event_b64);
@@ -1463,11 +1562,10 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
 
     let v1_read_action = app_owner
         .core
-        .prepare_mark_conversation_read(
-            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE).with_connected_app(connected),
-        )
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
         .unwrap();
     let v1_read = &v1_read_action.action_signatures[0];
+    assert_eq!(v1_read.message_event_signature.signature_version, "10");
     assert_eq!(
         v1_read
             .message_event_signature
@@ -1491,22 +1589,36 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
 }
 
 #[test]
-fn connected_app_send_validation_and_explicit_owner_override() {
+fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
     let business = with_identity("5001");
     let customer = with_identity("5002");
-    let app_owner = Party::new("9001"); // no set_identity
+    let app_owner = Party::new("9001");
     let app = connected_app_for(&app_owner, "app-1");
-    let business_entry = business
-        .entry
-        .clone()
-        .with_connected_apps(vec![app.clone()]);
+
+    // Blank client_app_id is rejected on set_identity.
+    let err = app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("   "),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
 
     let prepared = customer
         .core
         .prepare_conversation_key_change_with_version(
             &ConversationKeyChangeParams::new(vec![
                 recipient(&customer),
-                recipient(&business).with_connected_apps(vec![app]),
+                recipient(&business).with_connected_apps(vec![app.clone()]),
             ]),
             "4601",
         )
@@ -1514,102 +1626,403 @@ fn connected_app_send_validation_and_explicit_owner_override() {
     let cid = prepared.conversation_id.clone();
     let ckey = prepared.conversation_key.clone().unwrap();
     let ckey_bytes = ckey.to_bytes().to_vec();
-    let mut ckeys = HashMap::new();
-    ckeys.insert("4601".to_string(), ckey);
 
-    // Without set_identity, omitting owner_id fails with InvalidState.
-    let mut missing_owner = EncryptMessageParams::new(&cid, "hi")
-        .with_conversation_key(ckey_bytes.clone(), "4601")
-        .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id));
-    missing_owner.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
-    let err = app_owner.core.encrypt_message(&missing_owner).unwrap_err();
-    assert!(matches!(err, SdkError::InvalidState(_)), "got: {err:?}");
-
-    // Explicit owner_id + signing_key_version works without set_identity.
-    let mut explicit_params = EncryptMessageParams::new(&cid, "explicit owner")
-        .with_conversation_key(ckey_bytes.clone(), "4601")
-        .with_connected_app(
-            ConnectedAppSender::new("app-1", &business.user_id).with_owner_id(&app_owner.user_id),
-        );
-    explicit_params.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
-    let explicit = app_owner.core.encrypt_message(&explicit_params).unwrap();
-    let delivered_explicit = with_sequence_id(&explicit.event_b64, ENFORCED_SEQUENCE);
-    match customer
+    // 1. Missing public keys throws a clear error naming the missing participants.
+    let err = app_owner
         .core
-        .decrypt_event(
-            &DecryptEventParams::new(&delivered_explicit, ckeys)
-                .with_signing_keys(vec![business_entry]),
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
         )
-        .unwrap()
-    {
-        Event::Message(msg) => {
-            assert!(msg.verified);
-            assert_eq!(msg.text(), Some("explicit owner"));
-        }
-        other => panic!("expected Message, got {other:?}"),
-    }
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("Missing public keys"), "{err}");
 
-    // Set identity on app_owner for invalid-input checks.
-    app_owner
+    // 2. Neither participant lists the app.
+    app_owner.core.add_public_keys(&HashMap::from([
+        (business.user_id.clone(), vec![record(&business)]),
+        (customer.user_id.clone(), vec![record(&customer)]),
+    ]));
+    let err = app_owner
         .core
-        .set_identity(&SetIdentityParams::new(
-            &app_owner.user_id,
-            SIGNING_KEY_VERSION,
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("Neither participant"), "{err}");
+
+    // 3. Both participants list the app -> asks for sender_id; explicit sender_id succeeds.
+    app_owner.core.add_public_keys(&HashMap::from([
+        (
+            business.user_id.clone(),
+            vec![record(&business).with_connected_apps(vec![app.clone()])],
+        ),
+        (
+            customer.user_id.clone(),
+            vec![record(&customer).with_connected_apps(vec![app.clone()])],
+        ),
+    ]));
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("Both participants"), "{err}");
+
+    let disambiguated = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "picked business")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_sender_id(&business.user_id),
+        )
+        .unwrap();
+    assert_eq!(
+        decode_wire_event(&disambiguated.event_b64)
+            .sender_id
+            .as_deref(),
+        Some("5001")
+    );
+
+    // 4. Non-participant sender_id is rejected.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_sender_id("8888"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("not a participant"), "{err}");
+
+    // 5. App owner as sender_id is rejected (never fall back to app owner).
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_sender_id(&app_owner.user_id),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("app owner"), "{err}");
+
+    // 6. Group conversation is rejected in connected-app mode (both send and read receipt).
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("g99999", "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("group"), "{err}");
+
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(
+            "g99999",
+            ENFORCED_SEQUENCE,
+        ))
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    // 7. Self-DM is rejected in connected-app mode.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("5001:5001", "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("self-DM"), "{err}");
+
+    // 8. Wrong sender on the business-key path (1:1 participant check).
+    let err = business
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new("5002:5003", "not my chat")
+                .with_conversation_key(ckey_bytes.clone(), "4601"),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("not a participant"), "{err}");
+
+    let err = business
+        .core
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(
+            "5002-5003",
+            ENFORCED_SEQUENCE,
+        ))
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("not a participant"), "{err}");
+
+    // 9. resolve_public_keys hook automatically loads participant keys in connected-app mode.
+    let hook_app = Party::new("9001");
+    let hook_app_entry = connected_app_for(&hook_app, "app-hook");
+    hook_app
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&hook_app.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-hook"),
+        )
+        .unwrap();
+    let mut directory = HashMap::new();
+    directory.insert(
+        business.user_id.clone(),
+        vec![record(&business).with_connected_apps(vec![hook_app_entry])],
+    );
+    directory.insert(customer.user_id.clone(), vec![record(&customer)]);
+    let (resolve, calls) = hook(directory);
+    hook_app.core.set_resolve_public_keys(Some(resolve));
+    let hook_msg = hook_app
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "inferred via hook")
+                .with_conversation_key(ckey_bytes, "4601"),
+        )
+        .unwrap();
+    assert_eq!(
+        decode_wire_event(&hook_msg.event_b64).sender_id.as_deref(),
+        Some("5001")
+    );
+    assert_eq!(*calls.lock().unwrap(), [["5001", "5002"]]);
+}
+
+#[test]
+fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_results() {
+    let admin = with_identity("5001");
+    let member = with_identity("5002");
+    let joiner = with_identity("5003");
+    let group_id = "g12345";
+
+    // 1:1 key change without connected apps omits connected_app_conversation_keys
+    // and never includes conversation_key.
+    let kc = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&admin), recipient(&member)]),
+            "5000",
+        )
+        .unwrap();
+    assert_eq!(kc.rest_conversation_id, "5001-5002");
+    assert!(kc.request_body.get("conversation_key").is_none());
+    assert!(kc
+        .request_body
+        .get("connected_app_conversation_keys")
+        .is_none());
+    assert_eq!(kc.request_body["conversation_key_version"], "5000");
+
+    // Message delete.
+    let del = admin
+        .core
+        .prepare_message_delete(&MessageDeleteParams::new(
+            "5001:5002",
+            vec!["10".into()],
+            true,
         ))
         .unwrap();
+    assert_eq!(del.rest_conversation_id, "5001-5002");
+    assert_eq!(del.request_body["delete_message_action"], "delete_for_all");
+    assert_eq!(del.request_body["sequence_ids"], serde_json::json!(["10"]));
 
-    // Empty client_app_id is rejected.
-    let err = app_owner
+    // Group create.
+    let created = admin
         .core
-        .encrypt_message(
-            &EncryptMessageParams::new(&cid, "hi")
-                .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("   ", &business.user_id)),
+        .prepare_group_create_with_version(
+            &GroupCreateParams::new(
+                vec![recipient(&admin), recipient(&member)],
+                group_id,
+                vec!["5001".into(), "5002".into()],
+                vec!["5001".into()],
+            )
+            .with_title("Team")
+            .with_ttl_msec(60_000),
+            "5001",
         )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+        .unwrap();
+    assert_eq!(created.rest_conversation_id, group_id);
+    assert!(created.request_body.get("conversation_key").is_none());
+    assert_eq!(created.request_body["conversation_id"], group_id);
+    assert_eq!(created.request_body["ttl_msec"], "60000");
+    assert_eq!(
+        created.request_body["group_name"],
+        created.encrypted_title.as_deref().unwrap()
+    );
+    let ckey_bytes = created
+        .conversation_key
+        .as_ref()
+        .unwrap()
+        .to_bytes()
+        .to_vec();
 
-    // Non-numeric sender_id is rejected.
-    let err = app_owner
+    // Group members add.
+    let added = admin
         .core
-        .encrypt_message(
-            &EncryptMessageParams::new(&cid, "hi")
-                .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("app-1", "not-a-user")),
+        .prepare_group_members_change_with_version(
+            &GroupMembersChangeParams::new(
+                vec![recipient(&admin), recipient(&member), recipient(&joiner)],
+                group_id,
+                vec!["5003".into()],
+                vec!["5001".into(), "5002".into()],
+                vec!["5001".into()],
+                vec![],
+            )
+            .with_current_title("Team"),
+            "5002",
         )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+        .unwrap();
+    assert_eq!(added.rest_conversation_id, group_id);
+    assert_eq!(added.request_body["user_ids"], serde_json::json!(["5003"]));
+    assert_eq!(
+        added.request_body["encrypted_title"],
+        added.encrypted_title.as_deref().unwrap()
+    );
 
-    // owner_id equal to sender_id is rejected.
-    let err = app_owner
+    // Group members remove.
+    let removed = admin
         .core
-        .encrypt_message(
-            &EncryptMessageParams::new(&cid, "hi")
-                .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("app-1", &app_owner.user_id)),
+        .prepare_group_members_remove_with_version(
+            &GroupMembersRemoveParams::new(
+                vec![recipient(&admin), recipient(&member)],
+                group_id,
+                vec!["5003".into()],
+            )
+            .with_title("Team")
+            .with_description("Desc"),
+            "5003",
         )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+        .unwrap();
+    assert_eq!(removed.rest_conversation_id, group_id);
+    assert_eq!(
+        removed.request_body["user_ids"],
+        serde_json::json!(["5003"])
+    );
+    assert_eq!(
+        removed.request_body["group_key_rotation_data"]["conversation_key_version"],
+        "5003"
+    );
+    assert_eq!(
+        removed.request_body["group_key_rotation_data"]["encrypted_title"],
+        removed.encrypted_title.as_deref().unwrap()
+    );
+    assert_eq!(
+        removed.request_body["group_key_rotation_data"]["encrypted_description"],
+        removed.encrypted_description.as_deref().unwrap()
+    );
 
-    // Conflicting top-level sender_id is rejected.
-    let err = app_owner
+    // Group leave.
+    let left = admin
         .core
-        .encrypt_message(
-            &EncryptMessageParams::new(&cid, "hi")
-                .with_conversation_key(ckey_bytes, "4601")
-                .with_identity("9999", SIGNING_KEY_VERSION)
-                .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id)),
-        )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+        .prepare_group_leave(&GroupLeaveParams::new(group_id))
+        .unwrap();
+    assert_eq!(left.rest_conversation_id, group_id);
+    assert_eq!(left.request_body["user_ids"], serde_json::json!(["5001"]));
 
-    // Same validation applies to prepare_mark_conversation_read.
-    let err = app_owner
+    // Group title, description, avatar.
+    let title = admin
         .core
-        .prepare_mark_conversation_read(
-            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
-                .with_connected_app(ConnectedAppSender::new("", &business.user_id)),
+        .prepare_group_title_change(
+            &GroupTitleChangeParams::new(group_id, "New Title")
+                .with_conversation_key(ckey_bytes.clone(), "5001"),
         )
-        .unwrap_err();
-    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+        .unwrap();
+    assert_eq!(title.rest_conversation_id, group_id);
+    assert_eq!(
+        title.request_body["modified_fields"],
+        serde_json::json!(["group_name"])
+    );
+    assert_eq!(title.request_body["group_name"], title.encrypted_value);
+
+    let desc = admin
+        .core
+        .prepare_group_description_change(
+            &GroupDescriptionChangeParams::new(group_id, "New Desc")
+                .with_conversation_key(ckey_bytes, "5001"),
+        )
+        .unwrap();
+    assert_eq!(desc.rest_conversation_id, group_id);
+    assert_eq!(
+        desc.request_body["modified_fields"],
+        serde_json::json!(["group_description"])
+    );
+    assert_eq!(desc.request_body["group_description"], desc.encrypted_value);
+
+    let avatar = admin
+        .core
+        .prepare_group_avatar_change(&GroupAvatarChangeParams::new(
+            group_id,
+            "https://example.com/a.png",
+            "5001",
+        ))
+        .unwrap();
+    assert_eq!(avatar.rest_conversation_id, group_id);
+    assert_eq!(
+        avatar.request_body["modified_fields"],
+        serde_json::json!(["group_avatar_url"])
+    );
+    assert_eq!(
+        avatar.request_body["group_avatar_url"],
+        "https://example.com/a.png"
+    );
+
+    // Admins add/remove, invite enable/disable, join request/reject, ttl, mute, screen capture, archive.
+    let add_admin = admin
+        .core
+        .prepare_group_admins_add(&GroupAdminsAddParams::new(group_id, vec!["5002".into()]))
+        .unwrap();
+    assert_eq!(
+        add_admin.request_body["user_ids"],
+        serde_json::json!(["5002"])
+    );
+    let rem_admin = admin
+        .core
+        .prepare_group_admins_remove(&GroupAdminsRemoveParams::new(group_id, vec!["5002".into()]))
+        .unwrap();
+    assert_eq!(
+        rem_admin.request_body["user_ids"],
+        serde_json::json!(["5002"])
+    );
+
+    let inv_on = admin
+        .core
+        .prepare_group_invite_enable(
+            &GroupInviteEnableParams::new(group_id, "https://x.com/i/chat/group_join/g12345/abc")
+                .with_expires_at_msec(1_900_000_000_000),
+        )
+        .unwrap();
+    assert_eq!(
+        inv_on.request_body["validity_expiry_timestamp_msec"],
+        "1900000000000"
+    );
+    let inv_off = admin
+        .core
+        .prepare_group_invite_disable(&GroupInviteDisableParams::new(group_id))
+        .unwrap();
+    assert_eq!(inv_off.rest_conversation_id, group_id);
+    assert!(inv_off.request_body["action_signatures"].is_array());
+
+    let mute = admin
+        .core
+        .prepare_conversation_mute(&ConversationMuteParams::new("5001:5002", true))
+        .unwrap();
+    assert_eq!(mute.rest_conversation_id, "5001-5002");
+
+    let sc = admin
+        .core
+        .prepare_screen_capture(&ScreenCaptureParams::new(
+            group_id,
+            ScreenCaptureChange::BlockingEnabled,
+        ))
+        .unwrap();
+    assert_eq!(sc.request_body["blocking"], true);
+    assert!(sc.request_body["blocking_action_signatures"].is_array());
 }

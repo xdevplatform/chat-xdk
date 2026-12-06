@@ -41,9 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, CallToAction, ConnectedAppSender, ConversationKeyRecord,
-    EntityDescriptor, PublicKeyInput, PublicKeyRecord, QuickReply, ScreenCaptureChange,
-    SendProblem, SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
+    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -57,20 +56,31 @@ fn non_empty(s: impl Into<String>) -> Option<String> {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SetIdentityParams {
-    /// Your user id: the sender of everything this chat signs.
+    /// Your user id (or the app owner's user id in connected-app mode).
     pub user_id: String,
     /// The `public_key_version` the X API returned when your keys were
     /// registered.
     pub signing_key_version: String,
+    /// Client application ID. When set, turns on connected-app mode for this
+    /// session: sends and read receipts sign with the app owner's key on behalf
+    /// of the participant whose `connected_apps` authorizes this app.
+    pub client_app_id: Option<String>,
 }
 
 impl SetIdentityParams {
-    /// Create params with both fields.
+    /// Create params with `user_id` and `signing_key_version`.
     pub fn new(user_id: impl Into<String>, signing_key_version: impl Into<String>) -> Self {
         Self {
             user_id: user_id.into(),
             signing_key_version: signing_key_version.into(),
+            client_app_id: None,
         }
+    }
+
+    /// Enable connected-app mode for this session using `client_app_id`.
+    pub fn with_client_app_id(mut self, client_app_id: impl Into<String>) -> Self {
+        self.client_app_id = non_empty(client_app_id);
+        self
     }
 }
 
@@ -162,9 +172,6 @@ pub struct EncryptMessageParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
-    /// When set, signs the message with the app owner's signing key on behalf
-    /// of `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptMessageParams {
@@ -183,7 +190,6 @@ impl EncryptMessageParams {
             ctas: None,
             should_notify: None,
             ttl_msec: None,
-            connected_app: None,
         }
     }
 
@@ -251,10 +257,10 @@ impl EncryptMessageParams {
         self
     }
 
-    /// Sign this message as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -283,7 +289,6 @@ impl std::fmt::Debug for EncryptMessageParams {
             .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
-            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -333,9 +338,6 @@ pub struct EncryptForwardParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
-    /// When set, signs the forward with the app owner's signing key on behalf
-    /// of `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptForwardParams {
@@ -357,7 +359,6 @@ impl EncryptForwardParams {
             conversation_key_version: None,
             should_notify: None,
             ttl_msec: None,
-            connected_app: None,
         }
     }
 
@@ -424,10 +425,10 @@ impl EncryptForwardParams {
         self
     }
 
-    /// Sign this forward as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -456,7 +457,6 @@ impl std::fmt::Debug for EncryptForwardParams {
             .field("conversation_key_version", &self.conversation_key_version)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
-            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -546,9 +546,6 @@ pub struct EncryptReplyParams {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
-    /// When set, signs the reply with the app owner's signing key on behalf
-    /// of `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptReplyParams {
@@ -584,7 +581,6 @@ impl EncryptReplyParams {
             ctas: None,
             should_notify: None,
             ttl_msec: None,
-            connected_app: None,
         }
     }
 
@@ -719,10 +715,10 @@ impl EncryptReplyParams {
         self
     }
 
-    /// Sign this reply as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -761,7 +757,6 @@ impl std::fmt::Debug for EncryptReplyParams {
             .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
-            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -808,9 +803,6 @@ pub struct EncryptReactionParams {
     /// is for; unset reacts to the whole message. Requires `target_event`,
     /// which the SDK decrypts to check the attachment belongs to it.
     pub target_attachment_id: Option<String>,
-    /// When set, signs the reaction with the app owner's signing key on behalf
-    /// of `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptReactionParams {
@@ -829,7 +821,6 @@ impl EncryptReactionParams {
             conversation_key: None,
             conversation_key_version: None,
             target_attachment_id: None,
-            connected_app: None,
         }
     }
 
@@ -882,10 +873,10 @@ impl EncryptReactionParams {
         self
     }
 
-    /// Sign this reaction as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -914,7 +905,6 @@ impl std::fmt::Debug for EncryptReactionParams {
             )
             .field("conversation_key_version", &self.conversation_key_version)
             .field("target_attachment_id", &self.target_attachment_id)
-            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -964,9 +954,6 @@ pub struct EncryptEditParams {
     /// Version of the conversation key used for encryption; resolves from the
     /// key cache when unset (set together with `conversation_key`).
     pub conversation_key_version: Option<String>,
-    /// When set, signs the edit with the app owner's signing key on behalf of
-    /// `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl EncryptEditParams {
@@ -986,7 +973,6 @@ impl EncryptEditParams {
             signing_key_version: None,
             conversation_key: None,
             conversation_key_version: None,
-            connected_app: None,
         }
     }
 
@@ -1045,10 +1031,10 @@ impl EncryptEditParams {
         self
     }
 
-    /// Sign this edit as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1078,7 +1064,6 @@ impl std::fmt::Debug for EncryptEditParams {
                 &self.conversation_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("conversation_key_version", &self.conversation_key_version)
-            .field("connected_app", &self.connected_app)
             .finish()
     }
 }
@@ -1155,9 +1140,6 @@ pub struct MarkConversationReadParams {
     /// Version of the signing key used to sign the read receipt; resolves
     /// from the session identity when unset.
     pub signing_key_version: Option<String>,
-    /// When set, signs the read receipt with the app owner's signing key on
-    /// behalf of `connected_app.sender_id`.
-    pub connected_app: Option<ConnectedAppSender>,
 }
 
 impl MarkConversationReadParams {
@@ -1172,7 +1154,6 @@ impl MarkConversationReadParams {
             seen_at_msec: None,
             sender_id: None,
             signing_key_version: None,
-            connected_app: None,
         }
     }
 
@@ -1194,10 +1175,10 @@ impl MarkConversationReadParams {
         self
     }
 
-    /// Sign this read receipt as a connected app acting on behalf of
-    /// `connected_app.sender_id`.
-    pub fn with_connected_app(mut self, connected_app: ConnectedAppSender) -> Self {
-        self.connected_app = Some(connected_app);
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }

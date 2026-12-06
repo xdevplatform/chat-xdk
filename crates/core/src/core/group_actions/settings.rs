@@ -15,7 +15,7 @@ use crate::thrift::event::{
 };
 use crate::types::PreparedAction;
 
-use super::{one_action, sign_change};
+use super::{action_signatures_only_body, one_action, sign_change};
 
 impl ChatCore {
     /// Sign a message-TTL change. The signature covers `ttl_msec` only.
@@ -42,7 +42,11 @@ impl ChatCore {
                 },
             )),
         )?;
-        Ok(one_action(signature))
+        let request_body = serde_json::json!({
+            "message_ttl_ms": params.ttl_msec.to_string(),
+            "action_signatures": [&signature],
+        });
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 
     /// Sign clearing a conversation's message TTL.
@@ -63,7 +67,8 @@ impl ChatCore {
                 },
             )),
         )?;
-        Ok(one_action(signature))
+        let request_body = action_signatures_only_body(&signature);
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 
     /// Sign muting or unmuting a conversation, group or one-to-one, for the
@@ -94,18 +99,18 @@ impl ChatCore {
         )?;
         let change = if params.muted {
             ConversationMetadataChange::MuteConversation(MuteConversation {
-                muted_conversation_ids: Some(vec![target]),
+                muted_conversation_ids: Some(vec![target.clone()]),
             })
         } else {
             ConversationMetadataChange::UnmuteConversation(UnmuteConversation {
-                unmuted_conversation_ids: Some(vec![target]),
+                unmuted_conversation_ids: Some(vec![target.clone()]),
             })
         };
         let signature = sign_change(&ctx, metadata_detail(change))?;
-        Ok(one_action(signature))
+        let request_body = action_signatures_only_body(&signature);
+        Ok(one_action(&target, signature, request_body))
     }
 
-    /// Sign one screen-capture setting change.
     /// Sign one screen-capture setting change.
     ///
     /// Blocking and detection each have an enable and a disable event. The
@@ -121,7 +126,25 @@ impl ChatCore {
             params.signing_key_version.as_deref(),
         )?;
         let signature = sign_change(&ctx, metadata_detail(screen_capture_detail(params.change)))?;
-        Ok(one_action(signature))
+        let request_body = match params.change {
+            crate::types::ScreenCaptureChange::BlockingEnabled => serde_json::json!({
+                "blocking": true,
+                "blocking_action_signatures": [&signature],
+            }),
+            crate::types::ScreenCaptureChange::BlockingDisabled => serde_json::json!({
+                "blocking": false,
+                "blocking_action_signatures": [&signature],
+            }),
+            crate::types::ScreenCaptureChange::DetectionEnabled => serde_json::json!({
+                "detection": true,
+                "detection_action_signatures": [&signature],
+            }),
+            crate::types::ScreenCaptureChange::DetectionDisabled => serde_json::json!({
+                "detection": false,
+                "detection_action_signatures": [&signature],
+            }),
+        };
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 
     /// Sign archiving or unarchiving a conversation, group or one-to-one.
@@ -147,7 +170,8 @@ impl ChatCore {
             })
         };
         let signature = sign_change(&ctx, metadata_detail(change))?;
-        Ok(one_action(signature))
+        let request_body = action_signatures_only_body(&signature);
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 }
 

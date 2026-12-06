@@ -2,6 +2,13 @@
 
 use super::*;
 
+pub(super) type BuiltParticipantKeys = (
+    XChatConversationKey,
+    Vec<ConversationParticipantKey>,
+    Vec<ConversationParticipantKey>,
+    Vec<SkippedConnectedApp>,
+);
+
 impl ChatCore {
     // Conversation Keys
 
@@ -67,19 +74,15 @@ impl ChatCore {
     /// Connected-app copies are only produced for non-self 1:1 conversations
     /// (`include_connected_apps` and two distinct participants), skipping any
     /// owner who is already a participant and deduplicating by `owner_id`
-    /// (keeping the highest `public_key_version`).
+    /// (keeping the highest `public_key_version`). Invalid or broken
+    /// connected-app entries are skipped and reported in the returned
+    /// `skipped_connected_apps` list identically whether keys were passed in,
+    /// stored, or fetched via a hook.
     pub(super) fn build_participant_keys(
         &self,
         public_keys: &[PublicKeyInput],
         include_connected_apps: bool,
-    ) -> Result<
-        (
-            XChatConversationKey,
-            Vec<ConversationParticipantKey>,
-            Vec<ConversationParticipantKey>,
-        ),
-        SdkError,
-    > {
+    ) -> Result<BuiltParticipantKeys, SdkError> {
         if public_keys.is_empty() {
             return Err(SdkError::InvalidInput(
                 "public_keys must not be empty".to_string(),
@@ -108,24 +111,69 @@ impl ChatCore {
         }
 
         let mut best_app_by_owner: HashMap<String, &ConnectedApp> = HashMap::new();
+        let mut skipped_connected_apps: Vec<SkippedConnectedApp> = Vec::new();
         if include_connected_apps && best_by_user.len() == 2 {
-            for pk in best_by_user.values() {
+            let mut sorted_users: Vec<(&String, &&PublicKeyInput)> = best_by_user.iter().collect();
+            sorted_users.sort_by(|(a, _), (b, _)| a.cmp(b));
+            for (_, pk) in sorted_users {
                 for app in pk.connected_apps.iter().flatten() {
-                    crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)?;
                     // Participants already receive a key in conversation_participant_keys;
                     // POST /2/chat/conversations/{id}/keys expects connected-app owners to be non-participants.
                     if best_by_user.contains_key(&app.owner_id) {
                         continue;
                     }
-                    crate::pipeline::validate_key_version(
+                    if crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)
+                        .is_err()
+                    {
+                        skipped_connected_apps.push(SkippedConnectedApp {
+                            client_app_id: app.client_app_id.clone(),
+                            reason: "invalid owner_id".to_string(),
+                        });
+                        continue;
+                    }
+                    if crate::pipeline::validate_key_version(
                         "connected_apps public_key_version",
                         &app.public_key_version,
-                    )?;
+                    )
+                    .is_err()
+                    {
+                        skipped_connected_apps.push(SkippedConnectedApp {
+                            client_app_id: app.client_app_id.clone(),
+                            reason: "invalid public_key_version".to_string(),
+                        });
+                        continue;
+                    }
+                    let valid_public_key = base64_decode(&app.public_key)
+                        .ok()
+                        .and_then(|pk_bytes| {
+                            let raw = if pk_bytes.len() == 91 {
+                                &pk_bytes[26..]
+                            } else {
+                                &pk_bytes
+                            };
+                            KeyFactory::reconstruct_public_key(raw, KeypairPurpose::Identity).ok()
+                        })
+                        .is_some();
+                    if !valid_public_key {
+                        skipped_connected_apps.push(SkippedConnectedApp {
+                            client_app_id: app.client_app_id.clone(),
+                            reason: "invalid public_key".to_string(),
+                        });
+                        continue;
+                    }
+                    if app.signing_public_key.is_empty() {
+                        skipped_connected_apps.push(SkippedConnectedApp {
+                            client_app_id: app.client_app_id.clone(),
+                            reason: "missing signing_public_key".to_string(),
+                        });
+                        continue;
+                    }
                     if !self.connected_app_binding_valid(app) {
-                        return Err(SdkError::InvalidInput(format!(
-                            "Invalid connected app key binding for owner_id '{}'",
-                            app.owner_id
-                        )));
+                        skipped_connected_apps.push(SkippedConnectedApp {
+                            client_app_id: app.client_app_id.clone(),
+                            reason: "invalid key binding signature".to_string(),
+                        });
+                        continue;
                     }
                     let is_newer = match best_app_by_owner.get(&app.owner_id) {
                         None => true,
@@ -168,7 +216,12 @@ impl ChatCore {
             app_recipients.sort_by(|a, b| a.user_id.cmp(&b.user_id));
             self.encrypt_conversation_key_for_recipients(&ckey, &app_recipients)?
         };
-        Ok((ckey, participant_keys, connected_app_conversation_keys))
+        Ok((
+            ckey,
+            participant_keys,
+            connected_app_conversation_keys,
+            skipped_connected_apps,
+        ))
     }
 
     /// Derive the canonical id for a one-to-one conversation.
@@ -301,7 +354,7 @@ impl ChatCore {
             None => Self::derive_one_to_one_conversation_id(&public_keys)?,
         };
         let include_connected_apps = is_non_self_one_to_one(&conversation_id);
-        let (ckey, participant_keys, connected_app_conversation_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, include_connected_apps)?;
         let signature = self.sign_key_change(
             &signing_key_version,
@@ -314,15 +367,40 @@ impl ChatCore {
             self.send_version(),
         )?;
         self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
+        let action_signatures = vec![signature];
+        let rest_conversation_id =
+            super::conversation_key_store::rest_conversation_id(&conversation_id);
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "conversation_key_version".into(),
+            serde_json::json!(conversation_key_version),
+        );
+        body.insert(
+            "conversation_participant_keys".into(),
+            serde_json::json!(&participant_keys),
+        );
+        body.insert(
+            "action_signatures".into(),
+            serde_json::json!(&action_signatures),
+        );
+        if !connected_app_conversation_keys.is_empty() {
+            body.insert(
+                "connected_app_conversation_keys".into(),
+                serde_json::json!(&connected_app_conversation_keys),
+            );
+        }
         Ok(PreparedConversationChange {
             conversation_id,
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
             connected_app_conversation_keys,
-            action_signatures: vec![signature],
+            action_signatures,
             encrypted_title: None,
             encrypted_description: None,
+            rest_conversation_id,
+            request_body: serde_json::Value::Object(body),
+            skipped_connected_apps,
         })
     }
 
@@ -500,7 +578,7 @@ impl ChatCore {
         crate::pipeline::validate_user_ids("member_ids", &params.member_ids)?;
         crate::pipeline::validate_user_ids("admin_ids", &params.admin_ids)?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupCreate(params))?;
-        let (ckey, participant_keys, connected_app_conversation_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
@@ -539,15 +617,51 @@ impl ChatCore {
         )?;
 
         self.cache_prepared_key(&params.conversation_id, conversation_key_version, &ckey);
+        let action_signatures = vec![ckce_sig, create_sig];
+        let rest_conversation_id =
+            super::conversation_key_store::rest_conversation_id(&params.conversation_id);
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "conversation_id".into(),
+            serde_json::json!(&params.conversation_id),
+        );
+        body.insert(
+            "conversation_key_version".into(),
+            serde_json::json!(conversation_key_version),
+        );
+        body.insert(
+            "conversation_participant_keys".into(),
+            serde_json::json!(&participant_keys),
+        );
+        body.insert(
+            "group_members".into(),
+            serde_json::json!(&params.member_ids),
+        );
+        if !params.admin_ids.is_empty() {
+            body.insert("group_admins".into(), serde_json::json!(&params.admin_ids));
+        }
+        if let Some(ref group_name) = encrypted_title {
+            body.insert("group_name".into(), serde_json::json!(group_name));
+        }
+        if let Some(ttl) = ttl_msec {
+            body.insert("ttl_msec".into(), serde_json::json!(ttl.to_string()));
+        }
+        body.insert(
+            "action_signatures".into(),
+            serde_json::json!(&action_signatures),
+        );
         Ok(PreparedConversationChange {
             conversation_id: params.conversation_id.clone(),
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
             connected_app_conversation_keys,
-            action_signatures: vec![ckce_sig, create_sig],
+            action_signatures,
             encrypted_title,
             encrypted_description: None,
+            rest_conversation_id,
+            request_body: serde_json::Value::Object(body),
+            skipped_connected_apps,
         })
     }
 
@@ -612,7 +726,7 @@ impl ChatCore {
             &params.current_pending_member_ids,
         )?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupMembersChange(params))?;
-        let (ckey, participant_keys, connected_app_conversation_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = current_title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
@@ -662,15 +776,41 @@ impl ChatCore {
         )?;
 
         self.cache_prepared_key(&params.conversation_id, conversation_key_version, &ckey);
+        let action_signatures = vec![ckce_sig, member_add_sig];
+        let rest_conversation_id =
+            super::conversation_key_store::rest_conversation_id(&params.conversation_id);
+        let mut body = serde_json::Map::new();
+        body.insert("user_ids".into(), serde_json::json!(&params.new_member_ids));
+        body.insert(
+            "conversation_key_version".into(),
+            serde_json::json!(conversation_key_version),
+        );
+        body.insert(
+            "conversation_participant_keys".into(),
+            serde_json::json!(&participant_keys),
+        );
+        if let Some(ref title) = encrypted_title {
+            body.insert("encrypted_title".into(), serde_json::json!(title));
+        }
+        if let Some(avatar_url) = current_avatar_url {
+            body.insert("encrypted_avatar_url".into(), serde_json::json!(avatar_url));
+        }
+        body.insert(
+            "action_signatures".into(),
+            serde_json::json!(&action_signatures),
+        );
         Ok(PreparedConversationChange {
             conversation_id: params.conversation_id.clone(),
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
             connected_app_conversation_keys,
-            action_signatures: vec![ckce_sig, member_add_sig],
+            action_signatures,
             encrypted_title,
             encrypted_description,
+            rest_conversation_id,
+            request_body: serde_json::Value::Object(body),
+            skipped_connected_apps,
         })
     }
 }
