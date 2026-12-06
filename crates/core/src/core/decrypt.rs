@@ -1186,7 +1186,8 @@ impl ChatCore {
                     .unwrap_or_default()
                 };
                 let participant_keys = to_keys(key_change.conversation_participant_keys.as_ref());
-                let third_party_app_keys = to_keys(key_change.third_party_app_keys.as_ref());
+                let connected_app_conversation_keys =
+                    to_keys(key_change.third_party_app_keys.as_ref());
 
                 // CKCE v6+ signs the plaintext conversation key. Prefer the
                 // caller-supplied key map; otherwise self-decrypt it from this
@@ -1239,7 +1240,7 @@ impl ChatCore {
                         .unwrap_or_default(),
                     verified,
                     conversation_participant_keys: participant_keys,
-                    third_party_app_keys,
+                    connected_app_conversation_keys,
                 })
             }
             MessageEventDetail::MessageTypingEvent(_) => Event::Typing(TypingEvent { meta }),

@@ -844,10 +844,10 @@ pub struct KeyChangeEvent {
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub conversation_participant_keys: Vec<ConversationParticipantKey>,
 
-    /// Encrypted keys for connected third-party app owners.
+    /// Encrypted keys for connected-app owners (`connected_app_conversation_keys`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub third_party_app_keys: Vec<ConversationParticipantKey>,
+    pub connected_app_conversation_keys: Vec<ConversationParticipantKey>,
 }
 
 impl KeyChangeEvent {
@@ -855,7 +855,7 @@ impl KeyChangeEvent {
     pub fn find_key_for_user(&self, user_id: &str) -> Option<&ConversationParticipantKey> {
         self.conversation_participant_keys
             .iter()
-            .chain(self.third_party_app_keys.iter())
+            .chain(self.connected_app_conversation_keys.iter())
             .find(|k| k.user_id == user_id)
     }
 }
@@ -1584,7 +1584,11 @@ pub struct SigningKeyEntry {
     /// Base64-encoded raw r||s signature proving the signing key is bound
     /// to the identity key. Returned by the X API on the public key response.
     pub identity_public_key_signature: String,
-    /// Connected third-party apps authorized for this user (`connected_apps`).
+    /// Connected apps authorized for this user (`connected_apps`).
+    ///
+    /// Each app's `identity_public_key_signature` is verified via
+    /// [`crate::ChatCore::verify_key_binding`] before encrypting to or
+    /// verifying with that app's keys.
     #[serde(
         default,
         alias = "connectedApps",
@@ -1592,13 +1596,17 @@ pub struct SigningKeyEntry {
     )]
     pub connected_apps: Option<Vec<ConnectedApp>>,
     /// Version of the `connected_apps` list (`connected_apps_version`).
+    /// Preserved from `GET /2/users/{id}/public_keys`; store-only.
     #[serde(
         default,
         alias = "connectedAppsVersion",
         skip_serializing_if = "Option::is_none"
     )]
     pub connected_apps_version: Option<String>,
-    /// Binding signature over the `connected_apps` list (`connected_apps_binding_signature`).
+    /// List-level binding signature over `connected_apps`
+    /// (`connected_apps_binding_signature`). Preserved from
+    /// `GET /2/users/{id}/public_keys`; store-only (individual apps are
+    /// verified via each app's `identity_public_key_signature`).
     #[serde(
         default,
         alias = "connectedAppsBindingSignature",
@@ -2088,13 +2096,19 @@ pub struct PublicKeyRecord {
     /// The signing key's signature over the identity key
     /// (`identity_public_key_signature`), base64: what binds the two.
     pub identity_public_key_signature: String,
-    /// Connected third-party apps authorized for this user (`connected_apps`).
+    /// Connected apps authorized for this user (`connected_apps`).
+    ///
+    /// Each app's `identity_public_key_signature` is verified before encrypting
+    /// to or verifying with that app's keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connected_apps: Vec<ConnectedApp>,
     /// Version of the `connected_apps` list (`connected_apps_version`).
+    /// Preserved from `GET /2/users/{id}/public_keys`; store-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected_apps_version: Option<String>,
-    /// Binding signature over the `connected_apps` list (`connected_apps_binding_signature`).
+    /// List-level binding signature over `connected_apps`
+    /// (`connected_apps_binding_signature`). Preserved from
+    /// `GET /2/users/{id}/public_keys`; store-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected_apps_binding_signature: Option<String>,
 }
@@ -2155,28 +2169,29 @@ impl<'de> Deserialize<'de> for PublicKeyRecord {
                 let mut record = PublicKeyRecord::default();
                 while let Some(name) = map.next_key::<String>()? {
                     match name.as_str() {
-                        "public_key_version" | "publicKeyVersion" => {
+                        "public_key_version"
+                        | "publicKeyVersion"
+                        | "public_key"
+                        | "publicKey"
+                        | "signing_public_key"
+                        | "signingPublicKey"
+                        | "identity_public_key_signature"
+                        | "identityPublicKeySignature" => {
+                            let field = match name.as_str() {
+                                "public_key_version" | "publicKeyVersion" => {
+                                    &mut record.public_key_version
+                                }
+                                "public_key" | "publicKey" => &mut record.public_key,
+                                "signing_public_key" | "signingPublicKey" => {
+                                    &mut record.signing_public_key
+                                }
+                                _ => &mut record.identity_public_key_signature,
+                            };
+                            // A record carrying a field under both names keeps
+                            // the first non-empty value.
                             let RecordValue(value) = map.next_value()?;
-                            if record.public_key_version.is_empty() {
-                                record.public_key_version = value;
-                            }
-                        }
-                        "public_key" | "publicKey" => {
-                            let RecordValue(value) = map.next_value()?;
-                            if record.public_key.is_empty() {
-                                record.public_key = value;
-                            }
-                        }
-                        "signing_public_key" | "signingPublicKey" => {
-                            let RecordValue(value) = map.next_value()?;
-                            if record.signing_public_key.is_empty() {
-                                record.signing_public_key = value;
-                            }
-                        }
-                        "identity_public_key_signature" | "identityPublicKeySignature" => {
-                            let RecordValue(value) = map.next_value()?;
-                            if record.identity_public_key_signature.is_empty() {
-                                record.identity_public_key_signature = value;
+                            if field.is_empty() {
+                                *field = value;
                             }
                         }
                         "connected_apps" | "connectedApps" => {
@@ -2481,11 +2496,12 @@ pub struct PreparedConversationChange {
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub conversation_participant_keys: Vec<ConversationParticipantKey>,
 
-    /// Encrypted copies of the conversation key for connected third-party app
-    /// owners: Thrift `ConversationKeyChangeEvent` field 6 (`third_party_app_keys`).
+    /// Encrypted copies of the conversation key for connected-app owners: the
+    /// request's `connected_app_conversation_keys`, ready to POST to the API
+    /// when non-empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "js", js_camel(wrap))]
-    pub third_party_app_keys: Vec<ConversationParticipantKey>,
+    pub connected_app_conversation_keys: Vec<ConversationParticipantKey>,
 
     /// Action signatures authenticating the change, ready to POST to the API.
     #[cfg_attr(feature = "js", js_camel(wrap))]
@@ -2648,7 +2664,7 @@ mod tests {
                     public_key_version: "v1".to_string(),
                 },
             ],
-            third_party_app_keys: vec![],
+            connected_app_conversation_keys: vec![],
         };
 
         assert_eq!(
@@ -2705,7 +2721,7 @@ mod tests {
                 encrypted_conversation_key: "ekey".to_string(),
                 public_key_version: "1".to_string(),
             }],
-            third_party_app_keys: vec![],
+            connected_app_conversation_keys: vec![],
         }
     }
 
@@ -2977,7 +2993,7 @@ mod tests {
                 encrypted_conversation_key: "ekey".to_string(),
                 public_key_version: "1".to_string(),
             }],
-            third_party_app_keys: vec![],
+            connected_app_conversation_keys: vec![],
             action_signatures: vec![],
             encrypted_title: None,
             encrypted_description: None,
@@ -2995,14 +3011,28 @@ mod tests {
                 "public_key_version": "1",
             }])
         );
+        assert!(json.get("connected_app_conversation_keys").is_none());
         assert_eq!(json["conversation_key_version"], "5");
         assert!(json.get("encrypted_title").is_none());
         assert!(json.get("encrypted_description").is_none());
 
         let mut added = prepared_change();
+        added.connected_app_conversation_keys = vec![ConversationParticipantKey {
+            user_id: "9".to_string(),
+            encrypted_conversation_key: "app_ekey".to_string(),
+            public_key_version: "3".to_string(),
+        }];
         added.encrypted_title = Some("ZW5jcnlwdGVkIHRpdGxl".to_string());
         added.encrypted_description = Some("ZW5jcnlwdGVkIGRlc2NyaXB0aW9u".to_string());
         let json = serde_json::to_value(added).unwrap();
+        assert_eq!(
+            json["connected_app_conversation_keys"],
+            serde_json::json!([{
+                "user_id": "9",
+                "encrypted_conversation_key": "app_ekey",
+                "public_key_version": "3",
+            }])
+        );
         assert_eq!(json["encrypted_title"], "ZW5jcnlwdGVkIHRpdGxl");
         assert_eq!(
             json["encrypted_description"],
@@ -3054,14 +3084,27 @@ mod tests {
     #[cfg(feature = "js")]
     #[test]
     fn test_js_prepared_change_is_camel_case() {
-        let json =
-            serde_json::to_value(JsPreparedConversationChange::from(prepared_change())).unwrap();
+        let mut change = prepared_change();
+        change.connected_app_conversation_keys = vec![ConversationParticipantKey {
+            user_id: "9".to_string(),
+            encrypted_conversation_key: "app_ekey".to_string(),
+            public_key_version: "3".to_string(),
+        }];
+        let json = serde_json::to_value(JsPreparedConversationChange::from(change)).unwrap();
         assert_eq!(
             json["conversationParticipantKeys"],
             serde_json::json!([{
                 "userId": "2",
                 "encryptedConversationKey": "ekey",
                 "publicKeyVersion": "1",
+            }])
+        );
+        assert_eq!(
+            json["connectedAppConversationKeys"],
+            serde_json::json!([{
+                "userId": "9",
+                "encryptedConversationKey": "app_ekey",
+                "publicKeyVersion": "3",
             }])
         );
     }

@@ -143,7 +143,7 @@ impl ChatCore {
 
         let ckey = self.generate_conversation_key()?;
         let participant_keys = self.encrypt_conversation_key_for_recipients(&ckey, &recipients)?;
-        let third_party_app_keys = if best_app_by_owner.is_empty() {
+        let connected_app_conversation_keys = if best_app_by_owner.is_empty() {
             Vec::new()
         } else {
             let mut app_recipients: Vec<RecipientInput> = best_app_by_owner
@@ -157,7 +157,7 @@ impl ChatCore {
             app_recipients.sort_by(|a, b| a.user_id.cmp(&b.user_id));
             self.encrypt_conversation_key_for_recipients(&ckey, &app_recipients)?
         };
-        Ok((ckey, participant_keys, third_party_app_keys))
+        Ok((ckey, participant_keys, connected_app_conversation_keys))
     }
 
     /// Derive the canonical id for a one-to-one conversation.
@@ -289,7 +289,7 @@ impl ChatCore {
             Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
             None => Self::derive_one_to_one_conversation_id(&public_keys)?,
         };
-        let (ckey, participant_keys, third_party_app_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys) =
             self.build_participant_keys(&public_keys)?;
         let signature = self.sign_key_change(
             &signing_key_version,
@@ -298,7 +298,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
-            &third_party_app_keys,
+            &connected_app_conversation_keys,
             self.send_version(),
         )?;
         self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
@@ -307,7 +307,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
-            third_party_app_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![signature],
             encrypted_title: None,
             encrypted_description: None,
@@ -488,7 +488,7 @@ impl ChatCore {
         crate::pipeline::validate_user_ids("member_ids", &params.member_ids)?;
         crate::pipeline::validate_user_ids("admin_ids", &params.admin_ids)?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupCreate(params))?;
-        let (ckey, participant_keys, third_party_app_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys) =
             self.build_participant_keys(&public_keys)?;
         let encrypted_title = title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
@@ -504,7 +504,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
-            &third_party_app_keys,
+            &connected_app_conversation_keys,
             send_version,
         )?;
         let create_sig = self.sign_action_event_at(
@@ -532,7 +532,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
-            third_party_app_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![ckce_sig, create_sig],
             encrypted_title,
             encrypted_description: None,
@@ -600,7 +600,7 @@ impl ChatCore {
             &params.current_pending_member_ids,
         )?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupMembersChange(params))?;
-        let (ckey, participant_keys, third_party_app_keys) =
+        let (ckey, participant_keys, connected_app_conversation_keys) =
             self.build_participant_keys(&public_keys)?;
         let encrypted_title = current_title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
@@ -619,7 +619,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
-            &third_party_app_keys,
+            &connected_app_conversation_keys,
             send_version,
         )?;
         // A description is first part of the member-add payload at version
@@ -655,7 +655,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
-            third_party_app_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![ckce_sig, member_add_sig],
             encrypted_title,
             encrypted_description,

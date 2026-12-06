@@ -868,7 +868,10 @@ pub(crate) fn event_signature<'a>(
             .as_deref()
             .filter(|s| !s.is_empty());
         if owner_id.is_empty() || key_version.is_empty() {
-            return Err(SignatureCheck::MissingSigningKey);
+            return Err(SignatureCheck::Mismatch(
+                "third-party app signature is missing owner_user_id or public_key_version"
+                    .to_string(),
+            ));
         }
         return signing_keys
             .iter()

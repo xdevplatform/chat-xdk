@@ -427,7 +427,7 @@ fn connected_app_for(app_owner: &Party, client_app_id: &str) -> ConnectedApp {
 
 fn app_key_owners(prepared: &PreparedConversationChange) -> Vec<String> {
     prepared
-        .third_party_app_keys
+        .connected_app_conversation_keys
         .iter()
         .map(|key| key.user_id.clone())
         .collect()
@@ -563,7 +563,7 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     assert_eq!(recipients(&created), ["5001", "5002"]);
     assert_eq!(app_key_owners(&created), ["9001"]);
 
-    // Verify wire Thrift field 6 carries third_party_app_keys and matches the result.
+    // Verify wire Thrift field 6 carries the connected-app keys and matches the result.
     let detail = decode_key_change_detail(&created);
     let wire_apps = detail.third_party_app_keys.as_ref().unwrap();
     assert_eq!(wire_apps.len(), 1);
@@ -571,7 +571,7 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     assert_eq!(
         wire_apps[0].encrypted_conversation_key.as_deref(),
         Some(
-            created.third_party_app_keys[0]
+            created.connected_app_conversation_keys[0]
                 .encrypted_conversation_key
                 .as_str()
         )
@@ -582,7 +582,9 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     let expected_key = created.conversation_key.as_ref().unwrap().to_bytes();
     let decrypted_direct = member_app
         .core
-        .decrypt_conversation_key(&created.third_party_app_keys[0].encrypted_conversation_key)
+        .decrypt_conversation_key(
+            &created.connected_app_conversation_keys[0].encrypted_conversation_key,
+        )
         .unwrap();
     assert_eq!(decrypted_direct.to_bytes(), expected_key);
 
@@ -602,13 +604,13 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     match &single {
         Event::KeyChange(kc) => {
             assert!(kc.verified);
-            assert_eq!(kc.third_party_app_keys.len(), 1);
-            assert_eq!(kc.third_party_app_keys[0].user_id, "9001");
+            assert_eq!(kc.connected_app_conversation_keys.len(), 1);
+            assert_eq!(kc.connected_app_conversation_keys[0].user_id, "9001");
             assert_eq!(
                 kc.find_key_for_user("9001")
                     .unwrap()
                     .encrypted_conversation_key,
-                created.third_party_app_keys[0].encrypted_conversation_key
+                created.connected_app_conversation_keys[0].encrypted_conversation_key
             );
         }
         other => panic!("expected KeyChange event, got {other:?}"),
@@ -643,7 +645,9 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     assert_eq!(
         joiner_app
             .core
-            .decrypt_conversation_key(&added.third_party_app_keys[1].encrypted_conversation_key)
+            .decrypt_conversation_key(
+                &added.connected_app_conversation_keys[1].encrypted_conversation_key
+            )
             .unwrap()
             .to_bytes(),
         added.conversation_key.unwrap().to_bytes()
@@ -679,7 +683,9 @@ fn connected_apps_from_stored_records_and_hook_encrypt_field_6_across_all_prepar
     assert_eq!(
         member_app
             .core
-            .decrypt_conversation_key(&rotated.third_party_app_keys[0].encrypted_conversation_key)
+            .decrypt_conversation_key(
+                &rotated.connected_app_conversation_keys[0].encrypted_conversation_key
+            )
             .unwrap()
             .to_bytes(),
         rotated.conversation_key.unwrap().to_bytes()
@@ -692,8 +698,8 @@ fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_vali
     let member = Party::new("5002");
     let shared_app = Party::new("9001");
 
-    // Slim input with nothing stored produces no third_party_app_keys and
-    // leaves Thrift field 6 unset (None).
+    // Slim input with nothing stored produces no connected_app_conversation_keys
+    // and leaves Thrift field 6 unset (None).
     let plain = admin
         .core
         .prepare_conversation_key_change_with_version(
@@ -701,7 +707,7 @@ fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_vali
             "4201",
         )
         .unwrap();
-    assert!(plain.third_party_app_keys.is_empty());
+    assert!(plain.connected_app_conversation_keys.is_empty());
     assert!(decode_key_change_detail(&plain)
         .third_party_app_keys
         .is_none());
@@ -723,7 +729,9 @@ fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_vali
     assert_eq!(
         shared_app
             .core
-            .decrypt_conversation_key(&direct.third_party_app_keys[0].encrypted_conversation_key)
+            .decrypt_conversation_key(
+                &direct.connected_app_conversation_keys[0].encrypted_conversation_key
+            )
             .unwrap()
             .to_bytes(),
         direct.conversation_key.unwrap().to_bytes()
@@ -746,7 +754,7 @@ fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_vali
             "4203",
         )
         .unwrap();
-    assert!(opted_out.third_party_app_keys.is_empty());
+    assert!(opted_out.connected_app_conversation_keys.is_empty());
     assert!(decode_key_change_detail(&opted_out)
         .third_party_app_keys
         .is_none());
@@ -958,4 +966,73 @@ fn decrypt_verifies_third_party_app_signature_using_sender_connected_apps() {
     assert_eq!(bad_batch.events.len(), 1);
     assert!(bad_batch.missing_signing_keys.is_empty());
     assert!(bad_batch.errors.contains_key(&1));
+
+    // 8. Malformed ThirdPartyAppSignature (empty owner_user_id) rejects
+    //    without appearing in missing_signing_keys or triggering a hook fetch.
+    let malformed_msg = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-42",
+        "",
+        &cid,
+        &ckey,
+        "4301",
+        "malformed app sig",
+        None,
+    );
+    let (malformed_resolve, malformed_calls) = hook(HashMap::new());
+    let malformed_receiver = Party::new("5006");
+    malformed_receiver
+        .core
+        .set_resolve_public_keys(Some(malformed_resolve));
+    let malformed_batch = malformed_receiver.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event, malformed_msg])
+            .with_signing_keys(vec![receiver.entry.clone()]),
+    );
+    assert!(malformed_batch.missing_signing_keys.is_empty());
+    assert!(malformed_calls.lock().unwrap().is_empty());
+    assert!(malformed_batch.errors.contains_key(&1));
+}
+
+#[test]
+fn connected_apps_disconnect_clears_cache_and_malformed_stored_app_is_skipped() {
+    let admin = with_identity("5001");
+    let member = Party::new("5002");
+    let valid_app_owner = Party::new("9001");
+
+    let valid_app = connected_app_for(&valid_app_owner, "app-valid");
+    let mut bad_owner_app = connected_app_for(&valid_app_owner, "app-bad-owner");
+    bad_owner_app.owner_id = "9001,injected".to_string();
+
+    let mut records = HashMap::new();
+    records.insert(admin.user_id.clone(), vec![record(&admin)]);
+    records.insert(
+        member.user_id.clone(),
+        vec![record(&member).with_connected_apps(vec![bad_owner_app, valid_app])],
+    );
+    admin.core.add_public_keys(&records);
+
+    // Malformed stored connected app is skipped while valid connected app still gets a key.
+    let with_valid = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+            "4401",
+        )
+        .unwrap();
+    assert_eq!(app_key_owners(&with_valid), ["9001"]);
+
+    // Updating the user's stored record with no connected apps clears the cache.
+    let mut disconnected = HashMap::new();
+    disconnected.insert(member.user_id.clone(), vec![record(&member)]);
+    admin.core.add_public_keys(&disconnected);
+
+    let after_disconnect = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+            "4402",
+        )
+        .unwrap();
+    assert!(after_disconnect.connected_app_conversation_keys.is_empty());
 }

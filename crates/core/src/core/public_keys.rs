@@ -241,13 +241,21 @@ impl ChatCore {
                 .unwrap_or(false)
     }
 
-    /// Filter a stored entry's connected apps to those whose identity binding
-    /// verifies.
+    /// Filter a stored entry's connected apps to those whose owner id, key
+    /// version, and identity binding are all valid.
     fn verified_stored_connected_apps(&self, entry: &SigningKeyEntry) -> Option<Vec<ConnectedApp>> {
         let apps = entry.connected_apps.as_ref()?;
         let bound: Vec<ConnectedApp> = apps
             .iter()
-            .filter(|app| self.connected_app_binding_valid(app))
+            .filter(|app| {
+                crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id).is_ok()
+                    && crate::pipeline::validate_key_version(
+                        "connected_apps public_key_version",
+                        &app.public_key_version,
+                    )
+                    .is_ok()
+                    && self.connected_app_binding_valid(app)
+            })
             .cloned()
             .collect();
         if bound.is_empty() {
