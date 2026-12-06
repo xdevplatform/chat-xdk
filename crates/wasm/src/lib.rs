@@ -1491,13 +1491,13 @@ fn prepared_change_to_js(
         &participant_keys_val,
     )
     .map_err(|_| internal_error("Failed to set conversationParticipantKeys"))?;
-    if !js_prepared.third_party_app_keys.is_empty() {
+    if !js_prepared.connected_app_conversation_keys.is_empty() {
         let app_keys_val = js_prepared
-            .third_party_app_keys
+            .connected_app_conversation_keys
             .serialize(&serializer)
             .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
-        js_sys::Reflect::set(&obj, &"thirdPartyAppKeys".into(), &app_keys_val)
-            .map_err(|_| internal_error("Failed to set thirdPartyAppKeys"))?;
+        js_sys::Reflect::set(&obj, &"connectedAppConversationKeys".into(), &app_keys_val)
+            .map_err(|_| internal_error("Failed to set connectedAppConversationKeys"))?;
     }
     let action_signatures_val = js_prepared
         .action_signatures

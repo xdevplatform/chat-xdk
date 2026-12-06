@@ -1352,7 +1352,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     .to_string());
     data(chat_xdk_add_public_keys(admin, records.as_ptr()));
 
-    // 1. Keyless group create uses stored connected_apps and emits third_party_app_keys.
+    // 1. Keyless group create uses stored connected_apps and emits connected_app_conversation_keys.
     let create = c(&serde_json::json!({
         "conversation_id": "g1",
         "member_ids": ["5001", "5002"],
@@ -1363,11 +1363,13 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         admin,
         create.as_ptr(),
     ));
-    let app_keys_out = created["third_party_app_keys"].as_array().unwrap();
+    let app_keys_out = created["connected_app_conversation_keys"]
+        .as_array()
+        .unwrap();
     assert_eq!(app_keys_out.len(), 1);
     assert_eq!(app_keys_out[0]["user_id"], "9001");
 
-    // The app owner decrypts the conversation key from third_party_app_keys.
+    // The app owner decrypts the conversation key from connected_app_conversation_keys.
     let enc_b64 = c(app_keys_out[0]["encrypted_conversation_key"]
         .as_str()
         .unwrap());
@@ -1387,10 +1389,32 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         admin,
         slim.as_ptr(),
     ));
-    assert_eq!(rotated["third_party_app_keys"].as_array().unwrap().len(), 1);
-    assert_eq!(rotated["third_party_app_keys"][0]["user_id"], "9001");
+    assert_eq!(
+        rotated["connected_app_conversation_keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        rotated["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
 
-    // 3. Explicit PublicKeyInput with connected_apps works on a chat with no store.
+    // 3. Explicit empty connected_apps overrides stored connected_apps.
+    let mut member_opted_out = public_key_input(&member_keys);
+    member_opted_out["connected_apps"] = serde_json::json!([]);
+    let opt_out = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_opted_out],
+    })
+    .to_string());
+    let opted_out = document(chat_xdk_prepare_conversation_key_change(
+        admin,
+        opt_out.as_ptr(),
+    ));
+    assert!(opted_out.get("connected_app_conversation_keys").is_none());
+
+    // 4. Explicit PublicKeyInput with connected_apps works on a chat with no store.
     let (fresh, _) = party("5001");
     let mut member_with_apps = public_key_input(&member_keys);
     member_with_apps["connected_apps"] = serde_json::json!([app_json]);
@@ -1402,8 +1426,17 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         fresh,
         explicit.as_ptr(),
     ));
-    assert_eq!(direct["third_party_app_keys"].as_array().unwrap().len(), 1);
-    assert_eq!(direct["third_party_app_keys"][0]["user_id"], "9001");
+    assert_eq!(
+        direct["connected_app_conversation_keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        direct["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
 
     for chat in [fresh, admin, member, app_owner] {
         chat_xdk_free(chat);

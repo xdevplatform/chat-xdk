@@ -961,7 +961,7 @@ class TestApiShapes(unittest.TestCase):
             )
         )
         self.assertEqual(
-            set(change) | {"encrypted_title", "encrypted_description", "third_party_app_keys"},
+            set(change) | {"encrypted_title", "encrypted_description", "connected_app_conversation_keys"},
             declared(chat_xdk.PreparedConversationChange),
         )
         self.assertEqual(

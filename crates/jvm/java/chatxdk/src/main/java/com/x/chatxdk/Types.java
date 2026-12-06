@@ -299,7 +299,10 @@ public final class Types {
         @JsonInclude(JsonInclude.Include.NON_NULL)
         public String connectedAppsVersion;
 
-        /** Binding signature over the {@code connected_apps} list. */
+        /**
+         * List-level binding signature over {@code connected_apps} (store-only; individual apps
+         * are verified via each app's {@code identity_public_key_signature}).
+         */
         @JsonProperty("connected_apps_binding_signature")
         @JsonInclude(JsonInclude.Include.NON_NULL)
         public String connectedAppsBindingSignature;
@@ -401,12 +404,13 @@ public final class Types {
         public List<ConversationParticipantKey> conversationParticipantKeys = Collections.emptyList();
 
         /**
-         * The conversation key encrypted once per connected third-party app owner, when any
-         * participant has connected apps; empty otherwise.
+         * The conversation key encrypted once per connected-app owner
+         * ({@code connected_app_conversation_keys}), present when any participant has connected
+         * apps; empty otherwise.
          */
-        @JsonProperty("third_party_app_keys")
+        @JsonProperty("connected_app_conversation_keys")
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        public List<ConversationParticipantKey> thirdPartyAppKeys = Collections.emptyList();
+        public List<ConversationParticipantKey> connectedAppConversationKeys = Collections.emptyList();
 
         /** Action signatures authenticating the change, ready to POST. */
         @JsonProperty("action_signatures")
@@ -673,8 +677,9 @@ public final class Types {
         public String connectedAppsVersion;
 
         /**
-         * Binding signature over the {@code connected_apps} list: the API's
-         * {@code connected_apps_binding_signature}.
+         * List-level binding signature over {@code connected_apps}: the API's
+         * {@code connected_apps_binding_signature} (store-only; individual apps are verified via
+         * each app's {@code identity_public_key_signature}).
          */
         @JsonProperty("connected_apps_binding_signature")
         @JsonInclude(JsonInclude.Include.NON_NULL)

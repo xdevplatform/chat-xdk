@@ -122,9 +122,11 @@ type SigningKeyEntry struct {
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
 	// ConnectedApps are the third-party apps authorized for this user.
 	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
-	// ConnectedAppsVersion is the version of the connected_apps list.
+	// ConnectedAppsVersion is the version of the connected_apps list (store-only).
 	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
-	// ConnectedAppsBindingSignature is the binding signature over connected_apps.
+	// ConnectedAppsBindingSignature is the list-level binding signature over
+	// connected_apps (store-only; each app is verified via its own
+	// identity_public_key_signature).
 	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
@@ -136,10 +138,39 @@ type PublicKeyInput struct {
 	IdentityPublicKey string `json:"identity_public_key"`
 	// PublicKeyVersion is the key's version, as the X API returns it.
 	PublicKeyVersion string `json:"public_key_version"`
-	// ConnectedApps are optional connected third-party apps authorized for
-	// this user. When nil, prepare calls fall back to connected apps stored
-	// for this user via AddPublicKeys, AddSigningKeys, or SetResolvePublicKeys.
+	// ConnectedApps are optional connected apps authorized for this user.
+	// When nil, prepare calls enrich from connected apps stored for this user
+	// via AddPublicKeys, AddSigningKeys, or SetResolvePublicKeys. Pass an
+	// empty non-nil slice ([]ConnectedApp{}) to explicitly omit connected apps.
 	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+}
+
+// MarshalJSON preserves the distinction between nil ConnectedApps (omitted so
+// prepare calls enrich from stored keys) and an explicit empty slice
+// ([]ConnectedApp{}, serialized as "connected_apps":[]).
+func (p PublicKeyInput) MarshalJSON() ([]byte, error) {
+	if p.ConnectedApps == nil {
+		return json.Marshal(struct {
+			UserID            string `json:"user_id"`
+			IdentityPublicKey string `json:"identity_public_key"`
+			PublicKeyVersion  string `json:"public_key_version"`
+		}{
+			UserID:            p.UserID,
+			IdentityPublicKey: p.IdentityPublicKey,
+			PublicKeyVersion:  p.PublicKeyVersion,
+		})
+	}
+	return json.Marshal(struct {
+		UserID            string         `json:"user_id"`
+		IdentityPublicKey string         `json:"identity_public_key"`
+		PublicKeyVersion  string         `json:"public_key_version"`
+		ConnectedApps     []ConnectedApp `json:"connected_apps"`
+	}{
+		UserID:            p.UserID,
+		IdentityPublicKey: p.IdentityPublicKey,
+		PublicKeyVersion:  p.PublicKeyVersion,
+		ConnectedApps:     p.ConnectedApps,
+	})
 }
 
 // ConversationKeyBundle holds the conversation keys a batch's key changes
@@ -306,9 +337,11 @@ type PublicKeyRecord struct {
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
 	// ConnectedApps are the third-party apps authorized for this user.
 	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
-	// ConnectedAppsVersion is the version of the connected_apps list.
+	// ConnectedAppsVersion is the version of the connected_apps list (store-only).
 	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
-	// ConnectedAppsBindingSignature is the binding signature over connected_apps.
+	// ConnectedAppsBindingSignature is the list-level binding signature over
+	// connected_apps (store-only; each app is verified via its own
+	// identity_public_key_signature).
 	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
@@ -411,11 +444,11 @@ type PreparedConversationChange struct {
 	// ConversationKey is the raw 32-byte conversation key that was generated.
 	// Unlike a string, the byte slice can be zeroed once no longer needed.
 	// It is secret, so it never appears in the JSON of this struct.
-	ConversationKey             []byte                       `json:"-"`
-	ConversationKeyVersion      string                       `json:"conversation_key_version"`
-	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
-	ThirdPartyAppKeys           []ConversationParticipantKey `json:"third_party_app_keys,omitempty"`
-	ActionSignatures            []ActionSignature            `json:"action_signatures"`
+	ConversationKey              []byte                       `json:"-"`
+	ConversationKeyVersion       string                       `json:"conversation_key_version"`
+	ConversationParticipantKeys  []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ConnectedAppConversationKeys []ConversationParticipantKey `json:"connected_app_conversation_keys,omitempty"`
+	ActionSignatures             []ActionSignature            `json:"action_signatures"`
 	// EncryptedTitle is set by PrepareGroupCreate and
 	// PrepareGroupMembersChange when the params carry a title: the title
 	// encrypted under the new conversation key, base64, the group_name a
@@ -1352,10 +1385,10 @@ type MediaHashReference struct {
 // KeyChangeEvent indicates a conversation key rotation.
 type KeyChangeEvent struct {
 	EventMeta
-	ConversationKeyVersion      string                       `json:"conversation_key_version"`
-	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
-	ThirdPartyAppKeys           []ConversationParticipantKey `json:"third_party_app_keys,omitempty"`
-	Verified                    bool                         `json:"verified"`
+	ConversationKeyVersion       string                       `json:"conversation_key_version"`
+	ConversationParticipantKeys  []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ConnectedAppConversationKeys []ConversationParticipantKey `json:"connected_app_conversation_keys,omitempty"`
+	Verified                     bool                         `json:"verified"`
 }
 
 // FindKeyForUser returns the encrypted key for a specific user (participant or connected app owner).
@@ -1365,9 +1398,9 @@ func (kc *KeyChangeEvent) FindKeyForUser(userID string) *ConversationParticipant
 			return &kc.ConversationParticipantKeys[i]
 		}
 	}
-	for i := range kc.ThirdPartyAppKeys {
-		if kc.ThirdPartyAppKeys[i].UserID == userID {
-			return &kc.ThirdPartyAppKeys[i]
+	for i := range kc.ConnectedAppConversationKeys {
+		if kc.ConnectedAppConversationKeys[i].UserID == userID {
+			return &kc.ConnectedAppConversationKeys[i]
 		}
 	}
 	return nil

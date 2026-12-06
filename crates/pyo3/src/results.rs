@@ -2,6 +2,24 @@
 
 use super::*;
 
+fn participant_keys_to_pylist<'py>(
+    py: Python<'py>,
+    keys: &[chat_xdk_core::ConversationParticipantKey],
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+    let list = pyo3::types::PyList::empty(py);
+    for item in keys {
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("user_id", &item.user_id)?;
+        dict.set_item(
+            "encrypted_conversation_key",
+            &item.encrypted_conversation_key,
+        )?;
+        dict.set_item("public_key_version", &item.public_key_version)?;
+        list.append(dict)?;
+    }
+    Ok(list)
+}
+
 /// Build the Python dict for a prepared key change.
 pub(crate) fn prepared_change_to_pydict(
     py: Python<'_>,
@@ -17,32 +35,12 @@ pub(crate) fn prepared_change_to_pydict(
     }
     outer.set_item("conversation_key_version", &result.conversation_key_version)?;
 
-    let participant_keys = pyo3::types::PyList::empty(py);
-    for item in &result.conversation_participant_keys {
-        let dict = pyo3::types::PyDict::new(py);
-        dict.set_item("user_id", &item.user_id)?;
-        dict.set_item(
-            "encrypted_conversation_key",
-            &item.encrypted_conversation_key,
-        )?;
-        dict.set_item("public_key_version", &item.public_key_version)?;
-        participant_keys.append(dict)?;
-    }
+    let participant_keys = participant_keys_to_pylist(py, &result.conversation_participant_keys)?;
     outer.set_item("conversation_participant_keys", participant_keys)?;
 
-    if !result.third_party_app_keys.is_empty() {
-        let app_keys = pyo3::types::PyList::empty(py);
-        for item in &result.third_party_app_keys {
-            let dict = pyo3::types::PyDict::new(py);
-            dict.set_item("user_id", &item.user_id)?;
-            dict.set_item(
-                "encrypted_conversation_key",
-                &item.encrypted_conversation_key,
-            )?;
-            dict.set_item("public_key_version", &item.public_key_version)?;
-            app_keys.append(dict)?;
-        }
-        outer.set_item("third_party_app_keys", app_keys)?;
+    if !result.connected_app_conversation_keys.is_empty() {
+        let app_keys = participant_keys_to_pylist(py, &result.connected_app_conversation_keys)?;
+        outer.set_item("connected_app_conversation_keys", app_keys)?;
     }
 
     outer.set_item(

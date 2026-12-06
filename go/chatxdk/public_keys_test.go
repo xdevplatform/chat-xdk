@@ -568,15 +568,15 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("AddPublicKeys failed: %v", err)
 	}
 
-	// Keyless prepare uses stored connected_apps and emits ThirdPartyAppKeys.
+	// Keyless prepare uses stored connected_apps and emits ConnectedAppConversationKeys.
 	created, err := admin.chat.PrepareGroupCreate(groupOfTwo())
 	if err != nil {
 		t.Fatalf("PrepareGroupCreate failed: %v", err)
 	}
-	if len(created.ThirdPartyAppKeys) != 1 || created.ThirdPartyAppKeys[0].UserID != appOwner.userID {
-		t.Fatalf("unexpected ThirdPartyAppKeys: %+v", created.ThirdPartyAppKeys)
+	if len(created.ConnectedAppConversationKeys) != 1 || created.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("unexpected ConnectedAppConversationKeys: %+v", created.ConnectedAppConversationKeys)
 	}
-	decrypted, err := appOwner.chat.DecryptConversationKey(created.ThirdPartyAppKeys[0].EncryptedConversationKey)
+	decrypted, err := appOwner.chat.DecryptConversationKey(created.ConnectedAppConversationKeys[0].EncryptedConversationKey)
 	if err != nil {
 		t.Fatalf("app owner DecryptConversationKey failed: %v", err)
 	}
@@ -591,8 +591,21 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConversationKeyChange failed: %v", err)
 	}
-	if len(rotated.ThirdPartyAppKeys) != 1 || rotated.ThirdPartyAppKeys[0].UserID != appOwner.userID {
-		t.Fatalf("expected slim PublicKeyInput to enrich connected apps, got %+v", rotated.ThirdPartyAppKeys)
+	if len(rotated.ConnectedAppConversationKeys) != 1 || rotated.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected slim PublicKeyInput to enrich connected apps, got %+v", rotated.ConnectedAppConversationKeys)
+	}
+
+	// Explicit empty ConnectedApps slice overrides stored connected_apps.
+	memberOptedOut := member.publicKey
+	memberOptedOut.ConnectedApps = []ConnectedApp{}
+	optedOut, err := admin.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberOptedOut},
+	})
+	if err != nil {
+		t.Fatalf("opt-out PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(optedOut.ConnectedAppConversationKeys) != 0 {
+		t.Fatalf("expected explicit empty ConnectedApps to opt out, got %+v", optedOut.ConnectedAppConversationKeys)
 	}
 
 	// Explicit PublicKeyInput with ConnectedApps works without a store.
@@ -605,7 +618,7 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("explicit PrepareConversationKeyChange failed: %v", err)
 	}
-	if len(direct.ThirdPartyAppKeys) != 1 || direct.ThirdPartyAppKeys[0].UserID != appOwner.userID {
-		t.Fatalf("expected explicit ConnectedApps to encrypt, got %+v", direct.ThirdPartyAppKeys)
+	if len(direct.ConnectedAppConversationKeys) != 1 || direct.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected explicit ConnectedApps to encrypt, got %+v", direct.ConnectedAppConversationKeys)
 	}
 }

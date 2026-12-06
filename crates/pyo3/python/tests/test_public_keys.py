@@ -427,7 +427,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
         created = admin.chat.prepare_group_create(
             chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
         )
-        app_keys = created["third_party_app_keys"]
+        app_keys = created["connected_app_conversation_keys"]
         self.assertEqual([k["user_id"] for k in app_keys], ["9001"])
         self.assertEqual(
             app_owner.chat.decrypt_conversation_key(app_keys[0]["encrypted_conversation_key"]),
@@ -438,11 +438,21 @@ class TestPreparePublicKeys(_PublicKeysTest):
         rotated = admin.chat.prepare_conversation_key_change(
             chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
         )
-        self.assertEqual([k["user_id"] for k in rotated["third_party_app_keys"]], ["9001"])
+        self.assertEqual([k["user_id"] for k in rotated["connected_app_conversation_keys"]], ["9001"])
         self.assertEqual(
-            app_owner.chat.decrypt_conversation_key(rotated["third_party_app_keys"][0]["encrypted_conversation_key"]),
+            app_owner.chat.decrypt_conversation_key(
+                rotated["connected_app_conversation_keys"][0]["encrypted_conversation_key"]
+            ),
             rotated["conversation_key"],
         )
+
+        # Explicit empty connected_apps overrides stored connected_apps.
+        opted_out = admin.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, {**member.public_key, "connected_apps": []}]
+            )
+        )
+        self.assertNotIn("connected_app_conversation_keys", opted_out)
 
         # Explicit PublicKeyInput with connected_apps works on a chat with no store,
         # and an invalid connected-app binding fails with InvalidInputError.
@@ -452,7 +462,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 public_keys=[admin.public_key, {**member.public_key, "connected_apps": [app]}]
             )
         )
-        self.assertEqual([k["user_id"] for k in direct["third_party_app_keys"]], ["9001"])
+        self.assertEqual([k["user_id"] for k in direct["connected_app_conversation_keys"]], ["9001"])
 
         bad_app = {**app, "identity_public_key_signature": "A" * 86 + "=="}
         with self.assertRaises(chat_xdk.InvalidInputError):

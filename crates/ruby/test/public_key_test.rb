@@ -366,14 +366,27 @@ class PublicKeyTest < Minitest::Test
       created = admin.chat.prepare_group_create(
         ChatXdk::GroupCreateParams.new(conversation_id: GROUP, member_ids: %w[5001 5002], admin_ids: ["5001"])
       )
-      assert_equal ["9001"], created.third_party_app_keys.map(&:user_id)
+      assert_equal ["9001"], created.connected_app_conversation_keys.map(&:user_id)
       assert_equal created.conversation_key,
-                   app_owner.chat.decrypt_conversation_key(created.third_party_app_keys.first.encrypted_conversation_key)
+                   app_owner.chat.decrypt_conversation_key(
+                     created.connected_app_conversation_keys.first.encrypted_conversation_key
+                   )
 
       rotated = admin.chat.prepare_conversation_key_change(
         ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])
       )
-      assert_equal ["9001"], rotated.third_party_app_keys.map(&:user_id)
+      assert_equal ["9001"], rotated.connected_app_conversation_keys.map(&:user_id)
+
+      member_opted_out = ChatXdk::PublicKeyInput.new(
+        user_id: member.public_key.user_id,
+        identity_public_key: member.public_key.identity_public_key,
+        public_key_version: member.public_key.public_key_version,
+        connected_apps: []
+      )
+      opted_out = admin.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_opted_out])
+      )
+      assert_empty opted_out.connected_app_conversation_keys
 
       member_with_apps = ChatXdk::PublicKeyInput.new(
         user_id: member.public_key.user_id,
@@ -384,7 +397,7 @@ class PublicKeyTest < Minitest::Test
       direct = fresh.chat.prepare_conversation_key_change(
         ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_with_apps])
       )
-      assert_equal ["9001"], direct.third_party_app_keys.map(&:user_id)
+      assert_equal ["9001"], direct.connected_app_conversation_keys.map(&:user_id)
     ensure
       admin.close
       member.close

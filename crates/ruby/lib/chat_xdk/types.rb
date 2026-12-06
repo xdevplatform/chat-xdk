@@ -370,7 +370,7 @@ module ChatXdk
   # and {#to_json}, and redacted in {#inspect}.
   class PreparedConversationChange
     attr_reader :conversation_id, :conversation_key, :conversation_key_version,
-                :conversation_participant_keys, :third_party_app_keys,
+                :conversation_participant_keys, :connected_app_conversation_keys,
                 :action_signatures, :encrypted_title, :encrypted_description
 
     def initialize(
@@ -379,7 +379,7 @@ module ChatXdk
       conversation_key_version:,
       conversation_participant_keys:,
       action_signatures:,
-      third_party_app_keys: [],
+      connected_app_conversation_keys: [],
       encrypted_title: nil,
       encrypted_description: nil
     )
@@ -387,7 +387,7 @@ module ChatXdk
       @conversation_key = conversation_key
       @conversation_key_version = conversation_key_version
       @conversation_participant_keys = conversation_participant_keys
-      @third_party_app_keys = third_party_app_keys
+      @connected_app_conversation_keys = connected_app_conversation_keys
       @action_signatures = action_signatures
       @encrypted_title = encrypted_title
       @encrypted_description = encrypted_description
@@ -396,14 +396,14 @@ module ChatXdk
     def self.from_h(hash)
       raw_key = hash["conversation_key"] ? Native.b64_decode(hash["conversation_key"]) : nil
       pks = (hash["conversation_participant_keys"] || []).map { |k| ConversationParticipantKey.from_h(k) }
-      app_keys = (hash["third_party_app_keys"] || []).map { |k| ConversationParticipantKey.from_h(k) }
+      app_keys = (hash["connected_app_conversation_keys"] || []).map { |k| ConversationParticipantKey.from_h(k) }
       sigs = (hash["action_signatures"] || []).map { |s| ActionSignature.from_h(s) }
       new(
         conversation_id: hash["conversation_id"].to_s,
         conversation_key: raw_key,
         conversation_key_version: hash["conversation_key_version"].to_s,
         conversation_participant_keys: pks,
-        third_party_app_keys: app_keys,
+        connected_app_conversation_keys: app_keys,
         action_signatures: sigs,
         encrypted_title: hash["encrypted_title"],
         encrypted_description: hash["encrypted_description"]
@@ -417,7 +417,9 @@ module ChatXdk
         "conversation_participant_keys" => @conversation_participant_keys.map(&:to_h),
         "action_signatures" => @action_signatures.map(&:to_h)
       }
-      h["third_party_app_keys"] = @third_party_app_keys.map(&:to_h) unless @third_party_app_keys.empty?
+      unless @connected_app_conversation_keys.empty?
+        h["connected_app_conversation_keys"] = @connected_app_conversation_keys.map(&:to_h)
+      end
       h["encrypted_title"] = @encrypted_title unless @encrypted_title.nil?
       h["encrypted_description"] = @encrypted_description unless @encrypted_description.nil?
       h
@@ -432,7 +434,7 @@ module ChatXdk
         "conversation_key=[REDACTED] " \
         "conversation_key_version=#{@conversation_key_version.inspect} " \
         "participants=#{@conversation_participant_keys.length} " \
-        "third_party_apps=#{@third_party_app_keys.length} " \
+        "connected_apps=#{@connected_app_conversation_keys.length} " \
         "action_signatures=#{@action_signatures.length}>"
     end
   end

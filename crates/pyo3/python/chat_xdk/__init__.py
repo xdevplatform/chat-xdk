@@ -729,7 +729,7 @@ class PreparedConversationChange(TypedDict, total=False):
     conversation_key: bytes
     conversation_key_version: str
     conversation_participant_keys: list[ConversationParticipantKey]
-    third_party_app_keys: list[ConversationParticipantKey]
+    connected_app_conversation_keys: list[ConversationParticipantKey]
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str

@@ -598,17 +598,29 @@ namespace ChatXdk.Tests
                 [member.UserId] = memberRecords,
             });
 
-            // Keyless prepare carries stored connected apps into ThirdPartyAppKeys.
+            // Keyless prepare carries stored connected apps into ConnectedAppConversationKeys.
             var created = admin.Chat.PrepareGroupCreate(Create());
-            Assert.NotNull(created.ThirdPartyAppKeys);
-            var appKey = Assert.Single(created.ThirdPartyAppKeys!);
+            Assert.NotNull(created.ConnectedAppConversationKeys);
+            var appKey = Assert.Single(created.ConnectedAppConversationKeys!);
             Assert.Equal(appOwner.UserId, appKey.UserId);
             Assert.Equal(created.ConversationKey, appOwner.Chat.DecryptConversationKey(appKey.EncryptedConversationKey));
 
             // Slim PublicKeyInput (ConnectedApps == null) enriches from stored connected apps.
             var rotated = admin.Chat.PrepareConversationKeyChange(
                 new ConversationKeyChangeParams(new[] { admin.PublicKey, member.PublicKey }));
-            Assert.Equal(appOwner.UserId, Assert.Single(rotated.ThirdPartyAppKeys!).UserId);
+            Assert.Equal(appOwner.UserId, Assert.Single(rotated.ConnectedAppConversationKeys!).UserId);
+
+            // Explicit empty ConnectedApps overrides stored connected apps.
+            var memberOptedOut = new PublicKeyInput
+            {
+                UserId = member.PublicKey.UserId,
+                IdentityPublicKey = member.PublicKey.IdentityPublicKey,
+                PublicKeyVersion = member.PublicKey.PublicKeyVersion,
+                ConnectedApps = Array.Empty<ConnectedApp>(),
+            };
+            var optedOut = admin.Chat.PrepareConversationKeyChange(
+                new ConversationKeyChangeParams(new[] { admin.PublicKey, memberOptedOut }));
+            Assert.True(optedOut.ConnectedAppConversationKeys is null || optedOut.ConnectedAppConversationKeys.Count == 0);
 
             // Explicit PublicKeyInput with ConnectedApps works without a store.
             using var fresh = Session("5001");
@@ -621,7 +633,7 @@ namespace ChatXdk.Tests
             };
             var direct = fresh.Chat.PrepareConversationKeyChange(
                 new ConversationKeyChangeParams(new[] { admin.PublicKey, memberWithApps }));
-            Assert.Equal(appOwner.UserId, Assert.Single(direct.ThirdPartyAppKeys!).UserId);
+            Assert.Equal(appOwner.UserId, Assert.Single(direct.ConnectedAppConversationKeys!).UserId);
         }
     }
 }

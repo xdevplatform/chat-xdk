@@ -273,7 +273,10 @@ namespace ChatXdk
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? ConnectedAppsVersion { get; init; }
 
-        /// <summary>Binding signature over the <c>connected_apps</c> list.</summary>
+        /// <summary>
+        /// List-level binding signature over <c>connected_apps</c> (store-only; individual apps
+        /// are verified via each app's <c>identity_public_key_signature</c>).
+        /// </summary>
         [JsonPropertyName("connected_apps_binding_signature")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? ConnectedAppsBindingSignature { get; init; }
@@ -344,7 +347,10 @@ namespace ChatXdk
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? ConnectedAppsVersion { get; init; }
 
-        /// <summary>Binding signature over the <c>connected_apps</c> list.</summary>
+        /// <summary>
+        /// List-level binding signature over <c>connected_apps</c> (store-only; individual apps
+        /// are verified via each app's <c>identity_public_key_signature</c>).
+        /// </summary>
         [JsonPropertyName("connected_apps_binding_signature")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? ConnectedAppsBindingSignature { get; init; }
@@ -446,12 +452,12 @@ namespace ChatXdk
         public List<ConversationParticipantKey> ConversationParticipantKeys { get; init; } = new();
 
         /// <summary>
-        /// The conversation key encrypted once per connected third-party app owner, when any
-        /// participant has connected apps.
+        /// The conversation key encrypted once per connected-app owner
+        /// (<c>connected_app_conversation_keys</c>), present when any participant has connected apps.
         /// </summary>
-        [JsonPropertyName("third_party_app_keys")]
+        [JsonPropertyName("connected_app_conversation_keys")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public List<ConversationParticipantKey>? ThirdPartyAppKeys { get; init; }
+        public List<ConversationParticipantKey>? ConnectedAppConversationKeys { get; init; }
 
         /// <summary>Action signatures authenticating the change, ready to POST.</summary>
         [JsonPropertyName("action_signatures")]

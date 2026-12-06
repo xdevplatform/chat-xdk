@@ -169,11 +169,11 @@ export interface SigningKeyEntry {
   connected_apps?: ConnectedApp[] | null;
   /** Version of the `connected_apps` list (`connected_apps_version`). */
   connectedAppsVersion?: string | null;
-  /** `connectedAppsVersion` under its X API `snake_case` name. */
+  /** `connectedAppsVersion` under its X API `snake_case` name (store-only). */
   connected_apps_version?: string | null;
-  /** Binding signature over the `connected_apps` list (`connected_apps_binding_signature`). */
+  /** List-level binding signature over `connected_apps` (`connected_apps_binding_signature`; store-only — individual apps are verified via each app's `identity_public_key_signature`). */
   connectedAppsBindingSignature?: string | null;
-  /** `connectedAppsBindingSignature` under its X API `snake_case` name. */
+  /** `connectedAppsBindingSignature` under its X API `snake_case` name (store-only). */
   connected_apps_binding_signature?: string | null;
 }
 
@@ -427,9 +427,9 @@ export interface PublicKeyRecord {
   connected_apps_version?: string | number | null;
   /** `connected_apps_version` under its camelCase name. */
   connectedAppsVersion?: string | number | null;
-  /** Binding signature over the `connected_apps` list. */
+  /** List-level binding signature over `connected_apps` (store-only; individual apps are verified via each app's `identity_public_key_signature`). */
   connected_apps_binding_signature?: string | null;
-  /** `connected_apps_binding_signature` under its camelCase name. */
+  /** `connected_apps_binding_signature` under its camelCase name (store-only). */
   connectedAppsBindingSignature?: string | null;
   /** Any other field of the API's record; ignored. */
   [field: string]: any;
@@ -513,8 +513,8 @@ export interface PreparedConversationChange {
   conversationKeyVersion: string;
   /** Encrypted keys for each participant: the request's `conversation_participant_keys`, ready to POST to the API. */
   conversationParticipantKeys: ConversationParticipantKey[];
-  /** Encrypted copies of the conversation key for connected third-party app owners, when any participant has connected apps. */
-  thirdPartyAppKeys?: ConversationParticipantKey[];
+  /** Encrypted copies of the conversation key for connected-app owners: the request's `connected_app_conversation_keys`, present when any participant has connected apps. */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
   /** Action signatures authenticating the change, ready to POST to the API. */
   actionSignatures: ActionSignature[];
   /**
@@ -1519,8 +1519,8 @@ export interface Event {
   conversationKeyVersion?: string;
   /** For keyChange events: encrypted conversation keys, one per participant. */
   conversationParticipantKeys?: ConversationParticipantKey[];
-  /** For keyChange events: encrypted conversation keys for connected third-party app owners, when present. */
-  thirdPartyAppKeys?: ConversationParticipantKey[];
+  /** For keyChange events: encrypted conversation keys for connected-app owners, when present. */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
   /** For failure events: why the message failed to deliver. */
   failure?: FailureType;
   /** For rate-limit upsell failures: the account tier whose limit was reached. */

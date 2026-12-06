@@ -459,11 +459,13 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     adminIds: ["5001"],
   });
   assert.deepEqual(
-    created.thirdPartyAppKeys.map((k) => k.userId),
+    created.connectedAppConversationKeys.map((k) => k.userId),
     ["9001"],
   );
   assert.deepEqual(
-    appOwner.chat.decryptConversationKey(created.thirdPartyAppKeys[0].encryptedConversationKey),
+    appOwner.chat.decryptConversationKey(
+      created.connectedAppConversationKeys[0].encryptedConversationKey,
+    ),
     created.conversationKey,
   );
 
@@ -472,13 +474,21 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     publicKeys: [admin.publicKey, member.publicKey],
   });
   assert.deepEqual(
-    rotated.thirdPartyAppKeys.map((k) => k.userId),
+    rotated.connectedAppConversationKeys.map((k) => k.userId),
     ["9001"],
   );
   assert.deepEqual(
-    appOwner.chat.decryptConversationKey(rotated.thirdPartyAppKeys[0].encryptedConversationKey),
+    appOwner.chat.decryptConversationKey(
+      rotated.connectedAppConversationKeys[0].encryptedConversationKey,
+    ),
     rotated.conversationKey,
   );
+
+  // Explicit empty connectedApps overrides stored connected_apps.
+  const optedOut = admin.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, { ...member.publicKey, connectedApps: [] }],
+  });
+  assert.equal(optedOut.connectedAppConversationKeys, undefined);
 
   // Explicit PublicKeyInput accepts API snake_case `connected_apps` without a store.
   const fresh = await withIdentity(newChat, "5001");
@@ -486,7 +496,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     publicKeys: [admin.publicKey, { ...member.publicKey, connected_apps: [app] }],
   });
   assert.deepEqual(
-    direct.thirdPartyAppKeys.map((k) => k.userId),
+    direct.connectedAppConversationKeys.map((k) => k.userId),
     ["9001"],
   );
 

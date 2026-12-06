@@ -511,22 +511,32 @@ class PublicKeyTest {
             records.put(member.userId, listOf(memberRecord));
             admin.chat.addPublicKeys(records);
 
-            // Keyless prepare carries stored connected apps into thirdPartyAppKeys.
+            // Keyless prepare carries stored connected apps into connectedAppConversationKeys.
             PreparedConversationChange created = admin.chat.prepareGroupCreate(
                     new GroupCreateParams(listOf(), GROUP, listOf("5001", "5002"), listOf("5001")));
-            assertNotNull(created.thirdPartyAppKeys);
-            assertEquals(1, created.thirdPartyAppKeys.size());
-            assertEquals(appOwner.userId, created.thirdPartyAppKeys.get(0).userId);
+            assertNotNull(created.connectedAppConversationKeys);
+            assertEquals(1, created.connectedAppConversationKeys.size());
+            assertEquals(appOwner.userId, created.connectedAppConversationKeys.get(0).userId);
             assertArrayEquals(
                     created.conversationKey,
-                    appOwner.chat.decryptConversationKey(created.thirdPartyAppKeys.get(0).encryptedConversationKey));
+                    appOwner.chat.decryptConversationKey(
+                            created.connectedAppConversationKeys.get(0).encryptedConversationKey));
 
             // Slim PublicKeyInput enriches from stored connected apps.
             PreparedConversationChange rotated = admin.chat.prepareConversationKeyChange(
                     new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)));
-            assertNotNull(rotated.thirdPartyAppKeys);
-            assertEquals(1, rotated.thirdPartyAppKeys.size());
-            assertEquals(appOwner.userId, rotated.thirdPartyAppKeys.get(0).userId);
+            assertNotNull(rotated.connectedAppConversationKeys);
+            assertEquals(1, rotated.connectedAppConversationKeys.size());
+            assertEquals(appOwner.userId, rotated.connectedAppConversationKeys.get(0).userId);
+
+            // Explicit empty connectedApps overrides stored connected apps.
+            PublicKeyInput memberOptedOut = new PublicKeyInput(
+                    member.publicKey.userId, member.publicKey.identityPublicKey, member.publicKey.publicKeyVersion)
+                    .withConnectedApps(Collections.emptyList());
+            PreparedConversationChange optedOut = admin.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, memberOptedOut)));
+            assertTrue(optedOut.connectedAppConversationKeys == null
+                    || optedOut.connectedAppConversationKeys.isEmpty());
 
             // Explicit PublicKeyInput with connectedApps works without a store.
             PublicKeyInput memberWithApps = new PublicKeyInput(
@@ -534,9 +544,9 @@ class PublicKeyTest {
                     .withConnectedApps(memberRecord.connectedApps);
             PreparedConversationChange direct = fresh.chat.prepareConversationKeyChange(
                     new ConversationKeyChangeParams(listOf(admin.publicKey, memberWithApps)));
-            assertNotNull(direct.thirdPartyAppKeys);
-            assertEquals(1, direct.thirdPartyAppKeys.size());
-            assertEquals(appOwner.userId, direct.thirdPartyAppKeys.get(0).userId);
+            assertNotNull(direct.connectedAppConversationKeys);
+            assertEquals(1, direct.connectedAppConversationKeys.size());
+            assertEquals(appOwner.userId, direct.connectedAppConversationKeys.get(0).userId);
         }
     }
 }
