@@ -625,7 +625,7 @@ fn connected_apps_encrypted_into_one_to_one_key_change_and_skipped_for_groups_an
     );
 
     // 2. Group creates, member additions, member removals, and group key rotations
-    //    omit connected-app copies (addCkey rejects them for groups).
+    //    omit connected-app copies (groups are not eligible for connected-app keys).
     let created = admin
         .core
         .prepare_group_create_with_version(
@@ -694,7 +694,7 @@ fn connected_apps_encrypted_into_one_to_one_key_change_and_skipped_for_groups_an
         .third_party_app_keys
         .is_none());
 
-    // 3. Self-DM omits connected-app keys (addCkey rejects them for self-DMs).
+    // 3. Self-DM omits connected-app keys (self-DMs are not eligible for connected-app keys).
     let self_dm = admin
         .core
         .prepare_conversation_key_change_with_version(
@@ -1195,19 +1195,22 @@ fn read_receipt_event_b64(
 
 #[test]
 fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
-    let united = with_identity("5001");
+    let business = with_identity("5001");
     let customer = with_identity("5002");
-    let hootsuite = with_identity("9001");
+    let app_owner = with_identity("9001");
 
-    let app = connected_app_for(&hootsuite, "app-hootsuite");
-    let united_entry = united.entry.clone().with_connected_apps(vec![app.clone()]);
+    let app = connected_app_for(&app_owner, "app-1");
+    let business_entry = business
+        .entry
+        .clone()
+        .with_connected_apps(vec![app.clone()]);
 
     let prepared = customer
         .core
         .prepare_conversation_key_change_with_version(
             &ConversationKeyChangeParams::new(vec![
                 recipient(&customer),
-                recipient(&united).with_connected_apps(vec![app]),
+                recipient(&business).with_connected_apps(vec![app]),
             ]),
             "4501",
         )
@@ -1217,25 +1220,25 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     let ckey_bytes = ckey.to_bytes().to_vec();
     let kc_event = key_change_event_b64(&prepared, &customer.user_id, ENFORCED_SEQUENCE);
 
-    // Hootsuite extracts the conversation key from the 1:1 KeyChange event.
-    hootsuite.core.set_cache_keys(true);
-    let extracted = hootsuite.core.decrypt_events(
+    // Connected app extracts the conversation key from the 1:1 KeyChange event.
+    app_owner.core.set_cache_keys(true);
+    let extracted = app_owner.core.decrypt_events(
         &DecryptEventsParams::new(vec![kc_event.clone()])
             .with_signing_keys(vec![customer.entry.clone()]),
     );
     assert!(extracted.errors.is_empty(), "{:?}", extracted.errors);
-    let hootsuite_ckey = extracted.conversation_keys.keys.get("4501").unwrap();
-    assert_eq!(hootsuite_ckey.to_bytes(), ckey.to_bytes());
+    let app_owner_ckey = extracted.conversation_keys.keys.get("4501").unwrap();
+    assert_eq!(app_owner_ckey.to_bytes(), ckey.to_bytes());
 
-    let connected = ConnectedAppSender::new("app-hootsuite", &united.user_id);
+    let connected = ConnectedAppSender::new("app-1", &business.user_id);
     let mut ckeys = HashMap::new();
     ckeys.insert("4501".to_string(), ckey.clone());
 
     // 1. encrypt_message (v0): check wire shape and decrypt verification.
-    let encrypted = hootsuite
+    let encrypted = app_owner
         .core
         .encrypt_message(
-            &EncryptMessageParams::new(&cid, "hello from Hootsuite for United")
+            &EncryptMessageParams::new(&cid, "hello from connected app for business")
                 .with_conversation_key(ckey_bytes.clone(), "4501")
                 .with_connected_app(connected.clone()),
         )
@@ -1248,7 +1251,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     assert!(mes.public_key_version.is_none());
     assert!(mes.signing_public_key.is_none());
     let tp = mes.third_party_app_signature.as_ref().unwrap();
-    assert_eq!(tp.client_application_id.as_deref(), Some("app-hootsuite"));
+    assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
     assert_eq!(tp.owner_user_id.as_deref(), Some("9001"));
     assert_eq!(tp.public_key_version.as_deref(), Some(SIGNING_KEY_VERSION));
     assert_eq!(tp.signature_version.as_deref(), Some("7"));
@@ -1260,37 +1263,37 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .core
         .decrypt_event(
             &DecryptEventParams::new(&delivered, ckeys.clone())
-                .with_signing_keys(vec![united_entry.clone()]),
+                .with_signing_keys(vec![business_entry.clone()]),
         )
         .unwrap();
     match &decrypted {
         Event::Message(msg) => {
             assert!(msg.verified);
             assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
-            assert_eq!(msg.text(), Some("hello from Hootsuite for United"));
+            assert_eq!(msg.text(), Some("hello from connected app for business"));
         }
         other => panic!("expected Message, got {other:?}"),
     }
 
     // 2. encrypt_reply, encrypt_forward, encrypt_add_reaction, encrypt_remove_reaction,
     //    and encrypt_edit all round-trip with connected_app.
-    let reply = hootsuite
+    let reply = app_owner
         .core
         .encrypt_reply(
-            &EncryptReplyParams::new(&cid, "reply as United", &delivered)
+            &EncryptReplyParams::new(&cid, "reply as business", &delivered)
                 .with_conversation_key(ckey_bytes.clone(), "4501")
                 .with_connected_app(connected.clone()),
         )
         .unwrap();
-    let forward = hootsuite
+    let forward = app_owner
         .core
         .encrypt_forward(
-            &EncryptForwardParams::new(&cid, "forwarded as United")
+            &EncryptForwardParams::new(&cid, "forwarded as business")
                 .with_conversation_key(ckey_bytes.clone(), "4501")
                 .with_connected_app(connected.clone()),
         )
         .unwrap();
-    let add_rxn = hootsuite
+    let add_rxn = app_owner
         .core
         .encrypt_add_reaction(
             &EncryptReactionParams::new(&delivered, "👍")
@@ -1298,7 +1301,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
                 .with_connected_app(connected.clone()),
         )
         .unwrap();
-    let rem_rxn = hootsuite
+    let rem_rxn = app_owner
         .core
         .encrypt_remove_reaction(
             &EncryptReactionParams::new(&delivered, "👍")
@@ -1306,10 +1309,10 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
                 .with_connected_app(connected.clone()),
         )
         .unwrap();
-    let edit = hootsuite
+    let edit = app_owner
         .core
         .encrypt_edit(
-            &EncryptEditParams::new(&delivered, "edited as United")
+            &EncryptEditParams::new(&delivered, "edited as business")
                 .with_conversation_key(ckey_bytes.clone(), "4501")
                 .with_connected_app(connected.clone()),
         )
@@ -1320,14 +1323,14 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .core
         .decrypt_event(
             &DecryptEventParams::new(&delivered_reply, ckeys.clone())
-                .with_signing_keys(vec![united_entry.clone()]),
+                .with_signing_keys(vec![business_entry.clone()]),
         )
         .expect("reply failed to decrypt");
     match reply_ev {
         Event::Message(msg) => {
             assert!(msg.verified, "reply should be verified");
             assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
-            assert_eq!(msg.text(), Some("reply as United"));
+            assert_eq!(msg.text(), Some("reply as business"));
         }
         other => panic!("reply: expected Message, got {other:?}"),
     }
@@ -1343,7 +1346,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
             .core
             .decrypt_event(
                 &DecryptEventParams::new(&delivered_ev, ckeys.clone())
-                    .with_signing_keys(vec![united_entry.clone()]),
+                    .with_signing_keys(vec![business_entry.clone()]),
             )
             .unwrap_or_else(|e| panic!("{label} failed to decrypt: {e}"));
         match ev {
@@ -1357,7 +1360,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
 
     // 3. prepare_mark_conversation_read signs into connected_app_signature with
     //    empty normal signature fields, and round-trips through decrypt_event.
-    let read_action = hootsuite
+    let read_action = app_owner
         .core
         .prepare_mark_conversation_read(
             &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
@@ -1383,12 +1386,12 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .connected_app_signature
         .as_ref()
         .expect("connected_app_signature populated");
-    assert_eq!(app_read_sig.client_app_id, "app-hootsuite");
+    assert_eq!(app_read_sig.client_app_id, "app-1");
     assert_eq!(app_read_sig.owner_id, "9001");
     assert_eq!(app_read_sig.public_key_version, SIGNING_KEY_VERSION);
     assert_eq!(app_read_sig.signature_version, "7");
     assert!(!app_read_sig.signature.is_empty());
-    let normal_read_sig = hootsuite
+    let normal_read_sig = app_owner
         .core
         .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
         .unwrap();
@@ -1399,12 +1402,12 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
             .signing_public_key
     );
 
-    let read_event = read_receipt_event_b64(&united.user_id, &cid, read_sig, ENFORCED_SEQUENCE);
+    let read_event = read_receipt_event_b64(&business.user_id, &cid, read_sig, ENFORCED_SEQUENCE);
     let decrypted_read = customer
         .core
         .decrypt_event(
             &DecryptEventParams::new(&read_event, ckeys.clone())
-                .with_signing_keys(vec![united_entry.clone()]),
+                .with_signing_keys(vec![business_entry.clone()]),
         )
         .unwrap();
     match decrypted_read {
@@ -1419,10 +1422,10 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         other => panic!("expected ReadReceipt, got {other:?}"),
     }
 
-    // 4. V1 (MLS/sig v10) feature switch enabled: both encrypt_message and
+    // 4. V1 (sig v10) feature switch enabled: both encrypt_message and
     //    prepare_mark_conversation_read emit signature_version "10" and round-trip.
-    enable_v1_send(&hootsuite.core);
-    let v1_msg = hootsuite
+    enable_v1_send(&app_owner.core);
+    let v1_msg = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "v1 connected-app message")
@@ -1447,7 +1450,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         .core
         .decrypt_event(
             &DecryptEventParams::new(&delivered_v1, ckeys.clone())
-                .with_signing_keys(vec![united_entry.clone()]),
+                .with_signing_keys(vec![business_entry.clone()]),
         )
         .unwrap();
     match decrypted_v1 {
@@ -1458,7 +1461,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
         other => panic!("expected Message, got {other:?}"),
     }
 
-    let v1_read_action = hootsuite
+    let v1_read_action = app_owner
         .core
         .prepare_mark_conversation_read(
             &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE).with_connected_app(connected),
@@ -1474,11 +1477,11 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
             .signature_version,
         "10"
     );
-    let v1_read_event = read_receipt_event_b64(&united.user_id, &cid, v1_read, ENFORCED_SEQUENCE);
+    let v1_read_event = read_receipt_event_b64(&business.user_id, &cid, v1_read, ENFORCED_SEQUENCE);
     match customer
         .core
         .decrypt_event(
-            &DecryptEventParams::new(&v1_read_event, ckeys).with_signing_keys(vec![united_entry]),
+            &DecryptEventParams::new(&v1_read_event, ckeys).with_signing_keys(vec![business_entry]),
         )
         .unwrap()
     {
@@ -1489,18 +1492,21 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
 
 #[test]
 fn connected_app_send_validation_and_explicit_owner_override() {
-    let united = with_identity("5001");
+    let business = with_identity("5001");
     let customer = with_identity("5002");
-    let hootsuite = Party::new("9001"); // no set_identity
-    let app = connected_app_for(&hootsuite, "app-hootsuite");
-    let united_entry = united.entry.clone().with_connected_apps(vec![app.clone()]);
+    let app_owner = Party::new("9001"); // no set_identity
+    let app = connected_app_for(&app_owner, "app-1");
+    let business_entry = business
+        .entry
+        .clone()
+        .with_connected_apps(vec![app.clone()]);
 
     let prepared = customer
         .core
         .prepare_conversation_key_change_with_version(
             &ConversationKeyChangeParams::new(vec![
                 recipient(&customer),
-                recipient(&united).with_connected_apps(vec![app]),
+                recipient(&business).with_connected_apps(vec![app]),
             ]),
             "4601",
         )
@@ -1514,26 +1520,25 @@ fn connected_app_send_validation_and_explicit_owner_override() {
     // Without set_identity, omitting owner_id fails with InvalidState.
     let mut missing_owner = EncryptMessageParams::new(&cid, "hi")
         .with_conversation_key(ckey_bytes.clone(), "4601")
-        .with_connected_app(ConnectedAppSender::new("app-hootsuite", &united.user_id));
+        .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id));
     missing_owner.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
-    let err = hootsuite.core.encrypt_message(&missing_owner).unwrap_err();
+    let err = app_owner.core.encrypt_message(&missing_owner).unwrap_err();
     assert!(matches!(err, SdkError::InvalidState(_)), "got: {err:?}");
 
     // Explicit owner_id + signing_key_version works without set_identity.
     let mut explicit_params = EncryptMessageParams::new(&cid, "explicit owner")
         .with_conversation_key(ckey_bytes.clone(), "4601")
         .with_connected_app(
-            ConnectedAppSender::new("app-hootsuite", &united.user_id)
-                .with_owner_id(&hootsuite.user_id),
+            ConnectedAppSender::new("app-1", &business.user_id).with_owner_id(&app_owner.user_id),
         );
     explicit_params.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
-    let explicit = hootsuite.core.encrypt_message(&explicit_params).unwrap();
+    let explicit = app_owner.core.encrypt_message(&explicit_params).unwrap();
     let delivered_explicit = with_sequence_id(&explicit.event_b64, ENFORCED_SEQUENCE);
     match customer
         .core
         .decrypt_event(
             &DecryptEventParams::new(&delivered_explicit, ckeys)
-                .with_signing_keys(vec![united_entry]),
+                .with_signing_keys(vec![business_entry]),
         )
         .unwrap()
     {
@@ -1544,66 +1549,66 @@ fn connected_app_send_validation_and_explicit_owner_override() {
         other => panic!("expected Message, got {other:?}"),
     }
 
-    // Now set identity on hootsuite for invalid-input checks.
-    hootsuite
+    // Set identity on app_owner for invalid-input checks.
+    app_owner
         .core
         .set_identity(&SetIdentityParams::new(
-            &hootsuite.user_id,
+            &app_owner.user_id,
             SIGNING_KEY_VERSION,
         ))
         .unwrap();
 
     // Empty client_app_id is rejected.
-    let err = hootsuite
+    let err = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "hi")
                 .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("   ", &united.user_id)),
+                .with_connected_app(ConnectedAppSender::new("   ", &business.user_id)),
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
 
     // Non-numeric sender_id is rejected.
-    let err = hootsuite
+    let err = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "hi")
                 .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("app-hootsuite", "not-a-user")),
+                .with_connected_app(ConnectedAppSender::new("app-1", "not-a-user")),
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
 
     // owner_id equal to sender_id is rejected.
-    let err = hootsuite
+    let err = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "hi")
                 .with_conversation_key(ckey_bytes.clone(), "4601")
-                .with_connected_app(ConnectedAppSender::new("app-hootsuite", &hootsuite.user_id)),
+                .with_connected_app(ConnectedAppSender::new("app-1", &app_owner.user_id)),
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
 
     // Conflicting top-level sender_id is rejected.
-    let err = hootsuite
+    let err = app_owner
         .core
         .encrypt_message(
             &EncryptMessageParams::new(&cid, "hi")
                 .with_conversation_key(ckey_bytes, "4601")
                 .with_identity("9999", SIGNING_KEY_VERSION)
-                .with_connected_app(ConnectedAppSender::new("app-hootsuite", &united.user_id)),
+                .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id)),
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
 
     // Same validation applies to prepare_mark_conversation_read.
-    let err = hootsuite
+    let err = app_owner
         .core
         .prepare_mark_conversation_read(
             &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
-                .with_connected_app(ConnectedAppSender::new("", &united.user_id)),
+                .with_connected_app(ConnectedAppSender::new("", &business.user_id)),
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");

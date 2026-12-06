@@ -113,7 +113,7 @@ impl ChatCore {
                 for app in pk.connected_apps.iter().flatten() {
                     crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)?;
                     // Participants already receive a key in conversation_participant_keys;
-                    // addCkey rejects connected-app owners who are participants.
+                    // POST /2/chat/conversations/{id}/keys expects connected-app owners to be non-participants.
                     if best_by_user.contains_key(&app.owner_id) {
                         continue;
                     }
