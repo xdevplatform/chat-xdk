@@ -93,6 +93,31 @@ impl ChatCore {
         *floor = (*floor).max(version);
     }
 
+    /// Record a verified v6+ key change in `conversation_id` at
+    /// `(sequence_id, signature_version)` so newer-sequence downgrades are
+    /// rejected while older-sequence historical backfill remains allowed.
+    pub(crate) fn record_verified_ckce_floor(
+        &self,
+        conversation_id: &str,
+        sequence_id: Option<i64>,
+        signature_version: i32,
+    ) {
+        let canonical = canonical_event_conversation_id(conversation_id);
+        self.raise_key_change_signature_floor(canonical.as_ref(), signature_version);
+        if let Some(seq) = sequence_id {
+            let mut floors = self
+                .ckce_verified_floor
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            floors
+                .entry(canonical.into_owned())
+                .or_default()
+                .entry(signature_version)
+                .and_modify(|earliest| *earliest = (*earliest).min(seq))
+                .or_insert(seq);
+        }
+    }
+
     /// Record `key_change`, a key change whose signature verified, in its
     /// conversation's floor.
     pub(crate) fn raise_key_change_signature_floor_for(&self, key_change: &MessageEvent) {
@@ -101,6 +126,13 @@ impl ChatCore {
             signature_version(key_change),
         ) {
             self.raise_key_change_signature_floor(conversation_id, version);
+            if version >= crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION {
+                let seq = key_change
+                    .sequence_id
+                    .as_deref()
+                    .and_then(|s| s.parse::<i64>().ok());
+                self.record_verified_ckce_floor(conversation_id, seq, version);
+            }
         }
     }
 

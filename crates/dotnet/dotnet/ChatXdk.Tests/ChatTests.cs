@@ -1319,9 +1319,12 @@ namespace ChatXdk.Tests
             Assert.Equal("7", sig.MessageEventSignature.PublicKeyVersion);
             var prefix = $"MarkConversationReadEvent,{sig.MessageId},111,g999,seq-1,";
             var signedNow = false;
-            for (var seenAt = before; seenAt <= after && !signedNow; seenAt++)
+            // .NET Framework 4.7.2 DateTimeOffset.UtcNow uses the coarse 15.6ms Windows tick
+            // while Rust SystemTime::now() uses GetSystemTimePreciseAsFileTime.
+            var upper = after + 25;
+            for (var seenAt = before; seenAt <= upper && !signedNow; seenAt++)
                 signedNow = Signs(chat, sig, $"{prefix}{seenAt}");
-            Assert.True(signedNow, $"seen_at in [{before}, {after}]");
+            Assert.True(signedNow, $"seen_at in [{before}, {upper}]");
         }
 
         [Fact]

@@ -211,6 +211,89 @@ module ChatXdk
       nil
     end
 
+    # Set the hook that fetches conversation keys, or remove it with nil.
+    # Accepts a callable (#call) or a block taking (conversation_id, key_versions)
+    # where conversation_id is the REST id ("A-B" for 1:1, "g..." for groups).
+    # Signing and the key cache stay on the canonical colon form ("A:B").
+    #
+    # @param resolver [#call, nil]
+    def set_resolve_conversation_keys(resolver = nil, &block)
+      hook = resolver || block
+      if !hook.nil? && !hook.respond_to?(:call)
+        raise TypeError, "resolver must respond to #call or be nil"
+      end
+
+      with_handle do |h|
+        Native.consume(Native.chat_xdk_set_cache_keys(h, 1)) unless hook.nil?
+      end
+      @resolver_mutex.synchronize { @conversation_key_resolver = hook }
+      nil
+    end
+
+    # Verify and store conversation key records.
+    #
+    # @param records [Array<ConversationKeyRecord, Hash>, nil]
+    # @return [nil]
+    def add_conversation_keys(records)
+      list = normalize_conversation_key_records(records)
+      return nil if list.empty?
+
+      resolve_signer_public_keys_for_records(list)
+      json = JSON.generate(list)
+      with_handle { |h| Native.consume(Native.chat_xdk_add_conversation_keys(h, Native.utf8_ptr(json))) }
+      nil
+    end
+
+    # Recover from a send problem (SendProblem::CONVERSATION_KEY_OUT_OF_DATE
+    # or SendProblem::RECIPIENT_KEY_CHANGED).
+    #
+    # @param params [RecoverSendParams]
+    # @return [SendRecovery]
+    def recover_send(params)
+      require_params!(params, RecoverSendParams)
+      plan = conversation_key_fetch_plan(
+        "kind" => "for_recovery",
+        "params" => build_recover_send_doc(params, nil, nil)
+      )
+
+      resolved_keys = nil
+      if plan["fetch_conversation_keys"]
+        ck_resolver = current_conversation_key_resolver
+        if ck_resolver.nil?
+          raise InvalidStateError.new(
+            "cannot recover from conversation_key_out_of_date without conversation_keys or a set_resolve_conversation_keys hook",
+            kind: :invalid_state
+          )
+        end
+        fetched = ck_resolver.call(plan["conversation_id"], [])
+        resolved_keys = normalize_conversation_key_records(fetched)
+      end
+
+      effective_keys = resolved_keys.nil? ? normalize_conversation_key_records(params.conversation_keys) : resolved_keys
+      if plan["problem"] == SendProblem::CONVERSATION_KEY_OUT_OF_DATE && !effective_keys.empty?
+        resolve_signer_public_keys_for_records(effective_keys)
+      end
+
+      resolved_public_keys = nil
+      need_pk = plan["fetch_public_keys"] || []
+      unless need_pk.empty?
+        pk_resolver = current_resolver
+        if pk_resolver.nil?
+          raise InvalidStateError.new(
+            "cannot recover from recipient_key_changed without public_keys or a set_resolve_public_keys hook",
+            kind: :invalid_state
+          )
+        end
+        resolved_public_keys = pk_resolver.call(need_pk) || {}
+      end
+
+      final_doc = build_recover_send_doc(params, resolved_keys, resolved_public_keys)
+      raw = with_handle do |h|
+        Native.consume(Native.chat_xdk_recover_send(h, Native.utf8_ptr(JSON.generate(final_doc))))
+      end
+      SendRecovery.from_h(JSON.parse(raw))
+    end
+
     # Clear all key material from memory without touching Juicebox.
     def lock
       with_handle { |h| Native.consume(Native.chat_xdk_lock(h)) }
@@ -361,15 +444,38 @@ module ChatXdk
     def decrypt_events(params)
       require_params!(params, DecryptEventsParams)
       result = decrypt_events_once(params)
-      resolver = current_resolver
-      return result if resolver.nil? || (params.signing_keys && !params.signing_keys.empty?)
+      pk_resolver = current_resolver
+      ck_resolver = current_conversation_key_resolver
+      2.times do
+        fetched = false
+        if pk_resolver && !(params.signing_keys && !params.signing_keys.empty?)
+          missing = missing_public_keys(result)
+          unless missing.empty?
+            resolved = pk_resolver.call(missing)
+            add_public_keys(resolved) unless resolved.nil?
+            fetched = true
+          end
+        end
+        if ck_resolver && params.events && !params.events.empty?
+          missing_keys = conversation_key_fetch_plan("kind" => "for_events", "events" => params.events)
+          (missing_keys || {}).each do |conv_id, versions|
+            records = normalize_conversation_key_records(ck_resolver.call(conv_id, versions))
+            next if records.empty?
 
-      missing = missing_public_keys(result)
-      return result if missing.empty?
+            begin
+              add_conversation_keys(records)
+              fetched = true
+            rescue ChatXdk::Error
+              # Invalid/tampered key records for one conversation leave other
+              # conversations unaffected and batch errors intact.
+            end
+          end
+        end
+        break unless fetched
 
-      resolved = resolver.call(missing)
-      add_public_keys(resolved) unless resolved.nil?
-      decrypt_events_once(params)
+        result = decrypt_events_once(params)
+      end
+      result
     end
 
     # Prepare a signed conversation-key change (1:1 start or key rotation).
@@ -503,6 +609,9 @@ module ChatXdk
     # @return [PreparedGroupMetadataChange]
     def prepare_group_title_change(params)
       require_params!(params, GroupTitleChangeParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "new_title" => params.new_title
@@ -523,6 +632,9 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_avatar_change(params)
       require_params!(params, GroupAvatarChangeParams)
+      if params.conversation_key_version.nil? || params.conversation_key_version.empty?
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "new_avatar_url" => params.new_avatar_url
@@ -540,6 +652,9 @@ module ChatXdk
     # @return [PreparedGroupMetadataChange]
     def prepare_group_description_change(params)
       require_params!(params, GroupDescriptionChangeParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "new_description" => params.new_description
@@ -735,6 +850,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_message(params)
       require_params!(params, EncryptMessageParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "text" => params.text
@@ -761,6 +879,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_forward(params)
       require_params!(params, EncryptForwardParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "forwarded_text" => params.forwarded_text
@@ -787,6 +908,9 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_reply(params)
       require_params!(params, EncryptReplyParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        resolve_conversation_key_for(params.conversation_id, params.sender_id)
+      end
       doc = {
         "conversation_id" => params.conversation_id,
         "text" => params.text
@@ -823,6 +947,13 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_add_reaction(params)
       require_params!(params, EncryptReactionParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        if params.conversation_id && !params.conversation_id.empty?
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        elsif params.target_event && !params.target_event.empty?
+          resolve_conversation_key_for_event(params.target_event)
+        end
+      end
       call_encrypt(build_reaction_json(params), :chat_xdk_encrypt_add_reaction)
     end
 
@@ -832,6 +963,13 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_remove_reaction(params)
       require_params!(params, EncryptReactionParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        if params.conversation_id && !params.conversation_id.empty?
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        elsif params.target_event && !params.target_event.empty?
+          resolve_conversation_key_for_event(params.target_event)
+        end
+      end
       call_encrypt(build_reaction_json(params), :chat_xdk_encrypt_remove_reaction)
     end
 
@@ -841,6 +979,13 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_edit(params)
       require_params!(params, EncryptEditParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
+        if params.conversation_id && !params.conversation_id.empty?
+          resolve_conversation_key_for(params.conversation_id, params.sender_id)
+        elsif params.target_event && !params.target_event.empty?
+          resolve_conversation_key_for_event(params.target_event)
+        end
+      end
       doc = { "updated_text" => params.updated_text }
       doc["target_event"] = params.target_event unless params.target_event.nil?
       doc["entities"] = serialize_entities(params.entities) unless params.entities.nil?
@@ -863,6 +1008,10 @@ module ChatXdk
     # @return [String] encrypted binary bytes
     def encrypt_file(params)
       require_params!(params, EncryptFileParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?) &&
+         params.event_b64 && !params.event_b64.empty?
+        resolve_conversation_key_for_event(params.event_b64)
+      end
       doc = {
         "file" => Native.b64_encode(params.file.nil? ? "".b : params.file),
         "event_b64" => params.event_b64,
@@ -894,6 +1043,10 @@ module ChatXdk
     # @return [FileEncryptor, Object]
     def file_encryptor(params)
       require_params!(params, FileEncryptorParams)
+      if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?) &&
+         params.event_b64 && !params.event_b64.empty?
+        resolve_conversation_key_for_event(params.event_b64)
+      end
       doc = {
         "event_b64" => params.event_b64,
         "media_hash_key" => params.media_hash_key
@@ -1037,6 +1190,7 @@ module ChatXdk
     def initialize_internal(juicebox_config_json, feature_endpoint, feature_timeout_ms, feature_refresh_ms)
       @resolver_mutex = Mutex.new
       @public_key_resolver = nil
+      @conversation_key_resolver = nil
 
       out = FFI::MemoryPointer.new(:pointer)
       handle = nil
@@ -1081,6 +1235,86 @@ module ChatXdk
 
     def current_resolver
       @resolver_mutex.synchronize { @public_key_resolver }
+    end
+
+    def current_conversation_key_resolver
+      @resolver_mutex.synchronize { @conversation_key_resolver }
+    end
+
+    def conversation_key_fetch_plan(req)
+      raw = with_handle do |h|
+        Native.consume(Native.chat_xdk_conversation_key_fetch_plan(h, Native.utf8_ptr(JSON.generate(req))))
+      end
+      JSON.parse(raw)
+    end
+
+    def normalize_conversation_key_records(records)
+      return [] if records.nil?
+      return [records.to_h] if records.is_a?(ConversationKeyRecord)
+      unless records.is_a?(Array)
+        raise TypeError, "expected Array of ConversationKeyRecord, got #{records.class.name}"
+      end
+
+      records.map { |r| r.is_a?(ConversationKeyRecord) ? r.to_h : r }
+    end
+
+    def resolve_signer_public_keys_for_records(records_list)
+      pk_resolver = current_resolver
+      return nil if pk_resolver.nil? || records_list.empty?
+
+      missing = conversation_key_fetch_plan("kind" => "for_records", "records" => records_list)
+      return nil if missing.nil? || missing.empty?
+
+      resolved = pk_resolver.call(missing)
+      add_public_keys(resolved) unless resolved.nil?
+      nil
+    end
+
+    def build_recover_send_doc(params, resolved_keys, resolved_public_keys)
+      doc = {
+        "conversation_id" => params.conversation_id,
+        "problem" => params.problem
+      }
+      doc["member_ids"] = params.member_ids unless params.member_ids.nil?
+      keys = resolved_keys.nil? ? params.conversation_keys : resolved_keys
+      unless keys.nil?
+        doc["conversation_keys"] = normalize_conversation_key_records(keys)
+      end
+      pks = resolved_public_keys.nil? ? params.public_keys : resolved_public_keys
+      unless pks.nil?
+        pk = {}
+        pks.each do |uid, list|
+          pk[uid.to_s] = list.nil? ? nil : list.map { |r| r.is_a?(PublicKeyRecord) ? r.to_h : r }
+        end
+        doc["public_keys"] = pk
+      end
+      doc["sender_id"] = params.sender_id unless params.sender_id.nil?
+      doc["signing_key_version"] = params.signing_key_version unless params.signing_key_version.nil?
+      doc
+    end
+
+    def resolve_conversation_key_for(conversation_id, sender_id = nil)
+      resolver = current_conversation_key_resolver
+      return nil if resolver.nil? || conversation_id.nil? || conversation_id.empty?
+
+      req = { "kind" => "for_send", "conversation_id" => conversation_id.to_s }
+      req["sender_id"] = sender_id.to_s unless sender_id.nil? || sender_id.to_s.empty?
+      rest_id = conversation_key_fetch_plan(req)
+      return nil if rest_id.nil?
+
+      add_conversation_keys(resolver.call(rest_id, []))
+      nil
+    end
+
+    def resolve_conversation_key_for_event(event_b64)
+      resolver = current_conversation_key_resolver
+      return nil if resolver.nil? || event_b64.nil? || event_b64.empty?
+
+      rest_id = conversation_key_fetch_plan("kind" => "for_event", "event_b64" => event_b64.to_s)
+      return nil if rest_id.nil?
+
+      add_conversation_keys(resolver.call(rest_id, []))
+      nil
     end
 
     def require_params!(params, klass)

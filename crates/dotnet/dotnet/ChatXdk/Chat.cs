@@ -58,6 +58,7 @@ namespace ChatXdk
         // The hook ResolvePublicKeys holds. Volatile: a call on one thread reads the hook
         // another thread set.
         private volatile Func<IReadOnlyList<string>, Task<IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>>>? _resolvePublicKeys;
+        private volatile Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>>? _resolveConversationKeys;
 
         // Shared JSON options: ignore nulls on write. Property names are
         // snake_case via explicit [JsonPropertyName] attributes on each DTO,
@@ -377,6 +378,24 @@ namespace ChatXdk
         }
 
         /// <summary>
+        /// Async hook that fetches conversation keys from <c>GET /2/chat/conversations/:id/keys</c>.
+        /// Receives the REST conversation id (<c>A-B</c> for 1:1, <c>g…</c> for groups) and any
+        /// specific key versions needed (empty for latest). Signing and the key cache stay on the
+        /// canonical colon form (<c>A:B</c>). Setting a non-null hook turns the key cache on
+        /// (<see cref="SetCacheKeys"/>).
+        /// </summary>
+        public Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>>? ResolveConversationKeys
+        {
+            get => _resolveConversationKeys;
+            set
+            {
+                if (value != null)
+                    SetCacheKeys(true);
+                _resolveConversationKeys = value;
+            }
+        }
+
+        /// <summary>
         /// Add users' public keys to the stored signing keys, as <see cref="AddSigningKeys"/>
         /// adds entries: <paramref name="records"/> holds, by user id, the records
         /// <c>GET /2/users/{id}/public_keys</c> returns for that user.
@@ -447,6 +466,206 @@ namespace ChatXdk
                 usersJson = ConsumeResult(NativeMethods.chat_xdk_missing_public_keys(_handle, jsonPtr));
             GC.KeepAlive(this);
             return ParseUserIds(usersJson);
+        }
+
+        internal IReadOnlyList<string> MissingPublicKeysFromMap(IReadOnlyDictionary<string, MissingSigningKey> missingSigningKeys)
+        {
+            ThrowIfDisposed();
+            if (missingSigningKeys.Count == 0)
+                return Array.Empty<string>();
+            var missing = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var entry in missingSigningKeys)
+            {
+                missing[entry.Key] = new Dictionary<string, string>
+                {
+                    ["user_id"] = entry.Value.UserId,
+                    ["public_key_version"] = entry.Value.PublicKeyVersion,
+                };
+            }
+            var jsonBytes = Utf8Z(JsonSerializer.Serialize(missing, JsonOpts));
+            string usersJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                usersJson = ConsumeResult(NativeMethods.chat_xdk_missing_public_keys(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            return ParseUserIds(usersJson);
+        }
+
+        private static string SendProblemWire(SendProblem problem) => problem switch
+        {
+            SendProblem.ConversationKeyOutOfDate => "conversation_key_out_of_date",
+            SendProblem.RecipientKeyChanged => "recipient_key_changed",
+            _ => throw new ArgumentOutOfRangeException(nameof(problem), problem, "Unknown SendProblem"),
+        };
+
+        private static SendRecoveryAction ParseSendRecoveryAction(string value) => value switch
+        {
+            "reencrypt" => SendRecoveryAction.Reencrypt,
+            "rotate_key" => SendRecoveryAction.RotateKey,
+            _ => throw new ChatXdkException(
+                ChatXdkErrorKind.Internal, $"unknown send recovery action '{value}'"),
+        };
+
+        /// <summary>Verify and store conversation key records.</summary>
+        public void AddConversationKeys(IReadOnlyList<ConversationKeyRecord>? records)
+        {
+            ThrowIfDisposed();
+            if (records == null || records.Count == 0)
+                return;
+            var jsonBytes = Utf8Z(JsonSerializer.Serialize(records, JsonOpts));
+            fixed (byte* jsonPtr = jsonBytes)
+                ConsumeResult(NativeMethods.chat_xdk_add_conversation_keys(_handle, jsonPtr));
+            GC.KeepAlive(this);
+        }
+
+        private string CallConversationKeyFetchPlan(string requestJson)
+        {
+            ThrowIfDisposed();
+            var jsonBytes = Utf8Z(requestJson);
+            string outJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                outJson = ConsumeResult(NativeMethods.chat_xdk_conversation_key_fetch_plan(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            return outJson;
+        }
+
+        internal string? NeedsConversationKey(string conversationId, string? senderId = null)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["kind"] = "for_send",
+                ["conversation_id"] = conversationId,
+            };
+            if (!string.IsNullOrEmpty(senderId))
+                payload["sender_id"] = senderId;
+            var reqJson = JsonSerializer.Serialize(payload, JsonOpts);
+            using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
+            return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
+        }
+
+        internal string? NeedsConversationKeyForEvent(string eventB64)
+        {
+            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["kind"] = "for_event",
+                ["event_b64"] = eventB64,
+            }, JsonOpts);
+            using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
+            return doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : null;
+        }
+
+        internal Dictionary<string, List<string>> MissingConversationKeysInEvents(IReadOnlyList<string> events)
+        {
+            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["kind"] = "for_events",
+                ["events"] = events,
+            }, JsonOpts);
+            using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
+            var outMap = new Dictionary<string, List<string>>();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                var list = new List<string>();
+                foreach (var v in prop.Value.EnumerateArray())
+                    list.Add(v.GetString() ?? "");
+                outMap[prop.Name] = list;
+            }
+            return outMap;
+        }
+
+        internal IReadOnlyList<string> MissingPublicKeysForRecords(IReadOnlyList<ConversationKeyRecord> records)
+        {
+            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["kind"] = "for_records",
+                ["records"] = records,
+            }, JsonOpts);
+            return ParseUserIds(CallConversationKeyFetchPlan(reqJson));
+        }
+
+        internal static Dictionary<string, object?> BuildRecoverSendPayload(
+            RecoverSendParams parameters,
+            IReadOnlyList<ConversationKeyRecord>? resolvedKeys = null,
+            IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? resolvedPublicKeys = null)
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["conversation_id"] = parameters.ConversationId,
+                ["problem"] = SendProblemWire(parameters.Problem),
+            };
+            if (parameters.MemberIds != null)
+                payload["member_ids"] = parameters.MemberIds;
+            var keys = resolvedKeys ?? parameters.ConversationKeys;
+            if (keys != null)
+                payload["conversation_keys"] = keys;
+            var pks = resolvedPublicKeys ?? parameters.PublicKeys;
+            if (pks != null)
+                payload["public_keys"] = pks;
+            if (parameters.SenderId != null)
+                payload["sender_id"] = parameters.SenderId;
+            if (parameters.SigningKeyVersion != null)
+                payload["signing_key_version"] = parameters.SigningKeyVersion;
+            return payload;
+        }
+
+        internal (string Problem, string? NeedConversationKeys, List<string> NeedPublicKeys)
+            FetchPlanForRecovery(RecoverSendParams parameters)
+        {
+            var reqJson = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["kind"] = "for_recovery",
+                ["params"] = BuildRecoverSendPayload(parameters),
+            }, JsonOpts);
+            using var doc = JsonDocument.Parse(CallConversationKeyFetchPlan(reqJson));
+            var root = doc.RootElement;
+            var problem = root.GetProperty("problem").GetString() ?? "";
+            string? needCk = null;
+            if (root.TryGetProperty("fetch_conversation_keys", out var fck)
+                && fck.ValueKind == JsonValueKind.True)
+            {
+                needCk = root.GetProperty("conversation_id").GetString();
+            }
+            var needPk = new List<string>();
+            if (root.TryGetProperty("fetch_public_keys", out var npk) && npk.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var uid in npk.EnumerateArray())
+                    needPk.Add(uid.GetString() ?? "");
+            }
+            return (problem, needCk, needPk);
+        }
+
+        internal SendRecovery RecoverSendFromJson(string paramsJson)
+        {
+            ThrowIfDisposed();
+            var jsonBytes = Utf8Z(paramsJson);
+            string resultJson;
+            fixed (byte* jsonPtr = jsonBytes)
+                resultJson = ConsumeResult(NativeMethods.chat_xdk_recover_send(_handle, jsonPtr));
+            GC.KeepAlive(this);
+            using var doc = JsonDocument.Parse(resultJson);
+            var root = doc.RootElement;
+            var action = ParseSendRecoveryAction(root.GetProperty("action").GetString()!);
+            var version = root.GetProperty("conversation_key_version").GetString() ?? "";
+            PreparedConversationChange? keyChange = null;
+            if (root.TryGetProperty("key_change", out var kcEl) && kcEl.ValueKind == JsonValueKind.Object)
+                keyChange = JsonSerializer.Deserialize<PreparedConversationChange>(kcEl.GetRawText(), JsonOpts);
+            return new SendRecovery
+            {
+                Action = action,
+                ConversationKeyVersion = version,
+                KeyChange = keyChange,
+            };
+        }
+
+        /// <summary>
+        /// Recover from a send problem using caller-supplied
+        /// <see cref="RecoverSendParams.ConversationKeys"/> or
+        /// <see cref="RecoverSendParams.PublicKeys"/>. For hook-based recovery use
+        /// <see cref="RecoverSendAsync"/>.
+        /// </summary>
+        public SendRecovery RecoverSend(RecoverSendParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            return RecoverSendFromJson(JsonSerializer.Serialize(BuildRecoverSendPayload(parameters), JsonOpts));
         }
 
         /// <summary>

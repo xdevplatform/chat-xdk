@@ -35,6 +35,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 
+#[cfg(feature = "bindings")]
+pub use conversation_key_store::SendRecoveryFetchPlan;
+#[cfg(feature = "bindings")]
+pub(crate) use conversation_key_store::{
+    parse_conversation_key_records, parse_conversation_key_records_value,
+};
+pub use conversation_key_store::{ResolveConversationKeys, CONVERSATION_KEYS_RETRY_MS};
 pub use public_keys::{KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
 
 /// Sequence number at or above which a conversation key change with an
@@ -67,16 +74,19 @@ pub struct ChatCore {
     /// below an earlier one in its conversation as a downgrade, so none this
     /// instance signs goes below it.
     key_change_signature_floor: std::sync::RwLock<HashMap<String, i32>>,
+    /// Per canonical conversation id, the earliest verified `sequence_id` seen
+    /// for each v6+ `signature_version`. Rejects newer-sequence signature
+    /// version downgrades while allowing older-sequence historical backfill.
+    ckce_verified_floor: std::sync::RwLock<HashMap<String, BTreeMap<i32, i64>>>,
     /// User id of this instance's owner, set by [`Self::set_identity`] and
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
     /// Whether the conversation-key cache is enabled (off by default).
     cache_keys: std::sync::atomic::AtomicBool,
-    /// Per-conversation cache of conversation keys, by key version. A key
-    /// enters from a key change whose signature verified, or from a key
-    /// change this instance prepared, never from an adopted-but-unverified
-    /// key change.
-    conversation_key_cache: std::sync::RwLock<HashMap<String, BTreeMap<u64, XChatConversationKey>>>,
+    /// Per-conversation cache of conversation keys, by key version. Keys from
+    /// verified v6+ key changes or locally prepared key changes are eligible
+    /// for sending and decrypting; historical pre-v6 keys are decrypt-only.
+    conversation_key_cache: std::sync::RwLock<HashMap<String, BTreeMap<u64, CachedKeyEntry>>>,
     /// Caller-supplied signing keys used when a decrypt call omits them.
     /// Populated only by [`Self::set_signing_keys`] and
     /// [`Self::add_signing_keys`] — never from event contents.
@@ -90,6 +100,21 @@ pub struct ChatCore {
     public_key_lookups: std::sync::Mutex<public_keys::PublicKeyLookups>,
     /// The hook [`Self::set_resolve_public_keys`] set.
     resolve_public_keys: std::sync::RwLock<Option<ResolvePublicKeys>>,
+    /// The conversation-key lookups asked for and not yet answered, each
+    /// until the time it may be asked for again.
+    conversation_key_lookups: std::sync::Mutex<conversation_key_store::ConversationKeyLookups>,
+    /// The hook [`Self::set_resolve_conversation_keys`] set.
+    resolve_conversation_keys: std::sync::RwLock<Option<ResolveConversationKeys>>,
+}
+
+/// One cached conversation-key entry.
+///
+/// Keys with `send_eligible == false` come from historical pre-v6 key changes
+/// and are available for decryption only.
+#[derive(Clone)]
+struct CachedKeyEntry {
+    key: XChatConversationKey,
+    send_eligible: bool,
 }
 
 /// A cached conversation key with its version.
@@ -121,6 +146,7 @@ impl ChatCore {
             reject_unverified: std::sync::atomic::AtomicBool::new(true),
             conversation_key_high_water: std::sync::RwLock::new(HashMap::new()),
             key_change_signature_floor: std::sync::RwLock::new(HashMap::new()),
+            ckce_verified_floor: std::sync::RwLock::new(HashMap::new()),
             owner_user_id: std::sync::RwLock::new(None),
             cache_keys: std::sync::atomic::AtomicBool::new(false),
             conversation_key_cache: std::sync::RwLock::new(HashMap::new()),
@@ -128,6 +154,8 @@ impl ChatCore {
             features: std::sync::Mutex::new(Default::default()),
             public_key_lookups: std::sync::Mutex::new(HashMap::new()),
             resolve_public_keys: std::sync::RwLock::new(None),
+            conversation_key_lookups: std::sync::Mutex::new(HashMap::new()),
+            resolve_conversation_keys: std::sync::RwLock::new(None),
         }
     }
 
@@ -367,7 +395,9 @@ impl ChatCore {
                         canonical
                     ))
                 };
-                let cached = self.newest_cached_key(&canonical).ok_or_else(no_key)?;
+                let cached = self
+                    .resolve_or_fetch_newest_key(&canonical)
+                    .ok_or_else(no_key)?;
                 Ok((cached.key, cached.version.to_string()))
             }
             _ => Err(SdkError::InvalidInput(
@@ -2007,6 +2037,7 @@ pub(crate) fn convert_settings_change(
 }
 
 mod conversation;
+mod conversation_key_store;
 mod decrypt;
 mod encrypt;
 mod files;
@@ -2047,6 +2078,9 @@ mod file_with_key_tests;
 
 #[cfg(test)]
 mod sign_tests;
+
+#[cfg(test)]
+mod conversation_keys_tests;
 
 #[cfg(test)]
 mod tests;

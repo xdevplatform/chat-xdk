@@ -128,6 +128,34 @@ public sealed class ChatCore : IDisposable
         _chat.ResolvePublicKeys = resolvePublicKeys;
     }
 
+    /// <summary>
+    /// Have the SDK fetch conversation keys on a cold cache (or missing keys
+    /// during <see cref="DecryptBatchAsync"/> / <see cref="RecoverSendAsync"/>)
+    /// using <paramref name="fetchConversationKeys"/>, which receives the REST
+    /// conversation id (<c>A-B</c> for 1:1, <c>g…</c> for groups) ready to
+    /// interpolate directly into <c>GET /2/chat/conversations/{id}/keys</c>.
+    /// Signing and the key cache stay on canonical <c>A:B</c>.
+    /// </summary>
+    public void FetchConversationKeysWith(
+        Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>> fetchConversationKeys)
+    {
+        _chat.ResolveConversationKeys = fetchConversationKeys;
+    }
+
+    /// <summary>Enable or disable the conversation-key cache.</summary>
+    public void SetCacheKeys(bool enabled) => _chat.SetCacheKeys(enabled);
+
+    /// <summary>
+    /// Recover from a send problem (<see cref="SendProblem.ConversationKeyOutOfDate"/>
+    /// or <see cref="SendProblem.RecipientKeyChanged"/>) through the registered hooks.
+    /// </summary>
+    public Task<SendRecovery> RecoverSendAsync(
+        string conversationId, SendProblem problem, IReadOnlyList<string>? memberIds = null)
+        => _chat.RecoverSendAsync(new RecoverSendParams(conversationId, problem)
+        {
+            MemberIds = memberIds,
+        });
+
     // -- Conversation keys --------------------------------------------------
 
     /// <summary>
@@ -241,6 +269,97 @@ public sealed class ChatCore : IDisposable
             payload.XdkVersion,
             payload.EventB64);
     }
+
+    /// <summary>
+    /// Async version of <see cref="EncryptReply"/>: awaits <c>ResolveConversationKeys</c>
+    /// on a cold cache when no explicit conversation key is passed.
+    /// </summary>
+    public async Task<SendBody> EncryptReplyAsync(
+        string conversationId,
+        string text,
+        byte[]? conversationKey = null,
+        string? conversationKeyVersion = null,
+        string? replyToEvent = null,
+        string? replyToSequenceId = null,
+        IReadOnlyList<string>? replyToCkces = null,
+        IReadOnlyList<EntityDescriptor>? entities = null,
+        IReadOnlyList<AttachmentDescriptor>? attachments = null,
+        long? ttlMsec = null,
+        QuickReply? quickReply = null,
+        string? replyToAttachmentId = null)
+    {
+        var payload = replyToEvent is null && replyToSequenceId is null && replyToAttachmentId is null
+            ? await _chat.EncryptMessageAsync(new EncryptMessageParams(conversationId, text)
+            {
+                ConversationKey = conversationKey,
+                ConversationKeyVersion = conversationKeyVersion,
+                Entities = entities,
+                Attachments = attachments,
+                QuickReply = quickReply,
+                TtlMsec = ttlMsec,
+            })
+            : await _chat.EncryptReplyAsync(new EncryptReplyParams(conversationId, text, replyToEvent)
+            {
+                ConversationKey = conversationKey,
+                ConversationKeyVersion = conversationKeyVersion,
+                ReplyToSequenceId = replyToSequenceId,
+                ReplyToCkces = replyToCkces,
+                ReplyToAttachmentId = replyToAttachmentId,
+                Entities = entities,
+                Attachments = attachments,
+                QuickReply = quickReply,
+                TtlMsec = ttlMsec,
+            });
+        return new SendBody(
+            payload.MessageId,
+            payload.EncodedMessageCreateEvent,
+            payload.EncodedMessageEventSignature,
+            payload.XdkVersion,
+            payload.EventB64);
+    }
+
+    /// <summary>
+    /// Async version of <see cref="EncryptForward"/>: awaits <c>ResolveConversationKeys</c>
+    /// on a cold cache when no explicit conversation key is passed.
+    /// </summary>
+    public async Task<SendBody> EncryptForwardAsync(
+        string conversationId,
+        string forwardedText,
+        string? text = null,
+        IReadOnlyList<EntityDescriptor>? forwardedEntities = null,
+        IReadOnlyList<EntityDescriptor>? entities = null,
+        IReadOnlyList<AttachmentDescriptor>? attachments = null,
+        byte[]? conversationKey = null,
+        string? conversationKeyVersion = null)
+    {
+        var payload = await _chat.EncryptForwardAsync(new EncryptForwardParams(conversationId, forwardedText)
+        {
+            ForwardedEntities = forwardedEntities,
+            Text = text,
+            Entities = entities,
+            Attachments = attachments,
+            ConversationKey = conversationKey,
+            ConversationKeyVersion = conversationKeyVersion,
+        });
+        return new SendBody(
+            payload.MessageId,
+            payload.EncodedMessageCreateEvent,
+            payload.EncodedMessageEventSignature,
+            payload.XdkVersion,
+            payload.EventB64);
+    }
+
+    /// <summary>
+    /// Async version of <see cref="PrepareGroupTitleChange"/>: awaits
+    /// <c>ResolveConversationKeys</c> on a cold cache when no explicit key is passed.
+    /// </summary>
+    public Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
+        string conversationId, string title, byte[]? conversationKey = null, string? conversationKeyVersion = null)
+        => _chat.PrepareGroupTitleChangeAsync(new GroupTitleChangeParams(conversationId, title)
+        {
+            ConversationKey = conversationKey,
+            ConversationKeyVersion = conversationKeyVersion,
+        });
 
     /// <summary>
     /// Encrypt + sign a forward of an existing message, as the X apps' forward

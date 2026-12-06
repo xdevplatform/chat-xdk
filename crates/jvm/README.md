@@ -131,9 +131,11 @@ PreparedConversationChange created =
         chat.prepareGroupCreate(new GroupCreateParams(groupId, memberIds, adminIds));
 ```
 
-- Only `decryptEvents` and the four prepare calls above call the resolver.
-  `decryptEvent` does not: it verifies with the signing keys it is passed,
-  or with the stored ones.
+- `decryptEvents`, the four prepare calls above, `addConversationKeys`,
+  `recoverSend`, and cold-cache sends (when `setResolveConversationKeys` is
+  also set and fetches records with missing signer keys) call the resolver.
+  `decryptEvent` does not: it verifies with the signing keys it is passed, or
+  with the stored ones.
 - Setting a resolver turns the key cache on (`setCacheKeys(true)`). The
   resolver runs on the calling thread, at most once per call, and an
   exception it throws is thrown by the decrypt or prepare call.
@@ -152,6 +154,29 @@ PreparedConversationChange created =
   the member.
 - A call that passes `signingKeys` or `publicKeys` uses them as is and never
   calls the resolver.
+
+### Conversation keys and send recovery
+
+Set a `ConversationKeyResolver` with `setResolveConversationKeys` to fetch
+keys from `GET /2/chat/conversations/:id/keys` on a cold cache or during
+`decryptEvents` / `recoverSend`:
+
+```java
+// conversationId is already in REST form ("A-B" for 1:1, "g..." for groups).
+chat.setResolveConversationKeys((conversationId, keyVersions) ->
+        fetchConversationKeys(conversationId, keyVersions));
+
+SendPayload sent = chat.encryptMessage(new EncryptMessageParams("100:200", "hello"));
+SendRecovery recovery = chat.recoverSend(
+        new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+```
+
+The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while
+signing and the key cache stay on canonical `A:B`. Use
+`addConversationKeys(records)` to verify and cache records directly: v6+
+verified keys are send-eligible, while historical pre-v6 keys are cached for
+decryption only (unless they downgrade an established v6+ sequence floor);
+sending and `recoverSend` require v6+.
 
 ### Many users, many conversations
 

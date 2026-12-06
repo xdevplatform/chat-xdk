@@ -11,6 +11,7 @@ import * as browser from "../../js/index.js";
 import { keyCacheTests } from "../../js/tests/key_cache.mjs";
 import { keyChangeSignerTests } from "../../js/tests/key_change_signers.mjs";
 import { publicKeyTests } from "../../js/tests/public_keys.mjs";
+import { conversationKeyTests } from "../../js/tests/conversation_keys.mjs";
 import * as server from "../index.js";
 
 const { ChatWithJuicebox, ChatXdkError, ServerChat, bytesToBase64, createChat } = server;
@@ -234,6 +235,7 @@ async function main() {
   // keys the X API returns, reads its prepare calls' keys from them, and
   // fetches what is missing through its public-key hook.
   await publicKeyTests((options) => createChat(options));
+  await conversationKeyTests((options) => createChat(options));
   console.log("server.test.mjs: all assertions passed");
 }
 

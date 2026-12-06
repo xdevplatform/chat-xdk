@@ -47,6 +47,26 @@ module ChatBot
       @chat.set_resolve_public_keys(resolver)
     end
 
+    # Register a conversation-keys hook receiving the REST id ("A-B" for 1:1,
+    # "g..." for groups) ready to interpolate into GET /2/chat/conversations/{id}/keys.
+    def fetch_conversation_keys_with(resolver = nil, &block)
+      @chat.set_resolve_conversation_keys(resolver, &block)
+    end
+
+    def set_cache_keys(enabled)
+      @chat.set_cache_keys(enabled)
+    end
+
+    def recover_send(conversation_id, problem, member_ids: nil)
+      @chat.recover_send(
+        ChatXdk::RecoverSendParams.new(
+          conversation_id: conversation_id,
+          problem: problem,
+          member_ids: member_ids
+        )
+      )
+    end
+
     def decrypt_events(raw_events, signing_keys: nil)
       @chat.decrypt_events(
         ChatXdk::DecryptEventsParams.new(events: raw_events, signing_keys: signing_keys)

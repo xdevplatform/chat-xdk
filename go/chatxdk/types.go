@@ -335,6 +335,65 @@ type DecryptEventsResult struct {
 	MissingSigningKeys      map[string]MissingSigningKey      `json:"missing_signing_keys"`
 }
 
+// ConversationKeyRecord is one conversation key record.
+type ConversationKeyRecord struct {
+	KeyVersion     string `json:"key_version"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	EncodedEvent   string `json:"encoded_event"`
+}
+
+// UnmarshalJSON accepts key_version as a JSON string or integer and ignores extra fields.
+func (r *ConversationKeyRecord) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		KeyVersion     keyVersion `json:"key_version"`
+		ConversationID string     `json:"conversation_id"`
+		EncodedEvent   string     `json:"encoded_event"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*r = ConversationKeyRecord{
+		KeyVersion:     string(wire.KeyVersion),
+		ConversationID: wire.ConversationID,
+		EncodedEvent:   wire.EncodedEvent,
+	}
+	return nil
+}
+
+// SendProblem names the send problem passed to RecoverSend.
+type SendProblem string
+
+const (
+	SendProblemConversationKeyOutOfDate SendProblem = "conversation_key_out_of_date"
+	SendProblemRecipientKeyChanged      SendProblem = "recipient_key_changed"
+)
+
+// SendRecoveryAction describes what the caller should do after RecoverSend.
+type SendRecoveryAction string
+
+const (
+	SendRecoveryActionReencrypt SendRecoveryAction = "reencrypt"
+	SendRecoveryActionRotateKey SendRecoveryAction = "rotate_key"
+)
+
+// RecoverSendParams are the parameters for RecoverSend.
+type RecoverSendParams struct {
+	ConversationID    string                       `json:"conversation_id"`
+	Problem           SendProblem                  `json:"problem"`
+	MemberIDs         []string                     `json:"member_ids,omitempty"`
+	ConversationKeys  []ConversationKeyRecord      `json:"conversation_keys,omitempty"`
+	PublicKeys        map[string][]PublicKeyRecord `json:"public_keys,omitempty"`
+	SenderID          string                       `json:"sender_id,omitempty"`
+	SigningKeyVersion string                       `json:"signing_key_version,omitempty"`
+}
+
+// SendRecovery is returned by RecoverSend.
+type SendRecovery struct {
+	Action                 SendRecoveryAction          `json:"action"`
+	ConversationKeyVersion string                      `json:"conversation_key_version"`
+	KeyChange              *PreparedConversationChange `json:"key_change,omitempty"`
+}
+
 // PreparedConversationChange is returned by PrepareConversationKeyChange,
 // PrepareGroupCreate, PrepareGroupMembersChange, and PrepareGroupMembersRemove.
 // It carries everything needed to POST the change.

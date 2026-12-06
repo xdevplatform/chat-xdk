@@ -29,14 +29,55 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var result = DecryptEvents(parameters);
-            var resolve = _resolvePublicKeys;
-            if (resolve == null || parameters.SigningKeys is { Count: > 0 })
-                return result;
-            var missing = MissingPublicKeys(result);
-            if (missing.Count == 0)
-                return result;
-            await ResolveAsync(resolve, missing).ConfigureAwait(false);
-            return DecryptEvents(parameters);
+            var pkResolve = _resolvePublicKeys;
+            var ckResolve = _resolveConversationKeys;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var fetched = false;
+                if (pkResolve != null && !(parameters.SigningKeys is { Count: > 0 }))
+                {
+                    var missing = MissingPublicKeys(result);
+                    if (missing.Count > 0)
+                    {
+                        await ResolveAsync(pkResolve, missing).ConfigureAwait(false);
+                        fetched = true;
+                    }
+                }
+                if (ckResolve != null && parameters.Events != null && parameters.Events.Count > 0)
+                {
+                    var missingKeys = MissingConversationKeysInEvents(parameters.Events);
+                    foreach (var entry in missingKeys)
+                    {
+                        var pending = ckResolve(entry.Key, entry.Value);
+                        var fetchedRecords = pending == null ? null : await pending.ConfigureAwait(false);
+                        if (fetchedRecords == null || fetchedRecords.Count == 0)
+                            continue;
+                        var convRecords = new List<ConversationKeyRecord>(fetchedRecords.Count);
+                        foreach (var rec in fetchedRecords)
+                        {
+                            if (rec != null)
+                                convRecords.Add(rec);
+                        }
+                        if (convRecords.Count == 0)
+                            continue;
+                        await ResolveSignerPublicKeysForRecordsAsync(convRecords).ConfigureAwait(false);
+                        try
+                        {
+                            AddConversationKeys(convRecords);
+                            fetched = true;
+                        }
+                        catch (ChatXdkException)
+                        {
+                            // Invalid/tampered key records for one conversation leave other
+                            // conversations unaffected and batch errors intact.
+                        }
+                    }
+                }
+                if (!fetched)
+                    break;
+                result = DecryptEvents(parameters);
+            }
+            return result;
         }
 
         /// <summary>

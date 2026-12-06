@@ -106,6 +106,9 @@ module ChatXdk
     attach_function :chat_xdk_add_public_keys, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_missing_public_keys, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_missing_public_keys_for, [:pointer, :pointer, :pointer], FfiResult.by_value
+    attach_function :chat_xdk_add_conversation_keys, [:pointer, :pointer], FfiResult.by_value
+    attach_function :chat_xdk_conversation_key_fetch_plan, [:pointer, :pointer], FfiResult.by_value
+    attach_function :chat_xdk_recover_send, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_lock, [:pointer], FfiResult.by_value
 
     attach_function :chat_xdk_update_config, [:pointer, :pointer], FfiResult.by_value
