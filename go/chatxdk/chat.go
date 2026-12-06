@@ -1237,6 +1237,13 @@ func (c *Chat) DecryptEvent(params DecryptEventParams) (*Event, error) {
 
 // EncryptMessage encrypts a message for the X API.
 //
+func effectiveSenderID(senderID string, connectedApp *ConnectedAppSender) string {
+	if connectedApp != nil && connectedApp.SenderID != "" {
+		return connectedApp.SenderID
+	}
+	return senderID
+}
+
 // The message id comes back in the payload's MessageID. A v1 message with
 // files takes an id derived from its files, so building it again gives the
 // same id; other messages take a random id. Encrypt each file afterwards
@@ -1244,7 +1251,7 @@ func (c *Chat) DecryptEvent(params DecryptEventParams) (*Event, error) {
 func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 			return nil, err
 		}
 	}
@@ -1270,7 +1277,7 @@ func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error)
 func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 			return nil, err
 		}
 	}
@@ -1294,7 +1301,7 @@ func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error)
 func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
-		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+		if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 			return nil, err
 		}
 	}
@@ -1318,7 +1325,7 @@ func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, e
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+			if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 				return nil, err
 			}
 		} else if params.TargetEvent != "" {
@@ -1347,7 +1354,7 @@ func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+			if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 				return nil, err
 			}
 		} else if params.TargetEvent != "" {
@@ -1376,7 +1383,7 @@ func (c *Chat) EncryptEdit(params EncryptEditParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
-			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
+			if err := c.resolveConversationKeyFor(params.ConversationID, effectiveSenderID(params.SenderID, params.ConnectedApp)); err != nil {
 				return nil, err
 			}
 		} else if params.TargetEvent != "" {

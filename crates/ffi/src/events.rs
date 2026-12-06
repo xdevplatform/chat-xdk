@@ -270,6 +270,12 @@ pub(crate) fn json_prepared_change(
         "conversation_participant_keys".into(),
         serde_json::to_value(&res.conversation_participant_keys)?,
     );
+    if !res.connected_app_conversation_keys.is_empty() {
+        out.insert(
+            "connected_app_conversation_keys".into(),
+            serde_json::to_value(&res.connected_app_conversation_keys)?,
+        );
+    }
     out.insert(
         "action_signatures".into(),
         serde_json::to_value(&res.action_signatures)?,

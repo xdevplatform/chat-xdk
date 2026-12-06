@@ -634,13 +634,18 @@ public static class EventHelpers
     /// (two signatures). The participant keys and action signatures already
     /// have the request's shape.
     /// </summary>
-    public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep) =>
-        new()
+    public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep)
+    {
+        var body = new Dictionary<string, object?>
         {
             ["conversation_key_version"] = prep.ConversationKeyVersion,
             ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
             ["action_signatures"] = prep.ActionSignatures,
         };
+        if (prep.ConnectedAppConversationKeys is { Count: > 0 })
+            body["connected_app_conversation_keys"] = prep.ConnectedAppConversationKeys;
+        return body;
+    }
 
     /// <summary>
     /// Map a rotating member removal into the members/remove request.

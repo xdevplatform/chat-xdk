@@ -592,11 +592,15 @@ func MessageText(event *chatxdk.Event) string {
 // (two signatures). The participant keys and action signatures already have
 // the request's shape.
 func PrepToRequest(prep *chatxdk.PreparedConversationChange) map[string]any {
-	return map[string]any{
+	body := map[string]any{
 		"conversation_key_version":      prep.ConversationKeyVersion,
 		"conversation_participant_keys": prep.ConversationParticipantKeys,
 		"action_signatures":             prep.ActionSignatures,
 	}
+	if len(prep.ConnectedAppConversationKeys) > 0 {
+		body["connected_app_conversation_keys"] = prep.ConnectedAppConversationKeys
+	}
+	return body
 }
 
 // RemovalToRequest maps a rotating member removal into the members/remove

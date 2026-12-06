@@ -1327,6 +1327,167 @@ fn juicebox_calls_without_a_config_fail_with_the_cores_invalid_state_error() {
 }
 
 #[test]
+fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
+    let (admin, admin_keys) = party("5001");
+    let (member, member_keys) = party("5002");
+    let (app_owner, app_keys) = party("9001");
+
+    let app_json = serde_json::json!({
+        "client_app_id": "app-1",
+        "owner_id": "9001",
+        "public_key": app_keys["identity_public_key"],
+        "public_key_version": app_keys["public_key_version"],
+        "signing_public_key": app_keys["public_key"],
+        "identity_public_key_signature": app_keys["identity_public_key_signature"],
+    });
+    let mut member_rec = public_key_record(&member_keys);
+    member_rec["connected_apps"] = serde_json::json!([app_json]);
+    member_rec["connected_apps_version"] = serde_json::json!("3");
+    member_rec["connected_apps_binding_signature"] = serde_json::json!("apps-sig");
+
+    let records = c(&serde_json::json!({
+        "5001": [public_key_record(&admin_keys)],
+        "5002": [member_rec],
+    })
+    .to_string());
+    data(chat_xdk_add_public_keys(admin, records.as_ptr()));
+
+    // 1. Keyless group create omits connected_app_conversation_keys (1:1 only).
+    let create = c(&serde_json::json!({
+        "conversation_id": "g1",
+        "member_ids": ["5001", "5002"],
+        "admin_ids": ["5001"],
+    })
+    .to_string());
+    let created = document(prepare::chat_xdk_prepare_group_create(
+        admin,
+        create.as_ptr(),
+    ));
+    assert!(created.get("connected_app_conversation_keys").is_none());
+
+    // 2. Slim PublicKeyInput (no connected_apps) in a 1:1 enriches from stored connected_apps.
+    let slim = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), public_key_input(&member_keys)],
+    })
+    .to_string());
+    let rotated = document(chat_xdk_prepare_conversation_key_change(
+        admin,
+        slim.as_ptr(),
+    ));
+    let app_keys_out = rotated["connected_app_conversation_keys"]
+        .as_array()
+        .unwrap();
+    assert_eq!(app_keys_out.len(), 1);
+    assert_eq!(app_keys_out[0]["user_id"], "9001");
+
+    // The app owner decrypts the conversation key from connected_app_conversation_keys.
+    let enc_b64 = c(app_keys_out[0]["encrypted_conversation_key"]
+        .as_str()
+        .unwrap());
+    let dec = data(chat_xdk_decrypt_conversation_key(
+        app_owner,
+        enc_b64.as_ptr(),
+    ))
+    .unwrap();
+    assert_eq!(dec, rotated["conversation_key"].as_str().unwrap());
+
+    // 3. Explicit empty connected_apps overrides stored connected_apps.
+    let mut member_opted_out = public_key_input(&member_keys);
+    member_opted_out["connected_apps"] = serde_json::json!([]);
+    let opt_out = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_opted_out],
+    })
+    .to_string());
+    let opted_out = document(chat_xdk_prepare_conversation_key_change(
+        admin,
+        opt_out.as_ptr(),
+    ));
+    assert!(opted_out.get("connected_app_conversation_keys").is_none());
+
+    // 4. Explicit PublicKeyInput with connected_apps works on a chat with no store.
+    let (fresh, _) = party("5001");
+    let mut member_with_apps = public_key_input(&member_keys);
+    member_with_apps["connected_apps"] = serde_json::json!([app_json]);
+    let explicit = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_with_apps],
+    })
+    .to_string());
+    let direct = document(chat_xdk_prepare_conversation_key_change(
+        fresh,
+        explicit.as_ptr(),
+    ));
+    assert_eq!(
+        direct["connected_app_conversation_keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        direct["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
+
+    // 5. Connected-app send: app_owner encrypts a message and prepares a read
+    //    receipt acting as member ("5002"); admin verifies the message.
+    let enc_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "text": "hello from connected app over FFI",
+        "conversation_key": dec,
+        "conversation_key_version": rotated["conversation_key_version"],
+        "connected_app": {
+            "client_app_id": "app-1",
+            "sender_id": "5002",
+        },
+    })
+    .to_string());
+    let sent = document(chat_xdk_encrypt_message(app_owner, enc_params.as_ptr()));
+    let dec_params = c(&serde_json::json!({
+        "event_b64": sent["event_b64"],
+        "conversation_keys": {
+            rotated["conversation_key_version"].as_str().unwrap(): dec,
+        },
+    })
+    .to_string());
+    let decrypted = document(chat_xdk_decrypt_event(admin, dec_params.as_ptr()));
+    assert_eq!(decrypted["verified"], true);
+    assert_eq!(decrypted["sender_id"], "5002");
+    assert_eq!(
+        decrypted["content"]["text"],
+        "hello from connected app over FFI"
+    );
+
+    let read_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "seen_until_sequence_id": "2011626338877079553",
+        "connected_app": {
+            "client_app_id": "app-1",
+            "sender_id": "5002",
+        },
+    })
+    .to_string());
+    let read_action = document(prepare::chat_xdk_prepare_mark_conversation_read(
+        app_owner,
+        read_params.as_ptr(),
+    ));
+    let read_sig = &read_action["action_signatures"][0]["message_event_signature"];
+    assert_eq!(read_sig["signature"], "");
+    assert_eq!(
+        read_sig["connected_app_signature"]["client_app_id"],
+        "app-1"
+    );
+    assert_eq!(read_sig["connected_app_signature"]["owner_id"], "9001");
+    assert!(!read_sig["connected_app_signature"]["signature"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+
+    for chat in [fresh, admin, member, app_owner] {
+        chat_xdk_free(chat);
+    }
+}
+
+#[test]
 fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     let (alice, alice_pk) = party("100");
     let (bob, bob_pk) = party("200");

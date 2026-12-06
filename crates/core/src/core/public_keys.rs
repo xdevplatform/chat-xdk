@@ -8,6 +8,7 @@
 //! and, once its identity binding verifies, says which key to encrypt a
 //! conversation key to.
 
+use super::conversation::compare_key_versions;
 use super::*;
 use crate::params::GroupMembersRemoveParams;
 use std::borrow::Cow;
@@ -80,13 +81,33 @@ impl ChatCore {
                             && !record.signing_public_key.is_empty()
                     })
                     .map(move |record| {
-                        SigningKeyEntry::new(
+                        let mut entry = SigningKeyEntry::new(
                             user_id.as_str(),
                             record.public_key_version.as_str(),
                             record.signing_public_key.as_str(),
                             record.public_key.as_str(),
                             record.identity_public_key_signature.as_str(),
-                        )
+                        );
+                        if !record.connected_apps.is_empty() {
+                            let apps: Vec<ConnectedApp> = record
+                                .connected_apps
+                                .iter()
+                                .filter(|app| {
+                                    !app.owner_id.is_empty()
+                                        && !app.public_key.is_empty()
+                                        && !app.public_key_version.is_empty()
+                                        && !app.signing_public_key.is_empty()
+                                })
+                                .cloned()
+                                .collect();
+                            if !apps.is_empty() {
+                                entry.connected_apps = Some(apps);
+                            }
+                        }
+                        entry.connected_apps_version = record.connected_apps_version.clone();
+                        entry.connected_apps_binding_signature =
+                            record.connected_apps_binding_signature.clone();
+                        entry
                     })
             })
             .collect();
@@ -181,7 +202,7 @@ impl ChatCore {
     ) -> Result<Cow<'a, [PublicKeyInput]>, SdkError> {
         let passed = call.public_keys();
         if !passed.is_empty() {
-            return Ok(Cow::Borrowed(passed));
+            return Ok(self.enrich_public_keys_with_stored_connected_apps(passed));
         }
         let members = self.key_change_members(call);
         if members.is_empty() {
@@ -202,6 +223,113 @@ impl ChatCore {
             )));
         }
         Ok(Cow::Owned(public_keys))
+    }
+
+    /// Whether a connected app's signing key vouches for its identity key.
+    pub(super) fn connected_app_binding_valid(&self, app: &ConnectedApp) -> bool {
+        !app.owner_id.is_empty()
+            && !app.public_key.is_empty()
+            && !app.public_key_version.is_empty()
+            && !app.signing_public_key.is_empty()
+            && !app.identity_public_key_signature.is_empty()
+            && self
+                .verify_key_binding(
+                    &app.public_key,
+                    &app.signing_public_key,
+                    &app.identity_public_key_signature,
+                )
+                .unwrap_or(false)
+    }
+
+    /// Filter a stored entry's connected apps to those whose owner id, key
+    /// version, and identity binding are all valid.
+    fn verified_stored_connected_apps(&self, entry: &SigningKeyEntry) -> Option<Vec<ConnectedApp>> {
+        let apps = entry.connected_apps.as_ref()?;
+        let bound: Vec<ConnectedApp> = apps
+            .iter()
+            .filter(|app| {
+                crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id).is_ok()
+                    && crate::pipeline::validate_key_version(
+                        "connected_apps public_key_version",
+                        &app.public_key_version,
+                    )
+                    .is_ok()
+                    && self.connected_app_binding_valid(app)
+            })
+            .cloned()
+            .collect();
+        if bound.is_empty() {
+            None
+        } else {
+            Some(bound)
+        }
+    }
+
+    /// Fill in `connected_apps` on slim [`PublicKeyInput`] entries that omit
+    /// them (`None`), using bound stored entries for those users when present.
+    ///
+    /// Entries that explicitly carry `connected_apps: Some(_)` are left as
+    /// passed so callers retain full control when they pass connected apps
+    /// directly.
+    fn enrich_public_keys_with_stored_connected_apps<'a>(
+        &self,
+        passed: &'a [PublicKeyInput],
+    ) -> Cow<'a, [PublicKeyInput]> {
+        if !passed.iter().any(|pk| pk.connected_apps.is_none()) {
+            return Cow::Borrowed(passed);
+        }
+        let stored = self
+            .signing_key_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if stored.is_empty() {
+            return Cow::Borrowed(passed);
+        }
+        let mut enriched_any = false;
+        let enriched: Vec<PublicKeyInput> = passed
+            .iter()
+            .map(|pk| {
+                if pk.connected_apps.is_some() {
+                    return pk.clone();
+                }
+                let bound_for_user = |entry: &&SigningKeyEntry| {
+                    entry.user_id == pk.user_id
+                        && self
+                            .verify_key_binding(
+                                &entry.identity_public_key,
+                                &entry.public_key,
+                                &entry.identity_public_key_signature,
+                            )
+                            .unwrap_or(false)
+                };
+                // Prefer the exact key version passed; otherwise fall back to
+                // the highest stored bound version for this user.
+                let matched = stored
+                    .iter()
+                    .find(|entry| {
+                        entry.public_key_version == pk.public_key_version && bound_for_user(entry)
+                    })
+                    .or_else(|| {
+                        stored.iter().filter(bound_for_user).max_by(|a, b| {
+                            compare_key_versions(&a.public_key_version, &b.public_key_version)
+                        })
+                    });
+                let mut out = pk.clone();
+                if let Some(entry) = matched {
+                    if let Some(apps) = self.verified_stored_connected_apps(entry) {
+                        out.connected_apps = Some(apps);
+                        enriched_any = true;
+                    }
+                }
+                out
+            })
+            .collect();
+        if enriched_any {
+            Cow::Owned(enriched)
+        } else {
+            Cow::Borrowed(passed)
+        }
     }
 
     /// The users `call` encrypts its key to when it passes no public keys:
@@ -282,11 +410,15 @@ impl ChatCore {
                     )
                     .unwrap_or(false);
                 if bound {
-                    public_keys.push(PublicKeyInput::new(
+                    let mut input = PublicKeyInput::new(
                         user_id.as_str(),
                         entry.identity_public_key.as_str(),
                         entry.public_key_version.as_str(),
-                    ));
+                    );
+                    if let Some(apps) = self.verified_stored_connected_apps(entry) {
+                        input.connected_apps = Some(apps);
+                    }
+                    public_keys.push(input);
                 }
             }
             if public_keys.len() == held {

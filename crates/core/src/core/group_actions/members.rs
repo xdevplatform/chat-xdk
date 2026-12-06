@@ -81,7 +81,8 @@ impl ChatCore {
                     .into(),
             ));
         }
-        let (ckey, participant_keys) = self.build_participant_keys(&public_keys)?;
+        let (ckey, participant_keys, connected_app_conversation_keys) =
+            self.build_participant_keys(&public_keys, false)?;
         let mut action_signatures = vec![sign_member_remove(
             &ctx,
             &params.user_ids,
@@ -104,6 +105,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
+            &connected_app_conversation_keys,
             ctx.send_version,
         )?);
 
@@ -113,6 +115,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
+            connected_app_conversation_keys,
             action_signatures,
             encrypted_title: None,
             encrypted_description: None,

@@ -2,6 +2,24 @@
 
 use super::*;
 
+fn participant_keys_to_pylist<'py>(
+    py: Python<'py>,
+    keys: &[chat_xdk_core::ConversationParticipantKey],
+) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+    let list = pyo3::types::PyList::empty(py);
+    for item in keys {
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("user_id", &item.user_id)?;
+        dict.set_item(
+            "encrypted_conversation_key",
+            &item.encrypted_conversation_key,
+        )?;
+        dict.set_item("public_key_version", &item.public_key_version)?;
+        list.append(dict)?;
+    }
+    Ok(list)
+}
+
 /// Build the Python dict for a prepared key change.
 pub(crate) fn prepared_change_to_pydict(
     py: Python<'_>,
@@ -17,18 +35,13 @@ pub(crate) fn prepared_change_to_pydict(
     }
     outer.set_item("conversation_key_version", &result.conversation_key_version)?;
 
-    let participant_keys = pyo3::types::PyList::empty(py);
-    for item in &result.conversation_participant_keys {
-        let dict = pyo3::types::PyDict::new(py);
-        dict.set_item("user_id", &item.user_id)?;
-        dict.set_item(
-            "encrypted_conversation_key",
-            &item.encrypted_conversation_key,
-        )?;
-        dict.set_item("public_key_version", &item.public_key_version)?;
-        participant_keys.append(dict)?;
-    }
+    let participant_keys = participant_keys_to_pylist(py, &result.conversation_participant_keys)?;
     outer.set_item("conversation_participant_keys", participant_keys)?;
+
+    if !result.connected_app_conversation_keys.is_empty() {
+        let app_keys = participant_keys_to_pylist(py, &result.connected_app_conversation_keys)?;
+        outer.set_item("connected_app_conversation_keys", app_keys)?;
+    }
 
     outer.set_item(
         "action_signatures",
@@ -104,6 +117,16 @@ pub(crate) fn action_signature_to_pydict<'py>(
     message_event_signature.set_item("signature_version", &signed.signature_version)?;
     message_event_signature.set_item("public_key_version", &signed.public_key_version)?;
     message_event_signature.set_item("signing_public_key", &signed.signing_public_key)?;
+    if let Some(app_sig) = &signed.connected_app_signature {
+        let app_dict = pyo3::types::PyDict::new(py);
+        app_dict.set_item("client_app_id", &app_sig.client_app_id)?;
+        app_dict.set_item("owner_id", &app_sig.owner_id)?;
+        app_dict.set_item("signature", &app_sig.signature)?;
+        app_dict.set_item("public_key_version", &app_sig.public_key_version)?;
+        app_dict.set_item("signature_version", &app_sig.signature_version)?;
+        app_dict.set_item("signing_public_key", &app_sig.signing_public_key)?;
+        message_event_signature.set_item("connected_app_signature", app_dict)?;
+    }
     dict.set_item("message_event_signature", message_event_signature)?;
     Ok(dict)
 }

@@ -123,7 +123,11 @@ const result = await chat.decryptEventsAsync({ events });
 The hook also supplies the keys a new conversation key is encrypted to:
 `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
 `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync` need no
-`publicKeys`, only the members' user ids. `recoverSendAsync` and the
+`publicKeys`, only the members' user ids (connected apps on those records are
+handled automatically — forward `connectedAppConversationKeys` on non-self 1:1
+key changes, and pass `connectedApp: { clientAppId, senderId }` when sending as
+a connected app; see
+[Connected apps](../../../docs/API.md#connected-apps)). `recoverSendAsync` and the
 cold-cache send/file/group-metadata `*Async` wrappers (when
 `resolveConversationKeys` fetches records with missing signer keys) also call
 it; synchronous methods never do. Setting it turns the key cache on, and a

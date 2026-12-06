@@ -104,7 +104,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
             return EncryptMessage(parameters);
         }
 
@@ -116,7 +116,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
             return EncryptForward(parameters);
         }
 
@@ -128,7 +128,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
-                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
             return EncryptReply(parameters);
         }
 
@@ -142,7 +142,7 @@ namespace ChatXdk
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }
@@ -159,7 +159,7 @@ namespace ChatXdk
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }
@@ -176,7 +176,7 @@ namespace ChatXdk
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
             {
                 if (!string.IsNullOrEmpty(parameters.ConversationId))
-                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
+                    await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.ConnectedApp?.SenderId ?? parameters.SenderId).ConfigureAwait(false);
                 else if (!string.IsNullOrEmpty(parameters.TargetEvent))
                     await ResolveConversationKeyForEventAsync(parameters.TargetEvent).ConfigureAwait(false);
             }

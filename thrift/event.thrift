@@ -243,6 +243,7 @@ struct ConversationKeyChangeEvent {
     // 3: old ratchet tree impl
     4: optional trees.GroupOpData ratchet_tree_change
     5: optional bool for_key_rotation
+    6: optional list<ConversationParticipantKey> third_party_app_keys
 } (persisted='true', strato.graphql.typename='XChatConversationKeyChangeEvent')
 
 enum MessageActivityType {
@@ -558,6 +559,15 @@ struct MessageSigningKeyInfo {
     3: optional string signing_public_key // signing public key of the signer (could be sender or others)
 } (persisted='true', strato.graphql.typename='XChatMessageSigningKeyInfo')
 
+struct ThirdPartyAppSignature {
+    1: optional string client_application_id
+    2: optional string owner_user_id
+    3: optional string signature
+    4: optional string public_key_version
+    5: optional string signature_version
+    6: optional string signing_public_key
+} (persisted='true', strato.graphql.typename='XChatThirdPartyAppSignature')
+
 struct MessageEventSignature {
     1: optional string signature // base64 encoded signature
     2: optional string public_key_version
@@ -565,6 +575,7 @@ struct MessageEventSignature {
     // Use messageSigningKeyInfoList instead to support multi-user signing key hydration
     4: optional string signing_public_key // signing public key of the signer (sender)
     5: optional list<MessageSigningKeyInfo> message_signing_key_info_list
+    6: optional ThirdPartyAppSignature third_party_app_signature
 } (persisted='true', strato.graphql.typename='XChatMessageEventSignature')
 
 struct MessageEvent {

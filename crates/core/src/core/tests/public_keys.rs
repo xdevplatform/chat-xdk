@@ -4,7 +4,7 @@
 
 use super::key_change_signers::{message_texts, recipient, Group, ENFORCED_SEQUENCE, GROUP};
 use super::*;
-use crate::core::test_support::{frame, Party, SIGNING_KEY_VERSION};
+use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use crate::params::GroupMembersRemoveParams;
 use std::sync::{Arc, Mutex};
 
@@ -412,4 +412,1204 @@ fn the_hook_supplies_the_public_keys_of_prepare_calls_that_pass_none() {
         .unwrap();
     assert_eq!(recipients(&created), ["5001", "5004"]);
     assert_eq!(calls.lock().unwrap().len(), 1);
+}
+
+fn connected_app_for(app_owner: &Party, client_app_id: &str) -> ConnectedApp {
+    ConnectedApp::new(
+        client_app_id,
+        app_owner.user_id.as_str(),
+        app_owner.entry.identity_public_key.as_str(),
+        SIGNING_KEY_VERSION,
+        app_owner.entry.public_key.as_str(),
+        app_owner.entry.identity_public_key_signature.as_str(),
+    )
+}
+
+fn app_key_owners(prepared: &PreparedConversationChange) -> Vec<String> {
+    prepared
+        .connected_app_conversation_keys
+        .iter()
+        .map(|key| key.user_id.clone())
+        .collect()
+}
+
+fn decode_key_change_detail(
+    prepared: &PreparedConversationChange,
+) -> crate::thrift::event::ConversationKeyChangeEvent {
+    for action in &prepared.action_signatures {
+        let mut raw = TBinaryInputProtocol::new(
+            Cursor::new(base64_decode(&action.encoded_message_event_detail).unwrap()),
+            true,
+        );
+        let mut protocol = BoundedProtocol::new(&mut raw);
+        if let ThriftDetail::ConversationKeyChangeEvent(kc) =
+            ThriftDetail::read_from_in_protocol(&mut protocol).unwrap()
+        {
+            return kc;
+        }
+    }
+    panic!("no ConversationKeyChangeEvent found in action_signatures");
+}
+
+fn key_change_event_b64(
+    prepared: &PreparedConversationChange,
+    sender_id: &str,
+    sequence_id: &str,
+) -> String {
+    let action = &prepared.action_signatures[0];
+    let mut raw = TBinaryInputProtocol::new(
+        Cursor::new(base64_decode(&action.encoded_message_event_detail).unwrap()),
+        true,
+    );
+    let mut protocol = BoundedProtocol::new(&mut raw);
+    let detail = ThriftDetail::read_from_in_protocol(&mut protocol).unwrap();
+    let signed = &action.message_event_signature;
+    let event = ThriftMessageEvent {
+        sequence_id: Some(sequence_id.to_string()),
+        message_id: Some(action.message_id.clone()),
+        sender_id: Some(sender_id.to_string()),
+        conversation_id: Some(prepared.conversation_id.clone()),
+        detail: Some(detail),
+        message_event_signature: Some(crate::thrift::event::MessageEventSignature {
+            signature: Some(signed.signature.clone()),
+            public_key_version: Some(signed.public_key_version.clone()),
+            signature_version: Some(signed.signature_version.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    frame(&event)
+}
+
+/// A message sent on `sender`'s behalf by `signer_party` (a connected app
+/// owner), carrying `third_party_app_signature` and no direct `signature`.
+#[allow(clippy::too_many_arguments)]
+fn third_party_signed_message(
+    sender_id: &str,
+    signer_party: &Party,
+    client_app_id: &str,
+    owner_user_id: &str,
+    conversation_id: &str,
+    key: &XChatConversationKey,
+    version: &str,
+    text: &str,
+    embedded_signing_pub_key: Option<&str>,
+) -> String {
+    let payload = signer_party
+        .core
+        .encrypt_message(
+            &crate::EncryptMessageParams::new(conversation_id, text)
+                .with_identity(sender_id, SIGNING_KEY_VERSION)
+                .with_conversation_key(key.to_bytes(), version),
+        )
+        .unwrap();
+    let mut event = parse_message_event(&base64_decode(&payload.event_b64).unwrap()).unwrap();
+    let orig_sig = event.message_event_signature.take().unwrap();
+    event.sequence_id = Some("2100000000000000009".to_string());
+    event.message_event_signature = Some(crate::thrift::event::MessageEventSignature {
+        signature: None,
+        public_key_version: None,
+        signature_version: None,
+        third_party_app_signature: Some(crate::thrift::event::ThirdPartyAppSignature {
+            client_application_id: Some(client_app_id.to_string()),
+            owner_user_id: Some(owner_user_id.to_string()),
+            signature: orig_sig.signature,
+            public_key_version: orig_sig.public_key_version,
+            signature_version: orig_sig.signature_version,
+            signing_public_key: Some(
+                embedded_signing_pub_key
+                    .unwrap_or(signer_party.entry.public_key.as_str())
+                    .to_string(),
+            ),
+        }),
+        ..Default::default()
+    });
+    frame(&event)
+}
+
+#[test]
+fn connected_apps_encrypted_into_one_to_one_key_change_and_skipped_for_groups_and_self_dm() {
+    let admin = with_identity("5001");
+    let member = Party::new("5002");
+    let joiner = Party::new("5004");
+    let member_app = Party::new("9001");
+    let joiner_app = Party::new("9002");
+
+    let member_record = record(&member)
+        .with_connected_apps(vec![connected_app_for(&member_app, "app-1")])
+        .with_connected_apps_version("11")
+        .with_connected_apps_binding_signature("apps-binding");
+    let joiner_record =
+        record(&joiner).with_connected_apps(vec![connected_app_for(&joiner_app, "app-2")]);
+    let mut directory = HashMap::new();
+    directory.insert(admin.user_id.clone(), vec![record(&admin)]);
+    directory.insert(member.user_id.clone(), vec![member_record]);
+    directory.insert(joiner.user_id.clone(), vec![joiner_record]);
+
+    // 1. resolve_public_keys hook populates stored keys including connected_apps
+    //    and carries them into non-self 1:1 prepare_conversation_key_change.
+    let (resolve, _calls) = hook(directory);
+    admin.core.set_resolve_public_keys(Some(resolve));
+
+    let one_to_one = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+            "4101",
+        )
+        .unwrap();
+    assert_eq!(one_to_one.conversation_id, "5001:5002");
+    assert_eq!(recipients(&one_to_one), ["5001", "5002"]);
+    assert_eq!(app_key_owners(&one_to_one), ["9001"]);
+
+    // Verify wire Thrift field 6 carries the connected-app keys and matches the result.
+    let detail = decode_key_change_detail(&one_to_one);
+    let wire_apps = detail.third_party_app_keys.as_ref().unwrap();
+    assert_eq!(wire_apps.len(), 1);
+    assert_eq!(wire_apps[0].user_id.as_deref(), Some("9001"));
+    assert_eq!(
+        wire_apps[0].encrypted_conversation_key.as_deref(),
+        Some(
+            one_to_one.connected_app_conversation_keys[0]
+                .encrypted_conversation_key
+                .as_str()
+        )
+    );
+
+    // The app owner decrypts the conversation key via decrypt_conversation_key,
+    // extract_conversation_keys, decrypt_event, and decrypt_events.
+    let expected_key = one_to_one.conversation_key.as_ref().unwrap().to_bytes();
+    let decrypted_direct = member_app
+        .core
+        .decrypt_conversation_key(
+            &one_to_one.connected_app_conversation_keys[0].encrypted_conversation_key,
+        )
+        .unwrap();
+    assert_eq!(decrypted_direct.to_bytes(), expected_key);
+
+    let kc_event = key_change_event_b64(&one_to_one, &admin.user_id, ENFORCED_SEQUENCE);
+    let extracted = member_app
+        .core
+        .extract_conversation_keys(&[kc_event.as_str()]);
+    assert_eq!(extracted.keys.get("4101").unwrap().to_bytes(), expected_key);
+
+    let single = member_app
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&kc_event, HashMap::new())
+                .with_signing_keys(vec![admin.entry.clone()]),
+        )
+        .unwrap();
+    match &single {
+        Event::KeyChange(kc) => {
+            assert!(kc.verified);
+            assert_eq!(kc.connected_app_conversation_keys.len(), 1);
+            assert_eq!(kc.connected_app_conversation_keys[0].user_id, "9001");
+            assert_eq!(
+                kc.find_key_for_user("9001")
+                    .unwrap()
+                    .encrypted_conversation_key,
+                one_to_one.connected_app_conversation_keys[0].encrypted_conversation_key
+            );
+        }
+        other => panic!("expected KeyChange event, got {other:?}"),
+    }
+
+    let batch = member_app.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event]).with_signing_keys(vec![admin.entry.clone()]),
+    );
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    assert_eq!(
+        batch.conversation_keys.keys.get("4101").unwrap().to_bytes(),
+        expected_key
+    );
+
+    // 2. Group creates, member additions, member removals, and group key rotations
+    //    omit connected-app copies (groups are not eligible for connected-app keys).
+    let created = admin
+        .core
+        .prepare_group_create_with_version(
+            &GroupCreateParams::new(
+                Vec::new(),
+                GROUP,
+                user_ids(&[&admin, &member]),
+                user_ids(&[&admin]),
+            ),
+            "4102",
+        )
+        .unwrap();
+    assert_eq!(recipients(&created), ["5001", "5002"]);
+    assert!(created.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&created)
+        .third_party_app_keys
+        .is_none());
+
+    let added = admin
+        .core
+        .prepare_group_members_change_with_version(
+            &GroupMembersChangeParams::new(
+                Vec::new(),
+                GROUP,
+                user_ids(&[&joiner]),
+                user_ids(&[&admin, &member]),
+                user_ids(&[&admin]),
+                Vec::new(),
+            ),
+            "4103",
+        )
+        .unwrap();
+    assert_eq!(recipients(&added), ["5001", "5002", "5004"]);
+    assert!(added.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&added)
+        .third_party_app_keys
+        .is_none());
+
+    let removed = admin
+        .core
+        .prepare_group_members_remove_with_version(
+            &GroupMembersRemoveParams::new(
+                vec![recipient(&admin), recipient(&member)],
+                GROUP,
+                user_ids(&[&joiner]),
+            ),
+            "4104",
+        )
+        .unwrap();
+    assert_eq!(recipients(&removed), ["5001", "5002"]);
+    assert!(removed.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&removed)
+        .third_party_app_keys
+        .is_none());
+
+    let group_rotated = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&admin), recipient(&member)])
+                .with_conversation_id(GROUP),
+            "4105",
+        )
+        .unwrap();
+    assert!(group_rotated.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&group_rotated)
+        .third_party_app_keys
+        .is_none());
+
+    // 3. Self-DM omits connected-app keys (self-DMs are not eligible for connected-app keys).
+    let self_dm = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&admin)
+                .with_connected_apps(vec![connected_app_for(&member_app, "app-1")])])
+            .with_conversation_id("5001:5001"),
+            "4106",
+        )
+        .unwrap();
+    assert_eq!(self_dm.conversation_id, "5001:5001");
+    assert!(self_dm.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&self_dm)
+        .third_party_app_keys
+        .is_none());
+
+    // 4. Connected-app owner who is already a participant in the 1:1 is skipped
+    //    from connected_app_conversation_keys.
+    let participant_owned = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&admin).with_connected_apps(vec![connected_app_for(&member, "app-self")]),
+                recipient(&member)
+                    .with_connected_apps(vec![connected_app_for(&member_app, "app-1")]),
+            ]),
+            "4107",
+        )
+        .unwrap();
+    assert_eq!(recipients(&participant_owned), ["5001", "5002"]);
+    assert_eq!(app_key_owners(&participant_owned), ["9001"]);
+
+    // 5. prepare_conversation_key_change with slim public_keys enriches from
+    //    stored connected apps for those users in a 1:1.
+    let rotated = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&admin), recipient(&member)]),
+            "4108",
+        )
+        .unwrap();
+    assert_eq!(recipients(&rotated), ["5001", "5002"]);
+    assert_eq!(app_key_owners(&rotated), ["9001"]);
+    assert_eq!(
+        member_app
+            .core
+            .decrypt_conversation_key(
+                &rotated.connected_app_conversation_keys[0].encrypted_conversation_key
+            )
+            .unwrap()
+            .to_bytes(),
+        rotated.conversation_key.unwrap().to_bytes()
+    );
+}
+
+#[test]
+fn connected_apps_slim_input_without_store_explicit_empty_dedup_and_binding_validation() {
+    let admin = with_identity("5001");
+    let member = Party::new("5002");
+    let shared_app = Party::new("9001");
+
+    // Slim input with nothing stored produces no connected_app_conversation_keys
+    // and leaves Thrift field 6 unset (None).
+    let plain = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&admin), recipient(&member)]),
+            "4201",
+        )
+        .unwrap();
+    assert!(plain.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&plain)
+        .third_party_app_keys
+        .is_none());
+
+    // Passing connected_apps directly on PublicKeyInput works without add_public_keys,
+    // and deduplicates when both participants connect the same app owner.
+    let app = connected_app_for(&shared_app, "app-shared");
+    let direct = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&admin).with_connected_apps(vec![app.clone()]),
+                recipient(&member).with_connected_apps(vec![app.clone()]),
+            ]),
+            "4202",
+        )
+        .unwrap();
+    assert_eq!(app_key_owners(&direct), ["9001"]);
+    assert_eq!(
+        shared_app
+            .core
+            .decrypt_conversation_key(
+                &direct.connected_app_conversation_keys[0].encrypted_conversation_key
+            )
+            .unwrap()
+            .to_bytes(),
+        direct.conversation_key.unwrap().to_bytes()
+    );
+
+    // Explicit connected_apps: Some(vec![]) does not revive cached connected apps.
+    let mut stored = HashMap::new();
+    stored.insert(
+        member.user_id.clone(),
+        vec![record(&member).with_connected_apps(vec![app])],
+    );
+    admin.core.add_public_keys(&stored);
+    let opted_out = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&admin),
+                recipient(&member).with_connected_apps(Vec::new()),
+            ]),
+            "4203",
+        )
+        .unwrap();
+    assert!(opted_out.connected_app_conversation_keys.is_empty());
+    assert!(decode_key_change_detail(&opted_out)
+        .third_party_app_keys
+        .is_none());
+
+    // Invalid binding signature on an explicit connected app is rejected.
+    let mut bad_app = connected_app_for(&shared_app, "app-bad");
+    bad_app.identity_public_key_signature = base64_encode(&[0u8; 64]);
+    let err = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&admin),
+                recipient(&member).with_connected_apps(vec![bad_app]),
+            ]),
+            "4204",
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("Invalid connected app"), "{err}");
+}
+
+#[test]
+fn decrypt_verifies_third_party_app_signature_using_sender_connected_apps() {
+    let sender = Party::new("5001");
+    let receiver = with_identity("5002");
+    let app_owner = Party::new("9001");
+    let attacker = Party::new("9999");
+
+    let app = connected_app_for(&app_owner, "app-42");
+    let sender_record = record(&sender).with_connected_apps(vec![app.clone()]);
+    let sender_entry = sender.entry.clone().with_connected_apps(vec![app]);
+
+    let prepared = receiver
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&receiver),
+                recipient(&sender)
+                    .with_connected_apps(vec![connected_app_for(&app_owner, "app-42")]),
+            ]),
+            "4301",
+        )
+        .unwrap();
+    let ckey = prepared.conversation_key.clone().unwrap();
+    let cid = prepared.conversation_id.clone();
+    let kc_event = key_change_event_b64(&prepared, &receiver.user_id, ENFORCED_SEQUENCE);
+
+    let msg_b64 = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-42",
+        &app_owner.user_id,
+        &cid,
+        &ckey,
+        "4301",
+        "sent by connected app",
+        None,
+    );
+
+    // 1. Without sender's public keys, decrypt_events reports sender as missing
+    //    so a caller or resolve_public_keys hook knows whose record to fetch.
+    let mut ckeys = HashMap::new();
+    ckeys.insert("4301".to_string(), ckey.clone());
+    let missing = receiver.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event.clone(), msg_b64.clone()])
+            .with_signing_keys(vec![receiver.entry.clone()]),
+    );
+    assert_eq!(missing.events.len(), 1);
+    assert_eq!(receiver.core.missing_public_keys(&missing), ["5001"]);
+
+    // 2. Providing only the app owner's own SigningKeyEntry does NOT authorize
+    //    them to sign as sender — authorization must come from sender's connected_apps.
+    let unauth = receiver.core.decrypt_event(
+        &DecryptEventParams::new(&msg_b64, ckeys.clone())
+            .with_signing_keys(vec![app_owner.entry.clone()]),
+    );
+    assert!(unauth.is_err());
+
+    // 3. Explicit signing_keys containing sender's connected_apps verifies the message.
+    let decrypted = receiver
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&msg_b64, ckeys.clone())
+                .with_signing_keys(vec![sender_entry.clone()]),
+        )
+        .unwrap();
+    match &decrypted {
+        Event::Message(msg) => {
+            assert!(msg.verified);
+            assert_eq!(msg.text(), Some("sent by connected app"));
+            assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
+        }
+        other => panic!("expected Message event, got {other:?}"),
+    }
+
+    // 4. resolve_public_keys hook supplies sender's record with connected_apps
+    //    and verifies decrypt_events automatically when no signing_keys are passed.
+    let mut directory = HashMap::new();
+    directory.insert(receiver.user_id.clone(), vec![record(&receiver)]);
+    directory.insert(sender.user_id.clone(), vec![sender_record]);
+    let (resolve, calls) = hook(directory);
+    let hook_receiver = Party::new("5005");
+    let hook_prepared = receiver
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&receiver),
+                recipient(&hook_receiver),
+                recipient(&sender),
+            ])
+            .with_conversation_id(&cid),
+            "4301",
+        )
+        .unwrap();
+    let hook_kc = key_change_event_b64(&hook_prepared, &receiver.user_id, ENFORCED_SEQUENCE);
+    let hook_msg = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-42",
+        &app_owner.user_id,
+        &cid,
+        hook_prepared.conversation_key.as_ref().unwrap(),
+        "4301",
+        "sent by connected app",
+        None,
+    );
+    hook_receiver.core.set_resolve_public_keys(Some(resolve));
+    let batch = hook_receiver
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![hook_kc, hook_msg]));
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    assert_eq!(message_texts(&batch), ["sent by connected app"]);
+    assert_eq!(*calls.lock().unwrap(), [["5002", "5001"]]);
+
+    // 5. Wrong client_application_id is rejected even when signed by app_owner.
+    let wrong_app_id = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-wrong",
+        &app_owner.user_id,
+        &cid,
+        &ckey,
+        "4301",
+        "wrong app id",
+        None,
+    );
+    assert!(receiver
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&wrong_app_id, ckeys.clone())
+                .with_signing_keys(vec![sender_entry.clone()]),
+        )
+        .is_err());
+
+    // 6. Forged signature signed by attacker with attacker's signing_public_key
+    //    embedded inside ThirdPartyAppSignature is rejected (embedded key never trusted).
+    let forged = third_party_signed_message(
+        &sender.user_id,
+        &attacker,
+        "app-42",
+        &app_owner.user_id,
+        &cid,
+        &ckey,
+        "4301",
+        "forged",
+        Some(attacker.entry.public_key.as_str()),
+    );
+    assert!(receiver
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&forged, ckeys).with_signing_keys(vec![sender_entry]),
+        )
+        .is_err());
+
+    // 7. Connected app with a tampered binding signature is rejected, errors
+    //    on the event, and is NOT reported in missing_signing_keys (no retry loop).
+    let fresh_receiver = Party::new("5003");
+    let mut bad_app = connected_app_for(&app_owner, "app-42");
+    bad_app.identity_public_key_signature = base64_encode(&[0u8; 64]);
+    let bad_entry = sender.entry.clone().with_connected_apps(vec![bad_app]);
+    let fresh_prepared = receiver
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&receiver),
+                recipient(&fresh_receiver),
+                recipient(&sender),
+            ])
+            .with_conversation_id(&cid),
+            "4302",
+        )
+        .unwrap();
+    let fresh_kc = key_change_event_b64(&fresh_prepared, &receiver.user_id, ENFORCED_SEQUENCE);
+    let fresh_msg = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-42",
+        &app_owner.user_id,
+        &cid,
+        &fresh_prepared.conversation_key.unwrap(),
+        "4302",
+        "bad binding",
+        None,
+    );
+    let bad_batch = fresh_receiver.core.decrypt_events(
+        &DecryptEventsParams::new(vec![fresh_kc, fresh_msg])
+            .with_signing_keys(vec![receiver.entry.clone(), bad_entry]),
+    );
+    assert_eq!(bad_batch.events.len(), 1);
+    assert!(bad_batch.missing_signing_keys.is_empty());
+    assert!(bad_batch.errors.contains_key(&1));
+
+    // 8. Malformed ThirdPartyAppSignature (empty owner_user_id) rejects
+    //    without appearing in missing_signing_keys or triggering a hook fetch.
+    let malformed_msg = third_party_signed_message(
+        &sender.user_id,
+        &app_owner,
+        "app-42",
+        "",
+        &cid,
+        &ckey,
+        "4301",
+        "malformed app sig",
+        None,
+    );
+    let (malformed_resolve, malformed_calls) = hook(HashMap::new());
+    let malformed_receiver = Party::new("5006");
+    malformed_receiver
+        .core
+        .set_resolve_public_keys(Some(malformed_resolve));
+    let malformed_batch = malformed_receiver.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event, malformed_msg])
+            .with_signing_keys(vec![receiver.entry.clone()]),
+    );
+    assert!(malformed_batch.missing_signing_keys.is_empty());
+    assert!(malformed_calls.lock().unwrap().is_empty());
+    assert!(malformed_batch.errors.contains_key(&1));
+}
+
+#[test]
+fn connected_apps_disconnect_clears_cache_and_malformed_stored_app_is_skipped() {
+    let admin = with_identity("5001");
+    let member = Party::new("5002");
+    let valid_app_owner = Party::new("9001");
+
+    let valid_app = connected_app_for(&valid_app_owner, "app-valid");
+    let mut bad_owner_app = connected_app_for(&valid_app_owner, "app-bad-owner");
+    bad_owner_app.owner_id = "9001,injected".to_string();
+
+    let mut records = HashMap::new();
+    records.insert(admin.user_id.clone(), vec![record(&admin)]);
+    records.insert(
+        member.user_id.clone(),
+        vec![record(&member).with_connected_apps(vec![bad_owner_app, valid_app])],
+    );
+    admin.core.add_public_keys(&records);
+
+    // Malformed stored connected app is skipped while valid connected app still gets a key.
+    let with_valid = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+            "4401",
+        )
+        .unwrap();
+    assert_eq!(app_key_owners(&with_valid), ["9001"]);
+
+    // Updating the user's stored record with no connected apps clears the cache.
+    let mut disconnected = HashMap::new();
+    disconnected.insert(member.user_id.clone(), vec![record(&member)]);
+    admin.core.add_public_keys(&disconnected);
+
+    let after_disconnect = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+            "4402",
+        )
+        .unwrap();
+    assert!(after_disconnect.connected_app_conversation_keys.is_empty());
+}
+
+#[test]
+fn connected_apps_dedup_selects_latest_owner_key_version() {
+    let admin = with_identity("5001");
+    let member = Party::new("5002");
+    let app_old = Party::new("9001");
+    let app_new = Party::new("9001");
+
+    let mut older_app = connected_app_for(&app_old, "app-older");
+    older_app.public_key_version = "100".to_string();
+    let mut newer_app = connected_app_for(&app_new, "app-newer");
+    newer_app.public_key_version = "200".to_string();
+
+    let prepared = admin
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&admin).with_connected_apps(vec![older_app]),
+                recipient(&member).with_connected_apps(vec![newer_app]),
+            ]),
+            "4405",
+        )
+        .unwrap();
+    assert_eq!(app_key_owners(&prepared), ["9001"]);
+    // Only the newer owner key pair can decrypt the conversation key copy.
+    assert_eq!(
+        app_new
+            .core
+            .decrypt_conversation_key(
+                &prepared.connected_app_conversation_keys[0].encrypted_conversation_key
+            )
+            .unwrap()
+            .to_bytes(),
+        prepared.conversation_key.unwrap().to_bytes()
+    );
+    assert!(app_old
+        .core
+        .decrypt_conversation_key(
+            &prepared.connected_app_conversation_keys[0].encrypted_conversation_key
+        )
+        .is_err());
+}
+
+fn decode_wire_event(encoded_b64: &str) -> ThriftMessageEvent {
+    ChatCore::parse_event_b64(encoded_b64).unwrap()
+}
+
+fn with_sequence_id(encoded_b64: &str, sequence_id: &str) -> String {
+    let mut event = decode_wire_event(encoded_b64);
+    event.sequence_id = Some(sequence_id.to_string());
+    frame(&event)
+}
+
+fn read_receipt_event_b64(
+    sender_id: &str,
+    conversation_id: &str,
+    action_sig: &crate::signatures::ActionSignature,
+    sequence_id: &str,
+) -> String {
+    let mut raw = TBinaryInputProtocol::new(
+        Cursor::new(base64_decode(&action_sig.encoded_message_event_detail).unwrap()),
+        true,
+    );
+    let mut protocol = BoundedProtocol::new(&mut raw);
+    let detail = ThriftDetail::read_from_in_protocol(&mut protocol).unwrap();
+
+    let sig = &action_sig.message_event_signature;
+    let third_party = sig.connected_app_signature.as_ref().map(|app_sig| {
+        crate::thrift::event::ThirdPartyAppSignature {
+            client_application_id: Some(app_sig.client_app_id.clone()),
+            owner_user_id: Some(app_sig.owner_id.clone()),
+            public_key_version: Some(app_sig.public_key_version.clone()),
+            signature_version: Some(app_sig.signature_version.clone()),
+            signature: Some(app_sig.signature.clone()),
+            signing_public_key: Some(app_sig.signing_public_key.clone()),
+        }
+    });
+    let mes = crate::thrift::event::MessageEventSignature {
+        signature: (!sig.signature.is_empty()).then(|| sig.signature.clone()),
+        signature_version: (!sig.signature_version.is_empty())
+            .then(|| sig.signature_version.clone()),
+        public_key_version: (!sig.public_key_version.is_empty())
+            .then(|| sig.public_key_version.clone()),
+        signing_public_key: (!sig.signing_public_key.is_empty())
+            .then(|| sig.signing_public_key.clone()),
+        message_signing_key_info_list: None,
+        third_party_app_signature: third_party,
+    };
+    let event = ThriftMessageEvent {
+        message_id: Some(action_sig.message_id.clone()),
+        conversation_id: Some(conversation_id.to_string()),
+        sender_id: Some(sender_id.to_string()),
+        sequence_id: Some(sequence_id.to_string()),
+        detail: Some(detail),
+        message_event_signature: Some(mes),
+        ..Default::default()
+    };
+    frame(&event)
+}
+
+#[test]
+fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
+    let business = with_identity("5001");
+    let customer = with_identity("5002");
+    let app_owner = with_identity("9001");
+
+    let app = connected_app_for(&app_owner, "app-1");
+    let business_entry = business
+        .entry
+        .clone()
+        .with_connected_apps(vec![app.clone()]);
+
+    let prepared = customer
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&customer),
+                recipient(&business).with_connected_apps(vec![app]),
+            ]),
+            "4501",
+        )
+        .unwrap();
+    let cid = prepared.conversation_id.clone();
+    let ckey = prepared.conversation_key.clone().unwrap();
+    let ckey_bytes = ckey.to_bytes().to_vec();
+    let kc_event = key_change_event_b64(&prepared, &customer.user_id, ENFORCED_SEQUENCE);
+
+    // Connected app extracts the conversation key from the 1:1 KeyChange event.
+    app_owner.core.set_cache_keys(true);
+    let extracted = app_owner.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event.clone()])
+            .with_signing_keys(vec![customer.entry.clone()]),
+    );
+    assert!(extracted.errors.is_empty(), "{:?}", extracted.errors);
+    let app_owner_ckey = extracted.conversation_keys.keys.get("4501").unwrap();
+    assert_eq!(app_owner_ckey.to_bytes(), ckey.to_bytes());
+
+    let connected = ConnectedAppSender::new("app-1", &business.user_id);
+    let mut ckeys = HashMap::new();
+    ckeys.insert("4501".to_string(), ckey.clone());
+
+    // 1. encrypt_message (v0): check wire shape and decrypt verification.
+    let encrypted = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hello from connected app for business")
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let wire = decode_wire_event(&encrypted.event_b64);
+    assert_eq!(wire.sender_id.as_deref(), Some("5001"));
+    let mes = wire.message_event_signature.as_ref().unwrap();
+    assert!(mes.signature.is_none());
+    assert!(mes.signature_version.is_none());
+    assert!(mes.public_key_version.is_none());
+    assert!(mes.signing_public_key.is_none());
+    let tp = mes.third_party_app_signature.as_ref().unwrap();
+    assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
+    assert_eq!(tp.owner_user_id.as_deref(), Some("9001"));
+    assert_eq!(tp.public_key_version.as_deref(), Some(SIGNING_KEY_VERSION));
+    assert_eq!(tp.signature_version.as_deref(), Some("7"));
+    assert!(!tp.signature.as_deref().unwrap_or("").is_empty());
+    assert!(tp.signing_public_key.is_none());
+
+    let delivered = with_sequence_id(&encrypted.event_b64, ENFORCED_SEQUENCE);
+    let decrypted = customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&delivered, ckeys.clone())
+                .with_signing_keys(vec![business_entry.clone()]),
+        )
+        .unwrap();
+    match &decrypted {
+        Event::Message(msg) => {
+            assert!(msg.verified);
+            assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
+            assert_eq!(msg.text(), Some("hello from connected app for business"));
+        }
+        other => panic!("expected Message, got {other:?}"),
+    }
+
+    // 2. encrypt_reply, encrypt_forward, encrypt_add_reaction, encrypt_remove_reaction,
+    //    and encrypt_edit all round-trip with connected_app.
+    let reply = app_owner
+        .core
+        .encrypt_reply(
+            &EncryptReplyParams::new(&cid, "reply as business", &delivered)
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let forward = app_owner
+        .core
+        .encrypt_forward(
+            &EncryptForwardParams::new(&cid, "forwarded as business")
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let add_rxn = app_owner
+        .core
+        .encrypt_add_reaction(
+            &EncryptReactionParams::new(&delivered, "👍")
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let rem_rxn = app_owner
+        .core
+        .encrypt_remove_reaction(
+            &EncryptReactionParams::new(&delivered, "👍")
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let edit = app_owner
+        .core
+        .encrypt_edit(
+            &EncryptEditParams::new(&delivered, "edited as business")
+                .with_conversation_key(ckey_bytes.clone(), "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+
+    let delivered_reply = with_sequence_id(&reply.event_b64, ENFORCED_SEQUENCE);
+    let reply_ev = customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&delivered_reply, ckeys.clone())
+                .with_signing_keys(vec![business_entry.clone()]),
+        )
+        .expect("reply failed to decrypt");
+    match reply_ev {
+        Event::Message(msg) => {
+            assert!(msg.verified, "reply should be verified");
+            assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
+            assert_eq!(msg.text(), Some("reply as business"));
+        }
+        other => panic!("reply: expected Message, got {other:?}"),
+    }
+
+    for (label, encoded) in [
+        ("forward", &forward.event_b64),
+        ("add_reaction", &add_rxn.event_b64),
+        ("remove_reaction", &rem_rxn.event_b64),
+        ("edit", &edit.event_b64),
+    ] {
+        let delivered_ev = with_sequence_id(encoded, ENFORCED_SEQUENCE);
+        let ev = customer
+            .core
+            .decrypt_event(
+                &DecryptEventParams::new(&delivered_ev, ckeys.clone())
+                    .with_signing_keys(vec![business_entry.clone()]),
+            )
+            .unwrap_or_else(|e| panic!("{label} failed to decrypt: {e}"));
+        match ev {
+            Event::Message(msg) => {
+                assert!(msg.verified, "{label} should be verified");
+                assert_eq!(msg.meta.sender_id.as_deref(), Some("5001"));
+            }
+            other => panic!("{label}: expected Message, got {other:?}"),
+        }
+    }
+
+    // 3. prepare_mark_conversation_read signs into connected_app_signature with
+    //    empty normal signature fields, and round-trips through decrypt_event.
+    let read_action = app_owner
+        .core
+        .prepare_mark_conversation_read(
+            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let read_sig = &read_action.action_signatures[0];
+    assert!(read_sig.message_event_signature.signature.is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .signature_version
+        .is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .public_key_version
+        .is_empty());
+    assert!(read_sig
+        .message_event_signature
+        .signing_public_key
+        .is_empty());
+    let app_read_sig = read_sig
+        .message_event_signature
+        .connected_app_signature
+        .as_ref()
+        .expect("connected_app_signature populated");
+    assert_eq!(app_read_sig.client_app_id, "app-1");
+    assert_eq!(app_read_sig.owner_id, "9001");
+    assert_eq!(app_read_sig.public_key_version, SIGNING_KEY_VERSION);
+    assert_eq!(app_read_sig.signature_version, "7");
+    assert!(!app_read_sig.signature.is_empty());
+    let normal_read_sig = app_owner
+        .core
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE))
+        .unwrap();
+    assert_eq!(
+        app_read_sig.signing_public_key,
+        normal_read_sig.action_signatures[0]
+            .message_event_signature
+            .signing_public_key
+    );
+
+    let read_event = read_receipt_event_b64(&business.user_id, &cid, read_sig, ENFORCED_SEQUENCE);
+    let decrypted_read = customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&read_event, ckeys.clone())
+                .with_signing_keys(vec![business_entry.clone()]),
+        )
+        .unwrap();
+    match decrypted_read {
+        Event::ReadReceipt(rr) => {
+            assert!(rr.verified);
+            assert_eq!(rr.meta.sender_id.as_deref(), Some("5001"));
+            assert_eq!(
+                rr.seen_until_sequence_id.as_deref(),
+                Some(ENFORCED_SEQUENCE)
+            );
+        }
+        other => panic!("expected ReadReceipt, got {other:?}"),
+    }
+
+    // 4. V1 (sig v10) feature switch enabled: both encrypt_message and
+    //    prepare_mark_conversation_read emit signature_version "10" and round-trip.
+    enable_v1_send(&app_owner.core);
+    let v1_msg = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "v1 connected-app message")
+                .with_conversation_key(ckey_bytes, "4501")
+                .with_connected_app(connected.clone()),
+        )
+        .unwrap();
+    let v1_wire = decode_wire_event(&v1_msg.event_b64);
+    let v1_mes = v1_wire.message_event_signature.as_ref().unwrap();
+    let v1_tp = v1_mes.third_party_app_signature.as_ref().unwrap();
+    assert_eq!(v1_tp.signature_version.as_deref(), Some("10"));
+    assert_eq!(
+        v1_mes
+            .message_signing_key_info_list
+            .as_ref()
+            .and_then(|infos| infos.first())
+            .and_then(|info| info.member_id.as_deref()),
+        Some("9001")
+    );
+    let delivered_v1 = with_sequence_id(&v1_msg.event_b64, ENFORCED_SEQUENCE);
+    let decrypted_v1 = customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&delivered_v1, ckeys.clone())
+                .with_signing_keys(vec![business_entry.clone()]),
+        )
+        .unwrap();
+    match decrypted_v1 {
+        Event::Message(msg) => {
+            assert!(msg.verified);
+            assert_eq!(msg.text(), Some("v1 connected-app message"));
+        }
+        other => panic!("expected Message, got {other:?}"),
+    }
+
+    let v1_read_action = app_owner
+        .core
+        .prepare_mark_conversation_read(
+            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE).with_connected_app(connected),
+        )
+        .unwrap();
+    let v1_read = &v1_read_action.action_signatures[0];
+    assert_eq!(
+        v1_read
+            .message_event_signature
+            .connected_app_signature
+            .as_ref()
+            .unwrap()
+            .signature_version,
+        "10"
+    );
+    let v1_read_event = read_receipt_event_b64(&business.user_id, &cid, v1_read, ENFORCED_SEQUENCE);
+    match customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&v1_read_event, ckeys).with_signing_keys(vec![business_entry]),
+        )
+        .unwrap()
+    {
+        Event::ReadReceipt(rr) => assert!(rr.verified),
+        other => panic!("expected ReadReceipt, got {other:?}"),
+    }
+}
+
+#[test]
+fn connected_app_send_validation_and_explicit_owner_override() {
+    let business = with_identity("5001");
+    let customer = with_identity("5002");
+    let app_owner = Party::new("9001"); // no set_identity
+    let app = connected_app_for(&app_owner, "app-1");
+    let business_entry = business
+        .entry
+        .clone()
+        .with_connected_apps(vec![app.clone()]);
+
+    let prepared = customer
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                recipient(&customer),
+                recipient(&business).with_connected_apps(vec![app]),
+            ]),
+            "4601",
+        )
+        .unwrap();
+    let cid = prepared.conversation_id.clone();
+    let ckey = prepared.conversation_key.clone().unwrap();
+    let ckey_bytes = ckey.to_bytes().to_vec();
+    let mut ckeys = HashMap::new();
+    ckeys.insert("4601".to_string(), ckey);
+
+    // Without set_identity, omitting owner_id fails with InvalidState.
+    let mut missing_owner = EncryptMessageParams::new(&cid, "hi")
+        .with_conversation_key(ckey_bytes.clone(), "4601")
+        .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id));
+    missing_owner.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
+    let err = app_owner.core.encrypt_message(&missing_owner).unwrap_err();
+    assert!(matches!(err, SdkError::InvalidState(_)), "got: {err:?}");
+
+    // Explicit owner_id + signing_key_version works without set_identity.
+    let mut explicit_params = EncryptMessageParams::new(&cid, "explicit owner")
+        .with_conversation_key(ckey_bytes.clone(), "4601")
+        .with_connected_app(
+            ConnectedAppSender::new("app-1", &business.user_id).with_owner_id(&app_owner.user_id),
+        );
+    explicit_params.signing_key_version = Some(SIGNING_KEY_VERSION.to_string());
+    let explicit = app_owner.core.encrypt_message(&explicit_params).unwrap();
+    let delivered_explicit = with_sequence_id(&explicit.event_b64, ENFORCED_SEQUENCE);
+    match customer
+        .core
+        .decrypt_event(
+            &DecryptEventParams::new(&delivered_explicit, ckeys)
+                .with_signing_keys(vec![business_entry]),
+        )
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert!(msg.verified);
+            assert_eq!(msg.text(), Some("explicit owner"));
+        }
+        other => panic!("expected Message, got {other:?}"),
+    }
+
+    // Set identity on app_owner for invalid-input checks.
+    app_owner
+        .core
+        .set_identity(&SetIdentityParams::new(
+            &app_owner.user_id,
+            SIGNING_KEY_VERSION,
+        ))
+        .unwrap();
+
+    // Empty client_app_id is rejected.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_connected_app(ConnectedAppSender::new("   ", &business.user_id)),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    // Non-numeric sender_id is rejected.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_connected_app(ConnectedAppSender::new("app-1", "not-a-user")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    // owner_id equal to sender_id is rejected.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes.clone(), "4601")
+                .with_connected_app(ConnectedAppSender::new("app-1", &app_owner.user_id)),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    // Conflicting top-level sender_id is rejected.
+    let err = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(&cid, "hi")
+                .with_conversation_key(ckey_bytes, "4601")
+                .with_identity("9999", SIGNING_KEY_VERSION)
+                .with_connected_app(ConnectedAppSender::new("app-1", &business.user_id)),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+
+    // Same validation applies to prepare_mark_conversation_read.
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(
+            &MarkConversationReadParams::new(&cid, ENFORCED_SEQUENCE)
+                .with_connected_app(ConnectedAppSender::new("", &business.user_id)),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
 }

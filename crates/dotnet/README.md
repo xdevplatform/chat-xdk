@@ -172,7 +172,11 @@ var created = await chat.PrepareGroupCreateAsync(
   stored keys of `MemberIds` and `AdminIds` (create), `CurrentMemberIds` and
   `NewMemberIds` (members change), `RemainingMemberIds` (members remove), and
   `MemberIds` or the two users of a one-to-one `ConversationId` (key change).
-  A member with no stored key fails the call with a `ChatXdkException` of
+  Connected apps on those records are handled automatically — forward
+  `ConnectedAppConversationKeys` on non-self 1:1 key changes, and pass
+  `ConnectedApp` (`ConnectedAppSender`) when sending as a connected app (see
+  [Connected apps](../../docs/API.md#connected-apps)).
+  A member who still has no stored key fails the call with a `ChatXdkException` of
   kind `InvalidInput` that names the member.
 - A call that passes `SigningKeys` or `PublicKeys` uses them as is and never
   calls the hook.

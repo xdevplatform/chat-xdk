@@ -704,11 +704,14 @@ def prep_to_request(prep: dict[str, Any]) -> dict[str, Any]:
     (two signatures). The participant keys and action signatures already have
     the request's shape.
     """
-    return {
+    body: dict[str, Any] = {
         "conversation_key_version": prep["conversation_key_version"],
         "conversation_participant_keys": prep["conversation_participant_keys"],
         "action_signatures": prep["action_signatures"],
     }
+    if prep.get("connected_app_conversation_keys"):
+        body["connected_app_conversation_keys"] = prep["connected_app_conversation_keys"]
+    return body
 
 
 def removal_to_request(user_ids: list[str], prep: dict[str, Any]) -> dict[str, Any]:

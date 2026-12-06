@@ -403,6 +403,112 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 self.assertEqual(_recipients(prepare(admin.chat, passed)), ["5001", "5002"])
                 self.assertEqual(hook.calls, [])
 
+    def test_connected_apps_are_kept_and_used_when_building_conversation_keys(self):
+        admin = _signed_in("5001")
+        member = _Party("5002")
+        app_owner = _Party("9001")
+        app = {
+            "client_app_id": "app-1",
+            "owner_id": app_owner.user_id,
+            "public_key": app_owner.signing_key["identity_public_key"],
+            "public_key_version": KEY_VERSION,
+            "signing_public_key": app_owner.signing_key["public_key"],
+            "identity_public_key_signature": app_owner.signing_key["identity_public_key_signature"],
+        }
+        member_record = {
+            **_record(member),
+            "connected_apps": [app],
+            "connected_apps_version": "3",
+            "connected_apps_binding_signature": "apps-sig",
+        }
+        admin.chat.add_public_keys({admin.user_id: [_record(admin)], member.user_id: [member_record]})
+
+        # Group create omits connected_app_conversation_keys (1:1 only).
+        created = admin.chat.prepare_group_create(
+            chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+        )
+        self.assertNotIn("connected_app_conversation_keys", created)
+
+        # Slim PublicKeyInput (no connected_apps) in a 1:1 enriches from stored connected_apps.
+        rotated = admin.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
+        )
+        app_keys = rotated["connected_app_conversation_keys"]
+        self.assertEqual([k["user_id"] for k in app_keys], ["9001"])
+        ckey = app_owner.chat.decrypt_conversation_key(app_keys[0]["encrypted_conversation_key"])
+        self.assertEqual(ckey, rotated["conversation_key"])
+
+        # Explicit empty connected_apps overrides stored connected_apps.
+        opted_out = admin.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, {**member.public_key, "connected_apps": []}]
+            )
+        )
+        self.assertNotIn("connected_app_conversation_keys", opted_out)
+
+        # Explicit PublicKeyInput with connected_apps works on a chat with no store,
+        # and an invalid connected-app binding fails with InvalidInputError.
+        fresh = _signed_in("5001")
+        direct = fresh.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, {**member.public_key, "connected_apps": [app]}]
+            )
+        )
+        self.assertEqual([k["user_id"] for k in direct["connected_app_conversation_keys"]], ["9001"])
+
+        bad_app = {**app, "identity_public_key_signature": "A" * 86 + "=="}
+        with self.assertRaises(chat_xdk.InvalidInputError):
+            fresh.chat.prepare_conversation_key_change(
+                chat_xdk.ConversationKeyChangeParams(
+                    public_keys=[admin.public_key, {**member.public_key, "connected_apps": [bad_app]}]
+                )
+            )
+
+        # Connected-app send: app_owner signs a message and read receipt on behalf of member.
+        app_owner.chat.set_identity(chat_xdk.SetIdentityParams(app_owner.user_id, KEY_VERSION))
+        sent = app_owner.chat.encrypt_message(
+            chat_xdk.EncryptMessageParams(
+                rotated["conversation_id"],
+                "hello from connected app",
+                conversation_key=bytes(ckey),
+                conversation_key_version=rotated["conversation_key_version"],
+                connected_app={"client_app_id": "app-1", "sender_id": member.user_id},
+            )
+        )
+        decrypted = admin.chat.decrypt_event(
+            chat_xdk.DecryptEventParams(
+                sent.event_b64,
+                {rotated["conversation_key_version"]: bytes(ckey)},
+            )
+        )
+        self.assertTrue(decrypted["verified"])
+        self.assertEqual(decrypted["sender_id"], member.user_id)
+        self.assertEqual(decrypted["content"]["text"], "hello from connected app")
+
+        read_action = app_owner.chat.prepare_mark_conversation_read(
+            chat_xdk.MarkConversationReadParams(
+                rotated["conversation_id"],
+                "2011626338877079553",
+                connected_app={"client_app_id": "app-1", "sender_id": member.user_id},
+            )
+        )
+        sig = read_action["action_signatures"][0]["message_event_signature"]
+        self.assertEqual(sig["signature"], "")
+        self.assertEqual(sig["connected_app_signature"]["client_app_id"], "app-1")
+        self.assertEqual(sig["connected_app_signature"]["owner_id"], app_owner.user_id)
+        self.assertTrue(sig["connected_app_signature"]["signature"])
+
+        with self.assertRaises(chat_xdk.InvalidInputError):
+            app_owner.chat.encrypt_message(
+                chat_xdk.EncryptMessageParams(
+                    rotated["conversation_id"],
+                    "bad",
+                    conversation_key=bytes(ckey),
+                    conversation_key_version=rotated["conversation_key_version"],
+                    connected_app={"client_app_id": "", "sender_id": member.user_id},
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

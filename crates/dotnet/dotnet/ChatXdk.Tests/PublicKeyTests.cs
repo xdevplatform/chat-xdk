@@ -553,5 +553,124 @@ namespace ChatXdk.Tests
                 Assert.Equal(Both, Assert.Single(directory.Calls));
             }
         }
+
+        [Fact]
+        public void ConnectedApps_AreKeptAndEncryptedOnConversationKeyChange()
+        {
+            using var admin = Session("5001");
+            using var member = new Party("5002");
+            using var appOwner = new Party("9001");
+
+            var body = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["data"] = new[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["public_key_version"] = KeyVersion,
+                        ["public_key"] = member.SigningKey.IdentityPublicKey,
+                        ["signing_public_key"] = member.SigningKey.PublicKey,
+                        ["identity_public_key_signature"] = member.SigningKey.IdentityPublicKeySignature,
+                        ["connected_apps"] = new[]
+                        {
+                            new Dictionary<string, object?>
+                            {
+                                ["client_app_id"] = "app-1",
+                                ["owner_id"] = appOwner.UserId,
+                                ["public_key"] = appOwner.SigningKey.IdentityPublicKey,
+                                ["public_key_version"] = KeyVersion,
+                                ["signing_public_key"] = appOwner.SigningKey.PublicKey,
+                                ["identity_public_key_signature"] = appOwner.SigningKey.IdentityPublicKeySignature,
+                            },
+                        },
+                        ["connected_apps_version"] = "3",
+                        ["connected_apps_binding_signature"] = "apps-sig",
+                    },
+                },
+            });
+            var memberRecords = ApiRecords(body);
+            Assert.NotNull(memberRecords[0].ConnectedApps);
+            Assert.Single(memberRecords[0].ConnectedApps!);
+
+            admin.Chat.AddPublicKeys(new Dictionary<string, IReadOnlyList<PublicKeyRecord>>
+            {
+                [admin.UserId] = new[] { Record(admin) },
+                [member.UserId] = memberRecords,
+            });
+
+            // Group create omits ConnectedAppConversationKeys (1:1 only).
+            var created = admin.Chat.PrepareGroupCreate(Create());
+            Assert.True(created.ConnectedAppConversationKeys is null || created.ConnectedAppConversationKeys.Count == 0);
+
+            // Slim PublicKeyInput (ConnectedApps == null) in a 1:1 enriches from stored connected apps.
+            var rotated = admin.Chat.PrepareConversationKeyChange(
+                new ConversationKeyChangeParams(new[] { admin.PublicKey, member.PublicKey }));
+            Assert.NotNull(rotated.ConnectedAppConversationKeys);
+            var appKey = Assert.Single(rotated.ConnectedAppConversationKeys!);
+            Assert.Equal(appOwner.UserId, appKey.UserId);
+            var ckey = appOwner.Chat.DecryptConversationKey(appKey.EncryptedConversationKey);
+            Assert.Equal(rotated.ConversationKey, ckey);
+
+            // Explicit empty ConnectedApps overrides stored connected apps.
+            var memberOptedOut = new PublicKeyInput
+            {
+                UserId = member.PublicKey.UserId,
+                IdentityPublicKey = member.PublicKey.IdentityPublicKey,
+                PublicKeyVersion = member.PublicKey.PublicKeyVersion,
+                ConnectedApps = Array.Empty<ConnectedApp>(),
+            };
+            var optedOut = admin.Chat.PrepareConversationKeyChange(
+                new ConversationKeyChangeParams(new[] { admin.PublicKey, memberOptedOut }));
+            Assert.True(optedOut.ConnectedAppConversationKeys is null || optedOut.ConnectedAppConversationKeys.Count == 0);
+
+            // Explicit PublicKeyInput with ConnectedApps works without a store.
+            using var fresh = Session("5001");
+            var memberWithApps = new PublicKeyInput
+            {
+                UserId = member.PublicKey.UserId,
+                IdentityPublicKey = member.PublicKey.IdentityPublicKey,
+                PublicKeyVersion = member.PublicKey.PublicKeyVersion,
+                ConnectedApps = memberRecords[0].ConnectedApps,
+            };
+            var direct = fresh.Chat.PrepareConversationKeyChange(
+                new ConversationKeyChangeParams(new[] { admin.PublicKey, memberWithApps }));
+            Assert.Equal(appOwner.UserId, Assert.Single(direct.ConnectedAppConversationKeys!).UserId);
+
+            // Connected-app send: appOwner signs a message and read receipt on behalf of member.
+            appOwner.Chat.SetIdentity(new SetIdentityParams(appOwner.UserId, KeyVersion));
+            var sent = appOwner.Chat.EncryptMessage(new EncryptMessageParams(rotated.ConversationId, "hello from connected app")
+            {
+                ConversationKey = ckey,
+                ConversationKeyVersion = rotated.ConversationKeyVersion,
+                ConnectedApp = new ConnectedAppSender("app-1", member.UserId),
+            });
+            var decrypted = admin.Chat.DecryptEvent(new DecryptEventParams(
+                sent.EventB64,
+                new Dictionary<string, byte[]> { [rotated.ConversationKeyVersion] = ckey }));
+            Assert.True(decrypted.GetProperty("verified").GetBoolean());
+            Assert.Equal(member.UserId, decrypted.GetProperty("sender_id").GetString());
+            Assert.Equal("hello from connected app", decrypted.GetProperty("content").GetProperty("text").GetString());
+
+            var readAction = appOwner.Chat.PrepareMarkConversationRead(
+                new MarkConversationReadParams(rotated.ConversationId, "2011626338877079553")
+                {
+                    ConnectedApp = new ConnectedAppSender("app-1", member.UserId),
+                });
+            var sig = readAction.ActionSignatures[0].MessageEventSignature;
+            Assert.Equal("", sig.Signature);
+            Assert.NotNull(sig.ConnectedAppSignature);
+            Assert.Equal("app-1", sig.ConnectedAppSignature!.ClientAppId);
+            Assert.Equal(appOwner.UserId, sig.ConnectedAppSignature.OwnerId);
+            Assert.NotEmpty(sig.ConnectedAppSignature.Signature);
+
+            var err = Assert.Throws<ChatXdkException>(() => appOwner.Chat.EncryptMessage(
+                new EncryptMessageParams(rotated.ConversationId, "bad")
+                {
+                    ConversationKey = ckey,
+                    ConversationKeyVersion = rotated.ConversationKeyVersion,
+                    ConnectedApp = new ConnectedAppSender("", member.UserId),
+                }));
+            Assert.Equal(ChatXdkErrorKind.InvalidInput, err.Kind);
+        }
     }
 }

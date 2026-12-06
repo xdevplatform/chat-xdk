@@ -1111,6 +1111,31 @@ key map is empty. Its guardrails:
   as it is for keys the caller passes. The hook runs in the host language:
   the core calls no code but its own, and only asks which users' keys are
   missing and takes the records back.
+- **Connected apps (`connected_apps`).** A user's `PublicKeyRecord` from
+  `GET /2/users/{id}/public_keys` may carry `connected_apps` (third-party apps
+  authorized to act for that user), along with list-level
+  `connected_apps_version` and `connected_apps_binding_signature`. Each app
+  entry carries its owner's `public_key`, `signing_public_key`, and
+  `identity_public_key_signature`; the SDK verifies that per-app binding via
+  `verify_key_binding` before encrypting a conversation-key copy to the app
+  owner (in non-self 1:1 `ConversationKeyChangeEvent` Thrift field 6, returned
+  as `connected_app_conversation_keys` — skipped for groups, self-DMs, and
+  owners who are already participants, deduplicated by `owner_id` keeping the
+  highest `public_key_version`) or trusting the app owner's
+  `signing_public_key` when verifying a `ThirdPartyAppSignature` on decrypt.
+  When a connected app sends a message (`MessageCreateEvent`) or read receipt
+  (`MarkConversationReadEvent`) on behalf of another user via `connected_app`,
+  the event's `sender_id` is the acted-for user, the normal
+  `MessageEventSignature` fields are left empty, and Thrift field 6
+  (`third_party_app_signature`) carries the app owner's ECDSA signature over
+  the same payload. A `ThirdPartyAppSignature` only verifies against a bound
+  connected app listed on the event's `sender_id` matching `owner_user_id`,
+  `public_key_version`, and (when present) `client_application_id`; an
+  embedded `signing_public_key` inside the event is never trusted, and an
+  unrelated `SigningKeyEntry` for the app owner does not authorize signing as
+  the sender. List-level `connected_apps_version` and
+  `connected_apps_binding_signature` are currently preserved/stored only (there
+  is no list-level signing specification yet).
 - A process with several signed-in users keeps one chat per user and may
   put one cache of fetched public-key records behind the hook of all of them
   ([API.md](API.md#many-users-many-conversations)). The records are public,

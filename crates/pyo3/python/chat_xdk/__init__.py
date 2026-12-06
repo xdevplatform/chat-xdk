@@ -476,7 +476,44 @@ class GroupText(TypedDict, total=False):
     raw: str
 
 
-class SigningKeyEntry(TypedDict):
+class ConnectedApp(TypedDict, total=False):
+    """One connected-app entry from ``GET /2/users/:id/public_keys``
+    (``connected_apps``)."""
+
+    client_app_id: Union[str, int]
+    owner_id: Union[str, int]
+    public_key: str
+    public_key_version: Union[str, int]
+    signing_public_key: str
+    identity_public_key_signature: str
+
+
+class ConnectedAppSender(TypedDict, total=False):
+    """Connected-app signing context for sending a message or read receipt on
+    behalf of another user (``sender_id``).
+
+    ``client_app_id`` and ``sender_id`` are required; ``owner_id`` defaults to
+    the session identity set via ``Chat.set_identity``.
+    """
+
+    client_app_id: str
+    sender_id: str
+    owner_id: str
+
+
+class ConnectedAppSignature(TypedDict):
+    """Third-party app signature on a signed action prepared with
+    ``connected_app``."""
+
+    client_app_id: str
+    owner_id: str
+    signature: str
+    public_key_version: str
+    signature_version: str
+    signing_public_key: str
+
+
+class SigningKeyEntry(TypedDict, total=False):
     """A participant's signing key, as ``GET /2/users/:id/public_keys``
     returns it, for verifying the events they sign."""
 
@@ -485,14 +522,18 @@ class SigningKeyEntry(TypedDict):
     public_key: str
     identity_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: str
+    connected_apps_binding_signature: str
 
 
-class PublicKeyInput(TypedDict):
+class PublicKeyInput(TypedDict, total=False):
     """A participant's identity key, to encrypt a new conversation key to."""
 
     user_id: str
     identity_public_key: str
     public_key_version: str
+    connected_apps: list[ConnectedApp]
 
 
 class PublicKeyRecord(TypedDict, total=False):
@@ -501,14 +542,17 @@ class PublicKeyRecord(TypedDict, total=False):
     ``set_resolve_public_keys`` returns, by user id.
 
     ``public_key`` is the identity key and ``signing_public_key`` the signing
-    key at ``public_key_version``. A record may hold other keys, such as
-    ``juicebox_config``; they are ignored. A record without a key version,
-    an identity key or a signing key is left out."""
+    key at ``public_key_version``. ``connected_apps`` metadata is preserved;
+    any other keys, such as ``juicebox_config``, are ignored. A record without
+    a key version, an identity key or a signing key is left out."""
 
     public_key_version: Union[str, int]
     public_key: str
     signing_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: Union[str, int]
+    connected_apps_binding_signature: str
 
 
 # The hook ``Chat.set_resolve_public_keys`` takes: called with user ids, it
@@ -689,13 +733,14 @@ ResolveConversationKeys = Callable[
 ]
 
 
-class MessageEventSignature(TypedDict):
+class MessageEventSignature(TypedDict, total=False):
     """The signature of an action, as requests carry it."""
 
     signature: str
     signature_version: str
     public_key_version: str
     signing_public_key: str
+    connected_app_signature: ConnectedAppSignature
 
 
 class ActionSignature(TypedDict):
@@ -739,6 +784,7 @@ class PreparedConversationChange(TypedDict, total=False):
     conversation_key: bytes
     conversation_key_version: str
     conversation_participant_keys: list[ConversationParticipantKey]
+    connected_app_conversation_keys: list[ConversationParticipantKey]
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
@@ -911,6 +957,12 @@ class Chat(_native.Chat):
         if rest_id is not None:
             self.add_conversation_keys(hook(rest_id, []))
 
+    @staticmethod
+    def _effective_sender_id(params):
+        if params.connected_app is not None:
+            return params.connected_app.sender_id
+        return params.sender_id
+
     @_documented_natively
     def encrypt_message(self, params):
         if (
@@ -918,7 +970,7 @@ class Chat(_native.Chat):
             and not params.conversation_key
             and not params.conversation_key_version
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
         return super().encrypt_message(params)
 
     @_documented_natively
@@ -928,7 +980,7 @@ class Chat(_native.Chat):
             and not params.conversation_key
             and not params.conversation_key_version
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
         return super().encrypt_forward(params)
 
     @_documented_natively
@@ -938,7 +990,7 @@ class Chat(_native.Chat):
             and not params.conversation_key
             and not params.conversation_key_version
         ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
         return super().encrypt_reply(params)
 
     @_documented_natively
@@ -949,7 +1001,7 @@ class Chat(_native.Chat):
             and not params.conversation_key_version
         ):
             if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
             elif params.target_event:
                 self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_add_reaction(params)
@@ -962,7 +1014,7 @@ class Chat(_native.Chat):
             and not params.conversation_key_version
         ):
             if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
             elif params.target_event:
                 self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_remove_reaction(params)
@@ -975,7 +1027,7 @@ class Chat(_native.Chat):
             and not params.conversation_key_version
         ):
             if params.conversation_id:
-                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+                self._ensure_conversation_key(params.conversation_id, self._effective_sender_id(params))
             elif params.target_event:
                 self._ensure_conversation_key_for_event(params.target_event)
         return super().encrypt_edit(params)
@@ -1172,6 +1224,9 @@ __all__ = [
     "PublicKeyRegistrationPayload",
     "PublicKeys",
     "CallToAction",
+    "ConnectedApp",
+    "ConnectedAppSender",
+    "ConnectedAppSignature",
     "QuickReply",
     "QuickReplyOption",
     "QuickReplyOptionsRequest",

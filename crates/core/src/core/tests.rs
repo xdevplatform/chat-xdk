@@ -138,6 +138,7 @@ fn wrap_signed_payload(
         Some(payload.signature_info.signature_version.clone()),
         None,
         None,
+        None,
     );
     let event = ThriftMessageEvent::new(
         Some("seq-1".to_string()),
@@ -185,6 +186,7 @@ fn build_self_keychange_event(
             Some(encrypted[0].encrypted_conversation_key.clone()),
             reg_version,
         )]),
+        None,
         None,
         None,
     );
@@ -246,6 +248,7 @@ fn build_signed_self_keychange_event(
         )]),
         None,
         None,
+        None,
     );
     let sig_struct = crate::thrift::event::MessageEventSignature::new(
         Some(action_sig.message_event_signature.signature.clone()),
@@ -256,6 +259,7 @@ fn build_signed_self_keychange_event(
                 .clone(),
         ),
         Some(action_sig.message_event_signature.signature_version.clone()),
+        None,
         None,
         None,
     );
@@ -311,6 +315,7 @@ fn wrap_signed_payload_with_seq(
         Some(payload.signature.clone()),
         Some(payload.signature_info.public_key_version.clone()),
         Some(payload.signature_info.signature_version.clone()),
+        None,
         None,
         None,
     );

@@ -913,6 +913,7 @@ impl Chat {
             .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
+        core_params.connected_app = p.connected_app.map(Into::into);
         let payload = self
             .inner
             .encrypt_message(&core_params)
@@ -946,6 +947,7 @@ impl Chat {
         core_params.conversation_key_version = p.conversation_key_version;
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
+        core_params.connected_app = p.connected_app.map(Into::into);
         let payload = self
             .inner
             .encrypt_forward(&core_params)
@@ -998,6 +1000,7 @@ impl Chat {
             .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
+        core_params.connected_app = p.connected_app.map(Into::into);
         let payload = self.inner.encrypt_reply(&core_params).map_err(sdk_error)?;
         let js_payload: JsSendPayload = payload.into();
         to_js_value(&js_payload)
@@ -1598,6 +1601,14 @@ fn prepared_change_to_js(
         &participant_keys_val,
     )
     .map_err(|_| internal_error("Failed to set conversationParticipantKeys"))?;
+    if !js_prepared.connected_app_conversation_keys.is_empty() {
+        let app_keys_val = js_prepared
+            .connected_app_conversation_keys
+            .serialize(&serializer)
+            .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
+        js_sys::Reflect::set(&obj, &"connectedAppConversationKeys".into(), &app_keys_val)
+            .map_err(|_| internal_error("Failed to set connectedAppConversationKeys"))?;
+    }
     let action_signatures_val = js_prepared
         .action_signatures
         .serialize(&serializer)
@@ -1941,6 +1952,7 @@ struct JsEncryptMessageParams {
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1959,6 +1971,7 @@ struct JsEncryptForwardParams {
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1988,6 +2001,7 @@ struct JsEncryptReplyParams {
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 #[derive(serde::Deserialize)]
@@ -2002,6 +2016,7 @@ struct JsEncryptReactionParams {
     conversation_key: Option<Vec<u8>>,
     conversation_key_version: Option<String>,
     target_attachment_id: Option<String>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 impl JsEncryptReactionParams {
@@ -2017,6 +2032,7 @@ impl JsEncryptReactionParams {
         params.conversation_key = self.conversation_key;
         params.conversation_key_version = self.conversation_key_version;
         params.target_attachment_id = self.target_attachment_id;
+        params.connected_app = self.connected_app.map(Into::into);
         params
     }
 }
@@ -2034,6 +2050,7 @@ struct JsEncryptEditParams {
     signing_key_version: Option<String>,
     conversation_key: Option<Vec<u8>>,
     conversation_key_version: Option<String>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 impl JsEncryptEditParams {
@@ -2050,6 +2067,7 @@ impl JsEncryptEditParams {
         params.signing_key_version = self.signing_key_version;
         params.conversation_key = self.conversation_key;
         params.conversation_key_version = self.conversation_key_version;
+        params.connected_app = self.connected_app.map(Into::into);
         params
     }
 }
@@ -2086,6 +2104,7 @@ struct JsMarkConversationReadParams {
     seen_at_msec: Option<i64>,
     sender_id: Option<String>,
     signing_key_version: Option<String>,
+    connected_app: Option<chat_xdk_core::js::JsConnectedAppSender>,
 }
 
 impl JsMarkConversationReadParams {
@@ -2102,6 +2121,7 @@ impl JsMarkConversationReadParams {
         );
         params.sender_id = self.sender_id;
         params.signing_key_version = self.signing_key_version;
+        params.connected_app = self.connected_app.map(Into::into);
         params
     }
 }

@@ -677,3 +677,77 @@ test("sender-only cold-cache async sends and recovery pass REST 1:1 and group id
   assert.equal(recovery.conversationKeyVersion, dm2.version);
   assert.deepEqual(asked, [["100-200", []]]);
 });
+
+test("connected apps receive 1:1 keys only and can send on behalf of a participant", async () => {
+  const { prepToRequest } = await import("../src/chat-core.mjs");
+  const customer = await party("100");
+  const business = await party("200");
+  const appOwner = await party("900");
+
+  const businessRecord = {
+    ...business.record,
+    connected_apps: [
+      {
+        client_app_id: "app-1",
+        owner_id: appOwner.userId,
+        public_key: appOwner.record.public_key,
+        public_key_version: appOwner.record.public_key_version,
+        signing_public_key: appOwner.record.signing_public_key,
+        identity_public_key_signature: appOwner.record.identity_public_key_signature,
+      },
+    ],
+  };
+  const pks = {
+    [customer.userId]: [customer.record],
+    [business.userId]: [businessRecord],
+  };
+  customer.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
+
+  // Non-self 1:1 key change includes the connected-app owner's encrypted copy.
+  const dmPrep = await customer.core.prepareConversationKeyChangeAsync({
+    conversationId: `${customer.userId}:${business.userId}`,
+  });
+  const dmBody = prepToRequest(dmPrep);
+  assert.equal(dmBody.connectedAppConversationKeys.length, 1);
+  assert.equal(dmBody.connectedAppConversationKeys[0].userId, appOwner.userId);
+  const ckey = appOwner.core.decryptConversationKey(
+    dmBody.connectedAppConversationKeys[0].encryptedConversationKey,
+  );
+  assert.deepEqual(ckey, dmPrep.conversationKey);
+
+  // Group create omits connectedAppConversationKeys (1:1 only).
+  const groupPrep = await customer.core.prepareGroupCreateAsync({
+    conversationId: "g123",
+    memberIds: [customer.userId, business.userId],
+    adminIds: [customer.userId],
+  });
+  assert.equal(prepToRequest(groupPrep).connectedAppConversationKeys, undefined);
+
+  // Connected app sends a message and read receipt as the business account.
+  const sent = appOwner.core.encryptReply({
+    conversationId: dmPrep.conversationId,
+    text: "Hello from connected app",
+    conversationKey: ckey,
+    conversationKeyVersion: dmPrep.conversationKeyVersion,
+    connectedApp: { clientAppId: "app-1", senderId: business.userId },
+  });
+  const received = customer.core.decryptOne(
+    sent.event_b64,
+    { [dmPrep.conversationKeyVersion]: ckey },
+  );
+  assert.equal(received.verified, true);
+  assert.equal(received.senderId, business.userId);
+  assert.equal(messageText(received), "Hello from connected app");
+
+  const readAction = appOwner.core.prepareMarkConversationRead({
+    conversationId: dmPrep.conversationId,
+    seenUntilSequenceId: "2100000000000000000",
+    connectedApp: { clientAppId: "app-1", senderId: business.userId },
+  });
+  const sig = readAction.actionSignatures[0].messageEventSignature;
+  assert.equal(sig.signature, "");
+  assert.equal(sig.connectedAppSignature.clientAppId, "app-1");
+  assert.equal(sig.connectedAppSignature.ownerId, appOwner.userId);
+  assert.ok(sig.connectedAppSignature.signature);
+});
+

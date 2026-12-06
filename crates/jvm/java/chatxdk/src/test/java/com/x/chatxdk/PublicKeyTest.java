@@ -1,5 +1,6 @@
 package com.x.chatxdk;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.x.chatxdk.KeyChangeSignerTest.KeyChange;
 import com.x.chatxdk.KeyChangeSignerTest.Party;
@@ -464,6 +465,121 @@ class PublicKeyTest {
             admin.chat.prepareConversationKeyChange(rotation);
 
             assertTrue(directory.calls.isEmpty());
+        }
+    }
+
+    @Test
+    void connectedAppsAreKeptAndEncryptedOnConversationKeyChange() throws Exception {
+        try (Party admin = session("5001");
+                Party member = new Party("5002");
+                Party appOwner = new Party("9001");
+                Party fresh = session("5001")) {
+            ObjectMapper mapper = new ObjectMapper();
+            SigningKeyEntry m = member.signingKey;
+            SigningKeyEntry a = appOwner.signingKey;
+            String json = String.format(
+                    "{\n"
+                            + "  \"public_key_version\": \"%s\",\n"
+                            + "  \"public_key\": \"%s\",\n"
+                            + "  \"signing_public_key\": \"%s\",\n"
+                            + "  \"identity_public_key_signature\": \"%s\",\n"
+                            + "  \"connected_apps\": [{\n"
+                            + "    \"client_app_id\": \"app-1\",\n"
+                            + "    \"owner_id\": \"%s\",\n"
+                            + "    \"public_key\": \"%s\",\n"
+                            + "    \"public_key_version\": \"%s\",\n"
+                            + "    \"signing_public_key\": \"%s\",\n"
+                            + "    \"identity_public_key_signature\": \"%s\"\n"
+                            + "  }],\n"
+                            + "  \"connected_apps_version\": \"3\",\n"
+                            + "  \"connected_apps_binding_signature\": \"apps-sig\"\n"
+                            + "}",
+                    m.publicKeyVersion,
+                    m.identityPublicKey,
+                    m.publicKey,
+                    m.identityPublicKeySignature,
+                    appOwner.userId,
+                    a.identityPublicKey,
+                    a.publicKeyVersion,
+                    a.publicKey,
+                    a.identityPublicKeySignature);
+            PublicKeyRecord memberRecord = mapper.readValue(json, PublicKeyRecord.class);
+            assertNotNull(memberRecord.connectedApps);
+            assertEquals(1, memberRecord.connectedApps.size());
+
+            Map<String, List<PublicKeyRecord>> records = new LinkedHashMap<>();
+            records.put(admin.userId, listOf(recordOf(admin)));
+            records.put(member.userId, listOf(memberRecord));
+            admin.chat.addPublicKeys(records);
+
+            // Group create omits connectedAppConversationKeys (1:1 only).
+            PreparedConversationChange created = admin.chat.prepareGroupCreate(
+                    new GroupCreateParams(listOf(), GROUP, listOf("5001", "5002"), listOf("5001")));
+            assertTrue(created.connectedAppConversationKeys == null
+                    || created.connectedAppConversationKeys.isEmpty());
+
+            // Slim PublicKeyInput in a 1:1 enriches from stored connected apps.
+            PreparedConversationChange rotated = admin.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)));
+            assertNotNull(rotated.connectedAppConversationKeys);
+            assertEquals(1, rotated.connectedAppConversationKeys.size());
+            assertEquals(appOwner.userId, rotated.connectedAppConversationKeys.get(0).userId);
+            byte[] ckey = appOwner.chat.decryptConversationKey(
+                    rotated.connectedAppConversationKeys.get(0).encryptedConversationKey);
+            assertArrayEquals(rotated.conversationKey, ckey);
+
+            // Explicit empty connectedApps overrides stored connected apps.
+            PublicKeyInput memberOptedOut = new PublicKeyInput(
+                    member.publicKey.userId, member.publicKey.identityPublicKey, member.publicKey.publicKeyVersion)
+                    .withConnectedApps(Collections.emptyList());
+            PreparedConversationChange optedOut = admin.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, memberOptedOut)));
+            assertTrue(optedOut.connectedAppConversationKeys == null
+                    || optedOut.connectedAppConversationKeys.isEmpty());
+
+            // Explicit PublicKeyInput with connectedApps works without a store.
+            PublicKeyInput memberWithApps = new PublicKeyInput(
+                    member.publicKey.userId, member.publicKey.identityPublicKey, member.publicKey.publicKeyVersion)
+                    .withConnectedApps(memberRecord.connectedApps);
+            PreparedConversationChange direct = fresh.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, memberWithApps)));
+            assertNotNull(direct.connectedAppConversationKeys);
+            assertEquals(1, direct.connectedAppConversationKeys.size());
+            assertEquals(appOwner.userId, direct.connectedAppConversationKeys.get(0).userId);
+
+            // Connected-app send: appOwner signs a message and read receipt on behalf of member.
+            appOwner.chat.setIdentity(new SetIdentityParams(appOwner.userId, KEY_VERSION));
+            EncryptMessageParams msgParams =
+                    new EncryptMessageParams(rotated.conversationId, "hello from connected app");
+            msgParams.conversationKey = ckey;
+            msgParams.conversationKeyVersion = rotated.conversationKeyVersion;
+            msgParams.connectedApp = new ConnectedAppSender("app-1", member.userId);
+            SendPayload sent = appOwner.chat.encryptMessage(msgParams);
+
+            DecryptEventParams decParams = new DecryptEventParams(
+                    sent.eventB64, Collections.singletonMap(rotated.conversationKeyVersion, ckey));
+            JsonNode decrypted = admin.chat.decryptEvent(decParams);
+            assertTrue(decrypted.get("verified").asBoolean());
+            assertEquals(member.userId, decrypted.get("sender_id").asText());
+            assertEquals("hello from connected app", decrypted.get("content").get("text").asText());
+
+            MarkConversationReadParams readParams =
+                    new MarkConversationReadParams(rotated.conversationId, "2011626338877079553");
+            readParams.connectedApp = new ConnectedAppSender("app-1", member.userId);
+            PreparedAction readAction = appOwner.chat.prepareMarkConversationRead(readParams);
+            MessageEventSignature sig = readAction.actionSignatures.get(0).messageEventSignature;
+            assertEquals("", sig.signature);
+            assertNotNull(sig.connectedAppSignature);
+            assertEquals("app-1", sig.connectedAppSignature.clientAppId);
+            assertEquals(appOwner.userId, sig.connectedAppSignature.ownerId);
+            assertFalse(sig.connectedAppSignature.signature.isEmpty());
+
+            EncryptMessageParams badParams = new EncryptMessageParams(rotated.conversationId, "bad");
+            badParams.conversationKey = ckey;
+            badParams.conversationKeyVersion = rotated.conversationKeyVersion;
+            badParams.connectedApp = new ConnectedAppSender("", member.userId);
+            ChatXdkException err = assertThrows(ChatXdkException.class, () -> appOwner.chat.encryptMessage(badParams));
+            assertEquals(ChatXdkException.Kind.INVALID_INPUT, err.getKind());
         }
     }
 }

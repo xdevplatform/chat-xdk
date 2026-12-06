@@ -280,6 +280,7 @@ fn ckey_sig_v6_enforcement_gates_adoption_by_sequence_number() {
             )]),
             None,
             None,
+            None,
         );
         let sig_struct = crate::thrift::event::MessageEventSignature::new(
             Some(signature),
@@ -290,6 +291,7 @@ fn ckey_sig_v6_enforcement_gates_adoption_by_sequence_number() {
                     .clone(),
             ),
             Some(action_sig.message_event_signature.signature_version.clone()),
+            None,
             None,
             None,
         );
@@ -417,6 +419,7 @@ fn build_freshness_keychange(
         )]),
         None,
         None,
+        None,
     );
     let sig_struct = crate::thrift::event::MessageEventSignature::new(
         Some(signature),
@@ -427,6 +430,7 @@ fn build_freshness_keychange(
                 .clone(),
         ),
         Some(action_sig.message_event_signature.signature_version.clone()),
+        None,
         None,
         None,
     );

@@ -60,14 +60,26 @@ impl ChatCore {
             .collect())
     }
 
-    /// Generate a conversation key and encrypt it for every participant.
+    /// Generate a conversation key and encrypt it for every participant, plus
+    /// every eligible connected-app owner when `include_connected_apps` is true.
     ///
-    /// Groups `public_keys` by user, keeps the highest version per user, then
-    /// returns the raw key (to store locally) and one encrypted copy per user.
+    /// Groups `public_keys` by user and keeps the highest version per user.
+    /// Connected-app copies are only produced for non-self 1:1 conversations
+    /// (`include_connected_apps` and two distinct participants), skipping any
+    /// owner who is already a participant and deduplicating by `owner_id`
+    /// (keeping the highest `public_key_version`).
     pub(super) fn build_participant_keys(
         &self,
         public_keys: &[PublicKeyInput],
-    ) -> Result<(XChatConversationKey, Vec<ConversationParticipantKey>), SdkError> {
+        include_connected_apps: bool,
+    ) -> Result<
+        (
+            XChatConversationKey,
+            Vec<ConversationParticipantKey>,
+            Vec<ConversationParticipantKey>,
+        ),
+        SdkError,
+    > {
         if public_keys.is_empty() {
             return Err(SdkError::InvalidInput(
                 "public_keys must not be empty".to_string(),
@@ -85,16 +97,49 @@ impl ChatCore {
         for pk in public_keys {
             let is_newer = match best_by_user.get(&pk.user_id) {
                 None => true,
-                Some(current) => match (
-                    pk.public_key_version.parse::<u64>(),
-                    current.public_key_version.parse::<u64>(),
-                ) {
-                    (Ok(new_ver), Ok(cur_ver)) => new_ver > cur_ver,
-                    _ => pk.public_key_version > current.public_key_version,
-                },
+                Some(current) => {
+                    compare_key_versions(&pk.public_key_version, &current.public_key_version)
+                        == std::cmp::Ordering::Greater
+                }
             };
             if is_newer {
                 best_by_user.insert(pk.user_id.clone(), pk);
+            }
+        }
+
+        let mut best_app_by_owner: HashMap<String, &ConnectedApp> = HashMap::new();
+        if include_connected_apps && best_by_user.len() == 2 {
+            for pk in best_by_user.values() {
+                for app in pk.connected_apps.iter().flatten() {
+                    crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)?;
+                    // Participants already receive a key in conversation_participant_keys;
+                    // POST /2/chat/conversations/{id}/keys expects connected-app owners to be non-participants.
+                    if best_by_user.contains_key(&app.owner_id) {
+                        continue;
+                    }
+                    crate::pipeline::validate_key_version(
+                        "connected_apps public_key_version",
+                        &app.public_key_version,
+                    )?;
+                    if !self.connected_app_binding_valid(app) {
+                        return Err(SdkError::InvalidInput(format!(
+                            "Invalid connected app key binding for owner_id '{}'",
+                            app.owner_id
+                        )));
+                    }
+                    let is_newer = match best_app_by_owner.get(&app.owner_id) {
+                        None => true,
+                        Some(current) => {
+                            compare_key_versions(
+                                &app.public_key_version,
+                                &current.public_key_version,
+                            ) == std::cmp::Ordering::Greater
+                        }
+                    };
+                    if is_newer {
+                        best_app_by_owner.insert(app.owner_id.clone(), app);
+                    }
+                }
             }
         }
 
@@ -109,7 +154,21 @@ impl ChatCore {
 
         let ckey = self.generate_conversation_key()?;
         let participant_keys = self.encrypt_conversation_key_for_recipients(&ckey, &recipients)?;
-        Ok((ckey, participant_keys))
+        let connected_app_conversation_keys = if best_app_by_owner.is_empty() {
+            Vec::new()
+        } else {
+            let mut app_recipients: Vec<RecipientInput> = best_app_by_owner
+                .values()
+                .map(|app| RecipientInput {
+                    user_id: app.owner_id.clone(),
+                    public_key: app.public_key.clone(),
+                    key_version: app.public_key_version.clone(),
+                })
+                .collect();
+            app_recipients.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+            self.encrypt_conversation_key_for_recipients(&ckey, &app_recipients)?
+        };
+        Ok((ckey, participant_keys, connected_app_conversation_keys))
     }
 
     /// Derive the canonical id for a one-to-one conversation.
@@ -241,7 +300,9 @@ impl ChatCore {
             Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
             None => Self::derive_one_to_one_conversation_id(&public_keys)?,
         };
-        let (ckey, participant_keys) = self.build_participant_keys(&public_keys)?;
+        let include_connected_apps = is_non_self_one_to_one(&conversation_id);
+        let (ckey, participant_keys, connected_app_conversation_keys) =
+            self.build_participant_keys(&public_keys, include_connected_apps)?;
         let signature = self.sign_key_change(
             &signing_key_version,
             &sender_id,
@@ -249,6 +310,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
+            &connected_app_conversation_keys,
             self.send_version(),
         )?;
         self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
@@ -257,6 +319,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![signature],
             encrypted_title: None,
             encrypted_description: None,
@@ -265,10 +328,10 @@ impl ChatCore {
 
     /// Sign the change to the conversation key `ckey` at
     /// `conversation_key_version`: a `ConversationKeyChangeEvent` carrying
-    /// the per-participant encrypted keys, the event the API persists and
-    /// relays. Its signed payload covers the plaintext key, which recipients
-    /// decrypt from their participant key. It signs at
-    /// [`Self::key_change_signature_version`] under `send_version`.
+    /// the per-participant encrypted keys and any connected-app owner keys,
+    /// the event the API persists and relays. Its signed payload covers the
+    /// plaintext key, which recipients decrypt from their participant key.
+    /// It signs at [`Self::key_change_signature_version`] under `send_version`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sign_key_change(
         &self,
@@ -278,22 +341,32 @@ impl ChatCore {
         conversation_key_version: &str,
         ckey: &XChatConversationKey,
         participant_keys: &[ConversationParticipantKey],
+        third_party_app_keys: &[ConversationParticipantKey],
         send_version: crate::pipeline::SendVersion,
     ) -> Result<crate::signatures::ActionSignature, SdkError> {
-        let participant_keys = participant_keys
-            .iter()
-            .map(|pk| crate::thrift::event::ConversationParticipantKey {
-                user_id: Some(pk.user_id.clone()),
-                encrypted_conversation_key: Some(pk.encrypted_conversation_key.clone()),
-                public_key_version: Some(pk.public_key_version.clone()),
-            })
-            .collect();
+        let to_thrift =
+            |keys: &[ConversationParticipantKey]| -> Vec<crate::thrift::event::ConversationParticipantKey> {
+                keys.iter()
+                    .map(|pk| crate::thrift::event::ConversationParticipantKey {
+                        user_id: Some(pk.user_id.clone()),
+                        encrypted_conversation_key: Some(pk.encrypted_conversation_key.clone()),
+                        public_key_version: Some(pk.public_key_version.clone()),
+                    })
+                    .collect()
+            };
+        let participant_keys = to_thrift(participant_keys);
+        let third_party_app_keys = if third_party_app_keys.is_empty() {
+            None
+        } else {
+            Some(to_thrift(third_party_app_keys))
+        };
         let detail = crate::thrift::event::MessageEventDetail::ConversationKeyChangeEvent(
             crate::thrift::event::ConversationKeyChangeEvent {
                 conversation_key_version: Some(conversation_key_version.to_string()),
                 conversation_participant_keys: Some(participant_keys),
                 ratchet_tree_change: None,
                 for_key_rotation: Some(false),
+                third_party_app_keys,
             },
         );
         let signature_version = self.key_change_signature_version(conversation_id, send_version);
@@ -427,7 +500,8 @@ impl ChatCore {
         crate::pipeline::validate_user_ids("member_ids", &params.member_ids)?;
         crate::pipeline::validate_user_ids("admin_ids", &params.admin_ids)?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupCreate(params))?;
-        let (ckey, participant_keys) = self.build_participant_keys(&public_keys)?;
+        let (ckey, participant_keys, connected_app_conversation_keys) =
+            self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
             .transpose()?;
@@ -442,6 +516,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
+            &connected_app_conversation_keys,
             send_version,
         )?;
         let create_sig = self.sign_action_event_at(
@@ -469,6 +544,7 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![ckce_sig, create_sig],
             encrypted_title,
             encrypted_description: None,
@@ -536,7 +612,8 @@ impl ChatCore {
             &params.current_pending_member_ids,
         )?;
         let public_keys = self.key_change_public_keys(KeyChangeCall::GroupMembersChange(params))?;
-        let (ckey, participant_keys) = self.build_participant_keys(&public_keys)?;
+        let (ckey, participant_keys, connected_app_conversation_keys) =
+            self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = current_title
             .map(|title| group_actions::encrypt_group_metadata(&ckey, title))
             .transpose()?;
@@ -554,6 +631,7 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
+            &connected_app_conversation_keys,
             send_version,
         )?;
         // A description is first part of the member-add payload at version
@@ -589,9 +667,26 @@ impl ChatCore {
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
+            connected_app_conversation_keys,
             action_signatures: vec![ckce_sig, member_add_sig],
             encrypted_title,
             encrypted_description,
         })
     }
+}
+
+pub(super) fn compare_key_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        (Ok(av), Ok(bv)) => av.cmp(&bv),
+        _ => a.cmp(b),
+    }
+}
+
+/// Whether a canonical conversation id names a non-self one-to-one
+/// conversation (`<userA>:<userB>` with two distinct numeric user ids).
+fn is_non_self_one_to_one(canonical_conversation_id: &str) -> bool {
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    canonical_conversation_id
+        .split_once(':')
+        .is_some_and(|(a, b)| a != b && is_digits(a) && is_digits(b))
 }

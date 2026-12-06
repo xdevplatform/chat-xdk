@@ -217,8 +217,11 @@ const group = await chat.prepareGroupCreateAsync({
 - A lookup that did not bring a key is not repeated for a minute, so a user
   without keys does not cost a request with every batch.
 
-With `publicKeys` omitted, a prepare call encrypts to the stored keys of the
-members its params name, and throws when one of them has none:
+With `publicKeys` omitted, a prepare call uses the stored keys of the members
+its params name (and for non-self 1:1 key changes includes any connected apps
+in `connectedAppConversationKeys`; groups and self-DMs omit them — see
+[Connected apps](../../../docs/API.md#connected-apps)), and throws when a
+member has none:
 
 | Call | Members it reads keys for |
 |---|---|

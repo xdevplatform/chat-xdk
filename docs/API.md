@@ -470,8 +470,9 @@ interface PreparedConversationChange {
   conversationId: string;           // derived (one-to-one) or the id you passed
   conversationKey: Uint8Array;      // raw 32-byte key — store locally
   conversationKeyVersion: string;   // timestamp-based version
-  conversationParticipantKeys: ConversationParticipantKey[];  // ready to POST
-  actionSignatures: ActionSignature[];                      // ready to POST
+  conversationParticipantKeys: ConversationParticipantKey[];    // ready to POST
+  connectedAppConversationKeys?: ConversationParticipantKey[];  // connected-app owner copies (non-self 1:1s only)
+  actionSignatures: ActionSignature[];                          // ready to POST
 }
 ```
 
@@ -482,6 +483,7 @@ interface PreparedConversationChange {
     "conversation_key": b"...",              # raw 32 bytes
     "conversation_key_version": "171000...", # timestamp string
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
+    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present in non-self 1:1s when a participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
 }
 ```
@@ -503,6 +505,9 @@ const result = chat.prepareConversationKeyChange({ publicKeys });
 await api.post(`/2/chat/conversations/${result.conversationId.replaceAll(":", "-")}/keys`, {
   conversation_key_version: result.conversationKeyVersion,
   conversation_participant_keys: result.conversationParticipantKeys,
+  ...(result.connectedAppConversationKeys?.length
+    ? { connected_app_conversation_keys: result.connectedAppConversationKeys }
+    : {}),
   action_signatures: result.actionSignatures,
 });
 
@@ -1976,6 +1981,62 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 
 #### Shared types
 
+**ConnectedApp** — one entry of a user's `connected_apps` array returned by
+`GET /2/users/{id}/public_keys`. Pass the X API response to the SDK as usual
+(`resolvePublicKeys`, `addPublicKeys`, `SigningKeyEntry`, or `PublicKeyInput`;
+JS accepts both `snake_case` and `camelCase`). The SDK preserves each user's
+connected apps and verifies their keys and signatures for you.
+
+When you prepare a **non-self 1:1** key change
+(`prepare_conversation_key_change`), the SDK includes any eligible connected
+apps in `PreparedConversationChange.connected_app_conversation_keys` (JS/Java:
+`connectedAppConversationKeys`, Go/.NET: `ConnectedAppConversationKeys`) —
+forward that field as `connected_app_conversation_keys` on
+`POST /2/chat/conversations/{id}/keys` when present. Group conversations
+(`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, and group `prepare_conversation_key_change`)
+and self-DMs (`user:user`) never include connected apps. When a
+`PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
+SDK uses any connected apps already stored for that user; passing an explicit
+empty list (`[]`) opts out. On decrypt, messages and read receipts sent by a
+connected app are verified automatically. See [Connected apps](#connected-apps)
+for an end-to-end walkthrough, and [`docs/CRYPTO.md`](CRYPTO.md) for wire
+details:
+```typescript
+// JS
+interface ConnectedApp {
+  client_app_id?: string | number | null;
+  owner_id?: string | number | null;
+  public_key?: string | null;
+  public_key_version?: string | number | null;
+  signing_public_key?: string | null;
+  identity_public_key_signature?: string | null;
+  // camelCase aliases are also accepted: clientAppId, ownerId, publicKey,
+  // publicKeyVersion, signingPublicKey, identityPublicKeySignature
+}
+```
+
+**ConnectedAppSender** — optional `connected_app` (`connectedApp` in JS/Java,
+`ConnectedApp` in Go/.NET) on the six message encrypt params
+(`EncryptMessageParams`, `EncryptForwardParams`, `EncryptReplyParams`,
+`EncryptReactionParams`, `EncryptEditParams`) and `MarkConversationReadParams`.
+Pass it when a connected app (initialized with the app owner's own identity)
+sends a message or read receipt on behalf of another user (such as a business
+account in a 1:1):
+```typescript
+// JS
+interface ConnectedAppSender {
+  clientAppId: string;   // client application ID on the caller's token
+  senderId: string;      // user ID of the account acted for
+  ownerId?: string;      // app owner user ID; defaults to setIdentity().userId
+}
+```
+The SDK attributes the message or read receipt to `senderId`, signs it with the
+app owner's identity, and (for `prepare_mark_conversation_read`) returns the
+app signature on `PreparedAction`'s `actionSignatures` ready to forward to
+`POST /2/chat/conversations/{id}/read`. Key-change prepares
+(`prepare_conversation_key_change*`) do not take `connected_app`.
+
 **SigningKeyEntry** — used by both methods. Every field maps directly to one
 entry of the X API public keys response, so you can pass the API data through
 unchanged:
@@ -1987,6 +2048,9 @@ interface SigningKeyEntry {
   publicKey: string;                  // base64 signing public key ("signing_public_key")
   identityPublicKey: string;          // base64 identity public key ("public_key")
   identityPublicKeySignature: string; // base64 raw r||s binding signature ("identity_public_key_signature")
+  connectedApps?: ConnectedApp[] | null;         // optional; API spelling `connected_apps` also accepted
+  connectedAppsVersion?: string | null;          // optional; API spelling `connected_apps_version` also accepted
+  connectedAppsBindingSignature?: string | null; // optional; API spelling `connected_apps_binding_signature` also accepted
 }
 ```
 ```python
@@ -1997,19 +2061,23 @@ interface SigningKeyEntry {
   "public_key": "BASE64...",                    # signing public key
   "identity_public_key": "BASE64...",
   "identity_public_key_signature": "BASE64...",
+  # optional: "connected_apps": [...], "connected_apps_version": "...",
+  #           "connected_apps_binding_signature": "..."
 }
 ```
 
 The SDK verifies each entry's identity binding (`identityPublicKeySignature`)
-before trusting it for signature verification, so all fields are required.
-In Rust, `SigningKeyEntry::new` takes them in the order above.
+before trusting it for signature verification, so all five core fields are
+required. In Rust, `SigningKeyEntry::new` takes them in the order above, with
+`.with_connected_apps(...)` for connected apps.
 
 **PublicKeyRecord** — one element of the `data` array that
 `GET /2/users/{id}/public_keys` returns. `add_public_keys` takes each user's
 records by user id, and a public-keys hook returns them the same way, so the
-API's response passes through unchanged. The SDK reads four fields, under
-the API's snake_case names or their camelCase forms, takes the version as a
-string or a number, and ignores every other field:
+API's response passes through unchanged. The SDK reads the key fields and
+optional `connected_apps` metadata under the API's snake_case names or their
+camelCase forms, takes versions/ids as strings or numbers, and ignores every
+other field:
 ```typescript
 // JS
 interface PublicKeyRecord {
@@ -2017,6 +2085,9 @@ interface PublicKeyRecord {
   public_key?: string | null;                     // base64 identity public key
   signing_public_key?: string | null;             // base64 signing public key
   identity_public_key_signature?: string | null;  // base64 binding signature
+  connected_apps?: ConnectedApp[] | null;         // connected third-party apps
+  connected_apps_version?: string | number | null;
+  connected_apps_binding_signature?: string | null;
   [field: string]: any;                           // camelCase forms and other fields
 }
 type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
@@ -2025,13 +2096,14 @@ type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<Publi
 ```python
 # Python: records by user id
 {"123": [{"public_key_version": "1", "public_key": "BASE64...",
-          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64..."}]}
+          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64...",
+          "connected_apps": [...]}]}
 ```
-Rust, Go, .NET and the JVM have a `PublicKeyRecord` type with those four
-fields (`PublicKeyRecord::new` in Rust takes them in the order above); in
-Go, .NET and on the JVM it unmarshals from the API's JSON. One record
-becomes one stored signing-key entry: the SDK checks its identity binding
-before it verifies with it or encrypts to it.
+Rust, Go, .NET, JVM, and Ruby have a `PublicKeyRecord` type with these fields
+(`PublicKeyRecord::new` in Rust takes the four core fields in the order above,
+with `.with_connected_apps(...)`); in Go, .NET, and on the JVM it unmarshals
+from the API's JSON. One record becomes one stored entry (with its `connected_apps` preserved): the
+SDK verifies each user's and connected app's keys for you.
 
 **MissingSigningKey** — an entry of a batch result's `missing_signing_keys`:
 the `user_id` of an event's sender and the `public_key_version` its
@@ -2074,6 +2146,7 @@ idiom): `conversation_id` and `text`. Everything else is an optional override:
   JVM/.NET) from `prepare_conversation_key_change()` /
   `decrypt_conversation_key()`.
 - `entities`, `attachments`, `quick_reply`, `ctas`, `should_notify` (defaults to true), `ttl_msec`.
+- `connected_app` (`ConnectedAppSender`) — sign with the app owner's key on behalf of `connected_app.sender_id` (available on all six message encrypt calls and `prepare_mark_conversation_read`).
 
 An omitted value and its explicit equivalent produce byte-identical signed
 output for the same logical inputs (Rust: `params.with_identity(…)` /
@@ -2372,7 +2445,28 @@ a `PreparedAction` shaped as for deletes, whose entry's
 signature covers the read point and its time, so a recipient's
 `decrypt_event` returns a signed receipt as a `ReadReceipt` event with
 `verified` set, `seen_until_sequence_id`, and `seen_at_msec`. The identity overrides
-and the canonical one-to-one id work as for deletes.
+and the canonical one-to-one id work as for deletes; pass `connected_app` when
+sending the receipt as a connected app on another user's behalf.
+
+**Sending as a connected app** — initialize `Chat` with the app owner's own
+identity and pass `connected_app` (`connectedApp` in JS/Java, `ConnectedApp` in
+Go/.NET) on any message encrypt call or `prepare_mark_conversation_read`. See
+[Connected apps](#connected-apps) for the full end-to-end walkthrough.
+
+```typescript
+// JS: app owner sends a message and read receipt on behalf of businessUserId
+const payload = chat.encryptMessage({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  text: "Your order has shipped!",
+  connectedApp: { clientAppId, senderId: businessUserId },
+});
+
+const readAction = chat.prepareMarkConversationRead({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  seenUntilSequenceId: lastSequenceId,
+  connectedApp: { clientAppId, senderId: businessUserId },
+});
+```
 
 **Action signatures.** Every prepare method returns its signed actions in
 the shape a request's `action_signatures` carries them, so they serialize
@@ -2530,6 +2624,149 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
     Text = "look at this",
 });
 ```
+
+### Connected apps
+
+A connected app lets a business manage its 1:1 X Chat conversations (such as
+customer support) through a third-party platform without sharing the business's
+private keys. Once the business authorizes the app via OAuth with DM access,
+X automatically includes the app in `GET /2/users/{id}/public_keys`. Pass that
+response straight to the SDK as usual — the SDK verifies the app's keys and
+signatures for you.
+
+Only **non-self 1:1** conversations include connected apps; group conversations
+and self-DMs never do.
+
+#### 1. Set up the connected app's identity (once on the app's server)
+
+The connected app uses a single `Chat` session with the **app owner's** own X
+Chat keys and identity (no business private keys are ever loaded or shared).
+Give it a `resolvePublicKeys` hook backed by `GET /2/users/{id}/public_keys` so
+the SDK can fetch any user's public keys — and their `connected_apps` — on
+demand:
+
+```typescript
+import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
+
+async function fetchPublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
+  const records: PublicKeyRecords = {};
+  for (const userId of userIds) {
+    const res = await xApi.get(`/2/users/${userId}/public_keys`);
+    if (res.data?.length) records[userId] = res.data;
+  }
+  return records;
+}
+
+const appChat = await createChat({ resolvePublicKeys: fetchPublicKeys });
+appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+appChat.setIdentity({ userId: appOwnerId, signingKeyVersion: appOwnerKeyVersion });
+```
+
+#### 2. Starting or rotating a 1:1 conversation (any client)
+
+When a customer or the business starts a 1:1 conversation (or rotates its key)
+with `prepareConversationKeyChangeAsync`, the SDK checks both participants'
+public-keys records and automatically includes any connected apps in
+`connectedAppConversationKeys`. Forward it on
+`POST /2/chat/conversations/{id}/keys` whenever it is non-empty:
+
+```typescript
+const prep = await customerChat.prepareConversationKeyChangeAsync({
+  conversationId: `${customerId}:${businessId}`,
+});
+
+await xApi.post(`/2/chat/conversations/${prep.conversationId.replaceAll(":", "-")}/keys`, {
+  conversation_key_version: prep.conversationKeyVersion,
+  conversation_participant_keys: prep.conversationParticipantKeys,
+  ...(prep.connectedAppConversationKeys?.length
+    ? { connected_app_conversation_keys: prep.connectedAppConversationKeys }
+    : {}),
+  action_signatures: prep.actionSignatures,
+});
+```
+
+(If you use `prepareGroupCreate*`, `prepareGroupMembersChange*`,
+`prepareGroupMembersRemove*`, a group key change, or a self-DM,
+`connectedAppConversationKeys` is omitted automatically.)
+
+#### 3. Read the business's 1:1 messages in the connected app
+
+Call `GET /2/chat/conversations/{id}/events` with the business's OAuth token
+and pass the returned events (including `meta.conversation_key_events`) straight
+into `decryptEventsAsync` on `appChat`. The connected app decrypts the
+conversation with its own identity — no special parameters are needed:
+
+```typescript
+const page = await xApiAsBusiness.get(
+  `/2/chat/conversations/${customerId}-${businessId}/events`,
+);
+const events = [
+  ...(page.meta?.conversation_key_events ?? []),
+  ...(page.data ?? []).map((e) => e.encoded_event),
+];
+
+const { events: decrypted } = await appChat.decryptEventsAsync({ events });
+for (const ev of decrypted) {
+  if (ev.type === "message") {
+    console.log(ev.senderId, ev.content?.text);
+  }
+}
+```
+
+#### 4. Send a message or read receipt as the business
+
+Pass `connectedApp: { clientAppId, senderId: businessId }` on any message
+encrypt call (`encryptMessage`, `encryptReply`, `encryptForward`,
+`encryptAddReaction`, `encryptRemoveReaction`, `encryptEdit`) or on
+`prepareMarkConversationRead`, then send the result to the X API with the
+business's OAuth token:
+
+```typescript
+const conversationId = `${customerId}:${businessId}`;
+const restId = `${customerId}-${businessId}`;
+
+// Reply to the customer on behalf of the business
+const payload = appChat.encryptMessage({
+  conversationId,
+  text: "Your order has shipped!",
+  connectedApp: { clientAppId, senderId: businessId },
+});
+
+await xApiAsBusiness.post(`/2/chat/conversations/${restId}/messages`, {
+  message_id: payload.messageId,
+  encoded_message_create_event: payload.encodedMessageCreateEvent,
+  encoded_message_event_signature: payload.encodedMessageEventSignature,
+  xdk_version: payload.xdkVersion,
+});
+
+// Mark the conversation read on behalf of the business
+const readAction = appChat.prepareMarkConversationRead({
+  conversationId,
+  seenUntilSequenceId: lastSequenceId,
+  connectedApp: { clientAppId, senderId: businessId },
+});
+
+await xApiAsBusiness.post(`/2/chat/conversations/${restId}/read`, {
+  action_signatures: readAction.actionSignatures,
+});
+```
+
+#### 5. Recipients decrypt and verify with no extra code
+
+On the customer's (or business's) side, call `decryptEventsAsync` or
+`decryptEvent` as usual. As long as the SDK has the business's public-keys
+record (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK
+verifies the connected app's signature automatically:
+
+```typescript
+const event = customerChat.decryptEvent({ eventB64 });
+// event.type === "message"
+// event.verified === true
+// event.senderId === businessId
+// event.content?.text === "Your order has shipped!"
+```
+
+For protocol and wire details, see [`docs/CRYPTO.md`](CRYPTO.md).
 
 ### Files (Media)
 
@@ -3983,6 +4220,7 @@ interface KeyChangeEvent {
   conversationKeyVersion: string;
   verified: boolean;
   conversationParticipantKeys: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];
 }
 
 // The same type a prepared change carries in conversationParticipantKeys.

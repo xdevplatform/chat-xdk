@@ -156,23 +156,88 @@ public final class Types {
         public MessageEventSignature messageEventSignature = new MessageEventSignature();
     }
 
-    /** The signature of an {@link ActionSignature}. */
-    public static final class MessageEventSignature {
+    /**
+     * Third-party app signature on a {@link MessageEventSignature} prepared with
+     * {@link ConnectedAppSender}.
+     */
+    public static final class ConnectedAppSignature {
+        /** Client application ID of the connected app. */
+        @JsonProperty("client_app_id")
+        public String clientAppId = "";
+
+        /** User ID of the account that owns the connected app. */
+        @JsonProperty("owner_id")
+        public String ownerId = "";
+
         /** Base64-encoded raw r||s signature over the action payload. */
         @JsonProperty("signature")
         public String signature = "";
+
+        /** Version of the app owner's signing public key used. */
+        @JsonProperty("public_key_version")
+        public String publicKeyVersion = "";
 
         /** Signature scheme version. */
         @JsonProperty("signature_version")
         public String signatureVersion = "";
 
-        /** Version of the signing public key used. */
+        /** The app owner's base64 signing public key, as {@link Chat#getPublicKeys} returns it. */
+        @JsonProperty("signing_public_key")
+        public String signingPublicKey = "";
+    }
+
+    /**
+     * Connected-app signing context for sending a message or read receipt on behalf of
+     * {@link #senderId} using this chat's app-owner signing key.
+     */
+    public static final class ConnectedAppSender {
+        /** Client application ID of the connected app. */
+        @JsonProperty("client_app_id")
+        public final String clientAppId;
+
+        /** User ID of the account acted for (e.g. a business account in a 1:1). */
+        @JsonProperty("sender_id")
+        public final String senderId;
+
+        /** User ID of the app owner; resolves from the session identity when null. */
+        @JsonProperty("owner_id")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String ownerId;
+
+        /**
+         * Create a connected-app sender for {@code clientAppId} acting as {@code senderId}.
+         *
+         * @param clientAppId Client application ID of the connected app.
+         * @param senderId User ID of the account acted for.
+         */
+        public ConnectedAppSender(String clientAppId, String senderId) {
+            this.clientAppId = clientAppId;
+            this.senderId = senderId;
+        }
+    }
+
+    /** The signature of an {@link ActionSignature}. */
+    public static final class MessageEventSignature {
+        /** Base64-encoded raw r||s signature over the action payload (empty when {@link #connectedAppSignature} is set). */
+        @JsonProperty("signature")
+        public String signature = "";
+
+        /** Signature scheme version (empty when {@link #connectedAppSignature} is set). */
+        @JsonProperty("signature_version")
+        public String signatureVersion = "";
+
+        /** Version of the signing public key used (empty when {@link #connectedAppSignature} is set). */
         @JsonProperty("public_key_version")
         public String publicKeyVersion = "";
 
         /** The signer's base64 signing public key, as {@link Chat#getPublicKeys} returns it. */
         @JsonProperty("signing_public_key")
         public String signingPublicKey = "";
+
+        /** Set instead of the direct fields when signing as a connected app. */
+        @JsonProperty("connected_app_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public ConnectedAppSignature connectedAppSignature;
     }
 
     /**
@@ -209,6 +274,59 @@ public final class Types {
     }
 
     /**
+     * One connected-app entry from {@code GET /2/users/{id}/public_keys}
+     * ({@code connected_apps}).
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static final class ConnectedApp {
+        /** The connected app's client application id ({@code client_app_id}). */
+        @JsonProperty("client_app_id")
+        public String clientAppId = "";
+
+        /** The user id of the account that owns the connected app ({@code owner_id}). */
+        @JsonProperty("owner_id")
+        public String ownerId = "";
+
+        /** The app owner's base64 identity public key ({@code public_key}). */
+        @JsonProperty("public_key")
+        public String publicKey = "";
+
+        /** The version of the app owner's public key ({@code public_key_version}). */
+        @JsonProperty("public_key_version")
+        public String publicKeyVersion = "";
+
+        /** The app owner's base64 signing public key ({@code signing_public_key}). */
+        @JsonProperty("signing_public_key")
+        public String signingPublicKey = "";
+
+        /**
+         * Base64-encoded signature of the signing key over the identity key
+         * ({@code identity_public_key_signature}).
+         */
+        @JsonProperty("identity_public_key_signature")
+        public String identityPublicKeySignature = "";
+
+        /** An empty connected app entry, for a JSON mapper to fill. */
+        public ConnectedApp() {}
+
+        /** One connected app entry from the X API public keys response. */
+        public ConnectedApp(
+                String clientAppId,
+                String ownerId,
+                String publicKey,
+                String publicKeyVersion,
+                String signingPublicKey,
+                String identityPublicKeySignature) {
+            this.clientAppId = clientAppId;
+            this.ownerId = ownerId;
+            this.publicKey = publicKey;
+            this.publicKeyVersion = publicKeyVersion;
+            this.signingPublicKey = signingPublicKey;
+            this.identityPublicKeySignature = identityPublicKeySignature;
+        }
+    }
+
+    /**
      * A signing key entry for {@link Chat#decryptEvent}, {@link Chat#decryptEvents},
      * {@link Chat#setSigningKeys} and {@link Chat#addSigningKeys}.
      */
@@ -236,6 +354,24 @@ public final class Types {
         @JsonProperty("identity_public_key_signature")
         public final String identityPublicKeySignature;
 
+        /** Connected third-party apps authorized for this user. */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
+        /** Version of the {@code connected_apps} list. */
+        @JsonProperty("connected_apps_version")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsVersion;
+
+        /**
+         * List-level binding signature over {@code connected_apps} (store-only; individual apps
+         * are verified via each app's {@code identity_public_key_signature}).
+         */
+        @JsonProperty("connected_apps_binding_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsBindingSignature;
+
         /** A user's signing key, as the X API's public keys response carries it. */
         public SigningKeyEntry(
                 String userId,
@@ -249,6 +385,24 @@ public final class Types {
             this.identityPublicKey = Objects.requireNonNull(identityPublicKey, "identityPublicKey");
             this.identityPublicKeySignature =
                     Objects.requireNonNull(identityPublicKeySignature, "identityPublicKeySignature");
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public SigningKeyEntry withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
+        }
+
+        /** Attach the version of the {@code connected_apps} list. */
+        public SigningKeyEntry withConnectedAppsVersion(String connectedAppsVersion) {
+            this.connectedAppsVersion = connectedAppsVersion;
+            return this;
+        }
+
+        /** Attach the binding signature over the {@code connected_apps} list. */
+        public SigningKeyEntry withConnectedAppsBindingSignature(String connectedAppsBindingSignature) {
+            this.connectedAppsBindingSignature = connectedAppsBindingSignature;
+            return this;
         }
     }
 
@@ -266,11 +420,25 @@ public final class Types {
         @JsonProperty("public_key_version")
         public final String publicKeyVersion;
 
+        /**
+         * Connected third-party apps authorized for this user ({@code connected_apps}).
+         * When {@code null}, prepare calls fall back to connected apps stored for this user.
+         */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
         /** A user's identity key and its version, as the X API returns them. */
         public PublicKeyInput(String userId, String identityPublicKey, String publicKeyVersion) {
             this.userId = Objects.requireNonNull(userId, "userId");
             this.identityPublicKey = Objects.requireNonNull(identityPublicKey, "identityPublicKey");
             this.publicKeyVersion = Objects.requireNonNull(publicKeyVersion, "publicKeyVersion");
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public PublicKeyInput withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
         }
     }
 
@@ -299,6 +467,15 @@ public final class Types {
         /** The conversation key encrypted once per participant. */
         @JsonProperty("conversation_participant_keys")
         public List<ConversationParticipantKey> conversationParticipantKeys = Collections.emptyList();
+
+        /**
+         * The conversation key encrypted once per connected-app owner
+         * ({@code connected_app_conversation_keys}), present when any participant has connected
+         * apps; empty otherwise.
+         */
+        @JsonProperty("connected_app_conversation_keys")
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        public List<ConversationParticipantKey> connectedAppConversationKeys = Collections.emptyList();
 
         /** Action signatures authenticating the change, ready to POST. */
         @JsonProperty("action_signatures")
@@ -554,6 +731,25 @@ public final class Types {
         @JsonProperty("identity_public_key_signature")
         public String identityPublicKeySignature = "";
 
+        /** Connected third-party apps authorized for this user: the API's {@code connected_apps}. */
+        @JsonProperty("connected_apps")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public List<ConnectedApp> connectedApps;
+
+        /** Version of the {@code connected_apps} list: the API's {@code connected_apps_version}. */
+        @JsonProperty("connected_apps_version")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsVersion;
+
+        /**
+         * List-level binding signature over {@code connected_apps}: the API's
+         * {@code connected_apps_binding_signature} (store-only; individual apps are verified via
+         * each app's {@code identity_public_key_signature}).
+         */
+        @JsonProperty("connected_apps_binding_signature")
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public String connectedAppsBindingSignature;
+
         /** An empty record, for a JSON mapper to fill. */
         public PublicKeyRecord() {}
 
@@ -567,6 +763,24 @@ public final class Types {
             this.publicKey = publicKey;
             this.signingPublicKey = signingPublicKey;
             this.identityPublicKeySignature = identityPublicKeySignature;
+        }
+
+        /** Attach connected third-party apps authorized for this user. */
+        public PublicKeyRecord withConnectedApps(List<ConnectedApp> connectedApps) {
+            this.connectedApps = connectedApps;
+            return this;
+        }
+
+        /** Attach the version of the {@code connected_apps} list. */
+        public PublicKeyRecord withConnectedAppsVersion(String connectedAppsVersion) {
+            this.connectedAppsVersion = connectedAppsVersion;
+            return this;
+        }
+
+        /** Attach the binding signature over the {@code connected_apps} list. */
+        public PublicKeyRecord withConnectedAppsBindingSignature(String connectedAppsBindingSignature) {
+            this.connectedAppsBindingSignature = connectedAppsBindingSignature;
+            return this;
         }
     }
 
@@ -1218,6 +1432,9 @@ public final class Types {
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
 
+        /** Sign this message with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
+
         /**
          * Create params with the required fields; all optional fields default to null.
          *
@@ -1280,6 +1497,9 @@ public final class Types {
 
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
+
+        /** Sign this forward with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -1391,6 +1611,9 @@ public final class Types {
         /** Time-to-live for disappearing messages in milliseconds. */
         public Long ttlMsec;
 
+        /** Sign this reply with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
+
         /**
          * Create params with the required fields; all optional fields default to null.
          *
@@ -1450,6 +1673,9 @@ public final class Types {
          * attachment belongs to it.
          */
         public String targetAttachmentId;
+
+        /** Sign this reaction with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -1517,6 +1743,9 @@ public final class Types {
 
         /** Version of the conversation key; resolves from the key cache when null. */
         public String conversationKeyVersion;
+
+        /** Sign this edit with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.
@@ -2129,6 +2358,9 @@ public final class Types {
 
         /** Version of the sender's signing key; resolves from the session identity when null. */
         public String signingKeyVersion;
+
+        /** Sign this read receipt with the app owner's key on behalf of {@link ConnectedAppSender#senderId}. */
+        public ConnectedAppSender connectedApp;
 
         /**
          * Create params with the required fields; all optional fields default to null.

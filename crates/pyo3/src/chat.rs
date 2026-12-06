@@ -774,11 +774,12 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_add_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_add_reaction(&params.to_core())
+            .encrypt_add_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
         Ok(to_py_send_payload(payload))
     }
@@ -795,11 +796,12 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_remove_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_remove_reaction(&params.to_core())
+            .encrypt_remove_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
         Ok(to_py_send_payload(payload))
     }
@@ -1181,7 +1183,7 @@ impl Chat {
     ) -> PyResult<Py<PyAny>> {
         let prepared = self
             .inner
-            .prepare_mark_conversation_read(&params.to_core())
+            .prepare_mark_conversation_read(&params.to_core(py)?)
             .map_err(to_py_err)?;
         prepared_action_to_pydict(py, &prepared)
     }

@@ -4,6 +4,33 @@
 
 ### Added
 
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): support
+  connected apps on public-key records (`connected_apps` on `PublicKeyRecord`,
+  `SigningKeyEntry`, and `PublicKeyInput`), non-self 1:1 conversation keys, and
+  sending as a connected app (see [`docs/API.md#connected-apps`](docs/API.md#connected-apps)):
+  - Preparing a non-self 1:1 conversation-key change
+    (`prepare_conversation_key_change`) automatically includes eligible
+    connected apps and returns `connected_app_conversation_keys`
+    (`connectedAppConversationKeys` in JS/Java, `ConnectedAppConversationKeys`
+    in Go/.NET) on `PreparedConversationChange` and `KeyChangeEvent` to forward
+    on `POST /2/chat/conversations/{id}/keys`. Group prepares
+    (`prepare_group_create`, `prepare_group_members_change`,
+    `prepare_group_members_remove`, group key rotations) and self-DMs omit
+    connected-app copies. Slim `PublicKeyInput` values that omit
+    `connected_apps` fall back to stored public keys while an explicit empty
+    list opts out.
+  - Message encrypt calls (`encrypt_message`, `encrypt_forward`,
+    `encrypt_reply`, `encrypt_add_reaction`, `encrypt_remove_reaction`,
+    `encrypt_edit`) and `prepare_mark_conversation_read` accept an optional
+    `connected_app` (`ConnectedAppSender`: `client_app_id`, `sender_id`,
+    optional `owner_id`) so a connected app can send messages and read receipts
+    on another user's behalf (`prepare_mark_conversation_read` populates
+    `connected_app_signature` / `ConnectedAppSignature` on the returned
+    `ActionSignature`).
+  - Decryption automatically handles connected-app keys and verifies messages
+    and read receipts sent by a connected app against the sender's connected
+    apps. List-level `connected_apps_version` and
+    `connected_apps_binding_signature` are preserved on stored records.
 - Conversation key fetch and sender-only send-problem recovery across Rust,
   JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
   - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`

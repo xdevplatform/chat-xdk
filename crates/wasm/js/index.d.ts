@@ -78,16 +78,47 @@ export interface ActionSignature {
   messageEventSignature: MessageEventSignature;
 }
 
-/** The signature of an ActionSignature. */
-export interface MessageEventSignature {
+/** Third-party app signature on an ActionSignature prepared with `connectedApp`. */
+export interface ConnectedAppSignature {
+  /** Client application ID of the connected app. */
+  clientAppId: string;
+  /** User ID of the account that owns the connected app. */
+  ownerId: string;
   /** Base64 ECDSA signature of the payload. */
   signature: string;
+  /** Version of the app owner's signing public key. */
+  publicKeyVersion: string;
   /** Signature protocol version. */
   signatureVersion: string;
-  /** Version of the signing public key. */
-  publicKeyVersion: string;
-  /** The signer's base64 signing public key, as getPublicKeys returns it. */
+  /** The app owner's base64 signing public key, as getPublicKeys returns it. */
   signingPublicKey: string;
+}
+
+/**
+ * Connected-app signing context for sending a message or read receipt on behalf
+ * of another user (`senderId`) using this chat's app-owner signing key.
+ */
+export interface ConnectedAppSender {
+  /** Client application ID of the connected app. */
+  clientAppId: string;
+  /** User ID of the account acted for (e.g. a business account in a 1:1). */
+  senderId: string;
+  /** User ID of the app owner; resolves from the session identity (`setIdentity`) when omitted. */
+  ownerId?: string | null;
+}
+
+/** The signature of an ActionSignature. */
+export interface MessageEventSignature {
+  /** Base64 ECDSA signature of the payload (empty when `connectedAppSignature` is set). */
+  signature: string;
+  /** Signature protocol version (empty when `connectedAppSignature` is set). */
+  signatureVersion: string;
+  /** Version of the signing public key (empty when `connectedAppSignature` is set). */
+  publicKeyVersion: string;
+  /** The signer's base64 signing public key, as getPublicKeys returns it (empty when `connectedAppSignature` is set). */
+  signingPublicKey: string;
+  /** Set instead of the direct fields when signing as a connected app. */
+  connectedAppSignature?: ConnectedAppSignature | null;
 }
 
 /**
@@ -115,6 +146,40 @@ export interface PreparedGroupMetadataChange {
 }
 
 /**
+ * One connected-app entry from `GET /2/users/{id}/public_keys` (`connected_apps`).
+ *
+ * Accepts either the X API's `snake_case` field names or `camelCase`, and
+ * whole numbers or strings for `client_app_id`, `owner_id`, and
+ * `public_key_version`.
+ */
+export interface ConnectedApp {
+  /** The connected app's client application id (`client_app_id`). */
+  client_app_id?: string | number | null;
+  /** The user id of the account that owns the connected app (`owner_id`). */
+  owner_id?: string | number | null;
+  /** The app owner's identity public key (`public_key`), base64. */
+  public_key?: string | null;
+  /** The version of the app owner's public key (`public_key_version`). */
+  public_key_version?: string | number | null;
+  /** The app owner's signing public key (`signing_public_key`), base64. */
+  signing_public_key?: string | null;
+  /** The signing key's signature over the identity key (`identity_public_key_signature`), base64. */
+  identity_public_key_signature?: string | null;
+  /** `client_app_id` under its camelCase name. */
+  clientAppId?: string | number | null;
+  /** `owner_id` under its camelCase name. */
+  ownerId?: string | number | null;
+  /** `public_key` under its camelCase name. */
+  publicKey?: string | null;
+  /** `public_key_version` under its camelCase name. */
+  publicKeyVersion?: string | number | null;
+  /** `signing_public_key` under its camelCase name. */
+  signingPublicKey?: string | null;
+  /** `identity_public_key_signature` under its camelCase name. */
+  identityPublicKeySignature?: string | null;
+}
+
+/**
  * A signing key entry for decryptEvent and decryptEvents.
  * Pass all known signing keys for all participants; the SDK matches by userId + version.
  */
@@ -129,6 +194,18 @@ export interface SigningKeyEntry {
   identityPublicKey: string;
   /** Base64-encoded raw r||s signature proving the signing key is bound to the identity key. Returned by the X API. */
   identityPublicKeySignature: string;
+  /** Connected third-party apps authorized for this user (`connected_apps`). */
+  connectedApps?: ConnectedApp[] | null;
+  /** `connectedApps` under its X API `snake_case` name. */
+  connected_apps?: ConnectedApp[] | null;
+  /** Version of the `connected_apps` list (`connected_apps_version`). */
+  connectedAppsVersion?: string | null;
+  /** `connectedAppsVersion` under its X API `snake_case` name (store-only). */
+  connected_apps_version?: string | null;
+  /** List-level binding signature over `connected_apps` (`connected_apps_binding_signature`; store-only — individual apps are verified via each app's `identity_public_key_signature`). */
+  connectedAppsBindingSignature?: string | null;
+  /** `connectedAppsBindingSignature` under its X API `snake_case` name (store-only). */
+  connected_apps_binding_signature?: string | null;
 }
 
 /** Map of key version → raw conversation key bytes. */
@@ -430,6 +507,18 @@ export interface PublicKeyRecord {
   signingPublicKey?: string | null;
   /** `identity_public_key_signature` under its camelCase name. */
   identityPublicKeySignature?: string | null;
+  /** Connected third-party apps authorized for this user. */
+  connected_apps?: ConnectedApp[] | null;
+  /** `connected_apps` under its camelCase name. */
+  connectedApps?: ConnectedApp[] | null;
+  /** Version of the `connected_apps` list. */
+  connected_apps_version?: string | number | null;
+  /** `connected_apps_version` under its camelCase name. */
+  connectedAppsVersion?: string | number | null;
+  /** List-level binding signature over `connected_apps` (store-only; individual apps are verified via each app's `identity_public_key_signature`). */
+  connected_apps_binding_signature?: string | null;
+  /** `connected_apps_binding_signature` under its camelCase name (store-only). */
+  connectedAppsBindingSignature?: string | null;
   /** Any other field of the API's record; ignored. */
   [field: string]: any;
 }
@@ -482,6 +571,14 @@ export interface PublicKeyInput {
   identityPublicKey: string;
   /** The key's version, as the X API returns it. */
   publicKeyVersion: string;
+  /**
+   * Connected third-party apps authorized for this user (`connected_apps`).
+   * When omitted, prepare calls use connected apps stored for this user via
+   * `addPublicKeys`, `addSigningKeys`, or `resolvePublicKeys`.
+   */
+  connectedApps?: ConnectedApp[] | null;
+  /** `connectedApps` under its X API `snake_case` name. */
+  connected_apps?: ConnectedApp[] | null;
 }
 
 /**
@@ -504,6 +601,8 @@ export interface PreparedConversationChange {
   conversationKeyVersion: string;
   /** Encrypted keys for each participant: the request's `conversation_participant_keys`, ready to POST to the API. */
   conversationParticipantKeys: ConversationParticipantKey[];
+  /** Encrypted copies of the conversation key for connected-app owners: the request's `connected_app_conversation_keys`, present when any participant has connected apps. */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
   /** Action signatures authenticating the change, ready to POST to the API. */
   actionSignatures: ActionSignature[];
   /**
@@ -654,6 +753,8 @@ export interface EncryptMessageParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this message with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -694,6 +795,8 @@ export interface EncryptForwardParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this forward with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -774,6 +877,8 @@ export interface EncryptReplyParams {
   shouldNotify?: boolean | null;
   /** Optional TTL in milliseconds for disappearing messages. */
   ttlMsec?: number | null;
+  /** Sign this reply with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -811,6 +916,8 @@ export interface EncryptReactionParams {
    * decrypts to check the attachment belongs to it.
    */
   targetAttachmentId?: string | null;
+  /** Sign this reaction with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -854,6 +961,8 @@ export interface EncryptEditParams {
   conversationKey?: Uint8Array | null;
   /** Version of the conversation key used for encryption; resolves from the key cache when omitted. */
   conversationKeyVersion?: string | null;
+  /** Sign this edit with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -894,6 +1003,8 @@ export interface MarkConversationReadParams {
   senderId?: string | null;
   /** Version of the signing key used to sign the read receipt; resolves from the session identity when omitted. */
   signingKeyVersion?: string | null;
+  /** Sign this read receipt with the app owner's key on behalf of `connectedApp.senderId`. */
+  connectedApp?: ConnectedAppSender | null;
 }
 
 /**
@@ -1508,6 +1619,8 @@ export interface Event {
   conversationKeyVersion?: string;
   /** For keyChange events: encrypted conversation keys, one per participant. */
   conversationParticipantKeys?: ConversationParticipantKey[];
+  /** For keyChange events: encrypted conversation keys for connected-app owners, when present. */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
   /** For failure events: why the message failed to deliver. */
   failure?: FailureType;
   /** For rate-limit upsell failures: the account tier whose limit was reached. */

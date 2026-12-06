@@ -106,13 +106,26 @@ pub(super) struct ExtractedKeys {
     highest_versions: HashMap<String, String>,
 }
 
+/// A connected-app key left out of verification because its identity binding
+/// (or its authorizing user's key binding) did not verify.
+struct RejectedConnectedApp {
+    sender_user_id: String,
+    owner_id: String,
+    public_key_version: String,
+    client_app_id: String,
+}
+
 /// The signing keys a decrypt call verifies with.
 pub(super) struct CheckedSigningKeys {
-    /// The entries whose identity binding verifies.
+    /// The entries whose identity binding verifies, with each entry's
+    /// `connected_apps` filtered to apps whose own identity binding verifies.
     pub(super) verified: Vec<SigningKeyEntry>,
     /// The entries left out because theirs does not, by their index among
     /// the keys the call verifies with.
     pub(super) rejected: HashMap<usize, RejectedSigningKey>,
+    /// Connected apps left out because their binding (or their user's binding)
+    /// did not verify.
+    rejected_apps: Vec<RejectedConnectedApp>,
 }
 
 impl CheckedSigningKeys {
@@ -132,12 +145,31 @@ impl CheckedSigningKeys {
     /// Whether the signing key that `event`'s signature names was given and
     /// rejected.
     fn rejected_key_of(&self, event: &MessageEvent) -> bool {
+        let Some(sender_id) = event.sender_id.as_deref() else {
+            return false;
+        };
+        if let Some(app_sig) = event
+            .message_event_signature
+            .as_ref()
+            .and_then(active_third_party_app_signature)
+        {
+            let owner_id = app_sig.owner_user_id.as_deref().unwrap_or("");
+            let version = app_sig.public_key_version.as_deref().unwrap_or("");
+            let client_app_id = app_sig
+                .client_application_id
+                .as_deref()
+                .filter(|s| !s.is_empty());
+            return self.rejected_apps.iter().any(|app| {
+                app.sender_user_id == sender_id
+                    && app.owner_id == owner_id
+                    && app.public_key_version == version
+                    && client_app_id.is_none_or(|cid| app.client_app_id == cid)
+            });
+        }
         let version = signature_key_version(event).unwrap_or("");
-        event.sender_id.as_deref().is_some_and(|sender_id| {
-            self.rejected
-                .values()
-                .any(|key| key.user_id == sender_id && key.public_key_version == version)
-        })
+        self.rejected
+            .values()
+            .any(|key| key.user_id == sender_id && key.public_key_version == version)
     }
 }
 
@@ -319,15 +351,20 @@ impl ChatCore {
         if self.keypair_manager.get_identity_keypair().is_err() {
             return UndecryptableKeyChangeReason::Locked;
         }
-        let entries = key_change
+        let participant_keys = key_change
             .conversation_participant_keys
+            .as_deref()
+            .unwrap_or_default();
+        let app_keys = key_change
+            .third_party_app_keys
             .as_deref()
             .unwrap_or_default();
         // The entries that can be this chat's: its user's, or anyone's when
         // no session identity names the user.
         let user_id = self.session_user_id();
-        let own: Vec<_> = entries
+        let own: Vec<_> = participant_keys
             .iter()
+            .chain(app_keys.iter())
             .filter(|entry| user_id.is_none() || entry.user_id == user_id)
             .collect();
         if own.is_empty() {
@@ -358,8 +395,9 @@ impl ChatCore {
         let mut checked = CheckedSigningKeys {
             verified: Vec::new(),
             rejected: HashMap::new(),
+            rejected_apps: Vec::new(),
         };
-        for (index, key) in self
+        for (index, mut key) in self
             .resolve_signing_keys(signing_keys)
             .into_iter()
             .enumerate()
@@ -372,8 +410,36 @@ impl ChatCore {
                 )
                 .unwrap_or(false);
             if bound {
+                if let Some(apps) = key.connected_apps.take() {
+                    let mut verified_apps = Vec::new();
+                    for app in apps {
+                        if self.connected_app_binding_valid(&app) {
+                            verified_apps.push(app);
+                        } else {
+                            checked.rejected_apps.push(RejectedConnectedApp {
+                                sender_user_id: key.user_id.clone(),
+                                owner_id: app.owner_id,
+                                public_key_version: app.public_key_version,
+                                client_app_id: app.client_app_id,
+                            });
+                        }
+                    }
+                    if !verified_apps.is_empty() {
+                        key.connected_apps = Some(verified_apps);
+                    }
+                }
                 checked.verified.push(key);
             } else {
+                if let Some(apps) = key.connected_apps {
+                    for app in apps {
+                        checked.rejected_apps.push(RejectedConnectedApp {
+                            sender_user_id: key.user_id.clone(),
+                            owner_id: app.owner_id,
+                            public_key_version: app.public_key_version,
+                            client_app_id: app.client_app_id,
+                        });
+                    }
+                }
                 checked.rejected.insert(
                     index,
                     RejectedSigningKey {
@@ -675,10 +741,14 @@ impl ChatCore {
         kce: &crate::thrift::event::ConversationKeyChangeEvent,
     ) -> Option<XChatConversationKey> {
         let identity = self.keypair_manager.get_identity_keypair().ok()?;
-        let participant_keys = kce.conversation_participant_keys.as_ref()?;
+        let participant_keys = kce
+            .conversation_participant_keys
+            .as_deref()
+            .unwrap_or_default();
+        let app_keys = kce.third_party_app_keys.as_deref().unwrap_or_default();
         let my_key_version = self.keypair_manager.get_key_version();
 
-        for pk in participant_keys {
+        for pk in participant_keys.iter().chain(app_keys.iter()) {
             // Skip entries targeting a different key version when ours is known.
             if let Some(ref my_ver) = my_key_version {
                 if let Some(ref pk_ver) = pk.public_key_version {
@@ -1111,10 +1181,11 @@ impl ChatCore {
 
         let event = match detail {
             MessageEventDetail::ConversationKeyChangeEvent(key_change) => {
-                let participant_keys: Vec<ConversationParticipantKey> = key_change
-                    .conversation_participant_keys
-                    .as_ref()
-                    .map(|keys| {
+                let to_keys = |keys: Option<
+                    &Vec<crate::thrift::event::ConversationParticipantKey>,
+                >|
+                 -> Vec<ConversationParticipantKey> {
+                    keys.map(|keys| {
                         keys.iter()
                             .filter_map(|pk| {
                                 Some(ConversationParticipantKey {
@@ -1130,7 +1201,11 @@ impl ChatCore {
                             })
                             .collect()
                     })
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                };
+                let participant_keys = to_keys(key_change.conversation_participant_keys.as_ref());
+                let connected_app_conversation_keys =
+                    to_keys(key_change.third_party_app_keys.as_ref());
 
                 // CKCE v6+ signs the plaintext conversation key. Prefer the
                 // caller-supplied key map; otherwise self-decrypt it from this
@@ -1183,6 +1258,7 @@ impl ChatCore {
                         .unwrap_or_default(),
                     verified,
                     conversation_participant_keys: participant_keys,
+                    connected_app_conversation_keys,
                 })
             }
             MessageEventDetail::MessageTypingEvent(_) => Event::Typing(TypingEvent { meta }),

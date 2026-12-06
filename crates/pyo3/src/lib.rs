@@ -257,6 +257,17 @@ fn ctas_field(py: Python<'_>, value: &Option<Py<PyAny>>) -> PyResult<Option<Vec<
         .transpose()
 }
 
+/// Convert a connected-app sender dict into [`chat_xdk_core::ConnectedAppSender`].
+fn connected_app_field(
+    py: Python<'_>,
+    value: &Option<Py<PyAny>>,
+) -> PyResult<Option<chat_xdk_core::ConnectedAppSender>> {
+    value
+        .as_ref()
+        .map(|value| json_field(py, value, "connected_app"))
+        .transpose()
+}
+
 /// Convert an optional list of signing-key dicts through the core type, so
 /// an entry missing a field is an error rather than dropped (which would
 /// weaken signature verification).

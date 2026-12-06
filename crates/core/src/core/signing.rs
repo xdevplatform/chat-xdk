@@ -183,6 +183,33 @@ impl ChatCore {
             ckey_b64.as_deref().map(String::as_str),
         )
     }
+
+    /// Sign `detail` on behalf of `sender_id` using a connected app owner's
+    /// signing key, at [`Self::action_signature_version`] of `legacy`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sign_connected_app_action_event(
+        &self,
+        client_app_id: &str,
+        owner_id: &str,
+        public_key_version: &str,
+        sender_id: &str,
+        conversation_id: &str,
+        legacy: i32,
+        detail: crate::thrift::event::MessageEventDetail,
+    ) -> Result<crate::signatures::ActionSignature, SdkError> {
+        let signing_key = self.get_signing_private_key()?;
+        crate::signatures::sign_event_as_connected_app(
+            &signing_key,
+            public_key_version,
+            client_app_id,
+            owner_id,
+            &Self::generate_message_id(),
+            sender_id,
+            conversation_id,
+            self.action_signature_version(legacy),
+            detail,
+        )
+    }
 }
 
 /// The signature version of a signed action under `send_version`: `legacy`,
