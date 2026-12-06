@@ -1,0 +1,28 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+$LOAD_PATH.unshift File.expand_path("../lib", __dir__)
+require "bot"
+
+def env!(name)
+  val = ENV[name]
+  abort "Missing required environment variable: #{name}" if val.nil? || val.empty?
+  val
+end
+
+api = ChatBot::XApi.new(access_token: env!("X_ACCESS_TOKEN"))
+bot = ChatBot::Bot.new(
+  api: api,
+  user_id: env!("X_USER_ID"),
+  private_keys_b64: env!("X_PRIVATE_KEYS_B64"),
+  signing_key_version: ENV.fetch("X_SIGNING_KEY_VERSION", "1")
+)
+
+interval = Float(ENV.fetch("POLL_INTERVAL_SECONDS", "5"))
+trap("INT") { bot.close; exit 0 }
+trap("TERM") { bot.close; exit 0 }
+
+loop do
+  bot.poll_once
+  sleep interval
+end

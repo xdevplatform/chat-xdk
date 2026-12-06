@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -47,7 +48,7 @@ class KeyChangeSignerTest {
         out.write(data.length >> 16);
         out.write(data.length >> 8);
         out.write(data.length);
-        out.writeBytes(data);
+        writeBytes(out, data);
     }
 
     /** A Thrift struct field: its id, then the struct as already serialized. */
@@ -55,14 +56,14 @@ class KeyChangeSignerTest {
         out.write(12);
         out.write(id >> 8);
         out.write(id);
-        out.writeBytes(struct);
+        writeBytes(out, struct);
     }
 
     /** The event as delivered: {@code eventB64} with the sequence id the server assigns, prepended as Thrift string field 1. */
     private static String delivered(String eventB64, String sequenceId) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         writeString(out, 1, sequenceId);
-        out.writeBytes(Base64.getDecoder().decode(eventB64));
+        writeBytes(out, Base64.getDecoder().decode(eventB64));
         return Base64.getEncoder().encodeToString(out.toByteArray());
     }
 
@@ -193,8 +194,8 @@ class KeyChangeSignerTest {
         final List<String> events;
 
         Page() throws Exception {
-            change = new KeyChange(admin, List.of(admin, member, bot), GROUP);
-            events = List.of(change.eventB64, sentMessage(member, GROUP, change, "hello group"));
+            change = new KeyChange(admin, listOf(admin, member, bot), GROUP);
+            events = listOf(change.eventB64, sentMessage(member, GROUP, change, "hello group"));
         }
 
         /** The bot's decryptEvents of {@code events} with the signing keys of {@code signers}. */
@@ -211,7 +212,7 @@ class KeyChangeSignerTest {
          * version than the page's.
          */
         KeyChange otherKeyChange() throws Exception {
-            List<Party> members = List.of(admin, bot);
+            List<Party> members = listOf(admin, bot);
             KeyChange other = new KeyChange(admin, members, OTHER_GROUP);
             while (other.version.equals(change.version)) {
                 other = new KeyChange(admin, members, OTHER_GROUP);
@@ -224,7 +225,7 @@ class KeyChangeSignerTest {
          * lost its key.
          */
         void assertUnverified(DecryptEventsResult result, UnverifiedKeyChangeReason reason) {
-            assertEquals(Set.of("0"), result.unverifiedKeyChanges.keySet());
+            assertEquals(setOf("0"), result.unverifiedKeyChanges.keySet());
             UnverifiedKeyChange unverified = result.unverifiedKeyChanges.get("0");
             assertEquals(reason, unverified.reason);
             assertTrue(unverified.keyDropped);
@@ -335,10 +336,10 @@ class KeyChangeSignerTest {
                     admin.identityPublicKey,
                     page.member.signingKey.identityPublicKeySignature);
             DecryptEventsResult result =
-                    decryptWith(page.bot.chat, page.events, List.of(page.member.signingKey, unbound));
+                    decryptWith(page.bot.chat, page.events, listOf(page.member.signingKey, unbound));
 
             assertTrue(result.events.isEmpty());
-            assertEquals(Set.of("1"), result.rejectedSigningKeys.keySet());
+            assertEquals(setOf("1"), result.rejectedSigningKeys.keySet());
             RejectedSigningKey rejected = result.rejectedSigningKeys.get("1");
             assertEquals("5001", rejected.userId);
             assertEquals(KEY_VERSION, rejected.publicKeyVersion);
@@ -364,13 +365,13 @@ class KeyChangeSignerTest {
             assertTrue(result.rejectedSigningKeys.isEmpty());
             assertEquals(2, result.events.size());
             assertEquals("KeyChange", result.events.get(0).event.path("type").asText());
-            assertEquals(List.of("hello group"), texts(result));
+            assertEquals(listOf("hello group"), texts(result));
             ConversationKeyBundle keys = result.conversationKeys;
             assertEquals(page.change.version, keys.latestVersion);
-            assertEquals(Map.of(GROUP, page.change.version), keys.latestVersions);
-            Map<String, byte[]> groupKeys = Map.of(page.change.version, page.change.key);
+            assertEquals(mapOf(GROUP, page.change.version), keys.latestVersions);
+            Map<String, byte[]> groupKeys = mapOf(page.change.version, page.change.key);
             assertKeys(groupKeys, keys.keys);
-            assertKeysByConversation(Map.of(GROUP, groupKeys), keys.keysByConversation);
+            assertKeysByConversation(mapOf(GROUP, groupKeys), keys.keysByConversation);
         }
     }
 
@@ -381,15 +382,15 @@ class KeyChangeSignerTest {
         try (Page page = new Page();
                 Party outsider = new Party(page.bot.userId)) {
             outsider.chat.setIdentity(new SetIdentityParams(page.bot.userId, KEY_VERSION));
-            KeyChange change = new KeyChange(page.admin, List.of(page.admin, page.member), GROUP);
+            KeyChange change = new KeyChange(page.admin, listOf(page.admin, page.member), GROUP);
             List<String> events =
-                    List.of(change.eventB64, sentMessage(page.member, GROUP, change, "not for the bot"));
+                    listOf(change.eventB64, sentMessage(page.member, GROUP, change, "not for the bot"));
             DecryptEventsResult result = decryptWith(
-                    outsider.chat, events, List.of(page.member.signingKey, page.admin.signingKey));
+                    outsider.chat, events, listOf(page.member.signingKey, page.admin.signingKey));
 
             assertTrue(result.events.isEmpty());
             assertTrue(result.unverifiedKeyChanges.isEmpty());
-            assertEquals(Set.of("0"), result.undecryptableKeyChanges.keySet());
+            assertEquals(setOf("0"), result.undecryptableKeyChanges.keySet());
             UndecryptableKeyChange undecryptable = result.undecryptableKeyChanges.get("0");
             assertEquals(UndecryptableKeyChangeReason.NotARecipient, undecryptable.reason);
             assertEquals(GROUP, undecryptable.conversationId);
@@ -409,11 +410,11 @@ class KeyChangeSignerTest {
     void keysAndLatestVersionsAreReportedPerConversation() throws Exception {
         try (Page page = new Page()) {
             KeyChange other = page.otherKeyChange();
-            List<String> events = List.of(page.change.eventB64, other.eventB64);
-            Map<String, String> versions = Map.of(GROUP, page.change.version, OTHER_GROUP, other.version);
-            Map<String, Map<String, byte[]>> keysByConversation = Map.of(
-                    GROUP, Map.of(page.change.version, page.change.key),
-                    OTHER_GROUP, Map.of(other.version, other.key));
+            List<String> events = listOf(page.change.eventB64, other.eventB64);
+            Map<String, String> versions = mapOf(GROUP, page.change.version, OTHER_GROUP, other.version);
+            Map<String, Map<String, byte[]>> keysByConversation = mapOf(
+                    GROUP, mapOf(page.change.version, page.change.key),
+                    OTHER_GROUP, mapOf(other.version, other.key));
 
             // Each conversation has its own keys and its own version to encrypt with, and no
             // single version stands for both.
@@ -421,25 +422,25 @@ class KeyChangeSignerTest {
             assertEquals(versions, keys.latestVersions);
             assertNull(keys.latestVersion);
             assertKeysByConversation(keysByConversation, keys.keysByConversation);
-            assertKeys(Map.of(page.change.version, page.change.key, other.version, other.key), keys.keys);
+            assertKeys(mapOf(page.change.version, page.change.key, other.version, other.key), keys.keys);
 
-            keys = page.decrypt(List.of(other.eventB64), page.admin).conversationKeys;
+            keys = page.decrypt(listOf(other.eventB64), page.admin).conversationKeys;
             assertEquals(other.version, keys.latestVersion);
-            assertEquals(Map.of(OTHER_GROUP, other.version), keys.latestVersions);
+            assertEquals(mapOf(OTHER_GROUP, other.version), keys.latestVersions);
 
             // A batch of two conversations has no single version even when only one of them has
             // a verified key change.
             String stray = sentMessage(page.admin, THIRD_GROUP, other, "hello third group");
-            keys = page.decrypt(List.of(page.change.eventB64, stray), page.admin).conversationKeys;
+            keys = page.decrypt(listOf(page.change.eventB64, stray), page.admin).conversationKeys;
             assertNull(keys.latestVersion);
-            assertEquals(Map.of(GROUP, page.change.version), keys.latestVersions);
+            assertEquals(mapOf(GROUP, page.change.version), keys.latestVersions);
 
             // extractConversationKeys checks no signature, and reports the same way.
             ConversationKeyBundle extracted = page.bot.chat.extractConversationKeys(events);
             assertEquals(versions, extracted.latestVersions);
             assertNull(extracted.latestVersion);
             assertKeysByConversation(keysByConversation, extracted.keysByConversation);
-            extracted = page.bot.chat.extractConversationKeys(List.of(other.eventB64));
+            extracted = page.bot.chat.extractConversationKeys(listOf(other.eventB64));
             assertEquals(other.version, extracted.latestVersion);
         }
     }
@@ -449,7 +450,7 @@ class KeyChangeSignerTest {
         try (Page page = new Page()) {
             KeyChange other = page.otherKeyChange();
             KeyChange sameVersion = other.atVersion(page.change.version);
-            List<String> events = List.of(
+            List<String> events = listOf(
                     page.change.eventB64,
                     sameVersion.eventB64,
                     sentMessage(page.admin, GROUP, page.change, "hello group"),
@@ -458,12 +459,12 @@ class KeyChangeSignerTest {
             // Each message decrypts under its own conversation's key, and a lookup by version
             // alone finds neither.
             DecryptEventsResult result = page.decrypt(events, page.admin);
-            assertEquals(List.of("hello group", "hello other group"), texts(result));
-            assertEquals(Set.of("1"), result.errors.keySet());
+            assertEquals(listOf("hello group", "hello other group"), texts(result));
+            assertEquals(setOf("1"), result.errors.keySet());
             assertKeysByConversation(
-                    Map.of(
-                            GROUP, Map.of(page.change.version, page.change.key),
-                            OTHER_GROUP, Map.of(page.change.version, other.key)),
+                    mapOf(
+                            GROUP, mapOf(page.change.version, page.change.key),
+                            OTHER_GROUP, mapOf(page.change.version, other.key)),
                     result.conversationKeys.keysByConversation);
             assertTrue(result.conversationKeys.keys.isEmpty());
             UnverifiedKeyChange unverified = result.unverifiedKeyChanges.get("1");

@@ -143,6 +143,25 @@ class XChatClient:
 
     # -- Conversation / key management ---------------------------------------
 
+    def get_conversation_keys(
+        self, conversation_id: str, key_versions: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """GET ``/2/chat/conversations/{id}/keys``.
+
+        ``conversation_id`` goes straight into the URL path because the SDK's
+        ``resolve_conversation_keys`` hook already supplies the REST id
+        (``A-B`` for 1:1, ``g…`` for groups) with no ``:`` → ``-`` conversion.
+        """
+        qs = f"?key_versions={','.join(key_versions)}" if key_versions else ""
+        req = urllib.request.Request(
+            f"{BASE_URL}/2/chat/conversations/{conversation_id}/keys{qs}",
+            headers={"Authorization": f"Bearer {self._token}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read().decode() or "{}")
+            return list(body.get("data") or [])
+
     def add_conversation_keys(self, conversation_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST a prepared conversation-key change (initialize or rotate).
 

@@ -1,0 +1,27 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    .NET Framework does not automatically copy native libraries from NuGet's
+    runtimes/<rid>/native/ folder into the application output directory.
+    Copy the Windows x64 and x86 chat_xdk_ffi.dll binaries into
+    runtimes\win-x64\native\ and runtimes\win-x86\native\ in the output
+    directory, where NativeLibraryLoader loads the binary matching the
+    running process architecture (including AnyCPU with or without
+    "Prefer 32-bit").
+  -->
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\chat_xdk_ffi.dll"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x64\native\chat_xdk_ffi.dll')">
+      <Link>runtimes\win-x64\native\chat_xdk_ffi.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Pack>false</Pack>
+      <Visible>false</Visible>
+    </None>
+    <None Include="$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\chat_xdk_ffi.dll"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\runtimes\win-x86\native\chat_xdk_ffi.dll')">
+      <Link>runtimes\win-x86\native\chat_xdk_ffi.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Pack>false</Pack>
+      <Visible>false</Visible>
+    </None>
+  </ItemGroup>
+</Project>

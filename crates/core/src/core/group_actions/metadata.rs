@@ -72,7 +72,7 @@ impl ChatCore {
         let avatar_url = require_text("new_avatar_url", &params.new_avatar_url)?;
         let key_version = match params.conversation_key_version.as_str() {
             "" => self
-                .newest_cached_key(&ctx.conversation_id)
+                .resolve_or_fetch_newest_key(&ctx.conversation_id)
                 .ok_or_else(|| {
                     SdkError::InvalidState(format!(
                         "conversation_key_version is not set and no conversation key is \

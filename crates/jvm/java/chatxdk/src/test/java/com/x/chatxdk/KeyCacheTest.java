@@ -19,6 +19,7 @@ import java.util.concurrent.Callable;
 import static com.x.chatxdk.KeyChangeSignerTest.GROUP;
 import static com.x.chatxdk.KeyChangeSignerTest.KEY_VERSION;
 import static com.x.chatxdk.KeyChangeSignerTest.sentMessage;
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -82,7 +83,7 @@ class KeyCacheTest {
      */
     private static String read(Party reader, String message, Party author) throws Exception {
         DecryptEventParams params = new DecryptEventParams(message);
-        params.signingKeys = List.of(author.signingKey);
+        params.signingKeys = listOf(author.signingKey);
         JsonNode decrypted = reader.chat.decryptEvent(params);
         assertEquals("Message", decrypted.path("type").asText());
         assertTrue(decrypted.path("verified").asBoolean());
@@ -128,21 +129,21 @@ class KeyCacheTest {
      * a key rotation.
      */
     private static List<Callable<PreparedConversationChange>> prepares(Party maker, Party member, Party joiner) {
-        List<PublicKeyInput> both = List.of(maker.publicKey, member.publicKey);
+        List<PublicKeyInput> both = listOf(maker.publicKey, member.publicKey);
         ConversationKeyChangeParams rotation = new ConversationKeyChangeParams(both);
         rotation.conversationId = GROUP;
-        return List.<Callable<PreparedConversationChange>>of(
+        return TestCompat.<Callable<PreparedConversationChange>>listOf(
                 () -> maker.chat.prepareGroupCreate(new GroupCreateParams(
-                        both, GROUP, List.of(maker.userId, member.userId), List.of(maker.userId))),
+                        both, GROUP, listOf(maker.userId, member.userId), listOf(maker.userId))),
                 () -> maker.chat.prepareGroupMembersChange(new GroupMembersChangeParams(
-                        List.of(maker.publicKey, member.publicKey, joiner.publicKey),
+                        listOf(maker.publicKey, member.publicKey, joiner.publicKey),
                         GROUP,
-                        List.of(joiner.userId),
-                        List.of(maker.userId, member.userId),
-                        List.of(maker.userId),
-                        List.of())),
+                        listOf(joiner.userId),
+                        listOf(maker.userId, member.userId),
+                        listOf(maker.userId),
+                        listOf())),
                 () -> maker.chat.prepareGroupMembersRemove(
-                        new GroupMembersRemoveParams(both, GROUP, List.of(joiner.userId))),
+                        new GroupMembersRemoveParams(both, GROUP, listOf(joiner.userId))),
                 () -> maker.chat.prepareConversationKeyChange(rotation));
     }
 
@@ -154,7 +155,7 @@ class KeyCacheTest {
         String message = sentMessage(author, GROUP, change, "hi");
         try {
             JsonNode decrypted =
-                    reader.chat.decryptEvent(new DecryptEventParams(message, Map.of(change.version, change.key)));
+                    reader.chat.decryptEvent(new DecryptEventParams(message, mapOf(change.version, change.key)));
             return decrypted.path("verified").asBoolean();
         } catch (ChatXdkException e) {
             return false;
@@ -166,7 +167,7 @@ class KeyCacheTest {
         try (Party admin = new Party("5001");
                 Party member = new Party("5002");
                 Party bot = caching("5003")) {
-            KeyChange change = new KeyChange(admin, List.of(admin, member, bot), GROUP);
+            KeyChange change = new KeyChange(admin, listOf(admin, member, bot), GROUP);
             String message = sentMessage(member, GROUP, change, "hello group");
 
             // Nothing is cached yet.
@@ -184,7 +185,7 @@ class KeyCacheTest {
         try (Party admin = new Party("5001");
                 Party bot = caching("5003")) {
             bot.chat.setRejectUnverified(false);
-            KeyChange change = new KeyChange(admin, List.of(admin, bot), GROUP);
+            KeyChange change = new KeyChange(admin, listOf(admin, bot), GROUP);
 
             // Without the admin's signing keys the key change is returned unverified.
             assertFalse(verifiesKeyChange(bot, change));
@@ -216,7 +217,7 @@ class KeyCacheTest {
         try (Party admin = new Party("5001");
                 Party member = new Party("5002");
                 Party bot = caching("5003")) {
-            List<Party> members = List.of(admin, member, bot);
+            List<Party> members = listOf(admin, member, bot);
             KeyChange first = new KeyChange(admin, members, GROUP);
             KeyChange second = newerKeyChange(admin, members, first);
 
@@ -226,7 +227,7 @@ class KeyCacheTest {
             assertTrue(verifiesKeyChange(bot, first, admin));
             assertEquals(second.version, sendVersion(bot));
 
-            for (KeyChange change : List.of(first, second)) {
+            for (KeyChange change : listOf(first, second)) {
                 String text = "under " + change.version;
                 assertEquals(text, read(bot, sentMessage(member, GROUP, change, text), member));
             }
@@ -236,11 +237,11 @@ class KeyCacheTest {
     @Test
     void fileDecryptionReadsTheKeyCache() throws Exception {
         try (Party sender = caching("5001")) {
-            KeyChange change = new KeyChange(sender, List.of(sender), GROUP);
+            KeyChange change = new KeyChange(sender, listOf(sender), GROUP);
 
             // A message and its file, encrypted under the cached key.
             EncryptMessageParams message = new EncryptMessageParams(GROUP, "a photo");
-            message.attachments = List.of(AttachmentDescriptor.media("photo", 4, 3, 64, "photo.jpg", 1, null));
+            message.attachments = listOf(AttachmentDescriptor.media("photo", 4, 3, 64, "photo.jpg", 1, null));
             SendPayload payload = sender.chat.encryptMessage(message);
             assertEquals(change.version, payload.conversationKeyVersion);
             byte[] file = "photo bytes".getBytes(StandardCharsets.UTF_8);
@@ -253,7 +254,7 @@ class KeyCacheTest {
                     file, sender.chat.decryptFile(new DecryptFileParams(encrypted, payload.eventB64, null, "photo")));
             assertArrayEquals(
                     file,
-                    sender.chat.decryptFile(new DecryptFileParams(encrypted, payload.eventB64, Map.of(), "photo")));
+                    sender.chat.decryptFile(new DecryptFileParams(encrypted, payload.eventB64, mapOf(), "photo")));
             try (FileDecryptor decryptor =
                     sender.chat.fileDecryptor(new FileDecryptorParams(payload.eventB64, "photo"))) {
                 ByteArrayOutputStream streamed = new ByteArrayOutputStream();
@@ -266,7 +267,7 @@ class KeyCacheTest {
             // fails though the cache holds that version.
             byte[] otherKey = new byte[32];
             Arrays.fill(otherKey, (byte) 7);
-            Map<String, byte[]> otherVersion = Map.of("9", otherKey);
+            Map<String, byte[]> otherVersion = mapOf("9", otherKey);
             String noKey = "conversation_keys has no key for version '" + change.version + "'";
             ChatXdkException whole = assertThrows(ChatXdkException.class, () -> sender.chat.decryptFile(
                     new DecryptFileParams(encrypted, payload.eventB64, otherVersion, "photo")));
@@ -291,8 +292,8 @@ class KeyCacheTest {
                                     + GROUP + "'"),
                     e.getMessage());
 
-            KeyChange first = new KeyChange(admin, List.of(admin), GROUP);
-            KeyChange second = newerKeyChange(admin, List.of(admin), first);
+            KeyChange first = new KeyChange(admin, listOf(admin), GROUP);
+            KeyChange second = newerKeyChange(admin, listOf(admin), first);
             assertTrue(signsVersion(admin, new GroupAvatarChangeParams(GROUP, AVATAR_URL), second.version));
             assertTrue(signsVersion(admin, new GroupAvatarChangeParams(GROUP, AVATAR_URL, null), second.version));
             assertTrue(signsVersion(admin, new GroupAvatarChangeParams(GROUP, AVATAR_URL, ""), second.version));
@@ -308,14 +309,14 @@ class KeyCacheTest {
         try (Party alice = new Party("5001");
                 Party bob = new Party("5002");
                 Party reader = new Party("5003")) {
-            KeyChange change = new KeyChange(alice, List.of(alice), GROUP);
+            KeyChange change = new KeyChange(alice, listOf(alice), GROUP);
 
-            reader.chat.setSigningKeys(List.of(alice.signingKey));
+            reader.chat.setSigningKeys(listOf(alice.signingKey));
             assertTrue(reads(reader, alice, change));
             assertFalse(reads(reader, bob, change));
 
             // Adding keeps what is stored.
-            reader.chat.addSigningKeys(List.of(bob.signingKey));
+            reader.chat.addSigningKeys(listOf(bob.signingKey));
             assertTrue(reads(reader, alice, change));
             assertTrue(reads(reader, bob, change));
 
@@ -326,12 +327,12 @@ class KeyCacheTest {
                     bob.signingKey.publicKey,
                     bob.signingKey.identityPublicKey,
                     bob.signingKey.identityPublicKeySignature);
-            reader.chat.addSigningKeys(List.of(wrong));
+            reader.chat.addSigningKeys(listOf(wrong));
             assertFalse(reads(reader, alice, change));
             assertTrue(reads(reader, bob, change));
 
             // Setting replaces the whole set.
-            reader.chat.setSigningKeys(List.of(bob.signingKey));
+            reader.chat.setSigningKeys(listOf(bob.signingKey));
             assertFalse(reads(reader, alice, change));
             assertTrue(reads(reader, bob, change));
         }

@@ -56,16 +56,33 @@ public class ChatXdkException extends RuntimeException {
     static ChatXdkException fromDocument(String document) {
         try {
             JsonNode root = ChatJson.MAPPER.readTree(document);
-            Kind kind = switch (root.path("kind").asText()) {
-                case "invalid_input" -> Kind.INVALID_INPUT;
-                case "invalid_state" -> Kind.INVALID_STATE;
-                case "parse" -> Kind.PARSE;
-                case "decryption" -> Kind.DECRYPTION;
-                case "verification" -> Kind.VERIFICATION;
-                case "invalid_pin" -> Kind.INVALID_PIN;
-                case "juicebox" -> Kind.JUICEBOX;
-                default -> Kind.INTERNAL;
-            };
+            Kind kind;
+            switch (root.path("kind").asText()) {
+                case "invalid_input":
+                    kind = Kind.INVALID_INPUT;
+                    break;
+                case "invalid_state":
+                    kind = Kind.INVALID_STATE;
+                    break;
+                case "parse":
+                    kind = Kind.PARSE;
+                    break;
+                case "decryption":
+                    kind = Kind.DECRYPTION;
+                    break;
+                case "verification":
+                    kind = Kind.VERIFICATION;
+                    break;
+                case "invalid_pin":
+                    kind = Kind.INVALID_PIN;
+                    break;
+                case "juicebox":
+                    kind = Kind.JUICEBOX;
+                    break;
+                default:
+                    kind = Kind.INTERNAL;
+                    break;
+            }
             JsonNode guesses = root.get("guesses_remaining");
             return new ChatXdkException(
                     kind,

@@ -20,7 +20,7 @@ are generated + registered on first run); conversation state is in memory.
 
 ## Prerequisites
 
-- .NET 8+ SDK
+- .NET 8+ SDK (or .NET Framework 4.7.2+ for [`ChatBot.Net472/`](ChatBot.Net472))
 - The native `chat_xdk_ffi` library, built once from the repo root:
 
 ```bash

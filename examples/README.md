@@ -48,8 +48,9 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | JavaScript / WASM | [`js/`](js) | `@xdevplatform/chat-xdk-server` (WASM) | Node 18+ |
 | Rust | [`rust/`](rust) | `chat-xdk-core` crate | Rust stable |
 | Go | [`go/`](go) | `github.com/xdevplatform/chat-xdk/go/chatxdk` (cgo) | Go 1.21+ |
-| .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ |
+| .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ / .NET Framework 4.7.2+ |
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
+| Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
 
 ## How they are structured
 
@@ -126,6 +127,35 @@ lacks.
 The browser app in [`js/public/`](js/public) drives the lower-level WASM
 `Chat`, which has no hook. It does the same steps by hand: `missingPublicKeys`
 names the users to fetch, and `addPublicKeys` stores their records.
+
+### Conversation keys for sender-only flows
+
+A sender-only service can encrypt a message, reply, forward, reaction, edit,
+file, or group metadata change without first reading conversation history.
+Register a conversation-keys hook backed by
+`GET /2/chat/conversations/{id}/keys`: the SDK passes the REST conversation id
+(`A-B` for numeric 1:1 conversations, `g…` unchanged for groups), so the hook
+interpolates `conversationId` straight into the endpoint path with no `:` → `-`
+conversion, while signing and the key cache stay on canonical `A:B`. When the
+server rejects a send with `ConversationKeyOutOfDate` or
+`RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
+`RecoverSendAsync` in JS and .NET) to refresh or rotate the key.
+
+| Language | Set the hook | Cold-cache send / recovery |
+|----------|--------------|----------------------------|
+| JavaScript | `createChat({ resolveConversationKeys })` or `chat.setResolveConversationKeys(hook)` | `await chat.encryptMessageAsync(...)`, `encryptReplyAsync`, `encryptForwardAsync`, …, `recoverSendAsync` |
+| .NET | `chat.ResolveConversationKeys = hook` | `await chat.EncryptMessageAsync(...)`, `EncryptReplyAsync`, `EncryptForwardAsync`, …, `RecoverSendAsync` |
+| Python | `chat.set_resolve_conversation_keys(hook)` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
+| Go | `chat.SetResolveConversationKeys(hook)` | `chat.EncryptMessage(...)`, …, `chat.RecoverSend(...)` |
+| JVM | `chat.setResolveConversationKeys(resolver)` | `chat.encryptMessage(...)`, …, `chat.recoverSend(...)` |
+| Ruby | `chat.set_resolve_conversation_keys(&hook)` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
+| Rust | `chat.set_resolve_conversation_keys(Some(hook))` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
+
+Each example's HTTP client wraps `GET /2/chat/conversations/{id}/keys`, its
+crypto core exposes `fetchConversationKeysWith` / `recoverSend` (plus the
+cold-cache `*Async` send wrappers in JS and .NET), and its offline test checks
+the REST `A-B` and unchanged `g…` hook ids, canonical `A:B` decryption, and
+`ConversationKeyOutOfDate` recovery.
 
 ### Many signed-in users in one process
 

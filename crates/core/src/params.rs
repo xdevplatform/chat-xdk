@@ -41,8 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, EntityDescriptor, PublicKeyInput, QuickReply, ScreenCaptureChange,
-    SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
+    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -155,6 +155,8 @@ pub struct EncryptMessageParams {
     /// Optional quick reply: a request offering selectable options, or a
     /// response selecting one.
     pub quick_reply: Option<QuickReply>,
+    /// Optional call-to-action buttons (label plus URL) attached to the message.
+    pub ctas: Option<Vec<CallToAction>>,
     /// Whether to send a push notification. `None` defaults to `true`.
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
@@ -174,6 +176,7 @@ impl EncryptMessageParams {
             entities: None,
             attachments: None,
             quick_reply: None,
+            ctas: None,
             should_notify: None,
             ttl_msec: None,
         }
@@ -196,6 +199,12 @@ impl EncryptMessageParams {
     /// selecting one.
     pub fn with_quick_reply(mut self, quick_reply: QuickReply) -> Self {
         self.quick_reply = Some(quick_reply);
+        self
+    }
+
+    /// Set the call-to-action buttons (label plus URL) attached to the message.
+    pub fn with_ctas(mut self, ctas: Vec<CallToAction>) -> Self {
+        self.ctas = Some(ctas);
         self
     }
 
@@ -259,6 +268,7 @@ impl std::fmt::Debug for EncryptMessageParams {
             .field("entities", &self.entities)
             .field("attachments", &self.attachments)
             .field("quick_reply", &self.quick_reply)
+            .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
             .finish()
@@ -505,6 +515,8 @@ pub struct EncryptReplyParams {
     /// Optional quick reply: a request offering selectable options, or a
     /// response selecting one.
     pub quick_reply: Option<QuickReply>,
+    /// Optional call-to-action buttons (label plus URL) attached to the message.
+    pub ctas: Option<Vec<CallToAction>>,
     /// Whether to send a push notification. `None` defaults to `true`.
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
@@ -541,6 +553,7 @@ impl EncryptReplyParams {
             reply_to_attachments: None,
             reply_to_attachment_id: None,
             quick_reply: None,
+            ctas: None,
             should_notify: None,
             ttl_msec: None,
         }
@@ -633,6 +646,12 @@ impl EncryptReplyParams {
         self
     }
 
+    /// Set the call-to-action buttons (label plus URL) attached to the message.
+    pub fn with_ctas(mut self, ctas: Vec<CallToAction>) -> Self {
+        self.ctas = Some(ctas);
+        self
+    }
+
     /// Set whether to send a push notification.
     pub fn with_should_notify(mut self, should_notify: bool) -> Self {
         self.should_notify = Some(should_notify);
@@ -703,6 +722,7 @@ impl std::fmt::Debug for EncryptReplyParams {
             .field("reply_to_attachments", &self.reply_to_attachments)
             .field("reply_to_attachment_id", &self.reply_to_attachment_id)
             .field("quick_reply", &self.quick_reply)
+            .field("ctas", &self.ctas)
             .field("should_notify", &self.should_notify)
             .field("ttl_msec", &self.ttl_msec)
             .finish()
@@ -2628,6 +2648,78 @@ impl std::fmt::Debug for DecryptFileWithKeyParams {
     }
 }
 
+/// Parameters for [`crate::ChatCore::recover_send`] and
+/// [`crate::ChatCore::recover_send_with_version`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RecoverSendParams {
+    /// Conversation id (`A:B`, `A-B`, bare recipient id, or `g…`).
+    pub conversation_id: String,
+    /// Send problem to recover from.
+    pub problem: SendProblem,
+    /// Group member ids, used when recovering from [`SendProblem::RecipientKeyChanged`]
+    /// in a group conversation (optional for one-to-one conversations, where the
+    /// two participants are derived from `conversation_id`).
+    pub member_ids: Option<Vec<String>>,
+    /// Conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
+    /// When unset, the SDK fetches the latest key through the
+    /// `resolve_conversation_keys` hook.
+    pub conversation_keys: Option<Vec<ConversationKeyRecord>>,
+    /// Public key records keyed by user id for [`SendProblem::RecipientKeyChanged`].
+    /// When unset, the SDK forces a fresh fetch through the `resolve_public_keys` hook.
+    pub public_keys: Option<HashMap<String, Vec<PublicKeyRecord>>>,
+    /// Optional sender user id override (defaults to session identity).
+    pub sender_id: Option<String>,
+    /// Optional signing key version override (defaults to session identity).
+    pub signing_key_version: Option<String>,
+}
+
+impl RecoverSendParams {
+    /// Create params for recovering from `problem` on `conversation_id`.
+    pub fn new(conversation_id: impl Into<String>, problem: SendProblem) -> Self {
+        Self {
+            conversation_id: conversation_id.into(),
+            problem,
+            member_ids: None,
+            conversation_keys: None,
+            public_keys: None,
+            sender_id: None,
+            signing_key_version: None,
+        }
+    }
+
+    /// Set the group member ids for [`SendProblem::RecipientKeyChanged`].
+    pub fn with_member_ids(mut self, member_ids: Vec<String>) -> Self {
+        if !member_ids.is_empty() {
+            self.member_ids = Some(member_ids);
+        }
+        self
+    }
+
+    /// Supply conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
+    pub fn with_conversation_keys(mut self, records: Vec<ConversationKeyRecord>) -> Self {
+        self.conversation_keys = Some(records);
+        self
+    }
+
+    /// Supply refreshed public keys for [`SendProblem::RecipientKeyChanged`].
+    pub fn with_public_keys(mut self, records: HashMap<String, Vec<PublicKeyRecord>>) -> Self {
+        self.public_keys = Some(records);
+        self
+    }
+
+    /// Override the sender user id and signing key version.
+    pub fn with_identity(
+        mut self,
+        sender_id: impl Into<String>,
+        signing_key_version: impl Into<String>,
+    ) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2657,6 +2749,7 @@ mod tests {
         assert_eq!(a.entities, b.entities);
         assert_eq!(a.attachments, b.attachments);
         assert_eq!(a.quick_reply, b.quick_reply);
+        assert_eq!(a.ctas, b.ctas);
         assert_eq!(a.should_notify, b.should_notify);
         assert_eq!(a.ttl_msec, b.ttl_msec);
     }

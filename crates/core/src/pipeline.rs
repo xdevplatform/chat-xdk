@@ -18,9 +18,9 @@ use crate::thrift::event::{
     MessageSigningKeyInfo,
 };
 use crate::thrift::product::{
-    AddressRichTextContent, CashtagRichTextContent, EmailRichTextContent, HashtagRichTextContent,
-    MediaAttachment as ThriftMediaAttachmentStruct, MediaDimensions as ThriftMediaDimensions,
-    MediaType as ThriftMediaType, MentionRichTextContent,
+    AddressRichTextContent, CallToAction as ThriftCallToAction, CashtagRichTextContent,
+    EmailRichTextContent, HashtagRichTextContent, MediaAttachment as ThriftMediaAttachmentStruct,
+    MediaDimensions as ThriftMediaDimensions, MediaType as ThriftMediaType, MentionRichTextContent,
     MessageAttachment as ThriftMessageAttachment, MessageContents, MessageEdit,
     MessageEntryContents, MessageEntryHolder, MessageReactionAdd, MessageReactionRemove,
     PhoneNumberRichTextContent, PostAttachment as ThriftPostAttachment,
@@ -33,8 +33,8 @@ use crate::thrift::product::{
     UrlAttachmentImage as ThriftUrlAttachmentImage, UrlRichTextContent,
 };
 use crate::types::{
-    AttachmentDescriptor, EntityDescriptor, QuickReply, QuickReplyRequest, QuickReplyResponse,
-    SendPayload, SignatureInfo,
+    AttachmentDescriptor, CallToAction, EntityDescriptor, QuickReply, QuickReplyRequest,
+    QuickReplyResponse, SendPayload, SignatureInfo,
 };
 
 use std::io::Cursor;
@@ -443,14 +443,15 @@ fn validate_conversation_key_version(version: &str) -> Result<(), SdkError> {
 
 // Content builders
 
-/// Build text message content, optionally with entities, attachments, and a
-/// quick reply.
+/// Build text message content, optionally with entities, attachments, a
+/// quick reply, and call-to-action buttons.
 #[allow(clippy::vec_box)]
 pub fn build_message_content(
     text: &str,
     entities: Option<Vec<Box<ThriftRichTextEntity>>>,
     attachments: Option<Vec<Box<ThriftMessageAttachment>>>,
     quick_reply: Option<Box<ThriftQuickReply>>,
+    ctas: Option<Vec<Box<ThriftCallToAction>>>,
 ) -> Result<Vec<u8>, SdkError> {
     let content = MessageContents::new(
         Some(text.to_string()),
@@ -460,7 +461,7 @@ pub fn build_message_content(
         None,
         None,
         quick_reply,
-        None,
+        ctas,
         None,
     );
     let holder = MessageEntryHolder::new(Some(Box::new(MessageEntryContents::Message(Box::new(
@@ -506,6 +507,7 @@ pub fn build_message_content_with_preview(
     entities: Option<Vec<Box<ThriftRichTextEntity>>>,
     attachments: Option<Vec<Box<ThriftMessageAttachment>>>,
     quick_reply: Option<Box<ThriftQuickReply>>,
+    ctas: Option<Vec<Box<ThriftCallToAction>>>,
 ) -> Result<Vec<u8>, SdkError> {
     let content = MessageContents::new(
         Some(text.to_string()),
@@ -515,7 +517,7 @@ pub fn build_message_content_with_preview(
         None,
         None,
         quick_reply,
-        None,
+        ctas,
         None,
     );
     let holder = MessageEntryHolder::new(Some(Box::new(MessageEntryContents::Message(Box::new(
@@ -1021,6 +1023,40 @@ pub fn build_thrift_quick_reply(quick_reply: &QuickReply) -> Box<ThriftQuickRepl
     Box::new(thrift)
 }
 
+/// Convert [`CallToAction`] buttons into Thrift `CallToAction` entries.
+///
+/// Receiving clients discard buttons missing either a label or a URL, so an
+/// empty or missing `label` or `url` fails with [`SdkError::InvalidInput`].
+/// An empty list returns `Ok(None)` so no `ctas` field is written.
+#[allow(clippy::vec_box)]
+pub fn build_thrift_ctas(
+    ctas: &[CallToAction],
+) -> Result<Option<Vec<Box<ThriftCallToAction>>>, SdkError> {
+    if ctas.is_empty() {
+        return Ok(None);
+    }
+    let mut out = Vec::with_capacity(ctas.len());
+    for (idx, cta) in ctas.iter().enumerate() {
+        let label = cta.label.as_deref().unwrap_or("");
+        if label.trim().is_empty() {
+            return Err(SdkError::InvalidInput(format!(
+                "Invalid CTA at index {idx}: label is empty; pass the button label"
+            )));
+        }
+        let url = cta.url.as_deref().unwrap_or("");
+        if url.trim().is_empty() {
+            return Err(SdkError::InvalidInput(format!(
+                "Invalid CTA at index {idx}: url is empty; pass the target URL"
+            )));
+        }
+        out.push(Box::new(ThriftCallToAction::new(
+            Some(label.to_string()),
+            Some(url.to_string()),
+        )));
+    }
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1036,7 +1072,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_basic() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hello!", None, None, None).unwrap();
+        let content = build_message_content("Hello!", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1060,7 +1096,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_with_options() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hello!", None, None, None).unwrap();
+        let content = build_message_content("Hello!", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1082,7 +1118,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_rejects_comma_in_ids() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hello!", None, None, None).unwrap();
+        let content = build_message_content("Hello!", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1100,7 +1136,7 @@ mod tests {
 
     #[test]
     fn test_build_message_content_plain_text() {
-        let content = build_message_content("Hello, World!", None, None, None).unwrap();
+        let content = build_message_content("Hello, World!", None, None, None, None).unwrap();
         assert!(!content.is_empty());
     }
 
@@ -1118,6 +1154,7 @@ mod tests {
         let content = build_message_content(
             "https://example.com @user #topic",
             Some(entities),
+            None,
             None,
             None,
         )
@@ -1178,6 +1215,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(!content.is_empty());
@@ -1233,7 +1271,7 @@ mod tests {
     #[test]
     fn test_full_encrypt_sign_produces_valid_base64() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Test message", None, None, None).unwrap();
+        let content = build_message_content("Test message", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1612,7 +1650,7 @@ mod tests {
 
     #[test]
     fn test_build_message_content_empty_text() {
-        let content = build_message_content("", None, None, None).unwrap();
+        let content = build_message_content("", None, None, None, None).unwrap();
         assert!(
             !content.is_empty(),
             "Even empty text should produce a Thrift payload"
@@ -1626,6 +1664,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(!content.is_empty());
@@ -1634,7 +1673,7 @@ mod tests {
     #[test]
     fn test_build_message_content_very_long_text() {
         let long_text = "A".repeat(10_000);
-        let content = build_message_content(&long_text, None, None, None).unwrap();
+        let content = build_message_content(&long_text, None, None, None, None).unwrap();
         assert!(!content.is_empty());
     }
 
@@ -1651,6 +1690,7 @@ mod tests {
             "https://example.com text",
             Some(entities),
             Some(attachments),
+            None,
             None,
         )
         .unwrap();
@@ -1670,7 +1710,7 @@ mod tests {
             plaintext_sha256: None,
         }]);
         let content =
-            build_message_content("Check this out", None, Some(attachments), None).unwrap();
+            build_message_content("Check this out", None, Some(attachments), None, None).unwrap();
         assert!(!content.is_empty());
     }
 
@@ -1690,6 +1730,7 @@ mod tests {
                 None,
             ),
             Some(entities),
+            None,
             None,
             None,
         )
@@ -1715,6 +1756,7 @@ mod tests {
             None,
             Some(attachments),
             None,
+            None,
         )
         .unwrap();
         assert!(!content.is_empty());
@@ -1733,6 +1775,7 @@ mod tests {
                 Some(reply_entities),
                 None,
             ),
+            None,
             None,
             None,
             None,
@@ -1759,6 +1802,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(!content.is_empty());
@@ -1769,6 +1813,7 @@ mod tests {
         let content = build_message_content_with_preview(
             "Reply text",
             test_preview("seq-400", None, None, None, None),
+            None,
             None,
             None,
             None,
@@ -1811,6 +1856,7 @@ mod tests {
             Some(entities),
             Some(attachments),
             None,
+            None,
         )
         .unwrap();
         assert!(!content.is_empty());
@@ -1821,7 +1867,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_rejects_a_sender_id_that_is_not_a_user_id() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hi", None, None, None).unwrap();
+        let content = build_message_content("Hi", None, None, None, None).unwrap();
 
         for sender_id in ["sender,1", "sender-1", "+12", "012", "0", "-5", " 12", ""] {
             let params = EncryptAndSignParams::new(
@@ -1850,7 +1896,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_rejects_comma_in_conversation_id() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hi", None, None, None).unwrap();
+        let content = build_message_content("Hi", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1912,7 +1958,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_rejects_a_key_version_that_is_not_an_integer() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Hi", None, None, None).unwrap();
+        let content = build_message_content("Hi", None, None, None, None).unwrap();
 
         for version in ["1,2", "v1", "01", "+1", " 1", ""] {
             let params = EncryptAndSignParams::new(
@@ -1936,7 +1982,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_signature_info_fields() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Fields check", None, None, None).unwrap();
+        let content = build_message_content("Fields check", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1973,7 +2019,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_empty_content() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("", None, None, None).unwrap();
+        let content = build_message_content("", None, None, None, None).unwrap();
 
         let params = EncryptAndSignParams::new(
             &ckey,
@@ -1993,7 +2039,7 @@ mod tests {
     #[test]
     fn test_encrypt_and_sign_two_calls_produce_different_ciphertext() {
         let (ckey, signing_key) = test_keys();
-        let content = build_message_content("Same message", None, None, None).unwrap();
+        let content = build_message_content("Same message", None, None, None, None).unwrap();
 
         let params1 = EncryptAndSignParams::new(
             &ckey,

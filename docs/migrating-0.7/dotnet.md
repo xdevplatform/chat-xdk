@@ -119,8 +119,8 @@ dotnet add package XDevPlatform.ChatXdk --version 0.7.5
 
 or, in the project file, `<PackageReference Include="XDevPlatform.ChatXdk"
 Version="0.7.5" />`. NuGet takes the version as written, so write the number
-of the newest 0.7.x release once a later one is out. It targets .NET 8
-(`net8.0`). Every app that shares conversations with yours reads the formats
+of the newest 0.7.x release once a later one is out. It targets .NET 8+
+(`net8.0`) and .NET Framework 4.7.2+ (`netstandard2.0`). Every app that shares conversations with yours reads the formats
 0.7.x sends only once it runs a 0.7.x release too, so plan the rollout below
 before you deploy.
 

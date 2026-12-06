@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 
-use chat_xdk_core::bindings::{self, FeatureSwitches};
+use chat_xdk_core::bindings::{self, ConversationKeyBindings, FeatureSwitches};
 use chat_xdk_core::crypto::keys::XChatConversationKey;
 use chat_xdk_core::error::{ErrorKind, SdkError};
 
@@ -40,8 +40,8 @@ use chat_xdk_core::error::{ErrorKind, SdkError};
 use chat_xdk_core::js::{
     JsEvent, JsMissingSigningKey, JsPreparedAction, JsPreparedConversationChange,
     JsPreparedGroupMetadataChange, JsPublicKeyInput, JsPublicKeyRegistrationPayload,
-    JsRejectedSigningKey, JsSendPayload, JsSigningKeyEntry, JsUndecryptableKeyChange,
-    JsUnverifiedKeyChange,
+    JsRejectedSigningKey, JsSendPayload, JsSendRecoveryAction, JsSigningKeyEntry,
+    JsUndecryptableKeyChange, JsUnverifiedKeyChange,
 };
 use chat_xdk_core::KeyChangeCall;
 
@@ -535,6 +535,113 @@ impl Chat {
         Ok(missing)
     }
 
+    /// Verify and store conversation key records.
+    #[wasm_bindgen(js_name = addConversationKeys)]
+    pub fn add_conversation_keys(&self, records: JsValue) -> Result<(), JsValue> {
+        let parsed = parse_js_conversation_key_records(records)?;
+        self.inner.add_conversation_keys(&parsed).map_err(sdk_error)
+    }
+
+    #[wasm_bindgen(js_name = needsConversationKey, skip_typescript)]
+    pub fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<String>,
+    ) -> Option<String> {
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id.as_deref())
+    }
+
+    #[wasm_bindgen(js_name = needsConversationKeyForEvent, skip_typescript)]
+    pub fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
+    #[wasm_bindgen(js_name = missingConversationKeysInEvents, skip_typescript)]
+    pub fn missing_conversation_keys_in_events(&self, events: JsValue) -> Result<JsValue, JsValue> {
+        let events: Vec<String> = serde_wasm_bindgen::from_value(events)
+            .map_err(|e| invalid_input(format!("Invalid events: {e}")))?;
+        let refs: Vec<&str> = events.iter().map(String::as_str).collect();
+        let grouped = self.inner.missing_conversation_keys_in_events(&refs);
+        let out = js_sys::Object::new();
+        for (conv_id, versions) in grouped {
+            let arr = js_sys::Array::new();
+            for ver in versions {
+                arr.push(&JsValue::from_str(&ver));
+            }
+            js_sys::Reflect::set(&out, &JsValue::from_str(&conv_id), &arr.into())
+                .map_err(|_| internal_error("Failed to set missingConversationKeys entry"))?;
+        }
+        Ok(out.into())
+    }
+
+    #[wasm_bindgen(js_name = missingPublicKeysForConversationKeyRecords, skip_typescript)]
+    pub fn missing_public_keys_for_conversation_key_records(
+        &self,
+        records: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let parsed = parse_js_conversation_key_records(records)?;
+        let missing = self
+            .inner
+            .missing_public_keys_for_conversation_key_records(&parsed);
+        let arr = js_sys::Array::new();
+        for uid in missing {
+            arr.push(&JsValue::from_str(&uid));
+        }
+        Ok(arr.into())
+    }
+
+    #[wasm_bindgen(js_name = sendRecoveryFetchPlan, skip_typescript)]
+    pub fn send_recovery_fetch_plan(&self, params: JsValue) -> Result<JsValue, JsValue> {
+        let p: JsRecoverSendParams = from_js_params("recoverSend", params)?;
+        let core_params = p.into_core()?;
+        let plan = self
+            .inner
+            .send_recovery_fetch_plan(&core_params)
+            .map_err(sdk_error)?;
+        let out = js_sys::Object::new();
+        let problem_tag = match plan.problem {
+            chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversationKeyOutOfDate",
+            chat_xdk_core::SendProblem::RecipientKeyChanged => "recipientKeyChanged",
+            _ => "unknown",
+        };
+        js_sys::Reflect::set(&out, &"problem".into(), &JsValue::from_str(problem_tag))
+            .map_err(|_| internal_error("Failed to set problem"))?;
+        js_sys::Reflect::set(
+            &out,
+            &"conversationId".into(),
+            &JsValue::from_str(&plan.conversation_id),
+        )
+        .map_err(|_| internal_error("Failed to set conversationId"))?;
+        js_sys::Reflect::set(
+            &out,
+            &"fetchConversationKeys".into(),
+            &JsValue::from_bool(plan.fetch_conversation_keys),
+        )
+        .map_err(|_| internal_error("Failed to set fetchConversationKeys"))?;
+        let fetch_pks = js_sys::Array::new();
+        for uid in plan.fetch_public_keys {
+            fetch_pks.push(&JsValue::from_str(&uid));
+        }
+        js_sys::Reflect::set(&out, &"fetchPublicKeys".into(), &fetch_pks.into())
+            .map_err(|_| internal_error("Failed to set fetchPublicKeys"))?;
+        Ok(out.into())
+    }
+
+    /// Recover from a send problem (`conversationKeyOutOfDate` or
+    /// `recipientKeyChanged`).
+    #[wasm_bindgen(js_name = recoverSend)]
+    pub fn recover_send(&self, params: JsValue) -> Result<JsValue, JsValue> {
+        let p: JsRecoverSendParams = from_js_params("recoverSend", params)?;
+        let core_params = p.into_core()?;
+        let version = now_millis();
+        let recovery = self
+            .inner
+            .recover_send_with_version(&core_params, &version)
+            .map_err(sdk_error)?;
+        send_recovery_to_js(recovery)
+    }
+
     /// Get current public keys.
     #[wasm_bindgen(js_name = getPublicKeys)]
     pub fn get_public_keys(&self) -> Result<JsValue, JsValue> {
@@ -782,7 +889,8 @@ impl Chat {
     /// `conversationKeyVersion` (resolved from the opt-in key cache when
     /// omitted), `entities` (array of `[start, end, "type"]` tuples),
     /// `attachments` (array of attachment objects), `quickReply` (the same
-    /// shape decrypted text content carries), `shouldNotify`, and `ttlMsec`.
+    /// shape decrypted text content carries), `ctas` (array of
+    /// `{ label, url }` call-to-action buttons), `shouldNotify`, and `ttlMsec`.
     ///
     /// The message id comes back as `messageId` on the result. A v1 message
     /// with files takes an id derived from its files, so building it again
@@ -800,6 +908,9 @@ impl Chat {
         core_params.entities = p.entities.map(entity_tuples_to_descs);
         core_params.attachments = p.attachments;
         core_params.quick_reply = p.quick_reply.map(Into::into);
+        core_params.ctas = p
+            .ctas
+            .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
         let payload = self
@@ -882,6 +993,9 @@ impl Chat {
         core_params.reply_to_attachments = p.reply_to_attachments;
         core_params.reply_to_attachment_id = p.reply_to_attachment_id;
         core_params.quick_reply = p.quick_reply.map(Into::into);
+        core_params.ctas = p
+            .ctas
+            .map(|items| items.into_iter().map(Into::into).collect());
         core_params.should_notify = p.should_notify;
         core_params.ttl_msec = p.ttl_msec;
         let payload = self.inner.encrypt_reply(&core_params).map_err(sdk_error)?;
@@ -1823,6 +1937,7 @@ struct JsEncryptMessageParams {
     entities: Option<Vec<(i32, i32, String)>>,
     attachments: Option<Vec<chat_xdk_core::AttachmentDescriptor>>,
     quick_reply: Option<chat_xdk_core::js::JsQuickReply>,
+    ctas: Option<Vec<chat_xdk_core::js::JsCallToAction>>,
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
@@ -1869,6 +1984,7 @@ struct JsEncryptReplyParams {
     reply_to_attachments: Option<Vec<chat_xdk_core::AttachmentDescriptor>>,
     reply_to_attachment_id: Option<String>,
     quick_reply: Option<chat_xdk_core::js::JsQuickReply>,
+    ctas: Option<Vec<chat_xdk_core::js::JsCallToAction>>,
     should_notify: Option<bool>,
     #[serde(default, deserialize_with = "optional_msec")]
     ttl_msec: Option<i64>,
@@ -2438,6 +2554,92 @@ struct JsDecryptEventParams {
 struct JsDecryptEventsParams {
     events: Vec<String>,
     signing_keys: Option<Vec<JsSigningKeyEntry>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum JsSendProblemInput {
+    ConversationKeyOutOfDate,
+    RecipientKeyChanged,
+}
+
+impl From<JsSendProblemInput> for chat_xdk_core::SendProblem {
+    fn from(problem: JsSendProblemInput) -> Self {
+        match problem {
+            JsSendProblemInput::ConversationKeyOutOfDate => Self::ConversationKeyOutOfDate,
+            JsSendProblemInput::RecipientKeyChanged => Self::RecipientKeyChanged,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsRecoverSendParams {
+    conversation_id: String,
+    problem: JsSendProblemInput,
+    member_ids: Option<Vec<String>>,
+    #[serde(default, with = "serde_wasm_bindgen::preserve")]
+    conversation_keys: JsValue,
+    #[serde(default, with = "serde_wasm_bindgen::preserve")]
+    public_keys: JsValue,
+    sender_id: Option<String>,
+    signing_key_version: Option<String>,
+}
+
+impl JsRecoverSendParams {
+    fn into_core(self) -> Result<chat_xdk_core::RecoverSendParams, JsValue> {
+        let mut params =
+            chat_xdk_core::RecoverSendParams::new(self.conversation_id, self.problem.into());
+        if let Some(member_ids) = self.member_ids {
+            params = params.with_member_ids(member_ids);
+        }
+        if !self.conversation_keys.is_null() && !self.conversation_keys.is_undefined() {
+            let records = parse_js_conversation_key_records(self.conversation_keys)?;
+            params = params.with_conversation_keys(records);
+        }
+        if !self.public_keys.is_null() && !self.public_keys.is_undefined() {
+            let pks: HashMap<String, Vec<chat_xdk_core::PublicKeyRecord>> =
+                serde_wasm_bindgen::from_value(self.public_keys)
+                    .map_err(|e| invalid_input(format!("Invalid publicKeys: {e}")))?;
+            params = params.with_public_keys(pks);
+        }
+        if let Some(sender_id) = self.sender_id.filter(|s| !s.is_empty()) {
+            params.sender_id = Some(sender_id);
+        }
+        if let Some(ver) = self.signing_key_version.filter(|s| !s.is_empty()) {
+            params.signing_key_version = Some(ver);
+        }
+        Ok(params)
+    }
+}
+
+fn parse_js_conversation_key_records(
+    records: JsValue,
+) -> Result<Vec<chat_xdk_core::ConversationKeyRecord>, JsValue> {
+    if records.is_null() || records.is_undefined() {
+        return Ok(Vec::new());
+    }
+    let val: serde_json::Value = serde_wasm_bindgen::from_value(records)
+        .map_err(|e| invalid_input(format!("Invalid conversation key records: {e}")))?;
+    bindings::parse_conversation_key_records_value(val).map_err(sdk_error)
+}
+
+fn send_recovery_to_js(recovery: chat_xdk_core::SendRecovery) -> Result<JsValue, JsValue> {
+    let obj = js_sys::Object::new();
+    let action_val = to_js_value(&JsSendRecoveryAction::from(recovery.action))?;
+    js_sys::Reflect::set(&obj, &"action".into(), &action_val)
+        .map_err(|_| internal_error("Failed to set action"))?;
+    js_sys::Reflect::set(
+        &obj,
+        &"conversationKeyVersion".into(),
+        &JsValue::from_str(&recovery.conversation_key_version),
+    )
+    .map_err(|_| internal_error("Failed to set conversationKeyVersion"))?;
+    if let Some(kc) = recovery.key_change {
+        js_sys::Reflect::set(&obj, &"keyChange".into(), &prepared_change_to_js(kc)?)
+            .map_err(|_| internal_error("Failed to set keyChange"))?;
+    }
+    Ok(obj.into())
 }
 
 // Byte fields stay JS values so they are copied in one step rather than

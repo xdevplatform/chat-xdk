@@ -453,6 +453,7 @@ fn a_preview_without_text_quotes_only_a_message_without_text() {
             None,
             None,
             None,
+            None,
         )
         .unwrap();
         let signing = core.get_signing_keypair_arc().unwrap();
@@ -680,6 +681,7 @@ fn original_with_attachments_b64(core: &ChatCore, ckey: &XChatConversationKey) -
             Box::new(ThriftMessageAttachment::Post(Box::new(post))),
         ]),
         None,
+        None,
     )
     .unwrap();
     let signing = core.get_signing_keypair_arc().unwrap();
@@ -903,6 +905,7 @@ fn forged_preview_attachment_id_is_marked_invalid() {
         let content = crate::pipeline::build_message_content_with_preview(
             "the reply",
             preview,
+            None,
             None,
             None,
             None,

@@ -24,6 +24,8 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
     env:
       CARGO_INCREMENTAL: "0"
+      CC_aarch64_unknown_linux_musl: musl-gcc
+      AR_aarch64_unknown_linux_musl: ar
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +38,14 @@ jobs:
             rust_target: x86_64-unknown-linux-musl
             lib_subdir: linux_amd64_musl
             extra_apt: musl-tools
-          # linux_arm64 is intentionally absent: the Go module has no cgo
-          # directive or committed lib for it, so shipping the archive would
-          # advertise a platform the module cannot link.
+          - runs_on: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            lib_subdir: linux_arm64
+            extra_apt: ""
+          - runs_on: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            lib_subdir: linux_arm64_musl
+            extra_apt: musl-tools
           - runs_on: macos-latest
             rust_target: aarch64-apple-darwin
             lib_subdir: darwin_arm64
@@ -86,7 +93,7 @@ jobs:
 
       - name: Strip debug symbols (Linux)
         if: runner.os == 'Linux'
-        run: strip --strip-debug "target/${{ matrix.rust_target }}/release/libchat_xdk_ffi.a"
+        run: strip -D --strip-debug "target/${{ matrix.rust_target }}/release/libchat_xdk_ffi.a"
 
       - name: Strip debug symbols (macOS)
         if: runner.os == 'macOS'
@@ -117,8 +124,8 @@ jobs:
           mkdir -p libs
           shopt -s nullglob
           files=(artifacts/libchat_xdk_ffi-*/libchat_xdk_ffi.a)
-          if [ "${#files[@]}" -ne 4 ]; then
-            echo "Expected 4 libchat_xdk_ffi artifacts, got ${#files[@]}"
+          if [ "${#files[@]}" -ne 6 ]; then
+            echo "Expected 6 libchat_xdk_ffi artifacts, got ${#files[@]}"
             find artifacts -type f -print || true
             exit 1
           fi
@@ -128,6 +135,12 @@ jobs:
             sub=${name#libchat_xdk_ffi-}
             mkdir -p "libs/${sub}"
             cp -f "$f" "libs/${sub}/libchat_xdk_ffi.a"
+          done
+          for expected in linux_amd64 linux_amd64_musl linux_arm64 linux_arm64_musl darwin_arm64 darwin_amd64; do
+            if [ ! -f "libs/${expected}/libchat_xdk_ffi.a" ]; then
+              echo "Missing expected platform archive: libs/${expected}/libchat_xdk_ffi.a"
+              exit 1
+            fi
           done
           TAG="${{ github.ref_name }}"
           SAFE=$(echo "$TAG" | sed 's|/|-|g')
@@ -142,7 +155,8 @@ jobs:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           body: |
-            Prebuilt `libchat_xdk_ffi.a` for all supported platforms (built in GitHub Actions).
+            Prebuilt `libchat_xdk_ffi.a` for all supported platforms (built in GitHub Actions):
+            `darwin_arm64`, `darwin_amd64`, `linux_amd64`, `linux_amd64_musl`, `linux_arm64`, and `linux_arm64_musl`.
 
             Download **`${{ steps.pack.outputs.archive }}`** and verify with **`${{ steps.pack.outputs.archive }}.sha256`**, then extract so paths are `libs/<os>_<arch>/libchat_xdk_ffi.a` (same layout as `go/chatxdk/libs/` in this repo).
           files: |

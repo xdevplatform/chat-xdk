@@ -5,9 +5,97 @@
 ### Added
 
 - .NET: build and bundle the `linux-musl-x64` native library in the NuGet package, enabling deployment on Alpine Linux and other musl-based .NET runtimes (#21).
+- Conversation key fetch and sender-only send-problem recovery across Rust,
+  JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
+  - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
+    in JS, `ResolveConversationKeys` in .NET) and `add_conversation_keys`:
+    hook receives REST conversation ids (`A-B` for 1:1, `g…` for groups) and
+    requested key versions (`[]` for latest), while signing and the key cache
+    stay on the canonical colon form (`A:B`); `add_conversation_keys`
+    atomically parses, decrypts, and verifies every `ConversationKeyRecord`
+    (v6+ verified keys enter as send-eligible and advance monotonic
+    per-conversation high-water marks and signature-version floors; historical
+    pre-v6 keys are accepted for decryption only unless they downgrade a
+    verified signature-version floor, while sending and `recover_send` require
+    v6+).
+  - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
+    with typed `SendProblem` (`conversation_key_out_of_date`,
+    `recipient_key_changed`; camelCase in JS) and `SendRecoveryAction`
+    (`reencrypt`, `rotate_key`; camelCase in JS): verifies a strictly newer
+    key on out-of-date errors (rejecting stale/downgrade replays) and
+    refreshes participant public keys + prepares/caches a rotated key change
+    on recipient-key-changed errors.
+  - Cold-cache conversation-key lookup on send (existing send/file/group-metadata
+    methods in blocking bindings; `encryptMessageAsync`, `encryptForwardAsync`,
+    `encryptReplyAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`,
+    `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`,
+    `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
+    `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
+    and automatic missing-key resolution in `decrypt_events`
+    (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
+  optional `ctas` (`CallToAction` buttons with `label` and `url`) to
+  `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text
+  content's `ctas` shape (and typing `TextContent.CTAs` in Go and
+  `MessageContent.ctas` in TypeScript). Rejects entries with missing or empty
+  `label` or `url` with `InvalidInput`.
+- Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
+  (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
+  and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo
+  build tags (`ffi_linux_arm64.go`, `ffi_linux_arm64_musl.go`), native
+  `ubuntu-24.04-arm` CI and release builds, bidirectional cross-architecture
+  and cross-edition (amd64 / arm64 / Python / Node WASM) interoperability
+  tests, and a server-side PIN-unlock / blob export-reimport / decrypt example
+  under `examples/go/unlock_export_decrypt/`.
+
+## [0.7.11] - 2026-12-03
+
+### Added
+
+- .NET (`XDevPlatform.ChatXdk`): multi-target `netstandard2.0` alongside
+  `net8.0` so `.NET Framework 4.7.2+` applications can consume the SDK with no
+  public API changes and zero extra NuGet dependencies on `net8.0`
+  (`netstandard2.0` adds `System.Text.Json` and `System.Memory`). Ships both
+  `win-x64` and `win-x86` native `chat_xdk_ffi.dll` binaries with
+  `build/net472/XDevPlatform.ChatXdk.targets` (and `buildTransitive/net472/`)
+  plus an internal `NativeLibraryLoader` supporting `PackageReference`,
+  `packages.config`, `AnyCPU` (with or without Prefer 32-bit), and IIS/ASP.NET
+  shadow-copied deployments. Includes a Windows CI job testing `net8.0`,
+  `net472` (x64 & x86), cross-target ciphertext interoperability, and a
+  `.NET Framework 4.7.2` console sample under `examples/dotnet/ChatBot.Net472/`.
+
+## [0.7.10] - 2026-12-03
+
+### Added
+
+- Ruby bindings (`chat_xdk` gem under `crates/ruby/`, Ruby 3.0+), wrapping
+  `chat_xdk_ffi` via Ruby FFI with full parity across key management, Juicebox
+  key storage, event decryption, message/file encryption, signed group and
+  conversation actions, public-key resolution (`set_resolve_public_keys`),
+  background anonymous feature-switch reads, and stateless utilities. Includes
+  an example bot and multi-user cache under `examples/ruby/`, `make ruby-test`,
+  CI jobs, and RubyGems OIDC release packaging in `release.yml`.
+
+## [0.7.9] - 2026-12-02
+
+### Fixed
+
+- JVM: the feature-switch read takes no cookies or credentials from the JVM.
+  Since the binding targets Java 8 it made the request with
+  `HttpURLConnection`, which sends the cookies of the JVM's default
+  `CookieHandler`, stores the answer's cookies there, and answers a 401 with
+  the default `Authenticator`'s credentials, so the read was not anonymous in
+  an application that sets either. The binding now writes the GET to a socket
+  itself. The request still goes through the HTTP proxy of the default
+  `ProxySelector`, with no credentials for the proxy, and TLS is still the
+  default `SSLContext`'s.
+
+## [0.7.8] - 2026-12-02
 
 ### Changed
 
+- The JVM binding (`com.x:chatxdk`) now targets Java 8+ instead of Java 17+,
+  with no public API changes.
 - `chat-xdk-core` depends on `thrift` 0.25 from crates.io instead of a git pin
   of an unreleased apache/thrift commit, so it resolves alongside other crates
   that use the released `thrift`. thrift 0.25 contains every fix the pin

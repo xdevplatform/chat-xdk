@@ -38,6 +38,7 @@ pub(crate) struct FfiEncryptMessageParams {
     pub(crate) entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) attachments: Option<serde_json::Value>,
     pub(crate) quick_reply: Option<serde_json::Value>,
+    pub(crate) ctas: Option<serde_json::Value>,
     pub(crate) should_notify: Option<bool>,
     pub(crate) ttl_msec: Option<i64>,
 }
@@ -90,6 +91,7 @@ pub(crate) struct FfiEncryptReplyParams {
     pub(crate) entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) attachments: Option<serde_json::Value>,
     pub(crate) quick_reply: Option<serde_json::Value>,
+    pub(crate) ctas: Option<serde_json::Value>,
     pub(crate) reply_to_entities: Option<Vec<(i32, i32, String)>>,
     pub(crate) reply_to_attachments: Option<serde_json::Value>,
     #[serde(default)]
@@ -481,6 +483,74 @@ pub(crate) struct FfiFileParams {
     #[serde(default)]
     pub(crate) conversation_keys: Option<HashMap<String, String>>,
     pub(crate) media_hash_key: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct FfiRecoverSendParams {
+    pub(crate) conversation_id: String,
+    pub(crate) problem: SendProblem,
+    #[serde(default)]
+    pub(crate) member_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) conversation_keys: Option<serde_json::Value>,
+    #[serde(default)]
+    pub(crate) public_keys: Option<HashMap<String, Option<Vec<PublicKeyRecord>>>>,
+    #[serde(default)]
+    pub(crate) sender_id: Option<String>,
+    #[serde(default)]
+    pub(crate) signing_key_version: Option<String>,
+}
+
+impl FfiRecoverSendParams {
+    pub(crate) fn into_core(self) -> Result<RecoverSendParams, SdkError> {
+        let mut params = RecoverSendParams::new(self.conversation_id, self.problem);
+        if let Some(member_ids) = self.member_ids {
+            params = params.with_member_ids(member_ids);
+        }
+        if let Some(raw_ckeys) = self.conversation_keys {
+            if !raw_ckeys.is_null() {
+                let records = bindings::parse_conversation_key_records_value(raw_ckeys)?;
+                params = params.with_conversation_keys(records);
+            }
+        }
+        if let Some(raw_pks) = self.public_keys {
+            let pks: HashMap<String, Vec<PublicKeyRecord>> = raw_pks
+                .into_iter()
+                .map(|(uid, recs)| (uid, recs.unwrap_or_default()))
+                .collect();
+            params = params.with_public_keys(pks);
+        }
+        if let Some(sender_id) = self.sender_id.filter(|s| !s.is_empty()) {
+            params.sender_id = Some(sender_id);
+        }
+        if let Some(ver) = self.signing_key_version.filter(|s| !s.is_empty()) {
+            params.signing_key_version = Some(ver);
+        }
+        Ok(params)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
+pub(crate) enum FfiConversationKeyFetchPlanRequest {
+    ForSend {
+        conversation_id: String,
+        #[serde(default)]
+        sender_id: Option<String>,
+    },
+    ForEvent {
+        event_b64: String,
+    },
+    ForEvents {
+        events: Vec<String>,
+    },
+    ForRecords {
+        records: serde_json::Value,
+    },
+    ForRecovery {
+        params: FfiRecoverSendParams,
+    },
 }
 
 /// Deserialize a single-JSON params document into its FFI mirror struct.

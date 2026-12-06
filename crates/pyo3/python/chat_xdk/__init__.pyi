@@ -90,6 +90,16 @@ class QuickReply(TypedDict, total=False):
     request: QuickReplyRequest
     response: QuickReplyResponse
 
+class CallToAction(TypedDict):
+    """A call-to-action button (label plus URL) attached to a text message.
+
+    The ``ctas`` list of decrypted text content has this shape, so received
+    values can be sent back unchanged.
+    """
+
+    label: str
+    url: str
+
 class GroupText(TypedDict, total=False):
     """A group title or description as a received event carries it.
 
@@ -280,6 +290,49 @@ class DecryptEventsResult(TypedDict):
     rejected_signing_keys: dict[str, RejectedSigningKey]
     missing_signing_keys: dict[str, MissingSigningKey]
 
+class SendProblem(str, Enum):
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
+
+class SendRecoveryAction(str, Enum):
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
+
+class ConversationKeyRecord(TypedDict, total=False):
+    key_version: Union[str, int, None]
+    conversation_id: Optional[str]
+    encoded_event: Optional[str]
+
+class SendRecovery(TypedDict, total=False):
+    action: SendRecoveryAction
+    conversation_key_version: str
+    key_change: PreparedConversationChange
+
+ResolveConversationKeys = Callable[
+    [str, list[str]],
+    Optional[Sequence[ConversationKeyRecord]],
+]
+
+class RecoverSendParams:
+    conversation_id: str
+    problem: SendProblem
+    member_ids: Optional[list[str]]
+    conversation_keys: Optional[Sequence[ConversationKeyRecord]]
+    public_keys: Optional[Mapping[str, Sequence[PublicKeyRecord]]]
+    sender_id: Optional[str]
+    signing_key_version: Optional[str]
+    def __init__(
+        self,
+        conversation_id: str,
+        problem: SendProblem,
+        *,
+        member_ids: Optional[Sequence[str]] = None,
+        conversation_keys: Optional[Sequence[ConversationKeyRecord]] = None,
+        public_keys: Optional[Mapping[str, Sequence[PublicKeyRecord]]] = None,
+        sender_id: Optional[str] = None,
+        signing_key_version: Optional[str] = None,
+    ) -> None: ...
+
 class MessageEventSignature(TypedDict):
     """The signature of an action, as requests carry it."""
 
@@ -373,6 +426,7 @@ class EncryptMessageParams:
     entities: Optional[list[tuple[int, int, str]]]
     attachments: Optional[list[dict]]
     quick_reply: Optional[QuickReply]
+    ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
     def __init__(
@@ -387,6 +441,7 @@ class EncryptMessageParams:
         entities: Optional[list[tuple[int, int, str]]] = None,
         attachments: Optional[list[dict]] = None,
         quick_reply: Optional[QuickReply] = None,
+        ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
     ) -> None: ...
@@ -441,6 +496,7 @@ class EncryptReplyParams:
     reply_to_attachments: Optional[list[dict]]
     reply_to_attachment_id: Optional[str]
     quick_reply: Optional[QuickReply]
+    ctas: Optional[list[CallToAction]]
     should_notify: Optional[bool]
     ttl_msec: Optional[int]
     def __init__(
@@ -465,6 +521,7 @@ class EncryptReplyParams:
         reply_to_attachments: Optional[list[dict]] = None,
         reply_to_attachment_id: Optional[str] = None,
         quick_reply: Optional[QuickReply] = None,
+        ctas: Optional[list[CallToAction]] = None,
         should_notify: Optional[bool] = None,
         ttl_msec: Optional[int] = None,
     ) -> None: ...
@@ -1042,6 +1099,17 @@ class Chat:
         key. An exception the hook raises reaches the caller, and a user
         whose lookup brought no key is not asked for again for a minute.
         Setting a hook turns the key cache on (``set_cache_keys``)."""
+    def set_resolve_conversation_keys(self, hook: Optional[ResolveConversationKeys]) -> None:
+        """Set the hook that fetches conversation keys, or remove it with ``None``.
+        Receives the REST conversation id (``A-B`` for 1:1, ``g…`` for groups) and requested key
+        versions (empty for latest). Setting a hook turns the key cache on (``set_cache_keys``)."""
+    def add_conversation_keys(
+        self,
+        records: Optional[Sequence[ConversationKeyRecord]],
+    ) -> None:
+        """Verify and store conversation key records."""
+    def recover_send(self, params: RecoverSendParams) -> SendRecovery:
+        """Recover from a send problem."""
 
     # Juicebox Key Storage
     def setup(self, pin: Union[str, bytes, bytearray]) -> PublicKeys: ...

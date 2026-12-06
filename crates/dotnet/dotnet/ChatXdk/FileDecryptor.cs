@@ -36,8 +36,15 @@ namespace ChatXdk
         {
             var paramsBytes = Chat.Utf8Z(paramsJson);
             FileDecryptorHandle* handle = null;
-            fixed (byte* paramsPtr = paramsBytes)
-                Chat.ConsumeResult(NativeMethods.chat_xdk_file_decryptor_new(chat, paramsPtr, &handle));
+            try
+            {
+                fixed (byte* paramsPtr = paramsBytes)
+                    Chat.ConsumeResult(NativeMethods.chat_xdk_file_decryptor_new(chat, paramsPtr, &handle));
+            }
+            finally
+            {
+                Array.Clear(paramsBytes, 0, paramsBytes.Length);
+            }
             return new FileDecryptor(handle);
         }
 

@@ -339,6 +339,33 @@ namespace ChatXdk
         internal static extern FfiResult chat_xdk_missing_public_keys(ChatHandle* handle, byte* missing_signing_keys_json);
 
         /// <summary>
+        ///  Verify and store conversation key records.
+        ///
+        ///  `records_json` may be a JSON array of conversation key records, or empty /
+        ///  `null`. Returns `ok_void()` on success or an error if any record fails
+        ///  validation, decryption, or signature verification.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_add_conversation_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_add_conversation_keys(ChatHandle* handle, byte* records_json);
+
+        /// <summary>
+        ///  Plan a conversation-key or signer-public-key fetch for bindings driving
+        ///  `resolve_conversation_keys` / `resolve_public_keys` hooks.
+        ///
+        ///  `request_json` is a tagged object (`for_send`, `for_event`, `for_events`,
+        ///  `for_records`, or `for_recovery`).
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_conversation_key_fetch_plan", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_conversation_key_fetch_plan(ChatHandle* handle, byte* request_json);
+
+        /// <summary>
+        ///  Recover from a send problem (`conversation_key_out_of_date` or
+        ///  `recipient_key_changed`). Returns `SendRecovery` JSON in `data`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_recover_send", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_recover_send(ChatHandle* handle, byte* params_json);
+
+        /// <summary>
         ///  Lock the SDK, clearing keys from memory.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_lock", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -413,7 +440,8 @@ namespace ChatXdk
         ///  `conversation_key_version` (unset resolves from the opt-in key cache),
         ///  `entities` (`[[start,end,"type"],...]`), `attachments`
         ///  (`[{"attachment_type",...},...]`), `quick_reply` (the `quick_reply` shape
-        ///  of decrypted text content), `should_notify`, and `ttl_msec`.
+        ///  of decrypted text content), `ctas` (`[{"label","url"},...]`),
+        ///  `should_notify`, and `ttl_msec`.
         ///
         ///  Returns JSON `SendPayload`, whose `message_id` is the message's id. A v1
         ///  message with files takes an id derived from its files, so building it

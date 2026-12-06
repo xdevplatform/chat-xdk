@@ -16,6 +16,7 @@ import { featureServer, keepOffline, reading, v1Chat, waitForV1 } from "./featur
 import { keyCacheTests } from "./key_cache.mjs";
 import { keyChangeSignerTests } from "./key_change_signers.mjs";
 import { publicKeyTests } from "./public_keys.mjs";
+import { conversationKeyTests } from "./conversation_keys.mjs";
 
 /** File encrypt params from params that carry a one-key `conversationKeys` map. */
 const withKey = ({ conversationKeys, ...rest }) => {
@@ -1553,6 +1554,10 @@ async function main() {
   // what is missing through the hook. The hook belongs to the chat
   // createChat makes, so these run on that chat.
   await publicKeyTests((options) => createChat(options));
+
+  // 10. Conversation keys and send-problem recovery
+  // (conversationKeyOutOfDate, recipientKeyChanged).
+  await conversationKeyTests((options) => createChat(options));
 
   console.log("api.test.mjs: all assertions passed");
 }

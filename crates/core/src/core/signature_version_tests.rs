@@ -139,7 +139,7 @@ fn messages_verify_at_every_supported_version() {
             None,
             version,
             &ckey,
-            &build_message_content("hi", None, None, None).unwrap(),
+            &build_message_content("hi", None, None, None, None).unwrap(),
         );
         let message = decrypt_message(
             &ChatCore::new(),
@@ -165,7 +165,7 @@ fn a_version_above_eleven_is_rejected() {
         None,
         12,
         &ckey,
-        &build_message_content("hi", None, None, None).unwrap(),
+        &build_message_content("hi", None, None, None, None).unwrap(),
     );
     let err = decrypt_message(
         &ChatCore::new(),
@@ -209,7 +209,7 @@ fn a_message_key_version_signs_as_its_integer_value_at_every_version() {
 fn a_v7_message_with_a_non_integer_key_version_verifies_only_over_null() {
     let author = Party::new("1001");
     let ckey = key(9);
-    let plaintext = build_message_content("signed at v7", None, None, None).unwrap();
+    let plaintext = build_message_content("signed at v7", None, None, None, None).unwrap();
     let event = message_event(&author, "m-1", "100", "v1", None, 7, &ckey, &plaintext);
     let message = decrypt_message(
         &ChatCore::new(),
@@ -330,7 +330,7 @@ fn an_event_without_a_signature_version_is_rejected() {
         None,
         7,
         &ckey,
-        &build_message_content("a valid v7 signature", None, None, None).unwrap(),
+        &build_message_content("a valid v7 signature", None, None, None, None).unwrap(),
     );
     for label in [None, Some("seven")] {
         event
@@ -379,7 +379,7 @@ fn a_message_without_contents_encryption_version_verifies_at_v9() {
         None,
         9,
         &ckey,
-        &build_message_content("before", None, None, None).unwrap(),
+        &build_message_content("before", None, None, None, None).unwrap(),
     );
     let message = decrypt_message(
         &ChatCore::new(),
@@ -403,7 +403,7 @@ fn a_v9_signature_relabeled_as_v10_fails_verification() {
         None,
         9,
         &ckey,
-        &build_message_content("signed", None, None, None).unwrap(),
+        &build_message_content("signed", None, None, None, None).unwrap(),
     );
     event
         .message_event_signature

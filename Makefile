@@ -1,7 +1,7 @@
 # chat-xdk Makefile
 # Run `make help` for available targets
 
-.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
+.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
 
 # Detect host platform for prebuilt target
 HOST_OS   := $(shell go env GOOS 2>/dev/null)
@@ -82,9 +82,25 @@ prebuilt-linux-amd64-musl:
 	cp target/x86_64-unknown-linux-musl/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a
 	@echo "Done. Commit go/chatxdk/libs/linux_amd64_musl/libchat_xdk_ffi.a"
 
+# Cross-compile for Linux arm64 (glibc) from macOS using cargo-zigbuild.
+# Requires: brew install zig && cargo install cargo-zigbuild && rustup target add aarch64-unknown-linux-gnu
+prebuilt-linux-arm64:
+	cargo zigbuild -p chat-xdk-ffi --release --target aarch64-unknown-linux-gnu
+	@mkdir -p go/chatxdk/libs/linux_arm64
+	cp target/aarch64-unknown-linux-gnu/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a
+	@echo "Done. Commit go/chatxdk/libs/linux_arm64/libchat_xdk_ffi.a"
+
+# Cross-compile for Linux arm64 (musl/Alpine) from macOS using cargo-zigbuild.
+# Requires: brew install zig && cargo install cargo-zigbuild && rustup target add aarch64-unknown-linux-musl
+prebuilt-linux-arm64-musl:
+	cargo zigbuild -p chat-xdk-ffi --release --target aarch64-unknown-linux-musl
+	@mkdir -p go/chatxdk/libs/linux_arm64_musl
+	cp target/aarch64-unknown-linux-musl/release/libchat_xdk_ffi.a go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a
+	@echo "Done. Commit go/chatxdk/libs/linux_arm64_musl/libchat_xdk_ffi.a"
+
 # Regenerate all prebuilt binaries from macOS (native + cross-compiled).
 # Run this after any Rust changes, then commit the updated .a files.
-prebuilt-all: prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl
+prebuilt-all: prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl
 
 # Run Go tests (builds the Rust static library and copies to libs/ first)
 test-go: prebuilt
@@ -168,22 +184,27 @@ clean:
 dotnet-build:
 	cargo build -p chat-xdk-ffi --release
 
-# Build JVM bindings tests — requires JDK 17+ and Maven on PATH.
+# Build JVM bindings tests — requires JDK 8+ and Maven on PATH.
 # Builds the same native cdylib as .NET (`chat_xdk_ffi`) then runs JUnit via Maven.
 jvm-test: dotnet-build
 	cd crates/jvm/java/chatxdk && mvn test -Djna.library.path="$(CURDIR)/target/release"
+
+# Build Ruby bindings tests — requires Ruby 3.0+ with the `ffi` and `minitest` gems.
+# Builds the same native cdylib as .NET/JVM (`chat_xdk_ffi`) then runs Minitest via Rake.
+ruby-test: dotnet-build
+	cd crates/ruby && CHAT_XDK_LIB_PATH="$(CURDIR)/target/release" rake test
 
 # Build .NET native library and run C# tests.
 # The native lib must sit next to the test assembly at runtime: build first,
 # stage the lib into the output dir, then run without rebuilding.
 dotnet-test: dotnet-build
-	@NATIVE_LIB=$$(ls target/release/libchat_xdk_ffi.dylib target/release/libchat_xdk_ffi.so target/release/libchat_xdk_ffi.dll 2>/dev/null | head -1); \
+	@NATIVE_LIB=$$(ls target/release/libchat_xdk_ffi.dylib target/release/libchat_xdk_ffi.so target/release/chat_xdk_ffi.dll 2>/dev/null | head -1); \
 	TEST_PROJ=crates/dotnet/dotnet/ChatXdk.Tests/ChatXdk.Tests.csproj; \
 	TEST_DIR=crates/dotnet/dotnet/ChatXdk.Tests/bin/Debug/net8.0; \
 	dotnet build "$$TEST_PROJ" && \
 	mkdir -p "$$TEST_DIR" && \
 	cp "$$NATIVE_LIB" "$$TEST_DIR/" && \
-	dotnet test "$$TEST_PROJ" --no-build
+	dotnet test "$$TEST_PROJ" -f net8.0 --no-build
 
 # Build Python wheel
 wheel:
@@ -269,11 +290,14 @@ help:
 	@echo "  make prebuilt            - Build and copy .a to libs/<os>_<arch>/ (commit after)"
 	@echo "  make prebuilt-linux-amd64 - Cross-compile for Linux amd64 glibc from macOS (needs zig)"
 	@echo "  make prebuilt-linux-amd64-musl - Cross-compile for Linux amd64 musl/Alpine from macOS (needs zig)"
-	@echo "  make prebuilt-all        - Regenerate all prebuilt binaries (native + linux amd64 glibc + musl)"
+	@echo "  make prebuilt-linux-arm64 - Cross-compile for Linux arm64 glibc from macOS (needs zig)"
+	@echo "  make prebuilt-linux-arm64-musl - Cross-compile for Linux arm64 musl/Alpine from macOS (needs zig)"
+	@echo "  make prebuilt-all        - Regenerate all prebuilt binaries (native + linux amd64/arm64 glibc + musl)"
 	@echo "  make test-go      - Run Go binding tests"
 	@echo "  make dotnet-build - Build .NET native library (cdylib)"
 	@echo "  make dotnet-test  - Build .NET library and run C# tests"
-	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 17+, Maven)"
+	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 8+, Maven)"
+	@echo "  make ruby-test    - Build cdylib + run Ruby (FFI) tests (Ruby 3.0+)"
 	@echo ""
 	@echo "  make ci           - Run full CI checks"
 	@echo "  make help         - Show this help"

@@ -1,15 +1,24 @@
 package com.x.chatxdk;
 
+import static com.x.chatxdk.TestCompat.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.sun.net.httpserver.Headers;
 import com.x.chatxdk.Types.*;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.Authenticator;
+import java.net.CookieHandler;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.HttpCookie;
+import java.net.PasswordAuthentication;
+import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
@@ -80,7 +89,7 @@ class FeatureSwitchTest {
         }
         // The public constructors take no feature endpoint: Chat() and Chat(juiceboxConfigJson).
         assertEquals(
-                List.of("", "String"),
+                listOf("", "String"),
                 Arrays.stream(Chat.class.getConstructors())
                         .map(c -> Arrays.stream(c.getParameterTypes())
                                 .map(Class::getSimpleName)
@@ -125,13 +134,13 @@ class FeatureSwitchTest {
             first.setIdentity(new SetIdentityParams("1001", "1"));
             second.setIdentity(new SetIdentityParams("51001", "1"));
             other.setIdentity(new SetIdentityParams("2002", "1"));
-            waitFor("v1 everywhere", () -> List.of(first, second, other).stream()
+            waitFor("v1 everywhere", () -> listOf(first, second, other).stream()
                     .allMatch(chat -> sendVersion(chat).equals("10")));
             List<String> bucketed = server.queries().stream()
                     .filter(query -> !query.isEmpty())
                     .sorted()
                     .collect(Collectors.toList());
-            assertEquals(List.of("bucket=1001", "bucket=2002"), bucketed, server.queries().toString());
+            assertEquals(listOf("bucket=1001", "bucket=2002"), bucketed, server.queries().toString());
         }
     }
 
@@ -218,7 +227,7 @@ class FeatureSwitchTest {
             {200, "not json", 0L},
             {200, "{\"v1_send\":true}", 0L},
             {200, "{\"features\":{\"v1_send\":\"true\"}}", 0L},
-            {200, "{\"features\":{\"v1_send\":true}}" + " ".repeat(64 * 1024), 0L},
+            {200, "{\"features\":{\"v1_send\":true}}" + repeat(" ", 64 * 1024), 0L},
             {200, "{\"features\":{\"v1_send\":true}}", 1000L},
         };
         for (Object[] c : cases) {
@@ -355,6 +364,55 @@ class FeatureSwitchTest {
                 assertNull(headers.getFirst("Cookie"), "the read sends no cookie");
                 assertNull(headers.getFirst("Authorization"), "the read sends no credentials");
             }
+        }
+    }
+
+    @Test
+    void theReadTakesNoCookiesOrCredentialsFromTheJvm() throws Exception {
+        CookieHandler cookieHandler = CookieHandler.getDefault();
+        Authenticator authenticator = defaultAuthenticator();
+        AtomicInteger asked = new AtomicInteger();
+        try (FeatureServer server = new FeatureServer()) {
+            CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+            HttpCookie cookie = new HttpCookie("session", "from-the-application");
+            cookie.setPath("/");
+            cookie.setVersion(0);
+            cookies.getCookieStore().add(URI.create(server.endpoint), cookie);
+            CookieHandler.setDefault(cookies);
+            Authenticator.setDefault(new Authenticator() {
+                @Override
+                protected PasswordAuthentication getPasswordAuthentication() {
+                    asked.incrementAndGet();
+                    return new PasswordAuthentication("application", "secret".toCharArray());
+                }
+            });
+
+            server.setCookie("session=from-the-answer; Path=/");
+            server.challenge("Basic realm=\"features\"");
+            try (Chat chat = newChat(server.endpoint)) {
+                waitFor("the request", () -> !server.queries().isEmpty());
+                // The core retries a failed read a second later; a request before that would be
+                // the HTTP stack's own, with the Authenticator's credentials.
+                Thread.sleep(500);
+                assertEquals(1, server.queries().size(), "a 401 is a failed read, not one to repeat with credentials");
+                server.set(200, "{\"features\":{\"v1_send\":true}}", 0);
+                waitFor("v1 from the retry, after the answer's cookie", () -> sendVersion(chat).equals("10"));
+                assertEquals(2, server.queries().size(), server.queries().toString());
+            }
+            assertEquals(0, asked.get(), "the JVM's Authenticator is not asked for credentials");
+            for (Headers headers : server.headers()) {
+                assertNull(headers.getFirst("Cookie"), "the read sends none of the JVM's cookies");
+                assertNull(headers.getFirst("Authorization"), "the read sends no credentials");
+            }
+            assertEquals(
+                    listOf("session=from-the-application"),
+                    cookies.getCookieStore().getCookies().stream()
+                            .map(HttpCookie::toString)
+                            .collect(Collectors.toList()),
+                    "the answer's cookie is not stored");
+        } finally {
+            CookieHandler.setDefault(cookieHandler);
+            Authenticator.setDefault(authenticator);
         }
     }
 

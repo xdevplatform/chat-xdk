@@ -5017,6 +5017,81 @@ func TestEncryptMessageRejectsInvalidQuickReply(t *testing.T) {
 	}
 }
 
+func TestEncryptMessageAndReplyCTAsRoundTrip(t *testing.T) {
+	v := loadVectors(t)
+	chat := quickReplyChat(t, v)
+	defer chat.Close()
+
+	ctas := []CallToAction{
+		{Label: "Visit us", URL: "https://example.com/"},
+		{Label: "Help", URL: "https://example.com/help"},
+	}
+
+	payload, err := chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "Check these links",
+		ConversationKey:        v.conversationKey(t),
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+		CTAs:                   ctas,
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage failed: %v", err)
+	}
+	text := decryptOwnText(t, chat, v, payload)
+	if !reflect.DeepEqual(text.CTAs, ctas) {
+		t.Fatalf("CTAs mismatch: got %+v, want %+v", text.CTAs, ctas)
+	}
+
+	// Received CTAs can be sent back unchanged.
+	resent, err := chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "again",
+		ConversationKey:        v.conversationKey(t),
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+		CTAs:                   text.CTAs,
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage (resend) failed: %v", err)
+	}
+	if again := decryptOwnText(t, chat, v, resent); !reflect.DeepEqual(again.CTAs, ctas) {
+		t.Fatalf("resent CTAs mismatch: got %+v, want %+v", again.CTAs, ctas)
+	}
+
+	originalText := "Continue?"
+	replyPayload, err := chat.EncryptReply(EncryptReplyParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "Reply with CTA",
+		ConversationKey:        v.conversationKey(t),
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+		ReplyToSequenceID:      "seq-orig",
+		ReplyToSenderID:        "1111",
+		ReplyToText:            &originalText,
+		CTAs:                   ctas,
+	})
+	if err != nil {
+		t.Fatalf("EncryptReply failed: %v", err)
+	}
+	if replyText := decryptOwnText(t, chat, v, replyPayload); !reflect.DeepEqual(replyText.CTAs, ctas) {
+		t.Fatalf("reply CTAs mismatch: got %+v, want %+v", replyText.CTAs, ctas)
+	}
+
+	for name, bad := range map[string][]CallToAction{
+		"empty-label": {{Label: "", URL: "https://example.com/"}},
+		"empty-url":   {{Label: "Visit us", URL: ""}},
+	} {
+		_, err := chat.EncryptMessage(EncryptMessageParams{
+			ConversationID:         v.EventConversationID,
+			Text:                   "bad",
+			ConversationKey:        v.conversationKey(t),
+			ConversationKeyVersion: v.EventConversationKeyVersion,
+			CTAs:                   bad,
+		})
+		if err == nil || !strings.Contains(err.Error(), "Invalid CTA") {
+			t.Errorf("%s: expected invalid CTA error, got %v", name, err)
+		}
+	}
+}
+
 // The message-key vectors' contents and media are encrypted directly under the
 // known message and attachment keys, so they open only if the SDK derives the
 // same keys from the conversation key.

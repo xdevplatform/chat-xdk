@@ -2,7 +2,7 @@
 
 Encryption SDK for **X Chat** (encrypted Direct Messages). A single Rust core
 (`chat-xdk-core`) handles key management, message encryption, signing, and the
-Thrift wire protocol, exposed through idiomatic bindings for six languages.
+Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 
 ## Bindings
 
@@ -15,6 +15,7 @@ Thrift wire protocol, exposed through idiomatic bindings for six languages.
 | Go | `github.com/xdevplatform/chat-xdk/go/chatxdk` | cgo | [go/chatxdk/README.md](go/chatxdk/README.md) |
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
 | JVM | `com.x.chatxdk` | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
+| Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
 
 ## Examples
 
@@ -46,6 +47,11 @@ Python/Rust, PascalCase in .NET/Go):
    fetches `GET /2/users/{id}/public_keys`: the SDK then fetches the public
    keys a call lacks itself, and the key cache is on (see
    [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
+   Sender-only apps can also set a `resolveConversationKeys` hook backed by
+   `GET /2/chat/conversations/:id/keys` (or feed records directly via
+   `addConversationKeys`) so cold-cache sends and `decryptEvents` fetch
+   missing conversation keys automatically (see
+   [Conversation keys and send recovery](docs/API.md#conversation-keys-get-2chatconversationsidkeys-and-send-recovery)).
 3. **Initial load** — `decryptEvents({events})`: batch-decrypts a backlog,
    extracting conversation keys from `KeyChange` events and matching signing
    keys by user automatically. With a hook set, it fetches the public keys the
@@ -68,7 +74,9 @@ Python/Rust, PascalCase in .NET/Go):
    verifies here is cached as one in a batch is.
 5. **Reply** — `encryptMessage({conversationId, text})` or
    `encryptReply({conversationId, text, replyToEvent})` → POST the result to
-   the X Chat API.
+   the X Chat API. If a send is rejected with `ConversationKeyOutOfDate` or
+   `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
+   `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — a message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's
@@ -235,9 +243,10 @@ chat-xdk/
 │   ├── core/     # chat-xdk-core: ChatCore engine, crypto, keys, Thrift types
 │   ├── pyo3/     # Python binding (chat_xdk)
 │   ├── wasm/     # JS/WASM binding (+ js/ wrapper and tests, js-server/ server package)
-│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's and the JVM's shared library
+│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's and Ruby's shared library
 │   ├── dotnet/   # .NET binding (P/Invoke)
-│   └── jvm/      # JVM binding (JNA)
+│   ├── jvm/      # JVM binding (JNA)
+│   └── ruby/     # Ruby binding (Ruby FFI)
 ├── go/chatxdk/   # Go binding (cgo + prebuilt static archives)
 ├── examples/     # one clone-and-run bot per binding (+ Makefile, CI)
 ├── docs/         # API.md, ARCHITECTURE.md, CRYPTO.md
@@ -254,7 +263,8 @@ make wheel-dev          # Python: maturin develop
 make wasm               # WASM: wasm-pack build --target web, staged into both npm packages
 make test-go            # Go: build staticlib + go test
 make dotnet-test        # .NET: native cdylib + xUnit
-make jvm-test           # JVM: native cdylib + mvn test (JDK 17+)
+make jvm-test           # JVM: native cdylib + mvn test (JDK 8+)
+make ruby-test          # Ruby: native cdylib + rake test (Ruby 3.0+)
 ```
 
 The repo depends on the [Juicebox SDK](https://github.com/juicebox-systems/juicebox-sdk)
@@ -270,7 +280,7 @@ version, so one run bumps it, tags `vX.Y.Z` and publishes to each registry.
 
 | Input | Meaning |
 |---|---|
-| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
+| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
 | `bump` | `patch`, `minor`, `major` or `beta`. `none` releases the version already in the manifests, or republishes it if its tag exists. |
 | `dry_run` | On by default: builds and checks everything, publishes and pushes nothing. |
 

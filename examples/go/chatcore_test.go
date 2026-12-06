@@ -1244,3 +1244,95 @@ func TestBotRepliesToAMessageUnderAKeyChangeWhoseSignerSentNoMessage(t *testing.
 		t.Errorf("expected no further fetch, asked for the keys of %v", asked)
 	}
 }
+
+func TestSenderOnlyColdCacheAndRecoveryPassRestAndGroupIDs(t *testing.T) {
+	alice := newParty(t, "100")
+	bob := newParty(t, "200")
+
+	makeRecord := func(signer *party, members []*party, conversationID string) (chatxdk.ConversationKeyRecord, string) {
+		t.Helper()
+		pks := make([]chatxdk.PublicKeyInput, len(members))
+		for i, m := range members {
+			pks[i] = m.publicKey
+		}
+		prepared, err := signer.core.PrepareConversationKeyChange(pks, conversationID)
+		if err != nil {
+			t.Fatalf("PrepareConversationKeyChange: %v", err)
+		}
+		encoded := deliveredAction(t, prepared.ActionSignatures[0], signer.userID, conversationID, "2100000000000000000")
+		return chatxdk.ConversationKeyRecord{
+			KeyVersion:     prepared.ConversationKeyVersion,
+			ConversationID: conversationID,
+			EncodedEvent:   encoded,
+		}, prepared.ConversationKeyVersion
+	}
+
+	dm1, _ := makeRecord(bob, []*party{alice, bob}, "100:200")
+	time.Sleep(5 * time.Millisecond)
+	dm2, dm2Ver := makeRecord(bob, []*party{alice, bob}, "100:200")
+	group1, _ := makeRecord(bob, []*party{alice, bob}, "g900")
+
+	latestDM := dm1
+	var asked [][2]string
+	dir := directoryOf(alice, bob)
+	alice.core.FetchPublicKeysWith(dir.fetch)
+	alice.core.FetchConversationKeysWith(func(convID string, versions []string) ([]chatxdk.ConversationKeyRecord, error) {
+		asked = append(asked, [2]string{convID, strings.Join(versions, ",")})
+		if convID == "100-200" {
+			return []chatxdk.ConversationKeyRecord{latestDM}, nil
+		}
+		if convID == "g900" {
+			return []chatxdk.ConversationKeyRecord{group1}, nil
+		}
+		return nil, nil
+	})
+
+	sent, err := alice.core.EncryptReply("100:200", "sender-only hello", nil)
+	if err != nil {
+		t.Fatalf("EncryptReply: %v", err)
+	}
+	if len(asked) != 1 || asked[0][0] != "100-200" || asked[0][1] != "" {
+		t.Fatalf("expected REST id call [100-200, ''], got %#v", asked)
+	}
+
+	bob.core.FetchPublicKeysWith(dir.fetch)
+	bob.core.FetchConversationKeysWith(func(convID string, _ []string) ([]chatxdk.ConversationKeyRecord, error) {
+		if convID == "100-200" {
+			return []chatxdk.ConversationKeyRecord{dm1}, nil
+		}
+		return nil, nil
+	})
+	bobDec, err := bob.core.DecryptBatch([]string{sent.EventB64})
+	if err != nil || len(bobDec.Errors) != 0 || len(bobDec.Events) != 1 {
+		t.Fatalf("bob DecryptBatch: err=%v dec=%#v", err, bobDec)
+	}
+	if bobDec.Events[0].Event.AsMessage() == nil || bobDec.Events[0].Event.AsMessage().ConversationID == nil || *bobDec.Events[0].Event.AsMessage().ConversationID != "100:200" {
+		t.Fatalf("expected canonical 100:200, got %v", bobDec.Events[0].Event.AsMessage().ConversationID)
+	}
+	if MessageText(&bobDec.Events[0].Event) != "sender-only hello" {
+		t.Fatalf("unexpected text %q", MessageText(&bobDec.Events[0].Event))
+	}
+
+	asked = nil
+	alice.core.SetCacheKeys(false)
+	alice.core.SetCacheKeys(true)
+	if _, err := alice.core.EncryptReply("g900", "group hello", nil); err != nil {
+		t.Fatalf("group EncryptReply: %v", err)
+	}
+	if len(asked) != 1 || asked[0][0] != "g900" || asked[0][1] != "" {
+		t.Fatalf("expected group id call [g900, ''], got %#v", asked)
+	}
+
+	asked = nil
+	latestDM = dm2
+	rec, err := alice.core.RecoverSend("100:200", chatxdk.SendProblemConversationKeyOutOfDate, nil)
+	if err != nil {
+		t.Fatalf("RecoverSend: %v", err)
+	}
+	if rec.Action != chatxdk.SendRecoveryActionReencrypt || rec.ConversationKeyVersion != dm2Ver {
+		t.Fatalf("unexpected recovery: %#v", rec)
+	}
+	if len(asked) != 1 || asked[0][0] != "100-200" || asked[0][1] != "" {
+		t.Fatalf("expected recovery REST id call [100-200, ''], got %#v", asked)
+	}
+}

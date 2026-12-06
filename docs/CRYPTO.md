@@ -1050,25 +1050,36 @@ methods resolve an omitted `conversation_key`/`conversation_key_version` pair
 and `decrypt_event`, `decrypt_file` and `file_decryptor` fall back when their
 key map is empty. Its guardrails:
 
-- A key enters the cache from two places **only**: a key-change event that
-  carries a valid signature, decrypted by `decrypt_events` or
-  `decrypt_event`, and a key change this instance prepared itself, whose key
-  it made. A merely adopted (unverified) key change can decrypt history but
-  never becomes an encryption key. Key changes are adopted unverified only
-  when sequenced before late June 2026 (`sequence_id` below
-  `2070276095283454002`) or signed below signature version 6, so stored
-  history stays readable; any other key change that does not verify has its
-  key dropped. `decrypt_events` reports either kind in
-  `unverified_key_changes`, with why it did not verify: its signer's signing
-  key was not among the keys given, that key was given and rejected, its
-  signature is invalid, or it carries no signature the SDK can check.
+- A key enters the cache as **send-eligible** from three places only: a
+  key-change event whose signature verified in `decrypt_events` or
+  `decrypt_event`, a v6+ key-change record verified by `add_conversation_keys`
+  or `recover_send`, and a key change this instance prepared itself, whose key
+  it made. Historical pre-v6 key changes added via `add_conversation_keys`
+  enter the cache as **decrypt-only** (`send_eligible = false`), so old
+  messages stay readable while sending and `recover_send` still require v6+.
+  In `decrypt_events`, a merely adopted (unverified) key change can decrypt
+  history but never becomes an encryption key; key changes are adopted
+  unverified only when sequenced before late June 2026 (`sequence_id` below
+  `2070276095283454002`) or signed below signature version 6, and any other
+  key change that does not verify has its key dropped. `decrypt_events`
+  reports either kind in `unverified_key_changes`, with why it did not verify:
+  its signer's signing key was not among the keys given, that key was given
+  and rejected, its signature is invalid, or it carries no signature the SDK
+  can check.
+- A per-conversation signature-version floor (`ckce_verified_floor`, recording
+  the earliest verified `sequence_id` per v6+ `signature_version` from both
+  inline `decrypt_events` and `add_conversation_keys` / `recover_send`) rejects
+  newer-sequence signature-version downgrades — including pre-v6 records
+  ordered after a verified v6+ key change or lacking a `sequence_id` once a
+  v6+ floor exists — while allowing older-sequence historical backfill.
 - The cache keeps every key it is given per conversation, by key version,
-  and encrypts with the newest. A replayed older key change, even validly
-  signed, adds a key for decryption and never displaces a newer one, so
-  encryption cannot be downgraded to a stale key. The newest verified
-  version a batch reports (`latest_versions`) follows the per-conversation
-  monotonic high-water mark of verified key changes, which a prepared key
-  does not move.
+  and encrypts with the newest send-eligible key. A replayed older key change,
+  even validly signed, or a historical pre-v6 key adds a key for decryption
+  and never displaces a newer send-eligible key, so encryption cannot be
+  downgraded to a stale or pre-v6 key. The newest verified version a batch
+  reports (`latest_versions`) follows the per-conversation monotonic
+  high-water mark of verified key changes, which neither a prepared key nor a
+  decrypt-only pre-v6 key moves.
 - A prepared key is cached before its request is sent. Until the X API
   accepts the request, no other member holds that key.
 - Keys are kept apart by conversation. A key change is verified against the

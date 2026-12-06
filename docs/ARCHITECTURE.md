@@ -187,8 +187,11 @@ crates/
 ├── dotnet/                       # .NET bindings (P/Invoke over the ffi shared library)
 │   └── dotnet/ChatXdk/           # C# package
 │
-└── jvm/                          # JVM bindings (JNA over the ffi shared library)
-    └── java/chatxdk/             # Java package
+├── jvm/                          # JVM bindings (JNA over the ffi shared library)
+│   └── java/chatxdk/             # Java package
+│
+└── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
+    └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
 
 go/chatxdk/                       # Go bindings (cgo over the ffi static archive)
 ```
@@ -244,8 +247,8 @@ validation; without it, every switch stays off:
   SDK call.
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
-  waits for the times of the next), a goroutine in Go, `HttpClient.sendAsync`
-  in the JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
+  waits for the times of the next), a goroutine in Go, a daemon thread in the
+  JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never
@@ -522,11 +525,13 @@ Holds:
 - `keypair_manager: KeypairManager` — in-memory key state
 - `reject_unverified: bool` — signature verification policy (defaults to `true`)
 - `conversation_key_high_water: RwLock<HashMap<String, u64>>` — per-conversation monotonic high-water mark of verified key versions, backing the anti-downgrade guarantee on `latest_version`
+- `ckce_verified_floor: RwLock<HashMap<String, BTreeMap<i32, i64>>>` — per-conversation earliest verified `sequence_id` per v6+ `signature_version`, rejecting newer-sequence signature-version downgrades while allowing older-sequence historical pre-v6 backfill
 - `owner_user_id: RwLock<Option<String>>` — the session identity's user id, set by `set_identity`
-- `conversation_key_cache` — the opt-in key cache (`set_cache_keys`): per conversation, every key version whose key change verified in `decrypt_events` or `decrypt_event`, and every key a prepare call of this instance made
+- `conversation_key_cache` — the opt-in key cache (`set_cache_keys`): per conversation, every key version whose key change verified in `decrypt_events`, `decrypt_event`, `add_conversation_keys`, or `recover_send`, every key a prepare call of this instance made (all send-eligible), and historical pre-v6 keys accepted by `add_conversation_keys` (decrypt-only)
 - `signing_key_cache` — other users' public keys, by user id and key version, filled by `set_signing_keys`, `add_signing_keys` and `add_public_keys`; the decrypt calls verify with it and the prepare calls that make a conversation key encrypt to it when they are passed no keys
 - `public_key_lookups` — the public-key lookups `missing_public_keys` and `missing_public_keys_for` asked for, each remembered for a minute so it is not repeated
 - `resolve_public_keys` — the Rust public-keys hook (`set_resolve_public_keys`); the other bindings keep their hook in their own language and call these same core methods around it, so no callback crosses the wasm, pyo3 or C boundary
+- `resolve_conversation_keys` — the Rust conversation-keys hook (`set_resolve_conversation_keys`), backed by `GET /2/chat/conversations/:id/keys` with REST ids (`A-B` / `g…`); the other bindings likewise keep their hook in their own language and drive it through the core fetch-plan helpers
 
 One `ChatCore` holds one user's keys and state for all of that user's
 conversations. A process with several signed-in users keeps one per user

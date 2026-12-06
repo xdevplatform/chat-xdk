@@ -624,6 +624,60 @@ namespace ChatXdk
         public Dictionary<string, MissingSigningKey> MissingSigningKeys { get; init; } = new();
     }
 
+    /// <summary>One conversation key record.</summary>
+    public sealed class ConversationKeyRecord
+    {
+        [JsonPropertyName("key_version")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string KeyVersion { get; init; } = "";
+
+        [JsonPropertyName("conversation_id")]
+        public string ConversationId { get; init; } = "";
+
+        [JsonPropertyName("encoded_event")]
+        public string EncodedEvent { get; init; } = "";
+    }
+
+    /// <summary>Send problem passed to <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendProblem
+    {
+        ConversationKeyOutOfDate,
+        RecipientKeyChanged,
+    }
+
+    /// <summary>Action returned by <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendRecoveryAction
+    {
+        Reencrypt,
+        RotateKey,
+    }
+
+    /// <summary>Parameters for <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class RecoverSendParams
+    {
+        public RecoverSendParams(string conversationId, SendProblem problem)
+        {
+            ConversationId = conversationId;
+            Problem = problem;
+        }
+
+        public string ConversationId { get; }
+        public SendProblem Problem { get; }
+        public IReadOnlyList<string>? MemberIds { get; init; }
+        public IReadOnlyList<ConversationKeyRecord>? ConversationKeys { get; init; }
+        public IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? PublicKeys { get; init; }
+        public string? SenderId { get; init; }
+        public string? SigningKeyVersion { get; init; }
+    }
+
+    /// <summary>Result of <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class SendRecovery
+    {
+        public SendRecoveryAction Action { get; init; }
+        public string ConversationKeyVersion { get; init; } = "";
+        public PreparedConversationChange? KeyChange { get; init; }
+    }
+
     /// <summary>
     /// A group title or description as a received group change carries it: the <c>title</c>
     /// of a <c>Created</c> change, the <c>new_title</c> of a <c>TitleChanged</c> one and the
@@ -688,7 +742,7 @@ namespace ChatXdk
         /// </summary>
         public EntityDescriptor(int start, int end, string entityType)
         {
-            ArgumentNullException.ThrowIfNull(entityType);
+            Compat.ThrowIfNull(entityType);
             Start = start;
             End = end;
             EntityType = entityType;
@@ -833,8 +887,8 @@ namespace ChatXdk
             long? durationMillis,
             string? plaintextSha256)
         {
-            ArgumentNullException.ThrowIfNull(mediaHashKey);
-            ArgumentNullException.ThrowIfNull(filename);
+            Compat.ThrowIfNull(mediaHashKey);
+            Compat.ThrowIfNull(filename);
             return new("media")
             {
                 MediaHashKey = mediaHashKey,
@@ -863,7 +917,7 @@ namespace ChatXdk
             UrlAttachmentImageDescriptor? bannerImage = null,
             UrlAttachmentImageDescriptor? faviconImage = null)
         {
-            ArgumentNullException.ThrowIfNull(url);
+            Compat.ThrowIfNull(url);
             return new("url")
             {
                 Url = url,
@@ -905,8 +959,8 @@ namespace ChatXdk
         /// </summary>
         public UrlAttachmentImageDescriptor(string mediaHashKey, long filesizeBytes, string filename)
         {
-            ArgumentNullException.ThrowIfNull(mediaHashKey);
-            ArgumentNullException.ThrowIfNull(filename);
+            Compat.ThrowIfNull(mediaHashKey);
+            Compat.ThrowIfNull(filename);
             MediaHashKey = mediaHashKey;
             FilesizeBytes = filesizeBytes;
             Filename = filename;
@@ -1017,6 +1071,30 @@ namespace ChatXdk
     }
 
     /// <summary>
+    /// A call-to-action button (label plus URL) attached to a text message. The JSON shape matches
+    /// the <c>ctas</c> entries of decrypted text content, so a received value deserializes with
+    /// <c>JsonSerializer.Deserialize&lt;CallToAction&gt;</c> and can be sent back unchanged.
+    /// </summary>
+    public sealed class CallToAction
+    {
+        [JsonPropertyName("label")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Label { get; init; }
+
+        [JsonPropertyName("url")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Url { get; init; }
+
+        public CallToAction() { }
+
+        public CallToAction(string label, string url)
+        {
+            Label = label;
+            Url = url;
+        }
+    }
+
+    /// <summary>
     /// Parameters for <see cref="Chat.EncryptMessage"/>.
     /// The constructor takes the required fields; identity and key overrides
     /// (<see cref="SenderId"/>/<see cref="SigningKeyVersion"/> and
@@ -1063,6 +1141,8 @@ namespace ChatXdk
         public IReadOnlyList<AttachmentDescriptor>? Attachments { get; init; }
         /// <summary>Optional quick reply: a request offering options, or a response selecting one.</summary>
         public QuickReply? QuickReply { get; init; }
+        /// <summary>Optional call-to-action buttons (label plus URL) attached to the message.</summary>
+        public IReadOnlyList<CallToAction>? Ctas { get; init; }
         /// <summary>Whether to send a push notification. Defaults to true.</summary>
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>
@@ -1204,6 +1284,8 @@ namespace ChatXdk
         public string? ReplyToAttachmentId { get; init; }
         /// <summary>Optional quick reply: a request offering options, or a response selecting one.</summary>
         public QuickReply? QuickReply { get; init; }
+        /// <summary>Optional call-to-action buttons (label plus URL) attached to the message.</summary>
+        public IReadOnlyList<CallToAction>? Ctas { get; init; }
         /// <summary>Whether to send a push notification. Defaults to true.</summary>
         public bool? ShouldNotify { get; init; }
         /// <summary>Time-to-live for disappearing messages in milliseconds.</summary>

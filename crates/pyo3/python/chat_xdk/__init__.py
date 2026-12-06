@@ -97,6 +97,7 @@ from chat_xdk._native import (
     PublicKeyRegistration,
     PublicKeyRegistrationPayload,
     PublicKeys,
+    RecoverSendParams,
     SendPayload,
     SignatureInfo,
     VerificationError,
@@ -444,6 +445,16 @@ class QuickReply(TypedDict, total=False):
     request: QuickReplyRequest
     response: QuickReplyResponse
 
+class CallToAction(TypedDict):
+    """A call-to-action button (label plus URL) attached to a text message.
+
+    The ``ctas`` list of decrypted text content has this shape, so received
+    values can be sent back unchanged.
+    """
+
+    label: str
+    url: str
+
 
 class GroupText(TypedDict, total=False):
     """A group title or description as a received event carries it.
@@ -650,6 +661,34 @@ class DecryptEventsResult(TypedDict):
     missing_signing_keys: dict[str, MissingSigningKey]
 
 
+class SendProblem(str, Enum):
+    """Send problem kind passed to ``Chat.recover_send``."""
+
+    CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
+    RECIPIENT_KEY_CHANGED = "recipient_key_changed"
+
+
+class SendRecoveryAction(str, Enum):
+    """Next step after ``Chat.recover_send`` succeeds."""
+
+    REENCRYPT = "reencrypt"
+    ROTATE_KEY = "rotate_key"
+
+
+class ConversationKeyRecord(TypedDict, total=False):
+    """One conversation key record for a conversation."""
+
+    key_version: Union[str, int, None]
+    conversation_id: Optional[str]
+    encoded_event: Optional[str]
+
+
+ResolveConversationKeys = Callable[
+    [str, list[str]],
+    Optional[Sequence[ConversationKeyRecord]],
+]
+
+
 class MessageEventSignature(TypedDict):
     """The signature of an action, as requests carry it."""
 
@@ -705,6 +744,14 @@ class PreparedConversationChange(TypedDict, total=False):
     encrypted_description: str
 
 
+class SendRecovery(TypedDict, total=False):
+    """Result from ``Chat.recover_send``."""
+
+    action: SendRecoveryAction
+    conversation_key_version: str
+    key_change: PreparedConversationChange
+
+
 def _documented_natively(method):
     """Give ``method``, which runs the native method of its name, that
     method's docstring."""
@@ -724,9 +771,9 @@ class Chat(_native.Chat):
     for an ``asyncio`` loop.
     """
 
-    # The hook set_resolve_public_keys set, or None. The native code never
-    # calls it: the methods below call it between native calls.
+    # The hooks set_resolve_public_keys and set_resolve_conversation_keys set.
     _resolve_public_keys = None
+    _resolve_conversation_keys = None
 
     def set_resolve_public_keys(self, hook):
         """Set the hook that fetches users' public keys, or remove it with
@@ -768,19 +815,252 @@ class Chat(_native.Chat):
         if hook is not None:
             self.set_cache_keys(True)
 
+    def set_resolve_conversation_keys(self, hook):
+        """Set the hook that fetches conversation keys from
+        ``GET /2/chat/conversations/:id/keys``, or remove it with ``None``.
+
+        The hook is called with ``(conversation_id, key_versions)``, where
+        ``conversation_id`` is in REST form (``A-B`` for 1:1, ``g…`` for
+        groups) and ``key_versions`` is ``[]`` for the latest key or a list of
+        needed key version strings. It returns a list of conversation key
+        records (the ``data`` array from the API). Signing and the key cache
+        stay on canonical ``A:B``. Setting a hook turns the key cache on
+        (``set_cache_keys``).
+        """
+        if hook is not None and not callable(hook):
+            raise TypeError("hook must be callable or None")
+        self._resolve_conversation_keys = hook
+        if hook is not None:
+            self.set_cache_keys(True)
+
+    @staticmethod
+    def _collect_conversation_key_records(response):
+        if response is None:
+            return []
+        if isinstance(response, list):
+            return list(response)
+        if isinstance(response, Mapping):
+            if "data" in response:
+                data = response.get("data")
+                return list(data) if isinstance(data, list) else []
+            if "encoded_event" in response or "encodedEvent" in response:
+                return [response]
+            return []
+        return list(response)
+
+    def _resolve_signer_public_keys_for_records(self, records):
+        hook = self._resolve_public_keys
+        if hook is None or records is None:
+            return
+        missing = self._missing_public_keys_for_conversation_key_records(records)
+        if missing:
+            self.add_public_keys(hook(missing) or {})
+
+    @_documented_natively
+    def add_conversation_keys(self, records):
+        self._resolve_signer_public_keys_for_records(records)
+        return super().add_conversation_keys(records)
+
+    @_documented_natively
+    def recover_send(self, params):
+        if not isinstance(params, RecoverSendParams):
+            return super().recover_send(params)
+        plan = self._send_recovery_fetch_plan(params)
+        conversation_keys = params.conversation_keys
+        public_keys = params.public_keys
+        if plan["fetch_conversation_keys"]:
+            hook = self._resolve_conversation_keys
+            if hook is None:
+                raise InvalidStateError(
+                    "no conversation_keys provided and no resolve_conversation_keys hook is set"
+                )
+            conversation_keys = hook(plan["conversation_id"], [])
+        if plan["problem"] == SendProblem.CONVERSATION_KEY_OUT_OF_DATE.value and conversation_keys is not None:
+            self._resolve_signer_public_keys_for_records(conversation_keys)
+        if plan["fetch_public_keys"]:
+            hook = self._resolve_public_keys
+            if hook is None:
+                raise InvalidStateError(
+                    "no public_keys provided and no resolve_public_keys hook is set"
+                )
+            public_keys = hook(plan["fetch_public_keys"]) or {}
+        next_params = RecoverSendParams(
+            params.conversation_id,
+            params.problem,
+            member_ids=params.member_ids,
+            conversation_keys=conversation_keys,
+            public_keys=public_keys,
+            sender_id=params.sender_id,
+            signing_key_version=params.signing_key_version,
+        )
+        return super().recover_send(next_params)
+
+    def _ensure_conversation_key(self, conversation_id, sender_id=None):
+        hook = self._resolve_conversation_keys
+        if hook is None:
+            return
+        rest_id = self._needs_conversation_key(conversation_id, sender_id)
+        if rest_id is not None:
+            self.add_conversation_keys(hook(rest_id, []))
+
+    def _ensure_conversation_key_for_event(self, event_b64):
+        hook = self._resolve_conversation_keys
+        if hook is None or not event_b64:
+            return
+        rest_id = self._needs_conversation_key_for_event(event_b64)
+        if rest_id is not None:
+            self.add_conversation_keys(hook(rest_id, []))
+
+    @_documented_natively
+    def encrypt_message(self, params):
+        if (
+            isinstance(params, EncryptMessageParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().encrypt_message(params)
+
+    @_documented_natively
+    def encrypt_forward(self, params):
+        if (
+            isinstance(params, EncryptForwardParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().encrypt_forward(params)
+
+    @_documented_natively
+    def encrypt_reply(self, params):
+        if (
+            isinstance(params, EncryptReplyParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().encrypt_reply(params)
+
+    @_documented_natively
+    def encrypt_add_reaction(self, params):
+        if (
+            isinstance(params, EncryptReactionParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
+        return super().encrypt_add_reaction(params)
+
+    @_documented_natively
+    def encrypt_remove_reaction(self, params):
+        if (
+            isinstance(params, EncryptReactionParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
+        return super().encrypt_remove_reaction(params)
+
+    @_documented_natively
+    def encrypt_edit(self, params):
+        if (
+            isinstance(params, EncryptEditParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            if params.conversation_id:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
+            elif params.target_event:
+                self._ensure_conversation_key_for_event(params.target_event)
+        return super().encrypt_edit(params)
+
+    @_documented_natively
+    def encrypt_file(self, params):
+        if (
+            isinstance(params, EncryptFileParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+            and params.event_b64
+        ):
+            self._ensure_conversation_key_for_event(params.event_b64)
+        return super().encrypt_file(params)
+
+    @_documented_natively
+    def file_encryptor(self, params):
+        if (
+            isinstance(params, FileEncryptorParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+            and params.event_b64
+        ):
+            self._ensure_conversation_key_for_event(params.event_b64)
+        return super().file_encryptor(params)
+
+    @_documented_natively
+    def prepare_group_title_change(self, params):
+        if (
+            isinstance(params, GroupTitleChangeParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().prepare_group_title_change(params)
+
+    @_documented_natively
+    def prepare_group_description_change(self, params):
+        if (
+            isinstance(params, GroupDescriptionChangeParams)
+            and not params.conversation_key
+            and not params.conversation_key_version
+        ):
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().prepare_group_description_change(params)
+
+    @_documented_natively
+    def prepare_group_avatar_change(self, params):
+        if isinstance(params, GroupAvatarChangeParams) and not params.conversation_key_version:
+            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        return super().prepare_group_avatar_change(params)
+
     @_documented_natively
     def decrypt_events(self, params):
         result = super().decrypt_events(params)
         hook = self._resolve_public_keys
-        # The hook fills the stored keys, which only a call that is passed no
-        # signing keys verifies with.
-        if hook is None or params.signing_keys:
-            return result
-        missing = self.missing_public_keys(result)
-        if not missing:
-            return result
-        self.add_public_keys(hook(missing) or {})
-        return super().decrypt_events(params)
+        ckey_hook = self._resolve_conversation_keys
+
+        for _pass in range(2):
+            fetched_any = False
+
+            if hook is not None and not params.signing_keys:
+                missing = self.missing_public_keys(result)
+                if missing:
+                    self.add_public_keys(hook(missing) or {})
+                    fetched_any = True
+
+            if ckey_hook is not None and params.events:
+                missing_ckeys = self._missing_conversation_keys_in_events(list(params.events))
+                for conv_id, versions in missing_ckeys.items():
+                    records = self._collect_conversation_key_records(ckey_hook(conv_id, versions))
+                    if records:
+                        try:
+                            self.add_conversation_keys(records)
+                            fetched_any = True
+                        except ChatXdkError:
+                            # Invalid fetched records for one conversation stay
+                            # uncached without affecting other conversations.
+                            pass
+
+            if not fetched_any:
+                break
+            result = super().decrypt_events(params)
+
+        return result
 
     def _fetch_public_keys_for(self, call, params):
         """With a hook set and no public keys in ``params``, fetch through
@@ -891,17 +1171,24 @@ __all__ = [
     "PublicKeyRegistration",
     "PublicKeyRegistrationPayload",
     "PublicKeys",
+    "CallToAction",
     "QuickReply",
     "QuickReplyOption",
     "QuickReplyOptionsRequest",
     "QuickReplyOptionsResponse",
     "QuickReplyRequest",
     "QuickReplyResponse",
+    "ConversationKeyRecord",
+    "RecoverSendParams",
     "RejectedSigningKey",
+    "ResolveConversationKeys",
     "ResolvePublicKeys",
     "ScreenCaptureChange",
     "ScreenCaptureParams",
     "SendPayload",
+    "SendProblem",
+    "SendRecovery",
+    "SendRecoveryAction",
     "SetIdentityParams",
     "SignatureInfo",
     "SigningKeyEntry",

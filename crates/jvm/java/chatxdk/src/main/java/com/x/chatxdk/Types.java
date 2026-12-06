@@ -624,6 +624,101 @@ public final class Types {
         public Map<String, MissingSigningKey> missingSigningKeys = Collections.emptyMap();
     }
 
+    /** One conversation key record. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static final class ConversationKeyRecord {
+        @JsonProperty("key_version")
+        public String keyVersion = "";
+
+        @JsonProperty("conversation_id")
+        public String conversationId = "";
+
+        @JsonProperty("encoded_event")
+        public String encodedEvent = "";
+
+        public ConversationKeyRecord() {}
+
+        public ConversationKeyRecord(String keyVersion, String conversationId, String encodedEvent) {
+            this.keyVersion = keyVersion;
+            this.conversationId = conversationId;
+            this.encodedEvent = encodedEvent;
+        }
+    }
+
+    /** Send problem passed to {@link Chat#recoverSend}. */
+    public enum SendProblem {
+        @JsonProperty("conversation_key_out_of_date")
+        CONVERSATION_KEY_OUT_OF_DATE("conversation_key_out_of_date"),
+        @JsonProperty("recipient_key_changed")
+        RECIPIENT_KEY_CHANGED("recipient_key_changed");
+
+        private final String wireValue;
+
+        SendProblem(String wireValue) {
+            this.wireValue = wireValue;
+        }
+
+        public String wireValue() {
+            return wireValue;
+        }
+    }
+
+    /** Action returned by {@link Chat#recoverSend}. */
+    public enum SendRecoveryAction {
+        @JsonProperty("reencrypt")
+        REENCRYPT,
+        @JsonProperty("rotate_key")
+        ROTATE_KEY
+    }
+
+    /** Parameters for {@link Chat#recoverSend}. */
+    public static final class RecoverSendParams {
+        public String conversationId;
+        public SendProblem problem;
+        public List<String> memberIds;
+        public List<ConversationKeyRecord> conversationKeys;
+        public Map<String, List<PublicKeyRecord>> publicKeys;
+        public String senderId;
+        public String signingKeyVersion;
+
+        public RecoverSendParams(String conversationId, SendProblem problem) {
+            this.conversationId = conversationId;
+            this.problem = problem;
+        }
+
+        public RecoverSendParams memberIds(List<String> memberIds) {
+            this.memberIds = memberIds;
+            return this;
+        }
+
+        public RecoverSendParams conversationKeys(List<ConversationKeyRecord> conversationKeys) {
+            this.conversationKeys = conversationKeys;
+            return this;
+        }
+
+        public RecoverSendParams publicKeys(Map<String, List<PublicKeyRecord>> publicKeys) {
+            this.publicKeys = publicKeys;
+            return this;
+        }
+
+        public RecoverSendParams senderId(String senderId) {
+            this.senderId = senderId;
+            return this;
+        }
+
+        public RecoverSendParams signingKeyVersion(String signingKeyVersion) {
+            this.signingKeyVersion = signingKeyVersion;
+            return this;
+        }
+    }
+
+    /** Result of {@link Chat#recoverSend}. */
+    public static final class SendRecovery {
+        public SendRecoveryAction action;
+        public String conversationKeyVersion = "";
+        public PreparedConversationChange keyChange;
+    }
+
     /**
      * A group title or description as a received group change carries it: the
      * {@code title} of a {@code Created} change, the {@code new_title} of a
@@ -1043,6 +1138,32 @@ public final class Types {
     }
 
     /**
+     * A call-to-action button (label plus URL) attached to a text message. The JSON shape matches
+     * the {@code ctas} entries of decrypted text content, so a received value converts with
+     * {@code new ObjectMapper().treeToValue(node, CallToAction.class)} and can be sent back
+     * unchanged.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static final class CallToAction {
+        /** Display label shown on the button. */
+        @JsonProperty("label")
+        public String label;
+
+        /** Target URL opened when the button is tapped. */
+        @JsonProperty("url")
+        public String url;
+
+        /** An empty CTA, for a JSON mapper to fill. */
+        public CallToAction() {}
+
+        /** Create a call-to-action button with its display label and target URL. */
+        public CallToAction(String label, String url) {
+            this.label = label;
+            this.url = url;
+        }
+    }
+
+    /**
      * Parameters for {@link Chat#encryptMessage}.
      *
      * <p>The constructor takes the required fields; identity and key overrides
@@ -1087,6 +1208,9 @@ public final class Types {
 
         /** Optional quick reply: a request offering options, or a response selecting one. */
         public QuickReply quickReply;
+
+        /** Optional call-to-action buttons (label plus URL) attached to the message. */
+        public List<CallToAction> ctas;
 
         /** Whether to send a push notification. Defaults to true. */
         public Boolean shouldNotify;
@@ -1257,6 +1381,9 @@ public final class Types {
 
         /** Optional quick reply: a request offering options, or a response selecting one. */
         public QuickReply quickReply;
+
+        /** Optional call-to-action buttons (label plus URL) attached to the message. */
+        public List<CallToAction> ctas;
 
         /** Whether to send a push notification. Defaults to true. */
         public Boolean shouldNotify;

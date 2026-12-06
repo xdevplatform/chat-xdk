@@ -147,6 +147,30 @@ export class XChatClient {
   // -- Conversation / key management ----------------------------------------
 
   /**
+   * GET conversation keys (`GET /2/chat/conversations/{id}/keys`).
+   *
+   * `conversationId` is passed straight into the URL path because the SDK's
+   * `resolveConversationKeys` hook already supplies the REST id (`A-B` for 1:1,
+   * `g…` for groups) with no `replaceAll(":", "-")` needed.
+   */
+  async getConversationKeys(conversationId, keyVersions = []) {
+    const qs = keyVersions.length > 0
+      ? `?key_versions=${encodeURIComponent(keyVersions.join(","))}`
+      : "";
+    const resp = await fetch(
+      `${BASE_URL}/2/chat/conversations/${encodeURIComponent(conversationId)}/keys${qs}`,
+      {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      },
+    );
+    if (!resp.ok) {
+      throw new Error(`get conversation keys failed: HTTP ${resp.status} ${await resp.text()}`);
+    }
+    const body = await resp.json();
+    return body.data ?? [];
+  }
+
+  /**
    * POST a prepared conversation-key change (initialize or rotate).
    * `body` is the request shape built by `prepToRequest`. For a 1:1,
    * `conversationId` may be the recipient's user ID; the server derives
