@@ -154,8 +154,12 @@ Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
 from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
 `ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
-the session: on 1:1 sends and read receipts, the SDK infers which participant
-authorized that app and signs on their behalf (see
+the entire `Chat` session: on 1:1 sends and read receipts, the SDK infers which
+participant authorized that app and signs on their behalf, and rejects actions
+not supported in connected-app mode (message deletes, key-change prepares, and
+group/settings actions). Because connected-app mode applies to the whole
+session, an app owner that also sends its own direct DMs or runs group actions
+should use a separate `Chat` instance without `client_app_id` (see
 [Connected apps](#connected-apps)). On both paths, sending or marking read in a
 1:1 conversation checks that the resolved event sender is one of the two
 participants in the conversation ID. Calling a signing method with neither a
@@ -907,7 +911,9 @@ GroupChangeEvent.GroupInviteDisable,{message_id},{sender_id},{conversation_id},{
 #### prepare_group_join_request
 
 Sign a request to join a group. `requesting_user_id` defaults to the sender.
-An invite token the request also carries is not part of the signature.
+Pass optional `token` (`Token` in Go and .NET) to include the invite token in
+`request_body` so the body can be posted directly as is; the invite token is
+not part of the signature.
 Returns one `PreparedAction` signature, over:
 
 ```text
@@ -2624,9 +2630,12 @@ and self-DMs never do.
 
 #### 1. Set up the connected app's session once
 
-Use a single `Chat` session with the **app owner's** own keys and pass
+Use a dedicated `Chat` session with the **app owner's** own keys and pass
 `clientAppId` to `setIdentity` to turn on connected-app mode (no business
-private keys are ever loaded or shared):
+private keys are ever loaded or shared). Connected-app mode applies to the
+whole `Chat` session, so if the app owner also sends its own direct DMs or
+runs group/key-change actions, use a separate `Chat` instance without
+`clientAppId`:
 
 ```typescript
 import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
@@ -2770,8 +2779,11 @@ await xApiAsBusiness.post(
   authorize the same connected app (otherwise the SDK throws and asks you to
   choose). Any explicit `senderId` must still be a participant of the 1:1,
   must authorize your `clientAppId`, and cannot be the app owner. In
-  connected-app mode, the SDK never falls back to sending as the app owner, and
-  rejects groups and self-DMs.
+  connected-app mode, the SDK never falls back to sending as the app owner,
+  rejects groups and self-DMs, and rejects unsupported actions
+  (`prepareMessageDelete`, conversation key-change prepares, and all
+  group/settings prepares). Use a separate `Chat` instance without
+  `clientAppId` for the app owner's own DMs and actions.
 
 #### 5. Recipients decrypt and verify with no extra code
 

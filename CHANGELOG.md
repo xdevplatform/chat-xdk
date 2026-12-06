@@ -38,10 +38,16 @@
     hook paths and reported in `PreparedConversationChange.skipped_connected_apps`
     (`SkippedConnectedApp`: `client_app_id`, `reason`).
   - **App-signed read receipts:** `prepare_mark_conversation_read` in
-    connected-app mode populates valid top-level signature and version fields
-    alongside `connected_app_signature` so `POST /2/chat/conversations/{id}/read`
-    validation succeeds while decryption still verifies the connected-app
-    signature.
+    connected-app mode populates top-level signature and version fields
+    alongside `connected_app_signature` (carrying the same signature bytes),
+    and decryption verifies the connected-app signature.
+  - **Strict connected-app action guard:** in connected-app mode, actions not
+    supported on behalf of another user (`prepare_message_delete`, conversation
+    key-change prepares, and all group/settings prepares) fail with an explicit
+    error instead of falling back to the app owner.
+  - **Join-request invite token:** `GroupJoinRequestParams` accepts an optional
+    `token` (`Token` in Go/.NET) which is included in `request_body` when set
+    so the join-request body can be posted as is.
   - **Cleaner JS/TS types:** `PublicKeyRecord` and `ConnectedApp` split into
     one interface per casing (`PublicKeyRecordSnake | PublicKeyRecordCamel`,
     `ConnectedAppSnake | ConnectedAppCamel`) with plain developer-focused
