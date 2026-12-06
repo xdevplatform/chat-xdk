@@ -401,6 +401,7 @@ test("encryptReaction targeting a raw event produces a sendable payload", async 
     "encoded_message_event_signature",
     "event_b64",
     "message_id",
+    "rest_conversation_id",
     "xdk_version",
   ]);
 });
