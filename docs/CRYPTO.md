@@ -1118,11 +1118,18 @@ key map is empty. Its guardrails:
   entry carries its owner's `public_key`, `signing_public_key`, and
   `identity_public_key_signature`; the SDK verifies that per-app binding via
   `verify_key_binding` before encrypting a conversation-key copy to the app
-  owner (placed in `ConversationKeyChangeEvent` Thrift field 6 and returned as
-  `connected_app_conversation_keys`) or trusting the app owner's
+  owner (in non-self 1:1 `ConversationKeyChangeEvent` Thrift field 6, returned
+  as `connected_app_conversation_keys` — skipped for groups, self-DMs, and
+  owners who are already participants, deduplicated by `owner_id` keeping the
+  highest `public_key_version`) or trusting the app owner's
   `signing_public_key` when verifying a `ThirdPartyAppSignature` on decrypt.
-  A `ThirdPartyAppSignature` only verifies against a bound connected app
-  listed on the event's `sender_id` matching `owner_user_id`,
+  When a connected app sends a message (`MessageCreateEvent`) or read receipt
+  (`MarkConversationReadEvent`) on behalf of another user via `connected_app`,
+  the event's `sender_id` is the acted-for user, the normal
+  `MessageEventSignature` fields are left empty, and Thrift field 6
+  (`third_party_app_signature`) carries the app owner's ECDSA signature over
+  the same payload. A `ThirdPartyAppSignature` only verifies against a bound
+  connected app listed on the event's `sender_id` matching `owner_user_id`,
   `public_key_version`, and (when present) `client_application_id`; an
   embedded `signing_public_key` inside the event is never trusted, and an
   unrelated `SigningKeyEntry` for the app owner does not authorize signing as

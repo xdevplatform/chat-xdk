@@ -471,7 +471,7 @@ interface PreparedConversationChange {
   conversationKey: Uint8Array;      // raw 32-byte key — store locally
   conversationKeyVersion: string;   // timestamp-based version
   conversationParticipantKeys: ConversationParticipantKey[];    // ready to POST
-  connectedAppConversationKeys?: ConversationParticipantKey[];  // connected-app owner copies, when present
+  connectedAppConversationKeys?: ConversationParticipantKey[];  // connected-app owner copies (non-self 1:1s only)
   actionSignatures: ActionSignature[];                          // ready to POST
 }
 ```
@@ -483,7 +483,7 @@ interface PreparedConversationChange {
     "conversation_key": b"...",              # raw 32 bytes
     "conversation_key_version": "171000...", # timestamp string
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
-    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present when any participant has connected apps
+    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present in non-self 1:1s when a participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
 }
 ```
@@ -1984,21 +1984,26 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 **ConnectedApp** — one entry of a user's `connected_apps` array returned by
 `GET /2/users/{id}/public_keys`. Preserved on `PublicKeyRecord`,
 `PublicKeyInput`, and `SigningKeyEntry` (accepting either the API's
-`snake_case` names or `camelCase` in JS). When preparing a new conversation
-key, the SDK verifies each app's `identity_public_key_signature` via
-`verify_key_binding`, encrypts a copy of the conversation key for each
-verified connected app's `owner_id` (deduplicated by `owner_id`, keeping the
-highest `public_key_version`), embeds those copies in the signed
+`snake_case` names or `camelCase` in JS). When preparing a **non-self 1:1**
+conversation-key change (`prepare_conversation_key_change`), the SDK verifies
+each app's `identity_public_key_signature` via `verify_key_binding`, skips
+any app whose `owner_id` is already a participant, deduplicates by `owner_id`
+keeping each owner's highest `public_key_version`, encrypts a copy of the
+conversation key for each owner, embeds those copies in the signed
 `ConversationKeyChangeEvent` (Thrift field 6), and returns them on
 `PreparedConversationChange.connected_app_conversation_keys` (JS/Java:
 `connectedAppConversationKeys`, Go/.NET: `ConnectedAppConversationKeys`), ready
 to forward to `POST /2/chat/conversations/{id}/keys` as
-`connected_app_conversation_keys` when non-empty. When a slim `PublicKeyInput`
-omits `connected_apps` (`None` / `null` / `undefined`), the SDK enriches it
-from stored public keys (`add_public_keys` / `add_signing_keys` /
-`resolve_public_keys`) when present; passing an explicit empty list (`[]`)
-opts out of enrichment. On decrypt, events carrying a third-party app
-signature verify against the matching connected app's verified
+`connected_app_conversation_keys` when non-empty. Group conversations
+(`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, and group `prepare_conversation_key_change`)
+and self-DMs (`user:user`) never produce `connected_app_conversation_keys`
+and leave Thrift field 6 out, matching the X API (`addCkey`). When a slim
+`PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
+SDK enriches it from stored public keys (`add_public_keys` /
+`add_signing_keys` / `resolve_public_keys`) when present; passing an explicit
+empty list (`[]`) opts out of enrichment. On decrypt, events carrying a
+third-party app signature verify against the matching connected app's verified
 `signing_public_key` from the sender's `connected_apps`. List-level
 `connected_apps_version` and `connected_apps_binding_signature` are preserved
 on stored records (store-only; individual apps are verified via each app's
@@ -2016,6 +2021,32 @@ interface ConnectedApp {
   // publicKeyVersion, signingPublicKey, identityPublicKeySignature
 }
 ```
+
+**ConnectedAppSender** — optional `connected_app` (`connectedApp` in JS/Java,
+`ConnectedApp` in Go/.NET) on the six message encrypt params
+(`EncryptMessageParams`, `EncryptForwardParams`, `EncryptReplyParams`,
+`EncryptReactionParams`, `EncryptEditParams`) and `MarkConversationReadParams`.
+Used when a connected app (whose `Chat` session holds the app owner's identity
+keypair) sends a message or read receipt on behalf of another user (e.g. a
+business account in a 1:1):
+```typescript
+// JS
+interface ConnectedAppSender {
+  clientAppId: string;   // client application ID on the caller's token
+  senderId: string;      // user ID of the account acted for (event sender_id)
+  ownerId?: string;      // app owner user ID; defaults to setIdentity().userId
+}
+```
+The SDK sets the event's `sender_id` to `senderId`, leaves the direct signature
+fields on `MessageEventSignature` empty, and populates Thrift field 6
+(`third_party_app_signature`) with the app owner's ECDSA signature over the
+exact same payload. On `PreparedAction` (from `prepare_mark_conversation_read`),
+the JSON `MessageEventSignature` returns those fields in
+`connected_app_signature` (`ConnectedAppSignature`: `client_app_id`,
+`owner_id`, `signature`, `public_key_version`, `signature_version`,
+`signing_public_key`; camelCase in JS/Java, PascalCase in Go/.NET).
+Key-change prepares (`prepare_conversation_key_change*`) do not take
+`connected_app`.
 
 **SigningKeyEntry** — used by both methods. Every field maps directly to one
 entry of the X API public keys response, so you can pass the API data through
@@ -2127,6 +2158,7 @@ idiom): `conversation_id` and `text`. Everything else is an optional override:
   JVM/.NET) from `prepare_conversation_key_change()` /
   `decrypt_conversation_key()`.
 - `entities`, `attachments`, `quick_reply`, `ctas`, `should_notify` (defaults to true), `ttl_msec`.
+- `connected_app` (`ConnectedAppSender`) — sign with the app owner's key on behalf of `connected_app.sender_id` (available on all six message encrypt calls and `prepare_mark_conversation_read`).
 
 An omitted value and its explicit equivalent produce byte-identical signed
 output for the same logical inputs (Rust: `params.with_identity(…)` /
@@ -2425,7 +2457,29 @@ a `PreparedAction` shaped as for deletes, whose entry's
 signature covers the read point and its time, so a recipient's
 `decrypt_event` returns a signed receipt as a `ReadReceipt` event with
 `verified` set, `seen_until_sequence_id`, and `seen_at_msec`. The identity overrides
-and the canonical one-to-one id work as for deletes.
+and the canonical one-to-one id work as for deletes; setting `connected_app`
+signs the receipt with the app owner's key and returns `connected_app_signature`
+on `message_event_signature`.
+
+**Sending as a connected app** — when a connected app's `Chat` instance holds
+the app owner's keys (`set_identity` set to the app owner), pass
+`connected_app` (`connectedApp` in JS/Java, `ConnectedApp` in Go/.NET) on any
+message encrypt call or `prepare_mark_conversation_read`:
+
+```typescript
+// JS: app owner sends a message and read receipt on behalf of businessUserId
+const payload = chat.encryptMessage({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  text: "Your order has shipped!",
+  connectedApp: { clientAppId, senderId: businessUserId },
+});
+
+const readAction = chat.prepareMarkConversationRead({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  seenUntilSequenceId: lastSequenceId,
+  connectedApp: { clientAppId, senderId: businessUserId },
+});
+```
 
 **Action signatures.** Every prepare method returns its signed actions in
 the shape a request's `action_signatures` carries them, so they serialize

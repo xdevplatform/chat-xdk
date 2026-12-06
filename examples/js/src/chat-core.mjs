@@ -271,6 +271,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
+    connectedApp,
   }) {
     const params = {
       conversationId,
@@ -281,6 +282,7 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
+      connectedApp,
     };
     const payload =
       replyToEvent || replyToAttachmentId
@@ -312,6 +314,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
+    connectedApp,
   }) {
     const params = {
       conversationId,
@@ -322,6 +325,7 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
+      connectedApp,
     };
     const payload =
       replyToEvent || replyToSequenceId || replyToAttachmentId
@@ -354,6 +358,7 @@ export class ChatCore {
     attachments,
     conversationKey,
     conversationKeyVersion,
+    connectedApp,
   }) {
     const payload = await this.#chat.encryptForwardAsync({
       conversationId,
@@ -364,6 +369,7 @@ export class ChatCore {
       attachments,
       conversationKey,
       conversationKeyVersion,
+      connectedApp,
     });
     return {
       message_id: payload.messageId,
@@ -477,6 +483,19 @@ export class ChatCore {
       encoded_message_event_signature: payload.encodedMessageEventSignature,
       xdk_version: payload.xdkVersion,
     };
+  }
+
+  /**
+   * Sign a read receipt. Pass `connectedApp` when signing on behalf of a
+   * business account with the app owner's identity key.
+   */
+  prepareMarkConversationRead({ conversationId, seenUntilSequenceId, seenAtMsec, connectedApp }) {
+    return this.#chat.prepareMarkConversationRead({
+      conversationId,
+      seenUntilSequenceId,
+      seenAtMsec,
+      connectedApp,
+    });
   }
 
   /**
@@ -665,9 +684,9 @@ export function messageText(event) {
 /**
  * Map a prepared conversation change into the X API request shape.
  *
- * Works for 1:1 key changes (one signature) and group create / member add
- * (two signatures). The participant keys and action signatures already have
- * the request's shape.
+ * Works for 1:1 key changes (one signature, plus `connectedAppConversationKeys`
+ * when a non-self 1:1 participant has verified connected apps) and group create
+ * / member add (two signatures; groups never emit connected-app key copies).
  */
 export function prepToRequest(prep) {
   return {

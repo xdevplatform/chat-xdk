@@ -124,8 +124,10 @@ The hook also supplies the keys a new conversation key is encrypted to:
 `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
 `prepareGroupMembersChangeAsync` and `prepareGroupMembersRemoveAsync` need no
 `publicKeys`, only the members' user ids (and preserve any `connected_apps`
-on the fetched records so key changes include `connectedAppConversationKeys`
-and decrypt verifies connected-app signatures). `recoverSendAsync` and the
+on the fetched records so non-self 1:1 key changes include
+`connectedAppConversationKeys` and decrypt verifies connected-app signatures;
+connected apps can also send messages and read receipts on a user's behalf
+via `connectedApp: { clientAppId, senderId }`). `recoverSendAsync` and the
 cold-cache send/file/group-metadata `*Async` wrappers (when
 `resolveConversationKeys` fetches records with missing signer keys) also call
 it; synchronous methods never do. Setting it turns the key cache on, and a

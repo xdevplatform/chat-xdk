@@ -116,9 +116,11 @@ created = chat.prepare_group_create(
 
 Setting a resolver turns the key cache on (`set_cache_keys(true)`). Without a
 resolver, use `chat.missing_public_keys(page)` and `chat.add_public_keys(records)`.
-Records preserve any `connected_apps` from the X API so prepared key changes
-emit `connected_app_conversation_keys` and decrypt verifies connected-app
-signatures.
+Records preserve any `connected_apps` from the X API so non-self 1:1
+prepared key changes emit `connected_app_conversation_keys` (groups and
+self-DMs omit them) and decrypt verifies connected-app signatures. Connected
+apps can also send messages and read receipts on behalf of another user via
+`connected_app: ChatXdk::ConnectedAppSender.new(...)`.
 
 ## Conversation keys and send recovery
 

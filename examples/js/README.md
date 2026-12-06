@@ -171,6 +171,33 @@ and prints when the window resets rather than retrying. A marker under
 `state/` records that registration is done (`--force` overrides to mint a new
 identity). `state/` is gitignored — never commit key material.
 
+## Connected apps
+
+When a user's `GET /2/users/{id}/public_keys` record includes `connected_apps`,
+non-self 1:1 `prepareConversationKeyChange` calls automatically encrypt a copy
+of the conversation key for each verified non-participant app owner and return
+them in `connectedAppConversationKeys` (`prepToRequest` forwards them on
+`POST /2/chat/conversations/{id}/keys`). Group conversations and self-DMs
+never emit `connectedAppConversationKeys`.
+
+A connected app holding its app owner's identity keypair can decrypt that copy
+with `decryptConversationKey` and send messages or read receipts on the user's
+behalf by passing `connectedApp: { clientAppId, senderId }`:
+
+```js
+const sent = appOwnerChat.encryptMessage({
+  conversationId: `${customerId}:${businessId}`,
+  text: "Your order has shipped!",
+  connectedApp: { clientAppId, senderId: businessId },
+});
+
+const readAction = appOwnerChat.prepareMarkConversationRead({
+  conversationId: `${customerId}:${businessId}`,
+  seenUntilSequenceId: lastSequenceId,
+  connectedApp: { clientAppId, senderId: businessId },
+});
+```
+
 ## Key generation in the browser
 
 The `wasm32-unknown-unknown` target has no system clock, so the binding reads
