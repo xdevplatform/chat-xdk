@@ -166,10 +166,14 @@ public final class Chat implements AutoCloseable {
     }
 
     /**
-     * When {@code reject} is true — the default — {@link #decryptEvent} throws
-     * {@link ChatXdkException} for any signed event whose signature cannot be verified
-     * (invalid, missing, or no matching signing key) instead of returning it with
-     * {@code verified: false}.
+     * When {@code reject} is true — the default — {@link #decryptEvent} and
+     * {@link #decryptEvents} reject any signed event whose signature cannot be verified
+     * (invalid, missing, or no matching signing key). Unencrypted messages (null
+     * {@code conversation_key_version}) are returned with {@code verified: false} when
+     * the conversation is not known to be encrypted or when they predate when the
+     * conversation became encrypted. Messages sent unencrypted after a conversation became
+     * encrypted are rejected by default; call {@link #setRejectUnverified}(false) to read
+     * them, which turns off signature verification for all events.
      *
      * @param reject whether to reject events with unverifiable signatures.
      */
@@ -863,7 +867,12 @@ public final class Chat implements AutoCloseable {
      * <p>Under the default reject-unverified policy, a signed event with no usable signing key
      * (passed or stored via {@link #setSigningKeys} and {@link #addSigningKeys}) throws; only
      * after {@link #setRejectUnverified}(false) are such events returned with
-     * {@code verified: false}.
+     * {@code verified: false}. Unencrypted messages (null {@code conversation_key_version})
+     * are returned with {@code verified: false} when the conversation is not known to be
+     * encrypted or when they predate when the conversation became encrypted; messages sent
+     * unencrypted after a conversation became encrypted throw a {@link ChatXdkException} of
+     * kind {@code VERIFICATION} (call {@link #setRejectUnverified}(false) to read them, which
+     * turns off signature verification for all events).
      * A member removal's title and description, re-encrypted under the new key, aren't changes:
      * they throw a {@link ChatXdkException} of kind {@code INVALID_INPUT} under either policy.
      *

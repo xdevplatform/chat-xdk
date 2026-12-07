@@ -185,10 +185,13 @@ impl Chat {
         }
     }
 
-    /// When enabled — the default — `decrypt_event` returns an error for any
-    /// signed event whose signature cannot be verified (invalid, missing, or
-    /// no matching signing key) instead of returning it with
-    /// `verified: false`.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event whose signature cannot be verified (invalid,
+    /// missing, or no matching signing key). Unencrypted messages are returned
+    /// with `verified: false` when the conversation is not known to be
+    /// encrypted or the message precedes the conversation's encryption start
+    /// point; unencrypted messages at or after that point are rejected as a
+    /// downgrade. See [`crate::ChatCore::set_reject_unverified`].
     pub fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }

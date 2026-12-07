@@ -17,8 +17,9 @@ use crate::protocol::safe_reader::BoundedProtocol;
 use crate::protocol::serialization::{base64_decode, base64_encode};
 use crate::signatures::ActionSignature;
 use crate::thrift::event::{
-    ConversationKeyChangeEvent, ConversationParticipantKey, FailureType, MessageCreateEvent,
-    MessageEvent, MessageEventDetail, MessageEventSignature, MessageFailureEvent, RateLimitTier,
+    ConversationKeyChangeEvent, ConversationParticipantKey, FailureType, MarkConversationReadEvent,
+    MessageCreateEvent, MessageEvent, MessageEventDetail, MessageEventSignature,
+    MessageFailureEvent, RateLimitTier,
 };
 use crate::thrift::product::{
     MediaAttachment, MessageAttachment, UrlAttachment, UrlAttachmentImage,
@@ -38,13 +39,33 @@ fn frame_event(
     detail: MessageEventDetail,
     signature: Option<MessageEventSignature>,
 ) -> Result<String, SdkError> {
+    frame_event_at(
+        "1",
+        "1700000000000",
+        message_id,
+        sender_id,
+        conversation_id,
+        detail,
+        signature,
+    )
+}
+
+fn frame_event_at(
+    sequence_id: &str,
+    created_at_msec: &str,
+    message_id: &str,
+    sender_id: &str,
+    conversation_id: &str,
+    detail: MessageEventDetail,
+    signature: Option<MessageEventSignature>,
+) -> Result<String, SdkError> {
     let event = MessageEvent::new(
-        Some("1".to_string()),
+        Some(sequence_id.to_string()),
         Some(message_id.to_string()),
         Some(sender_id.to_string()),
         Some(conversation_id.to_string()),
         None::<String>,
-        Some("1700000000000".to_string()),
+        Some(created_at_msec.to_string()),
         Some(detail),
         None::<crate::thrift::event::MessageEventRelaySource>,
         signature,
@@ -218,6 +239,29 @@ pub fn frame_unencrypted_message_event(
     text: &str,
     attachments: &[FixtureAttachment],
 ) -> Result<String, SdkError> {
+    frame_unencrypted_message_event_at(
+        "1",
+        "1700000000000",
+        sender_id,
+        conversation_id,
+        message_id,
+        text,
+        attachments,
+    )
+}
+
+/// Like [`frame_unencrypted_message_event`] with explicit `sequence_id` and
+/// `created_at_msec`, for mixed-history vectors ordered before or after a key
+/// change.
+pub fn frame_unencrypted_message_event_at(
+    sequence_id: &str,
+    created_at_msec: &str,
+    sender_id: &str,
+    conversation_id: &str,
+    message_id: &str,
+    text: &str,
+    attachments: &[FixtureAttachment],
+) -> Result<String, SdkError> {
     let content = build_message_content(
         text,
         None,
@@ -230,7 +274,15 @@ pub fn frame_unencrypted_message_event(
         should_notify: Some(true),
         ..Default::default()
     });
-    frame_event(message_id, sender_id, conversation_id, detail, None)
+    frame_event_at(
+        sequence_id,
+        created_at_msec,
+        message_id,
+        sender_id,
+        conversation_id,
+        detail,
+        None,
+    )
 }
 
 /// Build a signed `ConversationKeyChangeEvent` in the backend `MessageEvent`
@@ -327,6 +379,25 @@ pub fn frame_failure_event(
         sender_id,
         conversation_id,
         MessageEventDetail::MessageFailureEvent(failure),
+        None,
+    )
+}
+
+/// Frame an unsigned `MarkConversationReadEvent` in the backend `MessageEvent`
+/// envelope (base64). The output is fully deterministic.
+pub fn frame_unsigned_read_receipt(
+    message_id: &str,
+    sender_id: &str,
+    conversation_id: &str,
+    seen_until_sequence_id: &str,
+) -> Result<String, SdkError> {
+    let read =
+        MarkConversationReadEvent::new(Some(seen_until_sequence_id.to_string()), None::<i64>, None);
+    frame_event(
+        message_id,
+        sender_id,
+        conversation_id,
+        MessageEventDetail::MarkConversationReadEvent(read),
         None,
     )
 }
