@@ -2696,7 +2696,10 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
             "4700",
         )
         .unwrap_err();
-    assert!(matches!(ambiguous, SdkError::InvalidInput(_)), "{ambiguous:?}");
+    assert!(
+        matches!(ambiguous, SdkError::InvalidInput(_)),
+        "{ambiguous:?}"
+    );
     assert!(
         ambiguous.to_string().contains("Both participants"),
         "expected ambiguity error when hook reveals second participant also lists app, got: {ambiguous}"
