@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `examples/connected-app-key-setup/`: a command-line tool (Python, Chat XDK
+  0.8.0 or later) for Enterprise app owners that sets up X Chat keys for
+  connected users who have none. For each user whose
+  `GET /2/users/{id}/public_keys` returns no keys it generates a key pair,
+  registers the public key, stores the private keys in Juicebox under a PIN,
+  reads them back, and only then deletes the local copy. Key storage is a
+  connector interface (`KeyStorageConnector`): Juicebox is the default, a
+  directory connector is the example, and your own connector can replace
+  Juicebox or run beside it. The tool has a dry-run mode, is safe to rerun,
+  reports per user, never registers keys on an account that has them, and
+  never logs a private key, a PIN or a token. No SDK change.
+
 ## [0.8.0] - 2026-12-07
 
 ### Changed

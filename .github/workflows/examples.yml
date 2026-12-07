@@ -106,6 +106,9 @@ jobs:
       - name: Python example
         run: cd examples/python && PYTHONPATH=../../crates/pyo3/python:. python -m unittest discover -s tests
 
+      - name: Connected-app key setup tool
+        run: cd examples/connected-app-key-setup && PYTHONPATH=../../crates/pyo3/python python -m unittest discover
+
       - name: JVM example
         run: |
           (cd crates/jvm/java/chatxdk && mvn -q -DskipTests install)
