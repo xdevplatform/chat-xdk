@@ -1,0 +1,3 @@
+# The chat-xdk Python binding. 0.8.0 is the first release with connected apps.
+# From this repo instead: `cd ../../crates/pyo3 && maturin develop`.
+chatxdk>=0.8.0

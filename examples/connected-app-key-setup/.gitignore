@@ -1,0 +1,9 @@
+# Run artifacts: private keys waiting to be stored, PINs, tokens, reports.
+/state/
+*.key
+*.key.tmp
+pins*.csv
+users*.csv
+users*.jsonl
+report*.json
+__pycache__/
