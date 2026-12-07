@@ -632,7 +632,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   });
   isolatedApp.chat.setResolvePublicKeys(async (ids) => {
     pkHookCalls.push(ids);
-    return { [admin.userId]: [record(admin)], [member.userId]: [memberWithApp] };
+    return { [admin.userId]: [record(admin)], [member.userId]: [memberRecord] };
   });
   isolatedApp.chat.setResolveConversationKeys(async (convId, versions) => {
     ckHookCalls.push([convId, versions]);
@@ -645,7 +645,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       isolatedApp.chat.recoverSend({
         conversationId: rotated.conversationId,
         problem: "recipientKeyChanged",
-        publicKeys: { [admin.userId]: [record(admin)], [member.userId]: [memberWithApp] },
+        publicKeys: { [admin.userId]: [record(admin)], [member.userId]: [memberRecord] },
       }),
     { name: "ChatXdkError", kind: "invalidInput" },
   );
