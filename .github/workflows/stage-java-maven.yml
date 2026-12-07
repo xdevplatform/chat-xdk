@@ -167,10 +167,14 @@ jobs:
 
           find "$repo_dir" -type f | sort
           tar -czf "maven-repo-$VERSION.tar.gz" -C "$repo_dir" com
+          gpg --armor --export > release-public-key.asc
+          test -s release-public-key.asc
 
       - name: Upload staged Maven repository tarball
         uses: actions/upload-artifact@v4
         with:
           name: maven-repo-${{ steps.meta.outputs.version }}
-          path: maven-repo-${{ steps.meta.outputs.version }}.tar.gz
+          path: |
+            maven-repo-${{ steps.meta.outputs.version }}.tar.gz
+            release-public-key.asc
           if-no-files-found: error
