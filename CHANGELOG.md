@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
 ### Changed
 
 - Unencrypted messages (`conversation_key_version` absent) are now readable
@@ -41,8 +43,7 @@
     groups, and self-DMs.
   - **1:1 participant check on both paths:** all sends and read receipts reject
     a resolved `sender_id` that is not one of the two participants of a 1:1
-    conversation ID (checked against the acted-for account in connected-app
-    mode).
+    conversation ID (checked against the acted-for user in connected-app mode).
   - **Ready-to-POST `request_body` & `rest_conversation_id`:** added to
     `SendPayload`, `PreparedConversationChange`, `PreparedGroupMetadataChange`,
     and `PreparedAction` across every binding (`requestBody` /
@@ -64,15 +65,15 @@
     matching encrypted messages.
   - **Strict connected-app action guard:** in connected-app mode, actions not
     supported on behalf of another user (`prepare_message_delete`, conversation
-    key-change prepares, and all group/settings prepares) fail with an explicit
-    error instead of falling back to the app owner.
+    key-change prepares, all group/settings prepares, and `recover_send` with
+    `recipient_key_changed`) fail with an explicit error instead of falling
+    back to the app owner.
   - **Join-request invite token:** `GroupJoinRequestParams` accepts an optional
     `token` (`Token` in Go/.NET) which is included in `request_body` when set
     so the join-request body can be posted as is.
-  - **Cleaner JS/TS types:** `PublicKeyRecord` and `ConnectedApp` split into
+  - **JS/TS public-key types:** `PublicKeyRecord` and `ConnectedApp` split into
     one interface per casing (`PublicKeyRecordSnake | PublicKeyRecordCamel`,
-    `ConnectedAppSnake | ConnectedAppCamel`) with plain developer-focused
-    comments.
+    `ConnectedAppSnake | ConnectedAppCamel`).
 - Conversation key fetch and sender-only send-problem recovery across Rust,
   JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
   - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
@@ -101,12 +102,22 @@
     `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
     and automatic missing-key resolution in `decrypt_events`
     (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
+
+## [0.7.13] - 2026-12-05
+
+### Added
+
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
   optional `ctas` (`CallToAction` buttons with `label` and `url`) to
   `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text
   content's `ctas` shape (and typing `TextContent.CTAs` in Go and
   `MessageContent.ctas` in TypeScript). Rejects entries with missing or empty
   `label` or `url` with `InvalidInput`.
+
+## [0.7.12] - 2026-12-04
+
+### Added
+
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
   (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
   and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo
@@ -1483,7 +1494,14 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.7...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
+[0.7.13]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.12...v0.7.13
+[0.7.12]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.11...v0.7.12
+[0.7.11]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.10...v0.7.11
+[0.7.10]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.9...v0.7.10
+[0.7.9]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.8...v0.7.9
+[0.7.8]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.4...v0.7.5
