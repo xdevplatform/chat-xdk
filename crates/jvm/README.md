@@ -15,7 +15,56 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 - **JDK 8+** and **Maven**
 - **Rust** (stable) to build the native `chat_xdk_ffi` library
 
-## Setup
+## Installation
+
+Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.com` (earlier `0.7.x` releases remain on Maven Central). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`) and loads it automatically.
+
+### Maven (`pom.xml`)
+
+```xml
+<repositories>
+  <repository>
+    <id>x-maven</id>
+    <url>https://maven.x.com</url>
+  </repository>
+</repositories>
+
+<dependencies>
+  <dependency>
+    <groupId>com.x</groupId>
+    <artifactId>chatxdk</artifactId>
+    <version>0.8.0</version>
+  </dependency>
+</dependencies>
+```
+
+### Gradle (Kotlin DSL — `build.gradle.kts`)
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://maven.x.com")
+}
+
+dependencies {
+    implementation("com.x:chatxdk:0.8.0")
+}
+```
+
+### Gradle (Groovy DSL — `build.gradle`)
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url 'https://maven.x.com' }
+}
+
+dependencies {
+    implementation 'com.x:chatxdk:0.8.0'
+}
+```
+
+## Building from source
 
 From the repo root, build the native library:
 
@@ -29,7 +78,7 @@ Run the JVM tests (builds the cdylib, then `mvn test` with `jna.library.path` po
 make jvm-test
 ```
 
-For your app, depend on the `com.x:chatxdk` artifact. The published jar bundles `chat_xdk_ffi` for macOS (arm64, x64), Linux (x64, arm64) and Windows (x64) and loads it from the jar. A jar you build with `mvn install` from `crates/jvm/java/chatxdk` bundles none, so JNA loads the library from `jna.library.path` (or the system library path).
+A jar you build locally with `mvn install` from `crates/jvm/java/chatxdk` bundles no native library, so JNA loads `chat_xdk_ffi` from `jna.library.path` (or the system library path).
 
 ## Quick Start
 
