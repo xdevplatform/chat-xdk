@@ -643,6 +643,11 @@ class PublicKeyTest {
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.encryptMessage(groupParams)).getKind());
 
+            PreparedConversationChange appKc = appOwner.chat.prepareConversationKeyChange(
+                    new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)));
+            assertEquals("5001:5002", appKc.conversationId);
+            assertNotNull(appKc.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
+
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
@@ -650,7 +655,8 @@ class PublicKeyTest {
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(
-                            new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey)))).getKind());
+                            new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey))
+                                    .withConversationId(GROUP))).getKind());
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationArchive(

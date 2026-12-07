@@ -331,33 +331,42 @@ impl ChatCore {
         params: &ConversationKeyChangeParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
-        self.reject_if_connected_app_mode("prepare_conversation_key_change")?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-        let signing_key_version =
-            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         crate::pipeline::validate_key_version(
             "conversation_key_version",
             conversation_key_version,
         )?;
-        let public_keys =
-            self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
-        // An empty id means "derive": FFI layers cannot express Option and
-        // send "" for "not set".
-        let conversation_id = match params
-            .conversation_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-        {
-            // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
-            // bare recipient id) so the signature covers the id the backend
-            // fans out.
-            Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
-            None => Self::derive_one_to_one_conversation_id(&public_keys)?,
-        };
+        let signing_key_version =
+            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
+
+        let (sender_id, conversation_id, public_keys, connected_app) =
+            if let Some(client_app_id) = self.client_app_id() {
+                self.resolve_connected_app_key_change(params, client_app_id)?
+            } else {
+                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                let public_keys =
+                    self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
+                // An empty id means "derive": FFI layers cannot express Option and
+                // send "" for "not set".
+                let conversation_id = match params
+                    .conversation_id
+                    .as_deref()
+                    .filter(|id| !id.is_empty())
+                {
+                    // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
+                    // bare recipient id) so the signature covers the id the backend
+                    // fans out.
+                    Some(id) => {
+                        crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned()
+                    }
+                    None => Self::derive_one_to_one_conversation_id(&public_keys)?,
+                };
+                (sender_id, conversation_id, public_keys, None)
+            };
+
         let include_connected_apps = is_non_self_one_to_one(&conversation_id);
         let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, include_connected_apps)?;
-        let signature = self.sign_key_change(
+        let signature = self.sign_key_change_with_connected_app(
             &signing_key_version,
             &sender_id,
             &conversation_id,
@@ -366,6 +375,7 @@ impl ChatCore {
             &participant_keys,
             &connected_app_conversation_keys,
             self.send_version(),
+            connected_app.as_ref(),
         )?;
         self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
         let action_signatures = vec![signature];
@@ -405,6 +415,279 @@ impl ChatCore {
         })
     }
 
+    fn resolve_connected_app_key_change<'a>(
+        &self,
+        params: &'a ConversationKeyChangeParams,
+        client_app_id: String,
+    ) -> Result<
+        (
+            String,
+            String,
+            std::borrow::Cow<'a, [PublicKeyInput]>,
+            Option<super::encrypt::ResolvedConnectedApp>,
+        ),
+        SdkError,
+    > {
+        let owner_id = self
+            .owner_user_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                SdkError::InvalidState(
+                    "app owner user_id is not set: call set_identity() first".into(),
+                )
+            })?;
+        let explicit_sender = params.sender_id.as_deref().filter(|v| !v.is_empty());
+        if let Some(sender) = explicit_sender {
+            crate::pipeline::validate_user_id("sender_id", sender)?;
+            if sender == owner_id {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
+                     mode: omit sender_id to infer the user account or pass its user id"
+                )));
+            }
+        }
+
+        let (p1, p2) = if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(conv_id, explicit_sender)
+            else {
+                let is_digits = !conv_id.is_empty() && conv_id.bytes().all(|b| b.is_ascii_digit());
+                if is_digits {
+                    return Err(SdkError::InvalidInput(format!(
+                        "conversation_id '{conv_id}' must be a 1:1 pair ('userA:userB' or \
+                         'userA-userB') in connected-app mode so the SDK can identify both \
+                         participants"
+                    )));
+                }
+                return Err(SdkError::InvalidInput(format!(
+                    "Connected apps cannot prepare keys for group or non-1:1 conversation \
+                     '{conv_id}': connected-app mode only supports 1:1 conversations"
+                )));
+            };
+            if a == b {
+                return Err(SdkError::InvalidInput(format!(
+                    "Connected apps cannot prepare keys for self-DM conversation '{conv_id}': \
+                     connected-app mode only supports 1:1 conversations between two distinct users"
+                )));
+            }
+            (a, b)
+        } else if !params.public_keys.is_empty() {
+            for pk in &params.public_keys {
+                crate::pipeline::validate_user_id("public_keys user_id", &pk.user_id)?;
+                crate::pipeline::validate_key_version(
+                    "public_keys public_key_version",
+                    &pk.public_key_version,
+                )?;
+            }
+            let derived = Self::derive_one_to_one_conversation_id(&params.public_keys)?;
+            let Some((a, b)) = one_to_one_participants(&derived) else {
+                return Err(SdkError::InvalidInput(format!(
+                    "Connected apps only support 1:1 conversations between two distinct users, \
+                     got '{derived}'"
+                )));
+            };
+            if a == b {
+                return Err(SdkError::InvalidInput(format!(
+                    "Connected apps cannot prepare keys for self-DM conversation '{derived}'"
+                )));
+            }
+            (a, b)
+        } else if !params.member_ids.is_empty() {
+            let mut distinct: Vec<&str> = Vec::new();
+            for id in &params.member_ids {
+                if !id.is_empty() {
+                    crate::pipeline::validate_user_id("member_ids", id)?;
+                    if !distinct.contains(&id.as_str()) {
+                        distinct.push(id.as_str());
+                    }
+                }
+            }
+            if distinct.len() != 2 {
+                return Err(SdkError::InvalidInput(format!(
+                    "Connected apps only support 1:1 conversations between two distinct users, \
+                     got {} member(s)",
+                    distinct.len()
+                )));
+            }
+            let pair = crate::pipeline::join_sorted_pair(distinct[0], distinct[1]);
+            let (a, b) = one_to_one_participants(&pair).unwrap();
+            (a, b)
+        } else {
+            return Err(SdkError::InvalidInput(
+                "conversation_id or two participants' public_keys are required in connected-app \
+                 mode"
+                    .into(),
+            ));
+        };
+
+        if !params.member_ids.is_empty() {
+            let mut distinct: Vec<&str> = Vec::new();
+            for id in &params.member_ids {
+                if !id.is_empty() && !distinct.contains(&id.as_str()) {
+                    distinct.push(id.as_str());
+                }
+            }
+            if distinct.len() != 2
+                || !distinct.contains(&p1.as_str())
+                || !distinct.contains(&p2.as_str())
+            {
+                return Err(SdkError::InvalidInput(format!(
+                    "member_ids must match the two participants of 1:1 conversation '{p1}:{p2}' \
+                     in connected-app mode"
+                )));
+            }
+        }
+
+        if let Some(sender) = explicit_sender {
+            if sender != p1 && sender != p2 {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' is not a participant of 1:1 conversation '{p1}:{p2}'"
+                )));
+            }
+        }
+
+        let (public_keys, sender_id) = if !params.public_keys.is_empty() {
+            let mut enriched =
+                self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
+            let resolution: Result<Option<String>, SdkError> = {
+                let mut best_by_user: HashMap<&str, &PublicKeyInput> = HashMap::new();
+                for pk in enriched.iter() {
+                    crate::pipeline::validate_user_id("public_keys user_id", &pk.user_id)?;
+                    crate::pipeline::validate_key_version(
+                        "public_keys public_key_version",
+                        &pk.public_key_version,
+                    )?;
+                    let is_newer = match best_by_user.get(pk.user_id.as_str()) {
+                        None => true,
+                        Some(current) => {
+                            compare_key_versions(&pk.public_key_version, &current.public_key_version)
+                                == std::cmp::Ordering::Greater
+                        }
+                    };
+                    if is_newer {
+                        best_by_user.insert(pk.user_id.as_str(), pk);
+                    }
+                }
+                if best_by_user.len() != 2
+                    || !best_by_user.contains_key(p1.as_str())
+                    || !best_by_user.contains_key(p2.as_str())
+                {
+                    return Err(SdkError::InvalidInput(format!(
+                        "public_keys must contain both participants of 1:1 conversation '{p1}:{p2}' \
+                         in connected-app mode"
+                    )));
+                }
+
+                let authorizes_in_passed = |uid: &str| -> Option<bool> {
+                    let pk = best_by_user.get(uid)?;
+                    let apps = pk.connected_apps.as_ref()?;
+                    Some(apps.iter().any(|app| {
+                        app.client_app_id == client_app_id
+                            && app.owner_id == owner_id
+                            && crate::pipeline::validate_user_id(
+                                "connected_apps owner_id",
+                                &app.owner_id,
+                            )
+                            .is_ok()
+                            && crate::pipeline::validate_key_version(
+                                "connected_apps public_key_version",
+                                &app.public_key_version,
+                            )
+                            .is_ok()
+                            && self.connected_app_binding_valid(app)
+                    }))
+                };
+
+                let needs_store_lookup = match explicit_sender {
+                    Some(sender) => authorizes_in_passed(sender).is_none(),
+                    None => {
+                        let a1 = authorizes_in_passed(&p1);
+                        let a2 = authorizes_in_passed(&p2);
+                        (a1.is_none() || a2.is_none()) && a1 != Some(true) && a2 != Some(true)
+                    }
+                };
+
+                if needs_store_lookup && self.public_keys_hook().is_some() {
+                    Ok(None)
+                } else if let Some(sender) = explicit_sender {
+                    if authorizes_in_passed(sender) != Some(true) {
+                        Err(SdkError::InvalidInput(format!(
+                            "sender_id '{sender}' does not list connected app '{client_app_id}' \
+                             with a valid key binding for owner '{owner_id}'"
+                        )))
+                    } else {
+                        Ok(Some(sender.to_string()))
+                    }
+                } else {
+                    let mut matches: Vec<&str> = Vec::new();
+                    for participant in [p1.as_str(), p2.as_str()] {
+                        if participant != owner_id && authorizes_in_passed(participant) == Some(true)
+                        {
+                            matches.push(participant);
+                        }
+                    }
+                    match matches.as_slice() {
+                        [only] => Ok(Some((*only).to_string())),
+                        [] => Err(SdkError::InvalidInput(format!(
+                            "Neither participant in conversation '{p1}:{p2}' authorizes connected \
+                             app '{client_app_id}' for owner '{owner_id}'"
+                        ))),
+                        [first, second] => Err(SdkError::InvalidInput(format!(
+                            "Both participants ('{first}' and '{second}') authorize connected app \
+                             '{client_app_id}': pass sender_id to choose which account to act as"
+                        ))),
+                        _ => unreachable!(),
+                    }
+                }
+            };
+
+            let resolved_sender = match resolution? {
+                Some(sender) => sender,
+                None => {
+                    let sender = self.resolve_connected_app_sender_from_store(
+                        &p1,
+                        &p2,
+                        &client_app_id,
+                        &owner_id,
+                        explicit_sender,
+                    )?;
+                    // Re-enrich after hook fetch so build_participant_keys also wraps the app key.
+                    enriched =
+                        self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
+                    sender
+                }
+            };
+            (enriched, resolved_sender)
+        } else {
+            let public_keys =
+                self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
+            let resolved_sender = self.resolve_connected_app_sender_from_store(
+                &p1,
+                &p2,
+                &client_app_id,
+                &owner_id,
+                explicit_sender,
+            )?;
+            (public_keys, resolved_sender)
+        };
+
+        let conversation_id = format!("{p1}:{p2}");
+        Ok((
+            sender_id,
+            conversation_id,
+            public_keys,
+            Some(super::encrypt::ResolvedConnectedApp {
+                client_app_id,
+                owner_id,
+            }),
+        ))
+    }
+
     /// Sign the change to the conversation key `ckey` at
     /// `conversation_key_version`: a `ConversationKeyChangeEvent` carrying
     /// the per-participant encrypted keys and any connected-app owner keys,
@@ -422,6 +705,32 @@ impl ChatCore {
         participant_keys: &[ConversationParticipantKey],
         third_party_app_keys: &[ConversationParticipantKey],
         send_version: crate::pipeline::SendVersion,
+    ) -> Result<crate::signatures::ActionSignature, SdkError> {
+        self.sign_key_change_with_connected_app(
+            public_key_version,
+            sender_id,
+            conversation_id,
+            conversation_key_version,
+            ckey,
+            participant_keys,
+            third_party_app_keys,
+            send_version,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sign_key_change_with_connected_app(
+        &self,
+        public_key_version: &str,
+        sender_id: &str,
+        conversation_id: &str,
+        conversation_key_version: &str,
+        ckey: &XChatConversationKey,
+        participant_keys: &[ConversationParticipantKey],
+        third_party_app_keys: &[ConversationParticipantKey],
+        send_version: crate::pipeline::SendVersion,
+        connected_app: Option<&super::encrypt::ResolvedConnectedApp>,
     ) -> Result<crate::signatures::ActionSignature, SdkError> {
         let to_thrift =
             |keys: &[ConversationParticipantKey]| -> Vec<crate::thrift::event::ConversationParticipantKey> {
@@ -449,14 +758,26 @@ impl ChatCore {
             },
         );
         let signature_version = self.key_change_signature_version(conversation_id, send_version);
-        let signature = self.sign_action_event_at(
-            public_key_version,
-            sender_id,
-            conversation_id,
-            signature_version,
-            detail,
-            Some(ckey.encoded()),
-        )?;
+        let signature = match connected_app {
+            Some(app) => self.sign_connected_app_action_event_at(
+                &app.client_app_id,
+                &app.owner_id,
+                public_key_version,
+                sender_id,
+                conversation_id,
+                signature_version,
+                detail,
+                Some(ckey.encoded()),
+            )?,
+            None => self.sign_action_event_at(
+                public_key_version,
+                sender_id,
+                conversation_id,
+                signature_version,
+                detail,
+                Some(ckey.encoded()),
+            )?,
+        };
         self.raise_key_change_signature_floor(conversation_id, signature_version);
         Ok(signature)
     }

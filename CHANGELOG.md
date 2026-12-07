@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+  connected-app mode (`client_app_id` on `set_identity`) now supports starting
+  and rotating non-self 1:1 encrypted conversations via
+  `prepare_conversation_key_change` and recovering from
+  `recipient_key_changed` via `recover_send`, signing the key change under
+  `third_party_app_signature` with top-level signature fields omitted and no
+  public API changes. Groups, self-DMs, message deletes, and group/settings
+  actions remain rejected in connected-app mode.
+
 ## [0.8.0] - 2026-12-07
 
 ### Changed

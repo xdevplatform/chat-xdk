@@ -139,8 +139,19 @@ impl ChatCore {
     /// not returned again for [`PUBLIC_KEYS_RETRY_MS`] while the store still
     /// has no key for that user.
     pub fn missing_public_keys_for(&self, call: KeyChangeCall<'_>) -> Vec<String> {
-        if self.client_app_id().is_some() || !call.public_keys().is_empty() {
+        if !call.public_keys().is_empty() {
             return Vec::new();
+        }
+        if self.client_app_id().is_some() {
+            let KeyChangeCall::ConversationKeyChange(params) = call else {
+                return Vec::new();
+            };
+            let members = self.connected_app_key_change_users(params);
+            if members.is_empty() {
+                return Vec::new();
+            }
+            let (_, without) = self.stored_public_keys(&members);
+            return self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)));
         }
         let members = self.key_change_members(call);
         let (_, without) = self.stored_public_keys(&members);
@@ -383,7 +394,7 @@ impl ChatCore {
     /// Entries that explicitly carry `connected_apps: Some(_)` are left as
     /// passed so callers retain full control when they pass connected apps
     /// directly.
-    fn enrich_public_keys_with_stored_connected_apps<'a>(
+    pub(super) fn enrich_public_keys_with_stored_connected_apps<'a>(
         &self,
         passed: &'a [PublicKeyInput],
     ) -> Cow<'a, [PublicKeyInput]> {
@@ -472,10 +483,47 @@ impl ChatCore {
         members
     }
 
+    /// The two distinct participants of a non-self 1:1 key change in
+    /// connected-app mode; empty for groups, self-DMs, or incomplete inputs.
+    pub(super) fn connected_app_key_change_users(
+        &self,
+        params: &ConversationKeyChangeParams,
+    ) -> Vec<String> {
+        let explicit_sender = params.sender_id.as_deref().filter(|s| !s.is_empty());
+        if let Some(conv_id) = params.conversation_id.as_deref().filter(|id| !id.is_empty()) {
+            return match resolve_one_to_one_pair(conv_id, explicit_sender) {
+                Some((p1, p2)) if p1 != p2 => vec![p1, p2],
+                _ => Vec::new(),
+            };
+        }
+        let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let mut distinct: Vec<String> = Vec::new();
+        for id in &params.member_ids {
+            if is_digits(id) && !distinct.contains(id) {
+                distinct.push(id.clone());
+            }
+        }
+        if distinct.len() == 2 {
+            let (p1, p2) = if (distinct[0].len(), distinct[0].as_str())
+                <= (distinct[1].len(), distinct[1].as_str())
+            {
+                (distinct[0].clone(), distinct[1].clone())
+            } else {
+                (distinct[1].clone(), distinct[0].clone())
+            };
+            vec![p1, p2]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The two users of the one-to-one conversation a key change names by
     /// its id, in any form the call accepts; none for a group's id, no id,
     /// or an id that needs a sender this instance cannot resolve.
     fn one_to_one_users(&self, params: &ConversationKeyChangeParams) -> Vec<String> {
+        if self.client_app_id().is_some() {
+            return self.connected_app_key_change_users(params);
+        }
         let Some(conversation_id) = params
             .conversation_id
             .as_deref()

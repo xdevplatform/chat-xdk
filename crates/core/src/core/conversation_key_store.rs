@@ -841,11 +841,17 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
-                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
-                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-                let canonical =
-                    crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
-                let participants = self.recovery_participants(&canonical, &sender_id, params)?;
+                let (canonical, participants) = if self.client_app_id().is_some() {
+                    self.connected_app_recovery_one_to_one(trimmed, params)?
+                } else {
+                    let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                    let canonical =
+                        crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                            .into_owned();
+                    let participants =
+                        self.recovery_participants(&canonical, &sender_id, params)?;
+                    (canonical, participants)
+                };
                 let fetch_public_keys = if params.public_keys.is_none() {
                     self.clear_public_key_lookups(&participants);
                     participants
@@ -860,6 +866,71 @@ impl ChatCore {
                 })
             }
         }
+    }
+
+    fn connected_app_recovery_one_to_one(
+        &self,
+        trimmed: &str,
+        params: &RecoverSendParams,
+    ) -> Result<(String, Vec<String>), SdkError> {
+        let owner_id = self
+            .owner_user_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                SdkError::InvalidState(
+                    "app owner user_id is not set: call set_identity() first".into(),
+                )
+            })?;
+        let explicit_sender = params.sender_id.as_deref().filter(|v| !v.is_empty());
+        if let Some(sender) = explicit_sender {
+            crate::pipeline::validate_user_id("sender_id", sender)?;
+            if sender == owner_id {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
+                     mode"
+                )));
+            }
+        }
+        let Some((p1, p2)) = super::public_keys::resolve_one_to_one_pair(trimmed, explicit_sender)
+        else {
+            return Err(SdkError::InvalidInput(format!(
+                "recover_send in connected-app mode requires a non-self 1:1 conversation id \
+                 ('userA:userB' or 'userA-userB'), got '{trimmed}'"
+            )));
+        };
+        if p1 == p2 {
+            return Err(SdkError::InvalidInput(format!(
+                "recover_send in connected-app mode does not support self-DM conversation \
+                 '{trimmed}'"
+            )));
+        }
+        if let Some(sender) = explicit_sender {
+            if sender != p1 && sender != p2 {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' is not a participant of 1:1 conversation '{p1}:{p2}'"
+                )));
+            }
+        }
+        if let Some(ids) = params.member_ids.as_ref().filter(|ids| !ids.is_empty()) {
+            let mut distinct: Vec<&str> = Vec::new();
+            for id in ids {
+                if !id.is_empty() && !distinct.contains(&id.as_str()) {
+                    distinct.push(id.as_str());
+                }
+            }
+            if distinct.len() != 2
+                || !distinct.contains(&p1.as_str())
+                || !distinct.contains(&p2.as_str())
+            {
+                return Err(SdkError::InvalidInput(format!(
+                    "member_ids must match the two participants of 1:1 conversation '{p1}:{p2}' \
+                     in connected-app mode"
+                )));
+            }
+        }
+        Ok((format!("{p1}:{p2}"), vec![p1, p2]))
     }
 
     /// Recover from a send problem ([`SendProblem::ConversationKeyOutOfDate`]
@@ -1002,13 +1073,27 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
-                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
-                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                let connected_app_mode = self.client_app_id().is_some();
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
-                let canonical =
-                    crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
-                let participants = self.recovery_participants(&canonical, &sender_id, params)?;
+                let (sender_id_opt, canonical, participants) = if connected_app_mode {
+                    let (canonical, participants) =
+                        self.connected_app_recovery_one_to_one(trimmed, params)?;
+                    let explicit_sender = params
+                        .sender_id
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string);
+                    (explicit_sender, canonical, participants)
+                } else {
+                    let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                    let canonical =
+                        crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                            .into_owned();
+                    let participants =
+                        self.recovery_participants(&canonical, &sender_id, params)?;
+                    (Some(sender_id), canonical, participants)
+                };
 
                 if let Some(records) = params.public_keys.as_ref() {
                     if !records.is_empty() {
@@ -1026,16 +1111,22 @@ impl ChatCore {
                 }
 
                 // Sender-only setups may not have fetched the caller's own
-                // public key from the server; fall back to the loaded identity.
+                // public key from the server; fall back to the loaded identity
+                // only outside connected-app mode so the app owner's identity
+                // key is never substituted for a connected user's devices.
                 let (mut stored, mut missing) = self.stored_public_keys(&participants);
-                if missing.iter().any(|id| id == &sender_id) {
-                    if let Ok(own_pks) = self.get_public_keys() {
-                        stored.push(PublicKeyInput::new(
-                            &sender_id,
-                            &own_pks.identity,
-                            &signing_key_version,
-                        ));
-                        missing.retain(|id| id != &sender_id);
+                if !connected_app_mode {
+                    if let Some(ref sender_id) = sender_id_opt {
+                        if missing.iter().any(|id| id == sender_id) {
+                            if let Ok(own_pks) = self.get_public_keys() {
+                                stored.push(PublicKeyInput::new(
+                                    sender_id,
+                                    &own_pks.identity,
+                                    &signing_key_version,
+                                ));
+                                missing.retain(|id| id != sender_id);
+                            }
+                        }
                     }
                 }
                 if !missing.is_empty() {
@@ -1046,17 +1137,28 @@ impl ChatCore {
                 }
 
                 let mut kc_params = ConversationKeyChangeParams::new(stored)
-                    .with_conversation_id(canonical)
-                    .with_identity(sender_id, signing_key_version);
+                    .with_conversation_id(canonical);
+                if let Some(sender_id) = sender_id_opt {
+                    kc_params = kc_params.with_identity(sender_id, signing_key_version);
+                } else {
+                    kc_params.signing_key_version = Some(signing_key_version);
+                }
                 if let Some(ids) = params.member_ids.as_ref() {
                     kc_params = kc_params.with_member_ids(ids.clone());
                 }
 
-                self.set_cache_keys(true);
                 let key_change = self.prepare_conversation_key_change_with_version(
                     &kc_params,
                     conversation_key_version,
                 )?;
+                self.set_cache_keys(true);
+                if let Some(ref ckey) = key_change.conversation_key {
+                    self.cache_prepared_key(
+                        &key_change.conversation_id,
+                        &key_change.conversation_key_version,
+                        ckey,
+                    );
+                }
                 let version = key_change.conversation_key_version.clone();
 
                 Ok(SendRecovery {

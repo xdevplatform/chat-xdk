@@ -1859,14 +1859,26 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
                 .unwrap_err(),
         ),
         (
-            "prepare_conversation_key_change",
+            "prepare_conversation_key_change (group)",
             app_owner
                 .core
                 .prepare_conversation_key_change_with_version(
                     &ConversationKeyChangeParams::new(vec![
                         recipient(&customer),
                         recipient(&business),
-                    ]),
+                    ])
+                    .with_conversation_id("g999"),
+                    "4701",
+                )
+                .unwrap_err(),
+        ),
+        (
+            "prepare_conversation_key_change (self-DM)",
+            app_owner
+                .core
+                .prepare_conversation_key_change_with_version(
+                    &ConversationKeyChangeParams::new(vec![recipient(&business)])
+                        .with_conversation_id("5001:5001"),
                     "4701",
                 )
                 .unwrap_err(),
@@ -2298,7 +2310,195 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
 }
 
 #[test]
-fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_side_effects() {
+fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
+    let user = with_identity("5001");
+    let peer = with_identity("5002");
+    let app_owner = Party::new("9001");
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let app_entry = connected_app_for(&app_owner, "app-1");
+    let user_rec = record(&user).with_connected_apps(vec![app_entry]);
+    let peer_rec = record(&peer);
+
+    // 1. Hook-backed prepare_conversation_key_change starts a non-self 1:1.
+    let pk_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let pk_calls_hook = Arc::clone(&pk_calls);
+    let user_rec_hook = user_rec.clone();
+    let peer_rec_hook = peer_rec.clone();
+    app_owner
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            pk_calls_hook.lock().unwrap().push(ids.to_vec());
+            let mut out = HashMap::new();
+            for id in ids {
+                if id == "5001" {
+                    out.insert(id.clone(), vec![user_rec_hook.clone()]);
+                } else if id == "5002" {
+                    out.insert(id.clone(), vec![peer_rec_hook.clone()]);
+                }
+            }
+            out
+        })));
+
+    let prep = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5001:5002"),
+            "7100",
+        )
+        .expect("connected app can prepare non-self 1:1 key change");
+    assert_eq!(prep.conversation_id, "5001:5002");
+    assert_eq!(prep.rest_conversation_id, "5001-5002");
+    assert_eq!(prep.conversation_participant_keys.len(), 2);
+    assert_eq!(prep.connected_app_conversation_keys.len(), 1);
+    assert_eq!(
+        prep.connected_app_conversation_keys[0].user_id,
+        app_owner.user_id
+    );
+    assert_eq!(prep.action_signatures.len(), 1);
+    let sig = &prep.action_signatures[0];
+    assert!(
+        sig.signature_payload.is_empty(),
+        "plaintext ckey must never be retained in signature_payload"
+    );
+    assert!(sig.message_event_signature.signature.is_empty());
+    assert!(sig.message_event_signature.public_key_version.is_empty());
+    assert!(sig.message_event_signature.signature_version.is_empty());
+    assert!(sig.message_event_signature.signing_public_key.is_empty());
+    let tp = sig
+        .message_event_signature
+        .third_party_app_signature
+        .as_ref()
+        .expect("third_party_app_signature populated");
+    assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
+    assert_eq!(tp.owner_user_id.as_deref(), Some(app_owner.user_id.as_str()));
+    assert_eq!(tp.public_key_version, SIGNING_KEY_VERSION);
+    assert!(!tp.signature.is_empty());
+    let body_sig = prep.request_body["action_signatures"][0]["message_event_signature"]
+        .as_object()
+        .expect("request_body action_signatures");
+    assert_eq!(
+        body_sig.keys().cloned().collect::<Vec<_>>(),
+        vec!["third_party_app_signature".to_string()]
+    );
+
+    // 2. Round-trip: peer AND connected user decrypt & verify the app-signed CKCE
+    //    and a follow-up message encrypted by the connected app.
+    let ckce_event_b64 =
+        read_receipt_event_b64(&user.user_id, &prep.conversation_id, sig, ENFORCED_SEQUENCE);
+    let msg = app_owner
+        .core
+        .encrypt_message(&EncryptMessageParams::new("5001:5002", "hello from app"))
+        .expect("connected app encrypts with newly prepared cached key");
+    let msg_event_b64 = with_sequence_id(&msg.event_b64, "2020000000000000001");
+
+    let shared_records = HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]);
+    for reader in [&peer, &user] {
+        reader.core.add_public_keys(&shared_records);
+        let res = reader.core.decrypt_events(&DecryptEventsParams::new(vec![
+            ckce_event_b64.clone(),
+            msg_event_b64.clone(),
+        ]));
+        assert!(res.errors.is_empty(), "errors: {:?}", res.errors);
+        assert!(
+            res.unverified_key_changes.is_empty(),
+            "unverified key changes: {:?}",
+            res.unverified_key_changes
+        );
+        assert_eq!(res.conversation_keys.latest_version.as_deref(), Some("7100"));
+        assert!(res.events.iter().any(|ev| matches!(
+            ev,
+            Event::Message(m) if m.verified && m.text() == Some("hello from app")
+        )));
+    }
+
+    // 3. recover_send(RecipientKeyChanged) re-fetches keys and produces an
+    //    app-signed RotateKey key_change for a non-self 1:1.
+    let peer_rotated = with_identity("5002");
+    peer_rotated
+        .core
+        .set_identity(&SetIdentityParams::new("5002", "2"))
+        .unwrap();
+    let mut peer_rotated_rec = record(&peer_rotated);
+    peer_rotated_rec.public_key_version = "2".to_string();
+    let recov = app_owner
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged)
+                .with_public_keys(HashMap::from([
+                    (user.user_id.clone(), vec![user_rec.clone()]),
+                    (peer_rotated.user_id.clone(), vec![peer_rotated_rec.clone()]),
+                ])),
+            "7200",
+        )
+        .expect("connected app recovers RecipientKeyChanged on 1:1");
+    assert_eq!(recov.action, SendRecoveryAction::RotateKey);
+    assert_eq!(recov.conversation_key_version, "7200");
+    let rotated_kc = recov.key_change.expect("key_change present");
+    assert_eq!(rotated_kc.conversation_id, "5001:5002");
+    let rotated_sig = &rotated_kc.action_signatures[0];
+    assert!(rotated_sig.message_event_signature.signature.is_empty());
+    assert!(rotated_sig
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
+
+    let rotated_ckce_b64 = read_receipt_event_b64(
+        &user.user_id,
+        &rotated_kc.conversation_id,
+        rotated_sig,
+        "2020000000000000002",
+    );
+    peer_rotated.core.add_public_keys(&HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer_rotated.user_id.clone(), vec![peer_rotated_rec]),
+    ]));
+    let rotated_res = peer_rotated
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![rotated_ckce_b64]));
+    assert!(rotated_res.errors.is_empty(), "{:?}", rotated_res.errors);
+    assert!(rotated_res.unverified_key_changes.is_empty());
+    assert_eq!(
+        rotated_res.conversation_keys.latest_version.as_deref(),
+        Some("7200")
+    );
+
+    // 4. recover_send(RecipientKeyChanged) rejects missing participant keys
+    //    without substituting the app owner's own keypair.
+    let isolated_missing = Party::new("9008");
+    isolated_missing
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&isolated_missing.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    let err = isolated_missing
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged)
+                .with_identity("5001", SIGNING_KEY_VERSION)
+                .with_public_keys(HashMap::from([(
+                    peer.user_id.clone(),
+                    vec![peer_rec.clone()],
+                )])),
+            "7201",
+        )
+        .expect_err("must not substitute app owner key for missing connected user");
+    assert!(matches!(err, SdkError::InvalidInput(_)), "{err:?}");
+}
+
+#[test]
+fn connected_app_recover_send_rejects_non_one_to_one_up_front_without_side_effects() {
     let business = with_identity("5001");
     let customer = with_identity("5002");
     let app_owner = Party::new("9001");
@@ -2311,7 +2511,7 @@ fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_sid
         .unwrap();
 
     // Register both hooks, then explicitly disable the key cache so we can
-    // prove recover_send does not flip set_cache_keys(true) or invoke hooks.
+    // prove rejected recover_send calls do not flip set_cache_keys(true) or invoke hooks.
     let pk_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
     let pk_calls_hook = Arc::clone(&pk_calls);
     let bus_rec = record(&business);
@@ -2338,35 +2538,30 @@ fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_sid
         })));
     app_owner.core.set_cache_keys(false);
 
-    // Record a negative-lookup cooldown for 5001 and 5002 so we can verify
-    // recover_send(RecipientKeyChanged) does NOT clear public_key_lookups.
-    let initial_missing =
-        app_owner
+    // 1. RecipientKeyChanged rejects groups, self-DMs, and bare ids up front
+    //    with zero hook calls and no cache mutation.
+    for bad_conv in ["g999", "5001:5001", "5002"] {
+        let params = RecoverSendParams::new(bad_conv, SendProblem::RecipientKeyChanged);
+        let err = app_owner
             .core
-            .missing_public_keys_for_send(Some("5001:5002"), None, None);
-    assert_eq!(
-        initial_missing,
-        vec!["5001".to_string(), "5002".to_string()]
-    );
-    assert!(app_owner
-        .core
-        .missing_public_keys_for_send(Some("5001:5002"), None, None)
-        .is_empty());
-
-    let params = RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged);
-
-    // 1. recover_send fails up front without calling hooks or mutating cache/cooldowns.
-    let err = app_owner
-        .core
-        .recover_send(&params)
-        .expect_err("recover_send(RecipientKeyChanged) must fail in connected-app mode");
-    assert!(
-        matches!(err, SdkError::InvalidInput(_))
-            && err
-                .to_string()
-                .contains("not supported in connected-app mode"),
-        "unexpected error: {err:?}"
-    );
+            .recover_send(&params)
+            .expect_err("RecipientKeyChanged on non-1:1 must fail in connected-app mode");
+        assert!(
+            matches!(err, SdkError::InvalidInput(_)),
+            "{bad_conv}: {err:?}"
+        );
+        #[cfg(feature = "bindings")]
+        {
+            let plan_err = app_owner
+                .core
+                .send_recovery_fetch_plan(&params)
+                .expect_err("send_recovery_fetch_plan(RecipientKeyChanged) on non-1:1 must fail");
+            assert!(
+                matches!(plan_err, SdkError::InvalidInput(_)),
+                "{bad_conv}: {plan_err:?}"
+            );
+        }
+    }
     assert!(
         pk_calls.lock().unwrap().is_empty(),
         "public-key hook must not be called"
@@ -2382,60 +2577,8 @@ fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_sid
             .load(std::sync::atomic::Ordering::Relaxed),
         "key cache must remain disabled"
     );
-    assert!(
-        app_owner
-            .core
-            .missing_public_keys_for_send(Some("5001:5002"), None, None)
-            .is_empty(),
-        "negative-lookup cooldown must not be cleared"
-    );
 
-    // 2. Passing explicit public_keys still fails up front without storing them.
-    let mut with_explicit_pks =
-        RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged);
-    with_explicit_pks.public_keys = Some(records(&[&business, &customer]));
-    let err = app_owner
-        .core
-        .recover_send(&with_explicit_pks)
-        .expect_err("recover_send with explicit public_keys must fail in connected-app mode");
-    assert!(matches!(err, SdkError::InvalidInput(_)));
-    assert!(!app_owner
-        .core
-        .cache_keys
-        .load(std::sync::atomic::Ordering::Relaxed));
-    // Neither 5001 nor 5002 was added to the public-key store.
-    assert_eq!(
-        app_owner
-            .core
-            .stored_public_keys(&["5001".to_string(), "5002".to_string()])
-            .0
-            .len(),
-        0
-    );
-
-    // 3. send_recovery_fetch_plan (used by JS/.NET/Go/JVM/Ruby) also rejects up front.
-    #[cfg(feature = "bindings")]
-    {
-        let plan_err = app_owner.core.send_recovery_fetch_plan(&params).expect_err(
-            "send_recovery_fetch_plan(RecipientKeyChanged) must fail in connected-app mode",
-        );
-        assert!(
-            matches!(plan_err, SdkError::InvalidInput(_))
-                && plan_err
-                    .to_string()
-                    .contains("not supported in connected-app mode"),
-            "unexpected plan error: {plan_err:?}"
-        );
-        assert!(
-            app_owner
-                .core
-                .missing_public_keys_for_send(Some("5001:5002"), None, None)
-                .is_empty(),
-            "send_recovery_fetch_plan must not clear negative-lookup cooldown"
-        );
-    }
-
-    // 4. ConversationKeyOutOfDate rejects groups, self-DMs, and bare ids up front
+    // 2. ConversationKeyOutOfDate rejects groups, self-DMs, and bare ids up front
     //    with zero hook calls and no cache mutation.
     for bad_conv in ["g999", "5001:5001", "5002"] {
         assert_eq!(app_owner.core.needs_conversation_key(bad_conv, None), None);

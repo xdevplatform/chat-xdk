@@ -154,14 +154,15 @@ Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
 from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
 `ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
-the entire `Chat` session: on 1:1 sends and read receipts, the SDK infers which
-participant authorized that app and signs on their behalf, and rejects actions
-not supported in connected-app mode (message deletes, key-change prepares, and
-group/settings actions). Because connected-app mode applies to the whole
-session, an app owner that also sends its own direct DMs or runs group actions
-should use a separate `Chat` instance without `client_app_id` (see
-[Connected apps](#connected-apps)). On both paths, sending or marking read in a
-1:1 conversation checks that the resolved event sender is one of the two
+the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
+and `recover_send` recovery, the SDK infers which participant authorized that
+app and signs on their behalf, and rejects actions not supported in
+connected-app mode (groups, self-DMs, message deletes, group key-change
+prepares, and group/settings actions). Because connected-app mode applies to
+the whole session, an app owner that also sends its own direct DMs or runs
+group actions should use a separate `Chat` instance without `client_app_id`
+(see [Connected apps](#connected-apps)). On both paths, sending or marking read
+in a 1:1 conversation checks that the resolved event sender is one of the two
 participants in the conversation ID. Calling a signing method with neither a
 per-call value nor a session identity is an error. After `set_identity`, the
 bindings read the feature switches again for the sender's bucket, the last four
@@ -1679,9 +1680,10 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     uses supplied `public_keys`) for all participants, prepares and caches a
     rotated conversation key change, and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
-    `key_change` to publish before retrying. Not supported in connected-app
-    mode: fails up front with `InvalidInput` without fetching keys or mutating
-    cache state.
+    `key_change` to publish before retrying. In connected-app mode, supports
+    non-self 1:1 conversations (producing a connected-app signed key change)
+    and rejects groups, self-DMs, and bare recipient IDs up front without
+    fetching keys or mutating cache state.
 
 ```typescript
 const chat = await createChat({
@@ -2447,29 +2449,38 @@ directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`.
 
 **Sending as a connected app** — pass `clientAppId` (`client_app_id` in
 Rust/Python/Ruby, `ClientAppID` in Go, `ClientAppId` in .NET) once in
-`setIdentity`. On every 1:1 send or read receipt, the SDK automatically infers
-which participant authorized your app and signs on their behalf — no per-call
-connected-app argument is needed. See [Connected apps](#connected-apps) for the
-full end-to-end walkthrough.
+`setIdentity`. On every non-self 1:1 key change, send, or read receipt, the SDK
+automatically infers which participant authorized your app and signs on their
+behalf — no per-call connected-app argument is needed. See
+[Connected apps](#connected-apps) for the full end-to-end walkthrough.
 
 ```typescript
-// JS: configure once, then send without repeating connected-app details
+// JS: configure once, then start 1:1s, send, and mark read without repeating connected-app details
 appChat.setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId });
 
+const conversationId = `${peerUserId}:${connectedUserId}`;
+
+// Optional: start a new 1:1 conversation on behalf of the connected user
+const prep = await appChat.prepareConversationKeyChangeAsync({ conversationId });
+await xApiAsUser.post(
+  `/2/chat/conversations/${prep.restConversationId}/keys`,
+  prep.requestBody,
+);
+
 const payload = await appChat.encryptMessageAsync({
-  conversationId: `${customerUserId}:${businessUserId}`,
+  conversationId,
   text: "Your order has shipped!",
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${payload.restConversationId}/messages`,
   payload.requestBody,
 );
 
 const readAction = await appChat.prepareMarkConversationReadAsync({
-  conversationId: `${customerUserId}:${businessUserId}`,
+  conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${readAction.restConversationId}/read`,
   readAction.requestBody,
 );
@@ -2634,28 +2645,28 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 
 ### Connected apps
 
-A connected app lets a business manage its 1:1 X Chat conversations (such as
-customer support) through a third-party platform without sharing the business's
-private keys. Once the business authorizes the app via OAuth with DM access, X
-automatically includes the app in `GET /2/users/{id}/public_keys`. Pass that
-response straight to the SDK as usual — the SDK verifies the app's keys and
-signatures for you.
+A connected app lets a user manage their 1:1 X Chat conversations through a
+third-party platform without sharing their private keys. Once the user
+authorizes the app via OAuth with DM access, X automatically includes the app
+in `GET /2/users/{id}/public_keys`. Pass that response straight to the SDK as
+usual — the SDK verifies the app's keys and signatures for you.
 
 Only **non-self 1:1** encrypted conversations support connected apps; group
 conversations, self-DMs, and unencrypted messages never do. In connected-app
-mode, this SDK supports signing 1:1 encrypted messages (messages, replies,
-forwards, reactions, and edits) and 1:1 read receipts, and rejects other
-`prepare_*` actions so a connected-app session never falls back to signing as
-the app owner.
+mode, this SDK supports starting or rotating non-self 1:1 conversation keys
+(`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
+signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
+edits), and signing 1:1 read receipts, and rejects other `prepare_*` actions
+(groups, self-DMs, message deletes, and settings actions) so a connected-app
+session never falls back to signing as the app owner.
 
 #### 1. Set up the connected app's session once
 
 Use a dedicated `Chat` session with the **app owner's** own keys and pass
-`clientAppId` to `setIdentity` to turn on connected-app mode (no business
-private keys are ever loaded or shared). Connected-app mode applies to the
-whole `Chat` session, so if the app owner also sends its own direct DMs or
-runs group/key-change actions, use a separate `Chat` instance without
-`clientAppId`:
+`clientAppId` to `setIdentity` to turn on connected-app mode (no user private
+keys are ever loaded or shared). Connected-app mode applies to the whole `Chat`
+session, so if the app owner also sends its own direct DMs or runs group
+actions, use a separate `Chat` instance without `clientAppId`:
 
 ```typescript
 import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
@@ -2685,20 +2696,23 @@ appChat.setIdentity({
   calls in Rust, Python, Go, JVM, and Ruby).
 - **`addPublicKeys` up front** — preload the participants' records yourself
   when you already fetched them (e.g. from your own cache) or want synchronous
-  calls (`encryptMessage`, `prepareMarkConversationRead`) to never do I/O.
+  calls (`prepareConversationKeyChange`, `encryptMessage`,
+  `prepareMarkConversationRead`) to never do I/O.
 
-#### 2. Starting or rotating a 1:1 conversation (any client)
+#### 2. Starting or rotating a 1:1 conversation (user, peer, or connected app)
 
-When a customer or the business starts a 1:1 conversation (or rotates its key)
-with `prepareConversationKeyChangeAsync`, post `prep.requestBody` straight to
+When a user, their peer, or the connected app starts a new 1:1 conversation (or
+rotates its key) with `prepareConversationKeyChangeAsync`, post
+`prep.requestBody` straight to
 `POST /2/chat/conversations/${prep.restConversationId}/keys`. `requestBody` is
 already in the X API's `snake_case` shape, automatically includes connected-app
-entries when any participant has them, and never contains the secret
-conversation key:
+key copies when any participant has them, signs with the connected app's key in
+connected-app mode, and never contains the secret conversation key:
 
 ```typescript
-const prep = await customerChat.prepareConversationKeyChangeAsync({
-  conversationId: `${customerId}:${businessId}`,
+// Start or rotate a 1:1 on behalf of the connected user
+const prep = await appChat.prepareConversationKeyChangeAsync({
+  conversationId: `${peerId}:${userId}`,
 });
 
 // Broken connected-app entries never block a 1:1 — log or alert if any were skipped.
@@ -2706,8 +2720,15 @@ if (prep.skippedConnectedApps?.length) {
   console.warn("Skipped invalid connected apps:", prep.skippedConnectedApps);
 }
 
-await xApi.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
+await xApiAsUser.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
 ```
+
+When a send fails with `recipient-key-changed` on a 1:1 in connected-app mode,
+call `recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to
+re-fetch both participants' public keys and prepare a rotated key change signed
+by the connected app, then post `recovery.keyChange.requestBody` to
+`/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` before
+re-encrypting and retrying.
 
 **`requestBody` vs individual fields:**
 - **Prefer `requestBody` + `restConversationId`** when calling the X API
@@ -2724,16 +2745,16 @@ await xApi.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.re
 
 (Group prepares and self-DMs omit connected apps automatically.)
 
-#### 3. Read the business's 1:1 messages in the connected app
+#### 3. Read the user's 1:1 messages in the connected app
 
-Call `GET /2/chat/conversations/{id}/events` with the business's OAuth token
+Call `GET /2/chat/conversations/{id}/events` with the user's OAuth token
 and pass the returned events (including `meta.conversation_key_events`) straight
 into `decryptEventsAsync` on `appChat`. The connected app decrypts the
 conversation with its own identity — no special parameters are needed:
 
 ```typescript
-const page = await xApiAsBusiness.get(
-  `/2/chat/conversations/${customerId}-${businessId}/events`,
+const page = await xApiAsUser.get(
+  `/2/chat/conversations/${peerId}-${userId}/events`,
 );
 const events = [
   ...(page.meta?.conversation_key_events ?? []),
@@ -2748,73 +2769,74 @@ for (const ev of decrypted) {
 }
 ```
 
-#### 4. Send a message or read receipt as the business
+#### 4. Send a message or read receipt as the user
 
 Because `clientAppId` was set in `setIdentity`, just call `encryptMessageAsync`
 (or `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`,
 `encryptRemoveReactionAsync`, `encryptEditAsync`) or
 `prepareMarkConversationReadAsync` with the 1:1 conversation ID. The SDK checks
 both participants' public keys, infers which participant authorized your app,
-and signs on their behalf. Post `requestBody` directly with the business's
-OAuth token:
+and signs on their behalf. Post `requestBody` directly with the user's OAuth
+token:
 
 ```typescript
-const conversationId = `${customerId}:${businessId}`;
+const conversationId = `${peerId}:${userId}`;
 
-// Reply to the customer — the SDK infers businessId automatically
+// Reply to the peer — the SDK infers userId automatically
 const payload = await appChat.encryptMessageAsync({
   conversationId,
   text: "Your order has shipped!",
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${payload.restConversationId}/messages`,
   payload.requestBody,
 );
 
-// Mark the conversation read on behalf of the business
+// Mark the conversation read on behalf of the user
 const readAction = await appChat.prepareMarkConversationReadAsync({
   conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${readAction.restConversationId}/read`,
   readAction.requestBody,
 );
 ```
 
 **Sync vs async in connected-app mode:**
-- **Async (`encrypt*Async`, `prepareMarkConversationReadAsync` in JS and .NET):**
+- **Async (`prepareConversationKeyChangeAsync`, `recoverSendAsync`,
+  `encrypt*Async`, `prepareMarkConversationReadAsync` in JS and .NET):**
   automatically calls your `resolvePublicKeys` hook if either participant's
   public keys aren't loaded yet.
-- **Sync (`encrypt*`, `prepareMarkConversationRead` in JS and .NET):** uses only
-  public keys already stored via `addPublicKeys` (or earlier `decryptEvents*`
-  calls) and throws a clear error if either participant's keys are missing. In
-  Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
+- **Sync (`prepareConversationKeyChange`, `recoverSend`, `encrypt*`,
+  `prepareMarkConversationRead` in JS and .NET):** uses only public keys
+  already stored via `addPublicKeys` (or earlier `decryptEvents*` calls) and
+  throws a clear error if either participant's keys are missing. In Rust,
+  Python, Go, JVM, and Ruby, the synchronous methods call the
   `resolve_public_keys` hook directly when one is set.
 
 **When to pass `senderId`:**
 - Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
   whose `connected_apps` lists your `clientAppId`.
-- Pass `senderId: businessId` only if **both** participants in a 1:1 happen to
+- Pass `senderId: userId` only if **both** participants in a 1:1 happen to
   authorize the same connected app (otherwise the SDK throws and asks you to
   choose). Any explicit `senderId` must still be a participant of the 1:1,
   must authorize your `clientAppId`, and cannot be the app owner. In
   connected-app mode, the SDK never falls back to sending as the app owner,
   rejects groups and self-DMs, and rejects unsupported actions
-  (`prepareMessageDelete`, conversation key-change prepares,
-  `recoverSend` with `recipientKeyChanged`, and all
+  (`prepareMessageDelete`, group or self-DM key changes, and all
   group/settings prepares). Use a separate `Chat` instance without
   `clientAppId` for the app owner's own DMs and actions.
 
 #### 5. Recipients decrypt and verify with no extra code
 
-On the customer's (or business's) side, call `decryptEventsAsync` or
-`decryptEvent` as usual. As long as the SDK has the business's public-keys
-record (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK
-verifies the connected app's signature automatically:
+On the peer's (or connected user's) side, call `decryptEventsAsync` or
+`decryptEvent` as usual. As long as the SDK has the user's public-keys record
+(via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK verifies
+the connected app's key changes, messages, and read receipts automatically:
 
 ```typescript
-const event = customerChat.decryptEvent({ eventB64 });
+const event = peerChat.decryptEvent({ eventB64 });
 // event.type === "message"
 // event.verified === true
 // event.senderId === businessId

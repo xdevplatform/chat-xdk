@@ -88,7 +88,7 @@ pub struct ChatCore {
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
     /// Client application id set by [`Self::set_identity`]. When set, turns on
-    /// connected-app mode for 1:1 sends and read receipts.
+    /// connected-app mode for 1:1 key changes, sends, and read receipts.
     client_app_id: std::sync::RwLock<Option<String>>,
     /// Whether the conversation-key cache is enabled (off by default).
     cache_keys: std::sync::atomic::AtomicBool,
