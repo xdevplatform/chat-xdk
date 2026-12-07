@@ -1,7 +1,9 @@
 //! Connected-app mode resolution for non-self 1:1 sends, read receipts, key
 //! changes, and key-rotation recovery.
 
+use super::conversation::compare_key_versions;
 use super::*;
+use crate::params::RecoverSendParams;
 use std::borrow::Cow;
 
 /// Resolved connected-app signing context for an outgoing 1:1 event.

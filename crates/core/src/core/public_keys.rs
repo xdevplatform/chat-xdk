@@ -434,7 +434,7 @@ impl ChatCore {
     /// needed (`None` for any key): the users of the needs no lookup is
     /// remembered for, once each, in order. Each of those needs is then
     /// remembered for [`PUBLIC_KEYS_RETRY_MS`].
-    fn users_to_look_up(
+    pub(super) fn users_to_look_up(
         &self,
         needs: impl IntoIterator<Item = (String, Option<String>)>,
     ) -> Vec<String> {
