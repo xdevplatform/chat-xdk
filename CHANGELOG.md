@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- Python (`chatxdk`): musllinux wheels for Alpine and other musl-based
+  images, on Linux x86_64 (`x86_64-unknown-linux-musl`) and ARM64
+  (`aarch64-unknown-linux-musl`), alongside the existing manylinux, macOS and
+  Windows wheels. CI installs each musllinux wheel in `python:3.12-alpine` on
+  its own architecture and runs the key-custody example's offline self-test
+  there.
+- Python example `examples/python/unlock_export_decrypt.py` for server-side
+  key custody: unlock once with the PIN, export the key blob, re-import it into
+  a worker `Chat` and decrypt, with an offline `--self-test`. Its `export`
+  mode is a local key-export utility the account owner runs on their own
+  machine, so only the key blob, never the PIN, reaches the service; its
+  `decrypt` mode is the worker side. It never prints the PIN or key bytes and
+  never retries a wrong PIN.
+
 ## [0.8.0] - 2026-12-07
 
 ### Changed
@@ -107,19 +123,6 @@
 
 ### Added
 
-- Python (`chatxdk`): musllinux wheels for Alpine and other musl-based
-  images, on Linux x86_64 (`x86_64-unknown-linux-musl`) and ARM64
-  (`aarch64-unknown-linux-musl`), alongside the existing manylinux, macOS and
-  Windows wheels. CI installs each musllinux wheel in `python:3.12-alpine` on
-  its own architecture and runs the key-custody example's offline self-test
-  there.
-- Python example `examples/python/unlock_export_decrypt.py` for server-side
-  key custody: unlock once with the PIN, export the key blob, re-import it into
-  a worker `Chat` and decrypt, with an offline `--self-test`. Its `export`
-  mode is a local key-export utility the account owner runs on their own
-  machine, so only the key blob, never the PIN, reaches the service; its
-  `decrypt` mode is the worker side. It never prints the PIN or key bytes and
-  never retries a wrong PIN.
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): add
   optional `ctas` (`CallToAction` buttons with `label` and `url`) to
   `EncryptMessageParams` and `EncryptReplyParams`, matching decrypted text
