@@ -96,6 +96,13 @@ type sdkVectors struct {
 	MediaConversationKeyEncryptedB64      string `json:"media_conversation_key_encrypted_b64"`
 	MediaConversationKeyPlaintextB64      string `json:"media_conversation_key_plaintext_b64"`
 	EventUnencryptedB64                   string `json:"event_unencrypted_b64"`
+	EventUnencryptedBeforeEncryptionB64   string `json:"event_unencrypted_before_encryption_b64"`
+	EventUnencryptedBeforeEncryptionText  string `json:"event_unencrypted_before_encryption_text"`
+	EventUnencryptedText                  string `json:"event_unencrypted_text"`
+	EventUnencryptedOtherConversationID   string `json:"event_unencrypted_other_conversation_id"`
+	EventUnencryptedOtherConversationB64  string `json:"event_unencrypted_other_conversation_b64"`
+	EventUnencryptedOtherConversationText string `json:"event_unencrypted_other_conversation_text"`
+	EventUnsignedReadReceiptB64           string `json:"event_unsigned_read_receipt_b64"`
 	MediaUnencryptedHashKey               string `json:"media_unencrypted_hash_key"`
 	PayloadMessageV10Cev1                 string `json:"payload_message_v10_cev1"`
 	PayloadMessageV10                     string `json:"payload_message_v10"`
@@ -3024,6 +3031,152 @@ func TestFailureEventFixtureVector(t *testing.T) {
 	}
 	if failure.SenderID == nil || *failure.SenderID != v.EventSenderID {
 		t.Errorf("unexpected sender_id: %v", failure.SenderID)
+	}
+}
+
+// TestUnencryptedMessagesDefaultPolicyAndDowngradeProtection verifies that
+// unencrypted messages decode by default only when the conversation is not
+// known to be encrypted, and are rejected otherwise (while non-message signed
+// events without a signature stay rejected).
+func TestUnencryptedMessagesDefaultPolicyAndDowngradeProtection(t *testing.T) {
+	v := loadVectors(t)
+	signingKeys := v.eventSigningKeys()
+
+	isVerificationErr := func(err error) bool {
+		var chatErr *Error
+		return errors.As(err, &chatErr) && chatErr.Kind == ErrorKindVerification
+	}
+
+	fresh := New()
+	defer fresh.Close()
+
+	ev, err := fresh.DecryptEvent(DecryptEventParams{EventB64: v.EventUnencryptedB64})
+	if err != nil {
+		t.Fatalf("DecryptEvent(unencrypted) on fresh chat failed: %v", err)
+	}
+	msg := ev.AsMessage()
+	if msg == nil {
+		t.Fatalf("expected Message, got %q", ev.Type)
+	}
+	if msg.Text() != v.EventUnencryptedText {
+		t.Errorf("unexpected text: %q", msg.Text())
+	}
+	if msg.ConversationKeyVersion != nil {
+		t.Errorf("expected nil ConversationKeyVersion, got %q", *msg.ConversationKeyVersion)
+	}
+	if msg.Verified {
+		t.Error("expected Verified=false")
+	}
+
+	// Non-message signed event without a signature is still rejected by default.
+	if _, err := fresh.DecryptEvent(DecryptEventParams{EventB64: v.EventUnsignedReadReceiptB64}); err == nil {
+		t.Fatal("expected unsigned read receipt to fail under default policy")
+	} else if !isVerificationErr(err) {
+		t.Errorf("expected ErrorKindVerification, got %v", err)
+	}
+
+	// Non-timestamp supplied key fails closed; ms-timestamp supplied key allows
+	// strictly earlier messages and rejects messages at/after it.
+	for _, evB64 := range []string{v.EventUnencryptedBeforeEncryptionB64, v.EventUnencryptedB64} {
+		if _, err := fresh.DecryptEvent(DecryptEventParams{
+			EventB64:         evB64,
+			ConversationKeys: v.conversationKeys(t),
+		}); err == nil {
+			t.Fatal("expected non-timestamp supplied key to fail closed")
+		} else if !isVerificationErr(err) || !strings.Contains(err.Error(), "known to be encrypted") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	tsKeys := map[string][]byte{"1700000000000": mustDecodeB64(t, v.ConversationKeyB64)}
+	if ev, err := fresh.DecryptEvent(DecryptEventParams{
+		EventB64:         v.EventUnencryptedBeforeEncryptionB64,
+		ConversationKeys: tsKeys,
+	}); err != nil {
+		t.Fatalf("expected pre-encryption message before ms-timestamp key to succeed: %v", err)
+	} else if m := ev.AsMessage(); m == nil || m.Text() != v.EventUnencryptedBeforeEncryptionText || m.Verified || m.ConversationKeyVersion != nil {
+		t.Errorf("unexpected pre-encryption message: %+v", m)
+	}
+	if _, err := fresh.DecryptEvent(DecryptEventParams{
+		EventB64:         v.EventUnencryptedB64,
+		ConversationKeys: tsKeys,
+	}); err == nil {
+		t.Fatal("expected at-start message with ms-timestamp key to fail")
+	} else if !isVerificationErr(err) || !strings.Contains(err.Error(), "known to be encrypted") {
+		t.Errorf("unexpected error: %v", err)
+	}
+
+	// Mixed-history decryptEvents batch: pre-encryption unencrypted succeeds,
+	// KeyChange + encrypted verify, at/after-start unencrypted is rejected,
+	// and another conversation's unencrypted message succeeds — independent of order.
+	for _, newestFirst := range []bool{false, true} {
+		mixed := New()
+		defer mixed.Close()
+		if err := mixed.ImportKeys(ImportKeysParams{
+			Keys:              mustDecodeB64(t, v.PrivateKeysConcatB64),
+			SigningKeyVersion: v.EventRecipientKeyVersion,
+		}); err != nil {
+			t.Fatalf("ImportKeys: %v", err)
+		}
+		events := []string{
+			v.EventUnencryptedBeforeEncryptionB64,
+			v.EventKeyChangeB64,
+			v.EventMessageB64,
+			v.EventUnencryptedB64,
+			v.EventUnencryptedOtherConversationB64,
+		}
+		plainIdx := "3"
+		if newestFirst {
+			for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
+				events[i], events[j] = events[j], events[i]
+			}
+			plainIdx = "1"
+		}
+		batch, err := mixed.DecryptEvents(DecryptEventsParams{Events: events, SigningKeys: signingKeys})
+		if err != nil {
+			t.Fatalf("DecryptEvents: %v", err)
+		}
+		if len(batch.Errors) != 1 || !strings.Contains(batch.Errors[plainIdx], "known to be encrypted") {
+			t.Fatalf("expected downgrade error at index %s, got %v", plainIdx, batch.Errors)
+		}
+		gotByText := map[string]*Message{}
+		for _, item := range batch.Events {
+			if m := item.Event.AsMessage(); m != nil {
+				gotByText[m.Text()] = m
+			}
+		}
+		if len(gotByText) != 3 {
+			t.Fatalf("expected 3 messages (pre-encryption, encrypted, other conv), got %d", len(gotByText))
+		}
+		if m := gotByText[v.EventMessageText]; m == nil || !m.Verified || m.ConversationKeyVersion == nil {
+			t.Errorf("unexpected encrypted message: %+v", m)
+		}
+		if m := gotByText[v.EventUnencryptedBeforeEncryptionText]; m == nil || m.Verified || m.ConversationKeyVersion != nil {
+			t.Errorf("unexpected pre-encryption message: %+v", m)
+		}
+		if m := gotByText[v.EventUnencryptedOtherConversationText]; m == nil || m.Verified || m.ConversationKeyVersion != nil {
+			t.Errorf("unexpected other-conversation message: %+v", m)
+		}
+
+		// Follow-up single-event decrypt: pre-encryption succeeds, post-encryption fails.
+		if ev, err := mixed.DecryptEvent(DecryptEventParams{EventB64: v.EventUnencryptedBeforeEncryptionB64}); err != nil {
+			t.Fatalf("expected pre-encryption follow-up to succeed: %v", err)
+		} else if m := ev.AsMessage(); m == nil || m.Text() != v.EventUnencryptedBeforeEncryptionText || m.Verified {
+			t.Errorf("unexpected pre-encryption follow-up: %+v", m)
+		}
+		if _, err := mixed.DecryptEvent(DecryptEventParams{EventB64: v.EventUnencryptedB64}); err == nil {
+			t.Fatal("expected post-encryption unencrypted message to fail")
+		} else if !isVerificationErr(err) || !strings.Contains(err.Error(), "known to be encrypted") {
+			t.Errorf("unexpected error: %v", err)
+		}
+
+		mixed.SetRejectUnverified(false)
+		allowed, err := mixed.DecryptEvent(DecryptEventParams{EventB64: v.EventUnencryptedB64})
+		if err != nil {
+			t.Fatalf("SetRejectUnverified(false) should allow unencrypted message: %v", err)
+		}
+		if m := allowed.AsMessage(); m == nil || m.Text() != v.EventUnencryptedText || m.Verified {
+			t.Errorf("unexpected permissive message: %+v", m)
+		}
 	}
 }
 

@@ -1120,6 +1120,27 @@ key map is empty. Its guardrails:
   shared: each chat keeps its own private keys, conversation keys, stored
   public keys and verified key versions.
 
+### Unencrypted Messages & Downgrade Protection
+
+Conversations may hold mixed history: unencrypted `MessageCreateEvent`s (`conversation_key_version` absent, unsigned) from before encryption was enabled, followed by `ConversationKeyChangeEvent`s and encrypted `MessageCreateEvent`s. Under the default `reject_unverified = true`, every signed event type keeps strict signature enforcement, while an unencrypted `MessageCreateEvent` is allowed (`verified: false`, `conversation_key_version: None`) only when the conversation is not known to be encrypted or when the message is strictly ordered before the conversation's encryption start point.
+
+#### Determining the encryption start point
+
+For each canonical conversation id (`A:B` for 1:1 conversations regardless of order or hyphenation; `g…` for groups), the SDK tracks an encryption start point (`EncryptionStart`) that only tightens (moves earlier) as older encrypted history is observed:
+
+1. **Observed encrypted events** — any `ConversationKeyChangeEvent` or encrypted `MessageCreateEvent` in the current `decrypt_events` batch (scanned across the whole batch before decrypting so results are independent of event order), plus verified key changes, verified encrypted messages, and `add_conversation_keys` / `recover_send` records previously seen on the `Chat` instance:
+   - **Primary signal (`sequence_id`)**: When an observed encrypted event carries a numeric `sequence_id` (64-bit Snowflake in production, monotonic integer in tests), the SDK records the minimum `sequence_id` (`earliest_event_seq`). An unencrypted message passes only if it carries a numeric `sequence_id < earliest_event_seq`. Missing or non-numeric `sequence_id` fails closed.
+   - **Secondary signal (`created_at_msec`)**: If an observed encrypted event lacks a numeric `sequence_id` but carries a numeric `created_at_msec`, the SDK records the minimum `created_at_msec` (`earliest_ts_only_event_ts`). An unencrypted message passes only if it carries a numeric `created_at_msec < earliest_ts_only_event_ts`.
+   - If an observed encrypted event carries neither `sequence_id` nor `created_at_msec`, it falls back to the key-only rule below (using its `conversation_key_version`, or failing closed if none).
+2. **Key-only sources** — conversation keys with no accompanying observed event for that key version (caller-supplied `conversation_keys` in `decrypt_event`, cached prepared keys from `prepare_*`, or a high-water entry without an event):
+   - X Chat clients mint `conversation_key_version` from `now_millis()` (13-digit Unix epoch milliseconds, `1_000_000_000_000..=9_999_999_999_999`). When a key-only version is in this range, the SDK records the earliest such version (`earliest_key_only_ts`) and allows an unencrypted message only if its `created_at_msec < earliest_key_only_ts`.
+   - Any key-only version outside that range (non-numeric, small sequential/synthetic versions such as `"1"` or `"1001"`, or Snowflake-sized numbers) has no reliable creation timestamp, so the SDK fails closed and rejects unencrypted messages for that conversation.
+   - A key version already anchored by an observed encrypted event is not treated as a key-only source when re-supplied to `decrypt_event`, so observed `sequence_id` ordering takes precedence and is immune to client clock skew on `conversation_key_version`.
+3. **Missing `conversation_id`**: An unencrypted message carrying no `conversation_id` cannot be checked against per-conversation encryption state and is rejected under `reject_unverified = true`.
+4. **Post-encryption unencrypted messages**: Any unencrypted message at or after the start point — including one sent legitimately if a conversation was downgraded to unencrypted after encryption began — is rejected under the default policy with a `Verification` error. Disabling `set_reject_unverified(false)` bypasses these checks (and all other signature checks).
+
+**Security note**: Both `sequence_id` and `created_at_msec` are unsigned backend metadata, so this ordering boundary defends against honest-relay downgrade scenarios and accidental unencrypted fallback after encryption starts, rather than a malicious server forging old `sequence_id`/`created_at_msec` values on injected plaintext (the same boundary model as `ckce_verified_floor`). Callers displaying unencrypted messages should always surface `verified: false` / unencrypted status clearly.
+
 ### Known Limitations
 
 #### No Forward Secrecy

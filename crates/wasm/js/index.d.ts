@@ -1741,9 +1741,15 @@ export interface FileDecryptor {
  */
 interface ChatCrypto {
   /**
-   * When enabled — the default — `decryptEvent` throws for any signed event
-   * whose signature cannot be verified (invalid, missing, or no matching
-   * signing key) instead of returning it with `verified: false`.
+   * When enabled — the default — `decryptEvent` and `decryptEvents` reject
+   * any signed event whose signature cannot be verified (invalid, missing, or
+   * no matching signing key). Unencrypted messages (no
+   * `conversationKeyVersion`) are returned with `verified: false` when the
+   * conversation is not known to be encrypted or when they predate when the
+   * conversation became encrypted. Messages sent unencrypted after a
+   * conversation became encrypted are rejected by default; call
+   * `setRejectUnverified(false)` to read them, which turns off signature
+   * verification for all events.
    */
   setRejectUnverified(reject: boolean): void;
 
@@ -1858,7 +1864,13 @@ interface ChatCrypto {
    * stored via `setSigningKeys`, `addSigningKeys` or `addPublicKeys`) makes
    * every signed event land in `errors`; only after
    * `setRejectUnverified(false)` are such events returned with
-   * `verified: false`. A member removal's title and description,
+   * `verified: false`. Unencrypted messages (no `conversationKeyVersion`) are
+   * returned with `verified: false` when the conversation is not known to be
+   * encrypted or when they predate when the conversation became encrypted
+   * (independent of event order in the batch). Messages sent unencrypted
+   * after a conversation became encrypted land in `errors` by default; call
+   * `setRejectUnverified(false)` to read them, which turns off signature
+   * verification for all events. A member removal's title and description,
    * re-encrypted under the new key, aren't changes: they land in `errors`
    * under either policy.
    *
@@ -1892,9 +1904,15 @@ interface ChatCrypto {
    * Under the default reject-unverified policy, no signing keys (passed or
    * stored via `setSigningKeys`, `addSigningKeys` or `addPublicKeys`) makes
    * every signed event throw; only after `setRejectUnverified(false)` are
-   * such events returned with `verified: false`. A member removal's title
-   * and description, re-encrypted under the new key, aren't changes: they
-   * throw a `ChatXdkError` of kind `'invalidInput'` under either policy.
+   * such events returned with `verified: false`. Unencrypted messages (no
+   * `conversationKeyVersion`) are returned with `verified: false` when the
+   * conversation is not known to be encrypted or when they predate when the
+   * conversation became encrypted. Messages sent unencrypted after a
+   * conversation became encrypted throw a `ChatXdkError` of kind
+   * `'verification'` by default; call `setRejectUnverified(false)` to read
+   * them, which turns off signature verification for all events. A member
+   * removal's title and description, re-encrypted under the new key, aren't
+   * changes: they throw a `ChatXdkError` of kind `'invalidInput'` under either policy.
    *
    * A key change that verifies is recorded as decryptEvents records it: its
    * version is the conversation's newest verified one unless a newer is

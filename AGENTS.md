@@ -180,11 +180,21 @@ params as `Invalid encryptMessage params: …` instead of the core message.
 
 ## 5. Security invariants — never weaken to make something pass
 
-- **Verification is not optional.** `decryptEvent` rejects unverified events by
-  default; a below-floor key version must never verify; an invalid signature must
-  never yield plaintext. Verify against caller-supplied signing keys — **never** a
-  key carried inside the event. Verification covers every signed event type, not
-  just messages. Signature mismatches are bugs to investigate, not checks to silence.
+- **Verification is not optional.** `decryptEvent` and `decryptEvents` reject
+  every signed event whose signature cannot be verified by default (encrypted
+  messages, key changes, read receipts, marked-unread, deletes, group changes,
+  and settings changes); a below-floor key version must never verify; an invalid
+  signature must never yield plaintext. Unencrypted messages (no
+  `conversation_key_version`) carry no signature and are returned with
+  `verified: false` under the default policy when the conversation is not known
+  to be encrypted or when the message is strictly ordered before the
+  conversation's encryption start point (pre-encryption history, evaluated
+  order-independently across a `decryptEvents` batch); unencrypted messages at
+  or after that start point — or whose order cannot be established against it —
+  are rejected to prevent downgrade attacks. Verify against caller-supplied
+  signing keys — **never** a key carried inside the event. Verification covers
+  every signed event type, not just messages. Signature mismatches are bugs to
+  investigate, not checks to silence.
 - **Key downgrade protection is automatic.** Conversation-key versions move
   forward only (monotonic high-water mark held for the `Chat` lifetime); the
   ordering authority is the *signed* key version, not backend sequence numbers.

@@ -98,6 +98,7 @@ struct VerifiedConversationKey {
     version_num: u64,
     key: XChatConversationKey,
     sequence_id: Option<i64>,
+    created_at_msec: Option<i64>,
     signature_version: i32,
     send_eligible: bool,
 }
@@ -179,6 +180,12 @@ impl ChatCore {
         let verified = self.verify_conversation_key_records(records, true)?;
         self.set_cache_keys(true);
         for rec in verified {
+            self.record_encryption_start_event(
+                &rec.canonical_conv_id,
+                rec.sequence_id,
+                rec.created_at_msec,
+                Some(&rec.version),
+            );
             if rec.send_eligible {
                 self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
                 self.record_verified_ckce_floor(
@@ -343,6 +350,10 @@ impl ChatCore {
                 .sequence_id
                 .as_deref()
                 .and_then(|s| s.parse::<i64>().ok());
+            let created_at_msec = parsed
+                .created_at_msec
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok());
 
             let Some(sig_version) = signature_version(&parsed).filter(|&v| v >= 1) else {
                 return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
@@ -362,6 +373,7 @@ impl ChatCore {
                                 version_num: ver_num,
                                 key: ckey,
                                 sequence_id: seq,
+                                created_at_msec,
                                 signature_version: sig_version,
                                 send_eligible: true,
                             },
@@ -446,6 +458,7 @@ impl ChatCore {
                         version_num: ver_num,
                         key: ckey,
                         sequence_id: seq,
+                        created_at_msec,
                         signature_version: sig_version,
                         send_eligible: false,
                     },
@@ -913,6 +926,12 @@ impl ChatCore {
 
                 self.set_cache_keys(true);
                 for rec in verified {
+                    self.record_encryption_start_event(
+                        &rec.canonical_conv_id,
+                        rec.sequence_id,
+                        rec.created_at_msec,
+                        Some(&rec.version),
+                    );
                     self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
                     self.record_verified_ckce_floor(
                         &rec.canonical_conv_id,
