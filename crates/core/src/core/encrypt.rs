@@ -1,23 +1,8 @@
 //! Message encryption: messages, forwards, replies, reactions, edits and their
 //! signatures.
 
+use super::connected_app::ResolvedConnectedApp;
 use super::*;
-
-/// Resolved connected-app signing context for an outgoing message or read
-/// receipt.
-pub(super) struct ResolvedConnectedApp {
-    pub(super) client_app_id: String,
-    pub(super) owner_id: String,
-}
-
-impl ResolvedConnectedApp {
-    fn as_signing(&self) -> crate::pipeline::ConnectedAppSigning<'_> {
-        crate::pipeline::ConnectedAppSigning {
-            client_app_id: &self.client_app_id,
-            owner_id: &self.owner_id,
-        }
-    }
-}
 
 impl ChatCore {
     // Message Encryption
@@ -52,59 +37,9 @@ impl ChatCore {
             return Ok((sender_id, None));
         };
 
-        let owner_id = self
-            .owner_user_id
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .ok_or_else(|| {
-                SdkError::InvalidState(
-                    "app owner user_id is not set: call set_identity() first".into(),
-                )
-            })?;
-        let explicit_sender = param_sender.filter(|v| !v.is_empty());
-        if let Some(sender) = explicit_sender {
-            crate::pipeline::validate_user_id("sender_id", sender)?;
-            if sender == owner_id {
-                return Err(SdkError::InvalidInput(format!(
-                    "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
-                     mode: omit sender_id to infer the business account or pass its user id"
-                )));
-            }
-        }
-
-        let Some((p1, p2)) =
-            super::public_keys::resolve_one_to_one_pair(conversation_id, explicit_sender)
-        else {
-            let is_digits =
-                !conversation_id.is_empty() && conversation_id.bytes().all(|b| b.is_ascii_digit());
-            if is_digits {
-                return Err(SdkError::InvalidInput(format!(
-                    "conversation_id '{conversation_id}' must be a 1:1 pair ('userA:userB' or \
-                     'userA-userB') in connected-app mode so the SDK can identify both participants"
-                )));
-            }
-            return Err(SdkError::InvalidInput(format!(
-                "Connected apps cannot send in group or non-1:1 conversation '{conversation_id}': \
-                 connected-app mode only supports 1:1 conversations"
-            )));
-        };
-
-        if p1 == p2 {
-            return Err(SdkError::InvalidInput(format!(
-                "Connected apps cannot send in self-DM conversation '{conversation_id}': \
-                 connected-app mode only supports 1:1 conversations between two distinct users"
-            )));
-        }
-
-        if let Some(sender) = explicit_sender {
-            if sender != p1 && sender != p2 {
-                return Err(SdkError::InvalidInput(format!(
-                    "sender_id '{sender}' is not a participant of 1:1 conversation '{p1}:{p2}'"
-                )));
-            }
-        }
-
+        let (owner_id, explicit_sender) = self.connected_app_owner_and_sender(param_sender)?;
+        let (p1, p2) =
+            Self::parse_connected_app_one_to_one_id(conversation_id, explicit_sender, "send")?;
         let resolved_sender = self.resolve_connected_app_sender_from_store(
             &p1,
             &p2,

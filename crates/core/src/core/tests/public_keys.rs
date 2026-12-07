@@ -2644,3 +2644,78 @@ fn connected_app_recover_send_rejects_non_one_to_one_up_front_without_side_effec
     assert_eq!(recovery.action, crate::types::SendRecoveryAction::Reencrypt);
     assert_eq!(recovery.conversation_key_version, "4600");
 }
+
+#[test]
+fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
+    let user_a = Party::new("5001");
+    let user_b = Party::new("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, KEY_VERSION).with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    // User A is passed with explicit connected_apps while User B is passed slim
+    // (connected_apps: None) and also authorizes the same app via the hook.
+    let hook_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let hook_calls_ref = hook_calls.clone();
+    let user_b_id = user_b.user_id.clone();
+    let user_b_record = record(&user_b).with_connected_apps(vec![app.clone()]);
+    app_owner
+        .core
+        .set_resolve_public_keys(Arc::new(move |ids: &[String]| {
+            hook_calls_ref.lock().unwrap().push(ids.to_vec());
+            let mut out = HashMap::new();
+            if ids.iter().any(|id| id == &user_b_id) {
+                out.insert(user_b_id.clone(), vec![user_b_record.clone()]);
+            }
+            out
+        }));
+
+    let user_a_input = user_a.public_key.clone().with_connected_apps(vec![app]);
+    let user_b_slim = user_b.public_key.clone();
+
+    let ambiguous = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![user_a_input.clone(), user_b_slim.clone()]),
+            "4700",
+        )
+        .unwrap_err();
+    assert_eq!(ambiguous.kind(), ErrorKind::InvalidInput);
+    assert!(
+        ambiguous.to_string().contains("Both participants"),
+        "expected ambiguity error when hook reveals second participant also lists app, got: {ambiguous}"
+    );
+    assert_eq!(
+        *hook_calls.lock().unwrap(),
+        vec![vec![user_b.user_id.clone()]],
+        "hook should fetch only the participant whose passed input omitted connected_apps"
+    );
+
+    // Explicit sender_id resolves the ambiguity without re-calling the hook.
+    let prepared = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![user_a_input, user_b_slim])
+                .with_identity(&user_a.user_id, KEY_VERSION),
+            "4701",
+        )
+        .expect("explicit sender_id should disambiguate mixed passed + hook connected_apps");
+    assert_eq!(prepared.conversation_id, "5001:5002");
+    assert_eq!(
+        hook_calls.lock().unwrap().len(),
+        1,
+        "cached participant should not trigger a repeat hook call"
+    );
+    assert!(
+        prepared.action_signatures[0]
+            .message_event_signature
+            .third_party_app_signature
+            .is_some()
+    );
+}

@@ -2173,6 +2173,7 @@ pub(crate) fn convert_settings_change(
     }
 }
 
+mod connected_app;
 mod conversation;
 mod conversation_key_store;
 mod decrypt;

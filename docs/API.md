@@ -2839,7 +2839,7 @@ the connected app's key changes, messages, and read receipts automatically:
 const event = peerChat.decryptEvent({ eventB64 });
 // event.type === "message"
 // event.verified === true
-// event.senderId === businessId
+// event.senderId === userId
 // event.content?.text === "Your order has shipped!"
 ```
 
