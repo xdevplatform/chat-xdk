@@ -335,11 +335,8 @@ pub fn frame_unsigned_read_receipt(
     conversation_id: &str,
     seen_until_sequence_id: &str,
 ) -> Result<String, SdkError> {
-    let read = MarkConversationReadEvent::new(
-        Some(seen_until_sequence_id.to_string()),
-        None::<i64>,
-        None,
-    );
+    let read =
+        MarkConversationReadEvent::new(Some(seen_until_sequence_id.to_string()), None::<i64>, None);
     frame_event(
         message_id,
         sender_id,

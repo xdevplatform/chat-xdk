@@ -395,7 +395,10 @@ fn reject_unverified_allows_unencrypted_message_only_when_conversation_not_known
                 assert!(msg.conversation_key_version.is_none());
                 assert!(!msg.verified);
             }
-            other => panic!("Expected Event::Message in permissive mode, got {:?}", other),
+            other => panic!(
+                "Expected Event::Message in permissive mode, got {:?}",
+                other
+            ),
         }
     }
 }

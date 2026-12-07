@@ -50,7 +50,9 @@ fn decrypt_event_unencrypted_mce_with_key_still_works_when_permissive() {
     let content = build_plaintext_content("Plaintext with key present");
     let event_b64 = build_test_message_event(&content, None);
 
-    let event = core.decrypt_event_with(&event_b64, &conv_keys, &[]).unwrap();
+    let event = core
+        .decrypt_event_with(&event_b64, &conv_keys, &[])
+        .unwrap();
 
     match event {
         Event::Message(msg) => {

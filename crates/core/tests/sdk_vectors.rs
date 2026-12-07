@@ -697,7 +697,10 @@ fn vectors_unencrypted_messages_default_policy_and_downgrade_protection() {
                 assert!(msg.conversation_key_version.is_none());
                 assert!(!msg.verified);
             }
-            other => panic!("Expected Event::Message in permissive mode, got {:?}", other),
+            other => panic!(
+                "Expected Event::Message in permissive mode, got {:?}",
+                other
+            ),
         }
     }
 }
