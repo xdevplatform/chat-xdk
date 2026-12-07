@@ -1847,6 +1847,29 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         "{err}"
     );
 
+    for (label, params) in [
+        (
+            "prepare_conversation_key_change (group)",
+            ConversationKeyChangeParams::new(vec![recipient(&customer), recipient(&business)])
+                .with_conversation_id("g999"),
+        ),
+        (
+            "prepare_conversation_key_change (self-DM)",
+            ConversationKeyChangeParams::new(vec![recipient(&business)])
+                .with_conversation_id("5001:5001"),
+        ),
+    ] {
+        let err = app_owner
+            .core
+            .prepare_conversation_key_change_with_version(&params, "4701")
+            .unwrap_err();
+        assert!(
+            matches!(err, SdkError::InvalidInput(_))
+                && err.to_string().contains("only supports 1:1 conversations"),
+            "{label}: got {err:?}"
+        );
+    }
+
     // 11. Unsupported actions in connected-app mode throw InvalidInput instead of
     //     falling back to signing as the app owner.
     let ckey_vec = ckey.to_bytes().to_vec();
@@ -1856,31 +1879,6 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
             app_owner
                 .core
                 .prepare_message_delete(&MessageDeleteParams::new(&cid, vec!["10".into()], true))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_conversation_key_change (group)",
-            app_owner
-                .core
-                .prepare_conversation_key_change_with_version(
-                    &ConversationKeyChangeParams::new(vec![
-                        recipient(&customer),
-                        recipient(&business),
-                    ])
-                    .with_conversation_id("g999"),
-                    "4701",
-                )
-                .unwrap_err(),
-        ),
-        (
-            "prepare_conversation_key_change (self-DM)",
-            app_owner
-                .core
-                .prepare_conversation_key_change_with_version(
-                    &ConversationKeyChangeParams::new(vec![recipient(&business)])
-                        .with_conversation_id("5001:5001"),
-                    "4701",
-                )
                 .unwrap_err(),
         ),
         (
