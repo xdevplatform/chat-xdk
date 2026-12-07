@@ -2466,4 +2466,34 @@ fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_sid
         .core
         .cache_keys
         .load(std::sync::atomic::Ordering::Relaxed));
+
+    // 5. ConversationKeyOutOfDate on a valid non-self 1:1 still works in
+    //    connected-app mode and caches the newer key for re-encryption.
+    let app = connected_app_for(&app_owner, "app-1");
+    let business_with_app = record(&business).with_connected_apps(vec![app]);
+    customer.core.add_public_keys(&HashMap::from([
+        (customer.user_id.clone(), vec![record(&customer)]),
+        (business.user_id.clone(), vec![business_with_app.clone()]),
+    ]));
+    let rotated = customer
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5001:5002"),
+            "4600",
+        )
+        .unwrap();
+    let rotated_event = key_change_event_b64(&rotated, &customer.user_id, ENFORCED_SEQUENCE);
+    let key_record = crate::types::ConversationKeyRecord::new("4600", "5001:5002", rotated_event);
+    app_owner.core.add_public_keys(&HashMap::from([
+        (customer.user_id.clone(), vec![record(&customer)]),
+        (business.user_id.clone(), vec![business_with_app]),
+    ]));
+    let mut ood_params = RecoverSendParams::new("5001:5002", SendProblem::ConversationKeyOutOfDate);
+    ood_params.conversation_keys = Some(vec![key_record]);
+    let recovery = app_owner
+        .core
+        .recover_send(&ood_params)
+        .expect("ConversationKeyOutOfDate on 1:1 should succeed in connected-app mode");
+    assert_eq!(recovery.action, crate::types::SendRecoveryAction::Reencrypt);
+    assert_eq!(recovery.conversation_key_version, "4600");
 }
