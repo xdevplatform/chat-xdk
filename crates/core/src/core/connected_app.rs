@@ -388,8 +388,10 @@ impl ChatCore {
                     let is_newer = match best.get(pk.user_id.as_str()) {
                         None => true,
                         Some(current) => {
-                            compare_key_versions(&pk.public_key_version, &current.public_key_version)
-                                == std::cmp::Ordering::Greater
+                            compare_key_versions(
+                                &pk.public_key_version,
+                                &current.public_key_version,
+                            ) == std::cmp::Ordering::Greater
                         }
                     };
                     if is_newer {

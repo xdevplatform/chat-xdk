@@ -2712,10 +2712,8 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
         1,
         "cached participant should not trigger a repeat hook call"
     );
-    assert!(
-        prepared.action_signatures[0]
-            .message_event_signature
-            .third_party_app_signature
-            .is_some()
-    );
+    assert!(prepared.action_signatures[0]
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
 }
