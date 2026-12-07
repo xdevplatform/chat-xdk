@@ -43,11 +43,12 @@ jobs:
             echo "::error::tag must match vX.Y.Z (got '$TAG')"
             exit 1
           fi
+          version="${BASH_REMATCH[1]}"
           if [[ ! "$NATIVE_RUN_ID" =~ ^[0-9]+$ ]]; then
             echo "::error::native_run_id must be numeric (got '$NATIVE_RUN_ID')"
             exit 1
           fi
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:

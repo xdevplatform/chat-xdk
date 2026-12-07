@@ -22,7 +22,10 @@ are generated + registered on first run); conversation state is in memory.
 ## Prerequisites
 
 - JDK 17+ and Maven
-- The native `chat_xdk_ffi` library and the installed `chatxdk` artifact:
+- For published `0.8.0+` releases, `pom.xml` resolves `com.x:chatxdk` from
+  `https://maven.x.com` (the published jar bundles `chat_xdk_ffi`).
+- When building from source in this repo, build the native `chat_xdk_ffi`
+  library and install the `chatxdk` artifact locally:
 
 ```bash
 # From the repo root: build the native library...
@@ -31,7 +34,7 @@ cargo build -p chat-xdk-ffi --release
 cd crates/jvm/java/chatxdk && mvn install
 ```
 
-The example's `pom.xml` points JNA at `../../target/release` for the native lib.
+When running against a local build, the example's `pom.xml` points JNA at `../../target/release` for the native lib.
 
 ## Run it
 

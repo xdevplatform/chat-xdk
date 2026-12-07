@@ -691,6 +691,45 @@ jobs:
             fi
           done
           echo "All platform natives present in $jar"
+      - name: Stage signed Maven repository tarball (for https://maven.x.com)
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          repo_dir="$(pwd)/staged-maven-repo"
+          mkdir -p "$repo_dir"
+          mvn -B -DskipTests -Pstage-maven-repo \
+            -f crates/jvm/java/chatxdk/pom.xml \
+            "-DaltDeploymentRepository=local::file://${repo_dir}" \
+            deploy
+          ver_dir="$repo_dir/com/x/chatxdk/$VERSION"
+          meta_file="$repo_dir/com/x/chatxdk/maven-metadata.xml"
+          for f in \
+            "$ver_dir/chatxdk-$VERSION.jar" \
+            "$ver_dir/chatxdk-$VERSION.pom" \
+            "$ver_dir/chatxdk-$VERSION-sources.jar" \
+            "$ver_dir/chatxdk-$VERSION-javadoc.jar"; do
+            test -s "$f"
+            test -s "$f.asc"
+            gpg --verify "$f.asc" "$f"
+            sha256sum "$f" | awk '{print $1}' > "$f.sha256"
+            sha512sum "$f" | awk '{print $1}' > "$f.sha512"
+            sha256sum "$f.asc" | awk '{print $1}' > "$f.asc.sha256"
+            sha512sum "$f.asc" | awk '{print $1}' > "$f.asc.sha512"
+          done
+          test -s "$meta_file"
+          sha256sum "$meta_file" | awk '{print $1}' > "$meta_file.sha256"
+          sha512sum "$meta_file" | awk '{print $1}' > "$meta_file.sha512"
+          tar -czf "maven-repo-$VERSION.tar.gz" -C "$repo_dir" com
+      - name: Upload staged Maven repository tarball
+        if: ${{ !inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-repo-${{ needs.prepare.outputs.version }}
+          path: maven-repo-${{ needs.prepare.outputs.version }}.tar.gz
+          retention-days: 30
       - name: Publish to Maven Central (Central Portal)
         if: ${{ !inputs.dry_run }}
         env:

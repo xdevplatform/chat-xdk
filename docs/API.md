@@ -3673,7 +3673,7 @@ Stateless helpers: `ChatXdkUtilities.BytesToBase64`, `DetectMimeType`, etc. (`cr
 
 ### JVM
 
-`com.x.chatxdk` — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
+`com.x:chatxdk` (`com.x.chatxdk` package; `0.8.0+` published at `https://maven.x.com`, see [`crates/jvm/README.md`](../crates/jvm/README.md#installation)) — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
