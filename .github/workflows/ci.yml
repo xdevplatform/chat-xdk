@@ -212,6 +212,26 @@ jobs:
         working-directory: chat-xdk/crates/jvm/java/chatxdk
         run: mvn test -Djna.library.path="${GITHUB_WORKSPACE}/chat-xdk/target/release"
 
+      - name: Verify JVM sources jar excludes bundled natives
+        if: runner.os == 'Linux'
+        working-directory: chat-xdk/crates/jvm/java/chatxdk
+        run: |
+          set -euo pipefail
+          mkdir -p src/main/resources/native/linux-x64
+          cp "${GITHUB_WORKSPACE}/chat-xdk/target/release/libchat_xdk_ffi.so" src/main/resources/native/linux-x64/
+          trap 'rm -rf src/main/resources/native' EXIT
+          mvn -B -DskipTests -Prelease package
+          jar_file="$(ls target/chatxdk-*.jar | grep -vE -- '-(sources|javadoc)\.jar$')"
+          src_file="$(ls target/chatxdk-*-sources.jar)"
+          jar tf "$jar_file" | grep -qx 'native/linux-x64/libchat_xdk_ffi.so'
+          if jar tf "$src_file" | grep -q '^native/'; then
+            echo "::error::$src_file unexpectedly contains native binaries"
+            exit 1
+          fi
+          jar tf "$src_file" | grep -qx 'com/x/chatxdk/Chat.java'
+          jar tf "$src_file" | grep -qx 'META-INF/LICENSE'
+          jar tf "$src_file" | grep -qx 'META-INF/THIRD_PARTY_NOTICES.md'
+
       # The Maven artifact targets Java 8 bytecode; rerun the suite on the JDK 8
       # floor so both bytecode compatibility and Java 8 runtime paths are verified.
       - name: Setup Java 8 (JVM floor)

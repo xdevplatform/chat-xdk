@@ -118,6 +118,15 @@
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-source-plugin</artifactId>
             <version>3.3.1</version>
+            <configuration>
+              <!-- Release builds stage per-platform native libraries under
+                   src/main/resources/native/<rid>/ for the main jar; keep them
+                   out of -sources.jar so Maven Central releases don't ship a
+                   second ~18 MB copy of every native binary. -->
+              <excludes>
+                <exclude>native/**</exclude>
+              </excludes>
+            </configuration>
             <executions>
               <execution>
                 <id>attach-sources</id>
