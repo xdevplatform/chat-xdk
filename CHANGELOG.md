@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
 ### Added
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
@@ -9,19 +11,41 @@
   and rotating non-self 1:1 encrypted conversations on behalf of a connected
   user with no public API changes:
   - `prepare_conversation_key_change` (`prepareConversationKeyChange` /
-    `prepareConversationKeyChangeAsync` in JS and .NET,
-    `PrepareConversationKeyChange` in Go) infers which 1:1 participant
+    `prepareConversationKeyChangeAsync` in JS, `PrepareConversationKeyChange` /
+    `PrepareConversationKeyChangeAsync` in .NET, `prepareConversationKeyChange`
+    in Java, `PrepareConversationKeyChange` in Go) infers which 1:1 participant
     authorized your app, encrypts the new conversation key for both
     participants and any connected apps, and returns a ready-to-POST
     `request_body` signed by the connected app for
     `POST /2/chat/conversations/{id}/keys` (pass `sender_id` only if both
     participants authorize the same app).
-  - `recover_send` (`recoverSend` / `recoverSendAsync` in JS and .NET,
-    `RecoverSend` in Go) with `recipient_key_changed` now supports non-self 1:1
-    conversations in connected-app mode, refreshing both participants' public
-    keys and returning a connected-app signed rotated key change.
+  - `recover_send` (`recoverSend` / `recoverSendAsync` in JS, `RecoverSend` /
+    `RecoverSendAsync` in .NET, `recoverSend` in Java, `RecoverSend` in Go)
+    with `recipient_key_changed` now supports non-self 1:1 conversations in
+    connected-app mode, refreshing both participants' public keys and returning
+    a connected-app signed rotated key change.
   - Groups, self-DMs, message deletes, and group/settings actions remain
     rejected in connected-app mode.
+- Python (`chatxdk`): musllinux wheels for Alpine and other musl-based
+  images, on Linux x86_64 (`x86_64-unknown-linux-musl`) and ARM64
+  (`aarch64-unknown-linux-musl`), alongside the existing manylinux, macOS and
+  Windows wheels. CI installs each musllinux wheel in `python:3.12-alpine` on
+  its own architecture and runs the key-custody example's offline self-test
+  there.
+- Python (`chatxdk`): CI installs each manylinux wheel (x86_64 and ARM64) in
+  the AWS Lambda Python 3.12 base image (`public.ecr.aws/lambda/python:3.12`)
+  on its own architecture and runs the same self-test there. The wheels
+  themselves are unchanged (`cp310-abi3`, `manylinux2014`).
+- Python example `examples/python/unlock_export_decrypt.py` for server-side
+  key custody: unlock once with the PIN, export the key blob, re-import it into
+  a worker `Chat` and decrypt, with an offline `--self-test`. Its `export`
+  mode is a local key-export utility the account owner runs on their own
+  machine, so only the key blob, never the PIN, reaches the service; its
+  `decrypt` mode is the worker side. It never prints the PIN or key bytes and
+  never retries a wrong PIN.
+- JVM (`com.x:chatxdk`): GitHub Releases now attach the signed Maven repository
+  tarball (`maven-repo-<version>.tar.gz`) for self-hosted Maven distribution at
+  `https://maven.x.com`, alongside the armored release GPG public key.
 
 ## [0.8.0] - 2026-12-07
 
@@ -1515,7 +1539,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
 [0.7.13]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.12...v0.7.13
 [0.7.12]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.11...v0.7.12
