@@ -774,5 +774,18 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   assert.equal(sig.thirdPartyAppSignature.signingPublicKey, undefined);
   const bodySig = readAction.requestBody.action_signatures[0].message_event_signature;
   assert.deepEqual(Object.keys(bodySig), ["third_party_app_signature"]);
+
+  // Connected app can also start or rotate a non-self 1:1 conversation.
+  const appPrep = await appOwner.core.prepareConversationKeyChangeAsync({
+    conversationId: dmPrep.conversationId,
+  });
+  assert.equal(appPrep.conversationId, "100:200");
+  assert.equal(appPrep.restConversationId, "100-200");
+  assert.equal(appPrep.conversationParticipantKeys.length, 2);
+  assert.equal(appPrep.connectedAppConversationKeys.length, 1);
+  assert.deepEqual(
+    Object.keys(appPrep.requestBody.action_signatures[0].message_event_signature),
+    ["third_party_app_signature"],
+  );
 });
 

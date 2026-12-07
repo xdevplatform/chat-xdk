@@ -1578,10 +1578,24 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         ))["kind"],
         "invalid_input"
     );
+    let app_kc = document(chat_xdk_prepare_conversation_key_change(
+        app_owner,
+        slim.as_ptr(),
+    ));
+    assert_eq!(app_kc["conversation_id"], "5001:5002");
+    assert!(
+        app_kc["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
+            .is_object()
+    );
+    let group_kc = c(&serde_json::json!({
+        "conversation_id": "g999",
+        "member_ids": ["5001", "5002"],
+    })
+    .to_string());
     assert_eq!(
         error(chat_xdk_prepare_conversation_key_change(
             app_owner,
-            slim.as_ptr(),
+            group_kc.as_ptr(),
         ))["kind"],
         "invalid_input"
     );
@@ -1604,19 +1618,22 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         ))["kind"],
         "invalid_input"
     );
-    let recover_params = c(&serde_json::json!({
-        "conversation_id": rotated["conversation_id"],
+    let recover_group_params = c(&serde_json::json!({
+        "conversation_id": "g999",
         "problem": "recipient_key_changed",
     })
     .to_string());
     assert_eq!(
-        error(chat_xdk_recover_send(app_owner, recover_params.as_ptr()))["kind"],
+        error(chat_xdk_recover_send(
+            app_owner,
+            recover_group_params.as_ptr(),
+        ))["kind"],
         "invalid_input"
     );
-    let recover_plan = c(&serde_json::json!({
+    let recover_group_plan = c(&serde_json::json!({
         "kind": "for_recovery",
         "params": {
-            "conversation_id": rotated["conversation_id"],
+            "conversation_id": "g999",
             "problem": "recipient_key_changed",
         },
     })
@@ -1624,9 +1641,25 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     assert_eq!(
         error(chat_xdk_conversation_key_fetch_plan(
             app_owner,
-            recover_plan.as_ptr(),
+            recover_group_plan.as_ptr(),
         ))["kind"],
         "invalid_input"
+    );
+    let recover_one_to_one_plan = c(&serde_json::json!({
+        "kind": "for_recovery",
+        "params": {
+            "conversation_id": rotated["conversation_id"],
+            "problem": "recipient_key_changed",
+        },
+    })
+    .to_string());
+    let plan_doc = document(chat_xdk_conversation_key_fetch_plan(
+        app_owner,
+        recover_one_to_one_plan.as_ptr(),
+    ));
+    assert_eq!(
+        plan_doc["fetch_public_keys"],
+        serde_json::json!(["5001", "5002"])
     );
 
     // 8. prepare_group_join_request with token includes token in request_body.

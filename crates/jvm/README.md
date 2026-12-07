@@ -202,7 +202,7 @@ PreparedConversationChange created =
   apps on those records are handled automatically — post `requestBody` using
   `restConversationId` in the URL path, and call
   `new SetIdentityParams(...).withClientAppId(...)` once to enable
-  connected-app mode for 1:1 sends and read receipts (see
+  connected-app mode for 1:1 key changes, sends, and read receipts (see
   [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.

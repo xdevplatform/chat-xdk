@@ -673,7 +673,7 @@ export interface SetIdentityParams {
   signingKeyVersion: string;
   /**
    * Client application ID. When set, turns on connected-app mode for this session:
-   * 1:1 sends and read receipts automatically infer which participant authorized
+   * 1:1 key changes, sends, and read receipts automatically infer which participant authorized
    * this app and sign on their behalf (pass `senderId` on a call only when both
    * participants authorize this app).
    */

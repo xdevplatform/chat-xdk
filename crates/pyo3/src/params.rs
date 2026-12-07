@@ -1625,7 +1625,7 @@ pub struct SetIdentityParams {
     /// registered.
     pub(crate) signing_key_version: String,
     /// Client application ID. When set, turns on connected-app mode for 1:1
-    /// sends and read receipts.
+    /// key changes, sends, and read receipts.
     pub(crate) client_app_id: Option<String>,
 }
 

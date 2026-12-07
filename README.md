@@ -51,7 +51,7 @@ Python/Rust, PascalCase in .NET/Go):
    once per instance, where `signingKeyVersion` is the `public_key_version`
    returned when your keys were registered; every signed action defaults its
    sender and signing-key version to these values (passing `clientAppId` turns
-   on connected-app mode for 1:1 sends and read receipts — see
+   on connected-app mode for 1:1 key changes, sends, and read receipts — see
    [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys

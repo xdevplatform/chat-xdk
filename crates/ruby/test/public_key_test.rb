@@ -517,9 +517,15 @@ class PublicKeyTest < Minitest::Test
       end
       assert_equal :invalid_input, group_err.kind
 
+      app_kc = app_owner.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])
+      )
+      assert_equal "5001:5002", app_kc.conversation_id
+      refute_nil app_kc.action_signatures.first.message_event_signature.third_party_app_signature
+
       [
         -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)) },
-        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])) },
+        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])) },
         -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)) }
       ].each do |call|
         err = assert_raises(ChatXdk::InvalidInputError, &call)
