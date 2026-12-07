@@ -685,11 +685,12 @@ fn vectors_unencrypted_messages_default_policy_and_downgrade_protection() {
             "unexpected error: {:?}",
             result.errors
         );
-        let mut decoded_msgs: Vec<(&str, bool, bool)> = result
+        let mut decoded_msgs: Vec<(&str, &str, bool, bool)> = result
             .events
             .iter()
             .filter_map(|e| match &e.event {
                 chat_xdk_core::Event::Message(m) => Some((
+                    m.meta.conversation_id.as_deref().unwrap_or(""),
                     m.text().unwrap_or(""),
                     m.verified,
                     m.conversation_key_version.is_some(),
@@ -699,13 +700,20 @@ fn vectors_unencrypted_messages_default_policy_and_downgrade_protection() {
             .collect();
         decoded_msgs.sort_unstable();
         let mut expected_msgs = vec![
-            (v.event_message_text.as_str(), true, true),
             (
+                v.event_conversation_id.as_str(),
+                v.event_message_text.as_str(),
+                true,
+                true,
+            ),
+            (
+                v.event_conversation_id.as_str(),
                 v.event_unencrypted_before_encryption_text.as_str(),
                 false,
                 false,
             ),
             (
+                v.event_unencrypted_other_conversation_id.as_str(),
                 v.event_unencrypted_other_conversation_text.as_str(),
                 false,
                 false,
