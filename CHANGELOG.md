@@ -10,6 +10,10 @@
   Windows wheels. CI installs each musllinux wheel in `python:3.12-alpine` on
   its own architecture and runs the key-custody example's offline self-test
   there.
+- Python (`chatxdk`): CI installs each manylinux wheel (x86_64 and ARM64) in
+  the AWS Lambda Python 3.12 base image (`public.ecr.aws/lambda/python:3.12`)
+  on its own architecture and runs the same self-test there. The wheels
+  themselves are unchanged (`cp310-abi3`, `manylinux2014`).
 - Python example `examples/python/unlock_export_decrypt.py` for server-side
   key custody: unlock once with the PIN, export the key blob, re-import it into
   a worker `Chat` and decrypt, with an offline `--self-test`. Its `export`

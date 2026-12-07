@@ -35,12 +35,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # manylinux (glibc). "auto" gives manylinux2014 (glibc 2.17 and later),
+          # and the wheel is abi3 (cp310-abi3), so one wheel per architecture
+          # installs on CPython 3.10 and later. Each is also tested in the AWS
+          # Lambda Python 3.12 base image.
           - runs_on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             manylinux: "auto"
+            aws_lambda: true
           - runs_on: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: "auto"
+            aws_lambda: true
           # musllinux (Alpine and other musl-based images). The wheels are built
           # in maturin-action's musl cross container and tested in Alpine.
           - runs_on: ubuntu-latest
@@ -103,6 +109,25 @@ jobs:
           set -euo pipefail
           python -m pip install --no-index --find-links wheels chatxdk
           python -c "import chat_xdk; print('chatxdk', chat_xdk.__version__, 'imports on ${{ matrix.target }}')"
+      # The Lambda Python 3.12 runtime (Amazon Linux 2023, glibc 2.34), in
+      # AWS's own base image, on the runner's own architecture. pip there must
+      # accept the wheel's tags with no source build to fall back on, and the
+      # offline key-custody example must run: export a key blob, re-import it
+      # into a fresh chat, and decrypt a message. The image's entrypoint is the
+      # Lambda runtime client, so the step replaces it with a shell.
+      - name: The wheel installs, imports and decrypts (AWS Lambda Python 3.12)
+        if: ${{ matrix.aws_lambda }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /bin/sh \
+            -v "$PWD/wheels:/wheels:ro" \
+            -v "$PWD/chat-xdk/examples/python:/example:ro" \
+            public.ecr.aws/lambda/python:3.12 -euc '
+              python3.12 -m pip install --no-index --only-binary=:all: --find-links /wheels chatxdk
+              python3.12 -c "import chat_xdk, platform, sys; print(\"chatxdk\", chat_xdk.__version__, \"imports on Lambda Python\", sys.version.split()[0], platform.machine(), *platform.libc_ver())"
+              python3.12 /example/unlock_export_decrypt.py --self-test
+            '
       # A musllinux wheel doesn't install on the glibc runner, so it is tested
       # in Alpine, on the runner's own architecture. Besides importing, it runs
       # the offline key-custody example: export a key blob, re-import it into a
