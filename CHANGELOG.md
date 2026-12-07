@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
 ### Added
 
 - Python (`chatxdk`): musllinux wheels for Alpine and other musl-based
