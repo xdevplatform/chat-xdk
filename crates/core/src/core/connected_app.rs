@@ -380,8 +380,10 @@ impl ChatCore {
             let mut enriched =
                 self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
 
-            let select_best = |keys: &[PublicKeyInput]| -> HashMap<&str, &PublicKeyInput> {
-                let mut best: HashMap<&str, &PublicKeyInput> = HashMap::new();
+            fn latest_public_key_by_user<'b>(
+                keys: &'b [PublicKeyInput],
+            ) -> HashMap<&'b str, &'b PublicKeyInput> {
+                let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();
                 for pk in keys {
                     let is_newer = match best.get(pk.user_id.as_str()) {
                         None => true,
@@ -395,10 +397,10 @@ impl ChatCore {
                     }
                 }
                 best
-            };
+            }
 
             let missing_connected_apps: Vec<String> = {
-                let best = select_best(enriched.as_ref());
+                let best = latest_public_key_by_user(enriched.as_ref());
                 if best.len() != 2
                     || !best.contains_key(p1.as_str())
                     || !best.contains_key(p2.as_str())
@@ -441,7 +443,7 @@ impl ChatCore {
             }
 
             let resolved_sender = {
-                let best = select_best(enriched.as_ref());
+                let best = latest_public_key_by_user(enriched.as_ref());
                 Self::pick_authorizing_participant(
                     &p1,
                     &p2,
