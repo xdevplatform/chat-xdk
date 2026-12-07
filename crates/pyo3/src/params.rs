@@ -441,7 +441,10 @@ impl EncryptReactionParams {
 }
 
 impl EncryptReactionParams {
-    pub(crate) fn to_core(&self) -> chat_xdk_core::EncryptReactionParams {
+    pub(crate) fn to_core(
+        &self,
+        _py: Python<'_>,
+    ) -> PyResult<chat_xdk_core::EncryptReactionParams> {
         let mut params = chat_xdk_core::EncryptReactionParams::new(
             self.target_event.clone().unwrap_or_default(),
             self.emoji.as_str(),
@@ -453,7 +456,7 @@ impl EncryptReactionParams {
         params.conversation_key = self.conversation_key.clone();
         params.conversation_key_version = self.conversation_key_version.clone();
         params.target_attachment_id = self.target_attachment_id.clone();
-        params
+        Ok(params)
     }
 }
 
@@ -1315,11 +1318,13 @@ impl GroupInviteDisableParams {
 
 /// Parameters for ``Chat.prepare_group_join_request``.
 ///
-/// ``requesting_user_id`` defaults to the sender. An invite token is not signed.
+/// ``requesting_user_id`` defaults to the sender. Pass ``token`` so
+/// ``request_body`` is ready to POST as is; the token is not signed.
 #[pyclass(get_all, set_all)]
 pub struct GroupJoinRequestParams {
     pub(crate) conversation_id: String,
     pub(crate) requesting_user_id: Option<String>,
+    pub(crate) token: Option<String>,
     pub(crate) sender_id: Option<String>,
     pub(crate) signing_key_version: Option<String>,
 }
@@ -1327,16 +1332,18 @@ pub struct GroupJoinRequestParams {
 #[pymethods]
 impl GroupJoinRequestParams {
     #[new]
-    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, sender_id=None, signing_key_version=None))]
+    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, token=None, sender_id=None, signing_key_version=None))]
     pub(crate) fn new(
         conversation_id: String,
         requesting_user_id: Option<String>,
+        token: Option<String>,
         sender_id: Option<String>,
         signing_key_version: Option<String>,
     ) -> Self {
         Self {
             conversation_id,
             requesting_user_id,
+            token,
             sender_id,
             signing_key_version,
         }
@@ -1347,6 +1354,7 @@ impl GroupJoinRequestParams {
     pub(crate) fn to_core(&self) -> chat_xdk_core::GroupJoinRequestParams {
         let mut params = chat_xdk_core::GroupJoinRequestParams::new(self.conversation_id.as_str());
         params.requesting_user_id = self.requesting_user_id.clone();
+        params.token = self.token.clone();
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
         params
@@ -1611,21 +1619,29 @@ impl ConversationArchiveParams {
 /// Parameters for ``Chat.set_identity``.
 #[pyclass(get_all, set_all)]
 pub struct SetIdentityParams {
-    /// Your user ID: the sender of everything this chat signs.
+    /// Your user ID (or the app owner's user ID in connected-app mode).
     pub(crate) user_id: String,
     /// The ``public_key_version`` the X API returned when your keys were
     /// registered.
     pub(crate) signing_key_version: String,
+    /// Client application ID. When set, turns on connected-app mode for 1:1
+    /// sends and read receipts.
+    pub(crate) client_app_id: Option<String>,
 }
 
 #[pymethods]
 impl SetIdentityParams {
     #[new]
-    #[pyo3(signature = (user_id, signing_key_version))]
-    pub(crate) fn new(user_id: String, signing_key_version: String) -> Self {
+    #[pyo3(signature = (user_id, signing_key_version, *, client_app_id=None))]
+    pub(crate) fn new(
+        user_id: String,
+        signing_key_version: String,
+        client_app_id: Option<String>,
+    ) -> Self {
         Self {
             user_id,
             signing_key_version,
+            client_app_id,
         }
     }
 }
@@ -1696,7 +1712,10 @@ impl MarkConversationReadParams {
 }
 
 impl MarkConversationReadParams {
-    pub(crate) fn to_core(&self) -> chat_xdk_core::MarkConversationReadParams {
+    pub(crate) fn to_core(
+        &self,
+        _py: Python<'_>,
+    ) -> PyResult<chat_xdk_core::MarkConversationReadParams> {
         let mut params = chat_xdk_core::MarkConversationReadParams::new(
             self.conversation_id.as_str(),
             self.seen_until_sequence_id.as_str(),
@@ -1704,7 +1723,7 @@ impl MarkConversationReadParams {
         params.seen_at_msec = self.seen_at_msec;
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
-        params
+        Ok(params)
     }
 }
 
@@ -2032,5 +2051,98 @@ impl DecryptFileWithKeyParams {
 impl DecryptFileWithKeyParams {
     pub(crate) fn to_core(&self) -> chat_xdk_core::DecryptFileWithKeyParams {
         chat_xdk_core::DecryptFileWithKeyParams::new(self.encrypted.clone(), self.key.clone())
+    }
+}
+
+/// Parameters for ``Chat.recover_send``.
+#[pyclass(get_all, set_all)]
+pub struct RecoverSendParams {
+    pub(crate) conversation_id: String,
+    pub(crate) problem: String,
+    pub(crate) member_ids: Option<Vec<String>>,
+    pub(crate) conversation_keys: Option<Py<PyAny>>,
+    pub(crate) public_keys: Option<Py<PyAny>>,
+    pub(crate) sender_id: Option<String>,
+    pub(crate) signing_key_version: Option<String>,
+}
+
+#[pymethods]
+impl RecoverSendParams {
+    #[new]
+    #[pyo3(signature = (
+        conversation_id,
+        problem,
+        *,
+        member_ids=None,
+        conversation_keys=None,
+        public_keys=None,
+        sender_id=None,
+        signing_key_version=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        conversation_id: String,
+        problem: String,
+        member_ids: Option<Vec<String>>,
+        conversation_keys: Option<Py<PyAny>>,
+        public_keys: Option<Py<PyAny>>,
+        sender_id: Option<String>,
+        signing_key_version: Option<String>,
+    ) -> Self {
+        Self {
+            conversation_id,
+            problem,
+            member_ids,
+            conversation_keys,
+            public_keys,
+            sender_id,
+            signing_key_version,
+        }
+    }
+}
+
+impl RecoverSendParams {
+    pub(crate) fn to_core(&self, py: Python<'_>) -> PyResult<chat_xdk_core::RecoverSendParams> {
+        let problem: chat_xdk_core::SendProblem =
+            serde_json::from_value(serde_json::Value::String(self.problem.clone())).map_err(
+                |_| {
+                    invalid_input(format!(
+                        "Unknown send problem {:?}: expected SendProblem.CONVERSATION_KEY_OUT_OF_DATE ('conversation_key_out_of_date') or SendProblem.RECIPIENT_KEY_CHANGED ('recipient_key_changed')",
+                        self.problem
+                    ))
+                },
+            )?;
+        let mut params = chat_xdk_core::RecoverSendParams::new(&self.conversation_id, problem);
+        if let Some(ref member_ids) = self.member_ids {
+            params = params.with_member_ids(member_ids.clone());
+        }
+        if let Some(ref raw_ckeys) = self.conversation_keys {
+            if !raw_ckeys.is_none(py) {
+                let val: serde_json::Value = json_field(py, raw_ckeys, "conversation_keys")?;
+                let records =
+                    bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?;
+                params = params.with_conversation_keys(records);
+            }
+        }
+        if let Some(ref raw_pks) = self.public_keys {
+            if !raw_pks.is_none(py) {
+                let pks: Option<HashMap<String, Vec<chat_xdk_core::PublicKeyRecord>>> =
+                    json_field(py, raw_pks, "public_keys")?;
+                if let Some(pks) = pks {
+                    params = params.with_public_keys(pks);
+                }
+            }
+        }
+        if let Some(ref sender_id) = self.sender_id {
+            if !sender_id.is_empty() {
+                params.sender_id = Some(sender_id.clone());
+            }
+        }
+        if let Some(ref ver) = self.signing_key_version {
+            if !ver.is_empty() {
+                params.signing_key_version = Some(ver.clone());
+            }
+        }
+        Ok(params)
     }
 }

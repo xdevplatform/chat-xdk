@@ -426,6 +426,313 @@ async function asyncPrepareCallsFetchThroughTheHook(newChat) {
   free(member, joiner, creator, failing);
 }
 
+/** Connected apps are kept across addPublicKeys, resolvePublicKeys, and PublicKeyInput. */
+async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
+  const admin = await withIdentity(newChat, "5001");
+  const member = await party(newChat, "5002");
+  const appOwner = await party(newChat, "9001");
+
+  const app = {
+    client_app_id: "app-1",
+    owner_id: appOwner.userId,
+    public_key: appOwner.signingKey.identityPublicKey,
+    public_key_version: KEY_VERSION,
+    signing_public_key: appOwner.signingKey.publicKey,
+    identity_public_key_signature: appOwner.signingKey.identityPublicKeySignature,
+  };
+  const memberRecord = {
+    ...record(member),
+    connected_apps: [app],
+    connected_apps_version: "3",
+    connected_apps_binding_signature: "apps-sig",
+  };
+
+  admin.chat.addPublicKeys({
+    [admin.userId]: [record(admin)],
+    [member.userId]: [memberRecord],
+  });
+
+  // Group create omits connectedAppConversationKeys (1:1 only).
+  const created = admin.chat.prepareGroupCreate({
+    conversationId: GROUP,
+    memberIds: ["5001", "5002"],
+    adminIds: ["5001"],
+  });
+  assert.equal(created.connectedAppConversationKeys, undefined);
+
+  // Slim PublicKeyInput (without connected_apps) in a 1:1 enriches from stored connected_apps.
+  const rotated = admin.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, member.publicKey],
+  });
+  assert.deepEqual(
+    rotated.connectedAppConversationKeys.map((k) => k.userId),
+    ["9001"],
+  );
+  const ckey = appOwner.chat.decryptConversationKey(
+    rotated.connectedAppConversationKeys[0].encryptedConversationKey,
+  );
+  assert.deepEqual(ckey, rotated.conversationKey);
+
+  // Verify requestBody and restConversationId on key change (includes connected_app_conversation_keys, never conversation_key).
+  assert.equal(rotated.restConversationId, "5001-5002");
+  assert.equal(rotated.requestBody.conversation_key, undefined);
+  assert.equal(rotated.requestBody.connected_app_conversation_keys.length, 1);
+  assert.equal(rotated.requestBody.connected_app_conversation_keys[0].user_id, "9001");
+
+  // Explicit empty connectedApps overrides stored connected_apps.
+  const optedOut = admin.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, { ...member.publicKey, connectedApps: [] }],
+  });
+  assert.equal(optedOut.connectedAppConversationKeys, undefined);
+  assert.equal(optedOut.requestBody.connected_app_conversation_keys, undefined);
+
+  // Explicit PublicKeyInput accepts API snake_case `connected_apps` without a store.
+  const fresh = await withIdentity(newChat, "5001");
+  const direct = fresh.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, { ...member.publicKey, connected_apps: [app] }],
+  });
+  assert.deepEqual(
+    direct.connectedAppConversationKeys.map((k) => k.userId),
+    ["9001"],
+  );
+
+  // Broken connected-app entry is skipped and reported in skippedConnectedApps (never aborts).
+  const badApp = { ...app, identity_public_key_signature: `${"A".repeat(86)}==` };
+  const skipped = fresh.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, { ...member.publicKey, connected_apps: [badApp] }],
+  });
+  assert.equal(skipped.connectedAppConversationKeys, undefined);
+  assert.equal(skipped.skippedConnectedApps.length, 1);
+  assert.equal(skipped.skippedConnectedApps[0].clientAppId, "app-1");
+  assert.ok(skipped.skippedConnectedApps[0].reason.length > 0);
+
+  // Connected-app mode via setIdentity({ clientAppId }): sync needs stored keys, async uses hook.
+  appOwner.chat.setIdentity({
+    userId: appOwner.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  assert.throws(
+    () =>
+      appOwner.chat.encryptMessage({
+        conversationId: rotated.conversationId,
+        text: "missing keys",
+        conversationKey: ckey,
+        conversationKeyVersion: rotated.conversationKeyVersion,
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+
+  // Async send & mark-read fetch missing participant public keys via resolvePublicKeys hook.
+  const directory = {
+    [admin.userId]: [record(admin)],
+    [member.userId]: [memberRecord],
+  };
+  appOwner.chat.setResolvePublicKeys(async (ids) => {
+    const out = {};
+    for (const id of ids) if (directory[id]) out[id] = directory[id];
+    return out;
+  });
+  const sent = await appOwner.chat.encryptMessageAsync({
+    conversationId: rotated.conversationId,
+    text: "hello from connected app",
+    conversationKey: ckey,
+    conversationKeyVersion: rotated.conversationKeyVersion,
+  });
+  assert.equal(sent.restConversationId, "5001-5002");
+  assert.equal(sent.requestBody.message_id, sent.messageId);
+  assert.equal(sent.requestBody.encoded_message_create_event, sent.encodedMessageCreateEvent);
+  const decrypted = admin.chat.decryptEvent({
+    eventB64: sent.eventB64,
+    conversationKeys: { [rotated.conversationKeyVersion]: ckey },
+  });
+  assert.equal(decrypted.verified, true);
+  assert.equal(decrypted.senderId, member.userId);
+  assert.equal(decrypted.content.text, "hello from connected app");
+
+  const readAction = await appOwner.chat.prepareMarkConversationReadAsync({
+    conversationId: rotated.conversationId,
+    seenUntilSequenceId: "2011626338877079553",
+  });
+  assert.equal(readAction.restConversationId, "5001-5002");
+  assert.equal(readAction.requestBody.action_signatures.length, 1);
+  const sig = readAction.actionSignatures[0].messageEventSignature;
+  assert.deepEqual(Object.keys(sig), ["thirdPartyAppSignature"]);
+  assert.equal(sig.thirdPartyAppSignature.clientApplicationId, "app-1");
+  assert.equal(sig.thirdPartyAppSignature.ownerUserId, appOwner.userId);
+  assert.ok(sig.thirdPartyAppSignature.signature.length > 0);
+  assert.ok(sig.thirdPartyAppSignature.publicKeyVersion.length > 0);
+  assert.ok(sig.thirdPartyAppSignature.signatureVersion.length > 0);
+  assert.equal(sig.thirdPartyAppSignature.signingPublicKey, undefined);
+  const bodySig = readAction.requestBody.action_signatures[0].message_event_signature;
+  assert.deepEqual(Object.keys(bodySig), ["third_party_app_signature"]);
+  assert.deepEqual(Object.keys(bodySig.third_party_app_signature).sort(), [
+    "client_application_id",
+    "owner_user_id",
+    "public_key_version",
+    "signature",
+    "signature_version",
+  ]);
+
+  // Misuse cases in connected-app mode: non-participant, participant who doesn't
+  // list the app, owner as senderId, group, self-DM, unsupported prepare actions.
+  for (const badParams of [
+    { conversationId: rotated.conversationId, text: "bad", senderId: "8888" },
+    { conversationId: rotated.conversationId, text: "bad", senderId: admin.userId },
+    { conversationId: rotated.conversationId, text: "bad", senderId: appOwner.userId },
+    { conversationId: GROUP, text: "bad" },
+    { conversationId: "5002:5002", text: "bad" },
+  ]) {
+    assert.throws(
+      () =>
+        appOwner.chat.encryptMessage({
+          ...badParams,
+          conversationKey: ckey,
+          conversationKeyVersion: rotated.conversationKeyVersion,
+        }),
+      { name: "ChatXdkError", kind: "invalidInput" },
+    );
+  }
+  for (const fn of [
+    () =>
+      appOwner.chat.prepareMessageDelete({
+        conversationId: rotated.conversationId,
+        sequenceIds: ["10"],
+        deleteForAll: true,
+      }),
+    () =>
+      appOwner.chat.prepareConversationKeyChange({
+        publicKeys: [admin.publicKey, member.publicKey],
+      }),
+    () =>
+      appOwner.chat.prepareGroupCreate({
+        conversationId: GROUP,
+        memberIds: ["5001", "5002"],
+        adminIds: ["5001"],
+      }),
+    () =>
+      appOwner.chat.prepareConversationArchive({
+        conversationId: rotated.conversationId,
+        archived: true,
+      }),
+  ]) {
+    assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
+  }
+
+  // recoverSend(recipientKeyChanged) and recoverSendAsync reject up front in
+  // connected-app mode without calling hooks, storing passed keys, or enabling
+  // the key cache.
+  const pkHookCalls = [];
+  const ckHookCalls = [];
+  const isolatedApp = await party(newChat, "9009");
+  isolatedApp.chat.setIdentity({
+    userId: isolatedApp.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  isolatedApp.chat.setResolvePublicKeys(async (ids) => {
+    pkHookCalls.push(ids);
+    return { [admin.userId]: [record(admin)], [member.userId]: [memberRecord] };
+  });
+  isolatedApp.chat.setResolveConversationKeys(async (convId, versions) => {
+    ckHookCalls.push([convId, versions]);
+    return [];
+  });
+  isolatedApp.chat.setCacheKeys(false);
+
+  assert.throws(
+    () =>
+      isolatedApp.chat.recoverSend({
+        conversationId: rotated.conversationId,
+        problem: "recipientKeyChanged",
+        publicKeys: { [admin.userId]: [record(admin)], [member.userId]: [memberRecord] },
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  await assert.rejects(
+    () =>
+      isolatedApp.chat.recoverSendAsync({
+        conversationId: rotated.conversationId,
+        problem: "recipientKeyChanged",
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  assert.deepEqual(pkHookCalls, []);
+  assert.deepEqual(ckHookCalls, []);
+  // Neither explicit publicKeys nor cache state were mutated: sync encrypt still
+  // fails for missing participant public keys.
+  assert.throws(
+    () =>
+      isolatedApp.chat.encryptMessage({
+        conversationId: rotated.conversationId,
+        text: "no stored keys",
+        conversationKey: ckey,
+        conversationKeyVersion: rotated.conversationKeyVersion,
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  free(isolatedApp);
+
+  // Group join request with optional invite token puts token in requestBody.
+  const joinReq = admin.chat.prepareGroupJoinRequest({
+    conversationId: GROUP,
+    token: "AbCdEf1234",
+  });
+  assert.equal(joinReq.requestBody.token, "AbCdEf1234");
+  assert.equal(joinReq.requestBody.action_signatures.length, 1);
+
+  // Both participants list the app -> requires senderId; explicit senderId succeeds.
+  appOwner.chat.addPublicKeys({
+    [admin.userId]: [{ ...record(admin), connected_apps: [app] }],
+  });
+  assert.throws(
+    () =>
+      appOwner.chat.encryptMessage({
+        conversationId: rotated.conversationId,
+        text: "ambiguous",
+        conversationKey: ckey,
+        conversationKeyVersion: rotated.conversationKeyVersion,
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  const disambiguated = appOwner.chat.encryptMessage({
+    conversationId: rotated.conversationId,
+    text: "disambiguated",
+    senderId: member.userId,
+    conversationKey: ckey,
+    conversationKeyVersion: rotated.conversationKeyVersion,
+  });
+  assert.equal(
+    admin.chat.decryptEvent({
+      eventB64: disambiguated.eventB64,
+      conversationKeys: { [rotated.conversationKeyVersion]: ckey },
+    }).senderId,
+    member.userId,
+  );
+
+  // Business-key path rejects non-participant sender on 1:1 send and mark-read.
+  assert.throws(
+    () =>
+      admin.chat.encryptMessage({
+        conversationId: "5002:5003",
+        text: "not my chat",
+        conversationKey: ckey,
+        conversationKeyVersion: rotated.conversationKeyVersion,
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  assert.throws(
+    () =>
+      admin.chat.prepareMarkConversationRead({
+        conversationId: "5002-5003",
+        seenUntilSequenceId: "2011626338877079553",
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+
+  free(admin, member, appOwner, fresh);
+}
+
 /**
  * Run the checks with chats from `newChat`, which takes the options of the
  * package's createChat and returns a chat without keys (or a promise of
@@ -440,4 +747,5 @@ export async function publicKeyTests(newChat) {
   await hookIsSetAndRemoved(newChat);
   await prepareCallsReadStoredPublicKeys(newChat);
   await asyncPrepareCallsFetchThroughTheHook(newChat);
+  await connectedAppsAreEncryptedOnConversationKeyChange(newChat);
 }

@@ -25,6 +25,7 @@ fn decrypt_event_key_change() {
         ]),
         None,
         None,
+        None,
     );
     let event_b64 = build_test_event(ThriftDetail::ConversationKeyChangeEvent(kce));
 
@@ -93,11 +94,13 @@ fn decrypt_event_key_change_verifies_signature() {
         )]),
         None,
         None,
+        None,
     );
     let sig_struct = crate::thrift::event::MessageEventSignature::new(
         Some(sig.message_event_signature.signature.clone()),
         Some(sig.message_event_signature.public_key_version.clone()),
         Some(sig.message_event_signature.signature_version.clone()),
+        None,
         None,
         None,
     );
@@ -234,6 +237,7 @@ fn registered_key_version_selects_matching_participant_entry_and_skips_others() 
         ]),
         None,
         None,
+        None,
     );
     let event_b64 = build_test_event(ThriftDetail::ConversationKeyChangeEvent(kce));
 
@@ -245,6 +249,7 @@ fn registered_key_version_selects_matching_participant_entry_and_skips_others() 
     let kce_mismatch_only = ThriftCKCE::new(
         Some("43".to_string()),
         Some(vec![entry(encrypt_for_self(&ckey_mismatch), "not-V")]),
+        None,
         None,
         None,
     );

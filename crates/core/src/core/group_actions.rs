@@ -73,6 +73,7 @@ impl ChatCore {
         sender_id: Option<&str>,
         signing_key_version: Option<&str>,
     ) -> Result<ActionCtx, SdkError> {
+        self.reject_if_connected_app_mode("This prepare action")?;
         if conversation_id.is_empty() {
             return Err(SdkError::InvalidInput(
                 "conversation_id is empty: pass the conversation this action belongs to".into(),
@@ -109,14 +110,39 @@ impl ChatCore {
         let ctx = self.action_ctx(conversation_id, sender_id, signing_key_version)?;
         require_user_ids(field, user_ids)?;
         let signature = sign_change(&ctx, group_detail(change(user_ids)))?;
-        Ok(one_action(signature))
+        let action_signatures = vec![signature];
+        let request_body = serde_json::json!({
+            "user_ids": user_ids,
+            "action_signatures": &action_signatures,
+        });
+        Ok(PreparedAction {
+            action_signatures,
+            rest_conversation_id: crate::core::conversation_key_store::rest_conversation_id(
+                &ctx.conversation_id,
+            ),
+            request_body,
+        })
     }
 }
 
-fn one_action(signature: ActionSignature) -> PreparedAction {
+fn one_action(
+    conversation_id: &str,
+    signature: ActionSignature,
+    request_body: serde_json::Value,
+) -> PreparedAction {
     PreparedAction {
         action_signatures: vec![signature],
+        rest_conversation_id: crate::core::conversation_key_store::rest_conversation_id(
+            conversation_id,
+        ),
+        request_body,
     }
+}
+
+fn action_signatures_only_body(signature: &ActionSignature) -> serde_json::Value {
+    serde_json::json!({
+        "action_signatures": [signature],
+    })
 }
 
 fn require_text<'a>(field: &str, value: &'a str) -> Result<&'a str, SdkError> {

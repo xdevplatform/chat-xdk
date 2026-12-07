@@ -20,6 +20,7 @@ public class ChatCoreTests
         string IdentityPublicB64,
         string SigningPublicB64,
         string EventMessageB64,
+        string EventSenderId,
         string EventConversationId,
         string EventConversationKeyVersion,
         string EventMessageKeyB64,
@@ -51,6 +52,7 @@ public class ChatCoreTests
             r.GetProperty("identity_public_b64").GetString()!,
             r.GetProperty("signing_public_b64").GetString()!,
             r.GetProperty("event_message_b64").GetString()!,
+            r.GetProperty("event_sender_id").GetString()!,
             r.GetProperty("event_conversation_id").GetString()!,
             r.GetProperty("event_conversation_key_version").GetString()!,
             r.GetProperty("event_message_key_b64").GetString()!,
@@ -129,10 +131,11 @@ public class ChatCoreTests
         core.SetIdentity("12345");
         var key = Convert.FromBase64String(v.ConversationKeyB64);
         var body = core.EncryptReply("6789:12345", "pong", key, "1710000000000");
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageEventSignature));
-        Assert.False(string.IsNullOrEmpty(body.MessageId));
-        Assert.False(string.IsNullOrEmpty(body.XdkVersion));
+        Assert.Equal("6789-12345", body.RestConversationId);
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_event_signature").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("message_id").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("xdk_version").GetString()));
     }
 
     /// <summary>A Thrift string field: its id, then the value's length and bytes.</summary>
@@ -443,7 +446,7 @@ public class ChatCoreTests
         }, "g123", new[] { "2000" });
 
         using var doc = JsonDocument.Parse(
-            JsonSerializer.Serialize(EventHelpers.RemovalToRequest(new[] { "2000" }, prep)));
+            JsonSerializer.Serialize(EventHelpers.RemovalToRequest(prep)));
         var body = doc.RootElement;
 
         Assert.Equal("2000", Assert.Single(body.GetProperty("user_ids").EnumerateArray()).GetString());
@@ -500,7 +503,7 @@ public class ChatCoreTests
     {
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         // React to the fixture raw event: the conversation id and target
         // sequence id are derived from it by the SDK.
@@ -511,9 +514,9 @@ public class ChatCoreTests
             conversationKey: convKey,
             conversationKeyVersion: v.EventConversationKeyVersion);
         Assert.False(string.IsNullOrEmpty(body.MessageId));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageEventSignature));
-        Assert.False(string.IsNullOrEmpty(body.XdkVersion));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_event_signature").GetString()));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("xdk_version").GetString()));
     }
 
     [Fact]
@@ -524,7 +527,7 @@ public class ChatCoreTests
         // message carries no attachment, so the SDK rejects the id, naming it.
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         foreach (var add in new[] { true, false })
         {
@@ -625,7 +628,7 @@ public class ChatCoreTests
     {
         var v = LoadVectors();
         using var core = LoadedCore(v);
-        core.SetIdentity("1000");
+        core.SetIdentity(v.EventSenderId);
         var convKey = Convert.FromBase64String(v.ConversationKeyB64);
         // Reply by raw event: the preview is derived from the fixture event,
         // which was encrypted under the same fixture key + version.
@@ -637,6 +640,78 @@ public class ChatCoreTests
             replyToEvent: v.EventMessageB64,
             entities: new[] { new EntityDescriptor(0, 5, "mention") },
             ttlMsec: 60_000);
-        Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
+        Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
+    }
+
+    [Fact]
+    public async Task SenderOnly_ColdCache_AsyncSends_And_Recovery_Pass_Rest_And_Group_Ids()
+    {
+        using var alice = new Party("100");
+        using var bob = new Party("200");
+
+        async Task<(ConversationKeyRecord Record, string Version)> MakeRecordAsync(
+            Party signer, Party[] members, string conversationId)
+        {
+            var prepared = await signer.Core.PrepareConversationKeyChangeAsync(
+                members.Select(m => m.PublicKey).ToList(), conversationId);
+            var encoded = DeliveredAction(
+                prepared.ActionSignatures[0], signer.UserId, conversationId, "2100000000000000000");
+            return (new ConversationKeyRecord
+            {
+                KeyVersion = prepared.ConversationKeyVersion,
+                ConversationId = conversationId,
+                EncodedEvent = encoded,
+            }, prepared.ConversationKeyVersion);
+        }
+
+        var (dm1, _) = await MakeRecordAsync(bob, new[] { alice, bob }, "100:200");
+        await Task.Delay(5);
+        var (dm2, dm2Ver) = await MakeRecordAsync(bob, new[] { alice, bob }, "100:200");
+        var (group1, _) = await MakeRecordAsync(bob, new[] { alice, bob }, "g900");
+
+        var latestDm = dm1;
+        var asked = new List<string>();
+        alice.Core.FetchPublicKeysWith(PublicKeysOf(new List<string>(), alice, bob));
+        alice.Core.FetchConversationKeysWith((convId, versions) =>
+        {
+            asked.Add($"{convId}|{string.Join(",", versions)}");
+            if (convId == "100-200")
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { latestDm });
+            if (convId == "g900")
+                return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(new[] { group1 });
+            return Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(Array.Empty<ConversationKeyRecord>());
+        });
+
+        var sent = await alice.Core.EncryptReplyAsync("100:200", "sender-only hello");
+        Assert.Equal(new[] { "100-200|" }, asked);
+
+        bob.Core.FetchPublicKeysWith(PublicKeysOf(new List<string>(), alice, bob));
+        bob.Core.FetchConversationKeysWith((convId, _) =>
+            Task.FromResult<IReadOnlyList<ConversationKeyRecord>?>(
+                convId == "100-200" ? new[] { dm1 } : Array.Empty<ConversationKeyRecord>()));
+        var bobDec = await bob.Core.DecryptBatchAsync(new[] { sent.EventB64 });
+        Assert.Empty(bobDec.Errors);
+        Assert.Single(bobDec.Events);
+        Assert.Equal("100:200", bobDec.Events[0].Event.GetProperty("conversation_id").GetString());
+        Assert.Equal("sender-only hello", EventHelpers.MessageText(bobDec.Events[0].Event));
+
+        asked.Clear();
+        alice.Core.SetCacheKeys(false);
+        alice.Core.SetCacheKeys(true);
+        var fwd = await alice.Core.EncryptForwardAsync("100:200", "forwarded");
+        Assert.False(string.IsNullOrEmpty(fwd.EventB64));
+        Assert.Equal(new[] { "100-200|" }, asked);
+
+        asked.Clear();
+        var title = await alice.Core.PrepareGroupTitleChangeAsync("g900", "Cold Group Title");
+        Assert.False(string.IsNullOrEmpty(title.EncryptedValue));
+        Assert.Equal(new[] { "g900|" }, asked);
+
+        asked.Clear();
+        latestDm = dm2;
+        var recovery = await alice.Core.RecoverSendAsync("100:200", SendProblem.ConversationKeyOutOfDate);
+        Assert.Equal(SendRecoveryAction.Reencrypt, recovery.Action);
+        Assert.Equal(dm2Ver, recovery.ConversationKeyVersion);
+        Assert.Equal(new[] { "100-200|" }, asked);
     }
 }

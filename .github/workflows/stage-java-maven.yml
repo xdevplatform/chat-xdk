@@ -1,0 +1,176 @@
+# Stage a signed Maven repository tarball for an existing release tag.
+#
+# Manual trigger (Actions → Stage Java Maven repo → Run workflow). Checks out
+# an existing release tag (never bumps versions or pushes tags), reuses the
+# per-platform `dotnet-native-*` artifacts from a previous release run, builds
+# and GPG-signs the Maven artifacts using the existing signing secrets, adds
+# SHA-256 and SHA-512 checksums alongside Maven's MD5/SHA-1 and metadata, and
+# uploads a tarball artifact ready to sync to the Maven repository host.
+
+name: Stage Java Maven repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release git tag to stage (e.g. v0.8.0)"
+        required: true
+        type: string
+        default: "v0.8.0"
+      native_run_id:
+        description: "Workflow run ID containing dotnet-native-* artifacts"
+        required: true
+        type: string
+        default: "47745862730"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stage:
+    name: Stage Maven repo (${{ inputs.tag }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate tag format
+        id: meta
+        env:
+          TAG: ${{ inputs.tag }}
+          NATIVE_RUN_ID: ${{ inputs.native_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?)$ ]]; then
+            echo "::error::tag must match vX.Y.Z (got '$TAG')"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          if [[ ! "$NATIVE_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::native_run_id must be numeric (got '$NATIVE_RUN_ID')"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: Download native artifacts from release run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_RUN_ID: ${{ inputs.native_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64; do
+            gh run download "$NATIVE_RUN_ID" \
+              -R "$GITHUB_REPOSITORY" \
+              -n "dotnet-native-$rid" \
+              -D "artifacts/dotnet-native-$rid"
+          done
+
+      - name: Stage natives into NativeLoader resource paths (jar-bundled)
+        run: |
+          set -euo pipefail
+          base=crates/jvm/java/chatxdk/src/main/resources/native
+          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64; do
+            mkdir -p "$base/$rid"
+            cp artifacts/dotnet-native-"$rid"/* "$base/$rid/"
+          done
+          find "$base" -type f
+
+      - name: Install Maven 3.9.16
+        run: |
+          set -euo pipefail
+          v=3.9.16
+          tgz="$RUNNER_TEMP/apache-maven-$v-bin.tar.gz"
+          curl -fsSL -o "$tgz" "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/$v/apache-maven-$v-bin.tar.gz"
+          echo "831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6  $tgz" | sha512sum -c -
+          tar -xzf "$tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-maven-$v/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/apache-maven-$v/bin/mvn" -v
+
+      - name: Stage signed Maven repository
+        env:
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          repo_dir="$(pwd)/staged-maven-repo"
+          mkdir -p "$repo_dir"
+          pom="crates/jvm/java/chatxdk/pom.xml"
+          if grep -q '<id>stage-maven-repo</id>' "$pom"; then
+            mvn -B -DskipTests -Pstage-maven-repo \
+              -DaltDeploymentRepository="stage::file://$repo_dir" \
+              -f "$pom" deploy
+          else
+            # Tags cut before stage-maven-repo existed keep their exact pom.xml
+            # untouched so chatxdk-<version>.pom and its .asc stay byte-identical.
+            mvn -B -DskipTests -f "$pom" \
+              package \
+              org.apache.maven.plugins:maven-source-plugin:3.3.1:jar-no-fork \
+              org.apache.maven.plugins:maven-javadoc-plugin:3.10.1:jar -Ddoclint=none \
+              org.apache.maven.plugins:maven-gpg-plugin:3.2.7:sign \
+              org.apache.maven.plugins:maven-deploy-plugin:3.1.2:deploy \
+              -DaltDeploymentRepository="stage::file://$repo_dir"
+          fi
+
+      - name: Add SHA-256 and SHA-512 checksums and verify artifacts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          repo_dir="$(pwd)/staged-maven-repo"
+          ver_dir="$repo_dir/com/x/chatxdk/$VERSION"
+          meta_file="$repo_dir/com/x/chatxdk/maven-metadata.xml"
+
+          jar="$ver_dir/chatxdk-$VERSION.jar"
+          contents="$(jar tf "$jar")"
+          for entry in \
+            native/osx-arm64/libchat_xdk_ffi.dylib \
+            native/osx-x64/libchat_xdk_ffi.dylib \
+            native/linux-x64/libchat_xdk_ffi.so \
+            native/linux-arm64/libchat_xdk_ffi.so \
+            native/win-x64/chat_xdk_ffi.dll \
+            META-INF/LICENSE \
+            META-INF/THIRD_PARTY_NOTICES.md; do
+            if ! grep -qx "$entry" <<<"$contents"; then
+              echo "::error::$jar is missing $entry"
+              exit 1
+            fi
+          done
+
+          for f in \
+            "$ver_dir/chatxdk-$VERSION.jar" \
+            "$ver_dir/chatxdk-$VERSION.pom" \
+            "$ver_dir/chatxdk-$VERSION-sources.jar" \
+            "$ver_dir/chatxdk-$VERSION-javadoc.jar"; do
+            test -f "$f"
+            test -f "$f.asc"
+            gpg --verify "$f.asc" "$f"
+            sha256sum "$f" | awk '{printf "%s", $1}' > "$f.sha256"
+            sha512sum "$f" | awk '{printf "%s", $1}' > "$f.sha512"
+            md5sum "$f" | awk '{printf "%s", $1}' > "$f.md5"
+            sha1sum "$f" | awk '{printf "%s", $1}' > "$f.sha1"
+          done
+
+          test -f "$meta_file"
+          sha256sum "$meta_file" | awk '{printf "%s", $1}' > "$meta_file.sha256"
+          sha512sum "$meta_file" | awk '{printf "%s", $1}' > "$meta_file.sha512"
+          md5sum "$meta_file" | awk '{printf "%s", $1}' > "$meta_file.md5"
+          sha1sum "$meta_file" | awk '{printf "%s", $1}' > "$meta_file.sha1"
+
+          find "$repo_dir" -type f | sort
+          tar -czf "maven-repo-$VERSION.tar.gz" -C "$repo_dir" com
+
+      - name: Upload staged Maven repository tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-repo-${{ steps.meta.outputs.version }}
+          path: maven-repo-${{ steps.meta.outputs.version }}.tar.gz
+          if-no-files-found: error

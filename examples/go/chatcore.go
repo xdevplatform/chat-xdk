@@ -16,6 +16,7 @@
 package main
 
 import (
+	"encoding/json"
 	"encoding/base64"
 	"errors"
 	"log"
@@ -104,6 +105,30 @@ func (c *ChatCore) ResolvePublicKeysWith(resolve func(userIDs []string) (map[str
 	c.chat.SetResolvePublicKeys(resolve)
 }
 
+// FetchConversationKeysWith sets the SDK's conversation-keys hook to fetch,
+// which receives the REST conversation id (A-B for 1:1, g… for groups) ready
+// to interpolate directly into GET /2/chat/conversations/{id}/keys. Signing and
+// the key cache stay on canonical A:B.
+func (c *ChatCore) FetchConversationKeysWith(
+	fetch func(conversationID string, keyVersions []string) ([]chatxdk.ConversationKeyRecord, error),
+) {
+	c.chat.SetResolveConversationKeys(fetch)
+}
+
+// SetCacheKeys enables or disables the opt-in conversation-key cache.
+func (c *ChatCore) SetCacheKeys(enabled bool) {
+	c.chat.SetCacheKeys(enabled)
+}
+
+// RecoverSend recovers from a send problem through the registered hooks.
+func (c *ChatCore) RecoverSend(conversationID string, problem chatxdk.SendProblem, memberIDs []string) (*chatxdk.SendRecovery, error) {
+	return c.chat.RecoverSend(chatxdk.RecoverSendParams{
+		ConversationID: conversationID,
+		Problem:        problem,
+		MemberIDs:      memberIDs,
+	})
+}
+
 // GenerateAndRegister creates a fresh identity. Returns the registration
 // payload to POST to the X API plus the exported private blob (base64 for
 // persistence; the SDK returns raw bytes).
@@ -174,17 +199,24 @@ func (c *ChatCore) DecryptOne(eventB64 string, conversationKeys map[string][]byt
 
 // -- Message encryption -----------------------------------------------------
 
-// SendBody holds the fields the X API expects for an encrypted message, plus
-// the message's EventB64, which stays local.
+// SendBody holds the SDK's ready-to-POST JSON request body plus local
+// metadata (RestConversationID, MessageID, EventB64).
 type SendBody struct {
-	MessageID                    string `json:"message_id"`
-	EncodedMessageCreateEvent    string `json:"encoded_message_create_event"`
-	EncodedMessageEventSignature string `json:"encoded_message_event_signature"`
-	XdkVersion                   string `json:"xdk_version"`
-	ConversationToken            string `json:"conversation_token,omitempty"`
+	RequestBody        json.RawMessage
+	RestConversationID string
+	MessageID          string
 	// EventB64 is the message as recipients receive it; encrypt the
 	// message's files from it with EncryptMedia.
-	EventB64 string `json:"-"`
+	EventB64 string
+}
+
+func sendBodyFromPayload(payload *chatxdk.SendPayload) *SendBody {
+	return &SendBody{
+		RequestBody:        payload.RequestBody,
+		RestConversationID: payload.RestConversationID,
+		MessageID:          payload.MessageID,
+		EventB64:           payload.EventB64,
+	}
 }
 
 // ReplyOptions are the optional send parameters for EncryptReply.
@@ -262,14 +294,7 @@ func (c *ChatCore) EncryptReply(conversationID, text string, opts *ReplyOptions)
 	if err != nil {
 		return nil, err
 	}
-	return &SendBody{
-		// The SDK generates the message id and returns it in the payload.
-		MessageID:                    payload.MessageID,
-		EncodedMessageCreateEvent:    payload.EncodedMessageCreateEvent,
-		EncodedMessageEventSignature: payload.EncodedMessageEventSignature,
-		XdkVersion:                   payload.XdkVersion,
-		EventB64:                     payload.EventB64,
-	}, nil
+	return sendBodyFromPayload(payload), nil
 }
 
 // ForwardOptions are the optional parameters for EncryptForward.
@@ -312,14 +337,7 @@ func (c *ChatCore) EncryptForward(conversationID, forwardedText string, opts *Fo
 	if err != nil {
 		return nil, err
 	}
-	return &SendBody{
-		// The SDK generates the message id and returns it in the payload.
-		MessageID:                    payload.MessageID,
-		EncodedMessageCreateEvent:    payload.EncodedMessageCreateEvent,
-		EncodedMessageEventSignature: payload.EncodedMessageEventSignature,
-		XdkVersion:                   payload.XdkVersion,
-		EventB64:                     payload.EventB64,
-	}, nil
+	return sendBodyFromPayload(payload), nil
 }
 
 // EncryptAddReaction encrypts + signs a reaction add targeting a raw event.
@@ -365,14 +383,7 @@ func (c *ChatCore) encryptReaction(add bool, targetEventB64, targetAttachmentID,
 	if err != nil {
 		return nil, err
 	}
-	return &SendBody{
-		// The SDK generates the message id and returns it in the payload.
-		MessageID:                    payload.MessageID,
-		EncodedMessageCreateEvent:    payload.EncodedMessageCreateEvent,
-		EncodedMessageEventSignature: payload.EncodedMessageEventSignature,
-		XdkVersion:                   payload.XdkVersion,
-		EventB64:                     payload.EventB64,
-	}, nil
+	return sendBodyFromPayload(payload), nil
 }
 
 // -- Group management ---------------------------------------------------------
@@ -562,29 +573,19 @@ func MessageText(event *chatxdk.Event) string {
 	return msg.Text()
 }
 
-// PrepToRequest maps a prepared conversation change into the X API request shape.
-//
-// Works for 1:1 key changes (one signature) and group create / member add
-// (two signatures). The participant keys and action signatures already have
-// the request's shape.
+// PrepToRequest returns the SDK's ready-to-POST snake_case JSON request body
+// for a prepared conversation change (includes connected_app_conversation_keys
+// when present and never includes the secret conversation_key).
 func PrepToRequest(prep *chatxdk.PreparedConversationChange) map[string]any {
-	return map[string]any{
-		"conversation_key_version":      prep.ConversationKeyVersion,
-		"conversation_participant_keys": prep.ConversationParticipantKeys,
-		"action_signatures":             prep.ActionSignatures,
-	}
+	var body map[string]any
+	_ = json.Unmarshal(prep.RequestBody, &body)
+	return body
 }
 
-// RemovalToRequest maps a rotating member removal into the members/remove
-// request. Both signatures go in action_signatures. The new key version and
-// the participant keys for the members who stay go in group_key_rotation_data.
-func RemovalToRequest(userIDs []string, prep *chatxdk.PreparedConversationChange) map[string]any {
-	return map[string]any{
-		"user_ids":          userIDs,
-		"action_signatures": prep.ActionSignatures,
-		"group_key_rotation_data": map[string]any{
-			"conversation_key_version":      prep.ConversationKeyVersion,
-			"conversation_participant_keys": prep.ConversationParticipantKeys,
-		},
-	}
+// RemovalToRequest returns the SDK's ready-to-POST snake_case JSON request body
+// for a rotating member removal.
+func RemovalToRequest(prep *chatxdk.PreparedConversationChange) map[string]any {
+	var body map[string]any
+	_ = json.Unmarshal(prep.RequestBody, &body)
+	return body
 }

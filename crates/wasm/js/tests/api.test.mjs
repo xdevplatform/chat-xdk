@@ -16,6 +16,7 @@ import { featureServer, keepOffline, reading, v1Chat, waitForV1 } from "./featur
 import { keyCacheTests } from "./key_cache.mjs";
 import { keyChangeSignerTests } from "./key_change_signers.mjs";
 import { publicKeyTests } from "./public_keys.mjs";
+import { conversationKeyTests } from "./conversation_keys.mjs";
 
 /** File encrypt params from params that carry a one-key `conversationKeys` map. */
 const withKey = ({ conversationKeys, ...rest }) => {
@@ -25,7 +26,10 @@ const withKey = ({ conversationKeys, ...rest }) => {
 
 /** The one `actionSignatures` entry of a prepared delete or read receipt. */
 const onlyAction = (prepared) => {
-  assert.deepEqual(Object.keys(prepared), ["actionSignatures"]);
+  assert.deepEqual(
+    Object.keys(prepared).sort(),
+    ["actionSignatures", "requestBody", "restConversationId"],
+  );
   assert.equal(prepared.actionSignatures.length, 1);
   return prepared.actionSignatures[0];
 };
@@ -904,7 +908,10 @@ async function main() {
       "GroupChangeEvent.GroupDescriptionChange,", "Rules: be kind"],
   ];
   for (const [prepared, prefix, plaintext] of metadata) {
-    assert.deepEqual(Object.keys(prepared).sort(), ["actionSignatures", "conversationKeyVersion", "encryptedValue"]);
+    assert.deepEqual(
+      Object.keys(prepared).sort(),
+      ["actionSignatures", "conversationKeyVersion", "encryptedValue", "requestBody", "restConversationId"],
+    );
     assert.equal(prepared.conversationKeyVersion, rotated.conversationKeyVersion);
     assert.equal(prepared.actionSignatures.length, 1);
     const sig = prepared.actionSignatures[0];
@@ -1553,6 +1560,10 @@ async function main() {
   // what is missing through the hook. The hook belongs to the chat
   // createChat makes, so these run on that chat.
   await publicKeyTests((options) => createChat(options));
+
+  // 10. Conversation keys and send-problem recovery
+  // (conversationKeyOutOfDate, recipientKeyChanged).
+  await conversationKeyTests((options) => createChat(options));
 
   console.log("api.test.mjs: all assertions passed");
 }

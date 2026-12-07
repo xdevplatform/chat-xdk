@@ -169,8 +169,13 @@ With a hook set:
   `MissingSigningKeys`.
 - `PrepareConversationKeyChange`, `PrepareGroupCreate`,
   `PrepareGroupMembersChange` and `PrepareGroupMembersRemove`, when
-  `PublicKeys` is nil, call the hook for the members with no stored key and
-  encrypt the new key to the stored keys. The members are the users in
+  `PublicKeys` is nil, call the hook for the members with no stored key
+  (connected apps on those records are handled automatically — post
+  `RequestBody` using `RestConversationID` in the URL path, and set
+  `ClientAppID` once on `SetIdentityParams` to enable connected-app mode for
+  1:1 sends and read receipts; see
+  [Connected apps](../../docs/API.md#connected-apps)). The
+  members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and
   `NewMemberIDs` for a member add, in `RemainingMemberIDs` for a removal, and
   in `MemberIDs` for a key change; a key change of a one-to-one needs only
@@ -180,8 +185,10 @@ With a hook set:
 Setting a hook turns the key cache on (`SetCacheKeys`). An error the hook
 returns is returned by the call that ran it. A lookup is not repeated for a
 minute: a user the hook was called for and whose key did not arrive is left
-out of the next calls until then. No other method calls the hook:
-`DecryptEvent` verifies with the keys the chat has stored.
+out of the next calls until then. `AddConversationKeys`, `RecoverSend`, and
+cold-cache sends (when `SetResolveConversationKeys` is also set and fetches
+records with missing signer keys) also call the hook; `DecryptEvent` verifies
+with the keys the chat has stored.
 
 Without a hook, the same steps are calls of their own:
 
@@ -198,6 +205,32 @@ store. The four prepare calls above read the stored keys without a hook too:
 leave `PublicKeys` nil once the members' keys are stored. Signing keys and
 public keys that a call is passed are used as they are, and the hook is not
 called for that call.
+
+### Conversation keys and send recovery
+
+Set `SetResolveConversationKeys` to fetch keys from
+`GET /2/chat/conversations/:id/keys` on a cold cache or during `DecryptEvents`
+/ `RecoverSend`:
+
+```go
+// conversationID is already in REST form (`A-B` for 1:1, `g…` for groups).
+chat.SetResolveConversationKeys(func(conversationID string, keyVersions []string) ([]chatxdk.ConversationKeyRecord, error) {
+    return fetchConversationKeys(conversationID, keyVersions)
+})
+
+sent, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{ConversationID: "100:200", Text: "hello"})
+recovery, err := chat.RecoverSend(chatxdk.RecoverSendParams{
+    ConversationID: "100:200",
+    Problem:        chatxdk.SendProblemConversationKeyOutOfDate,
+})
+```
+
+The hook receives the REST id (`A-B` for 1:1, `g…` for groups) while signing
+and the key cache stay on canonical `A:B`. Use `AddConversationKeys(records)`
+to verify and cache records directly: v6+ verified keys are send-eligible,
+while historical pre-v6 keys are cached for decryption only (unless they
+downgrade an established v6+ sequence floor); sending and `RecoverSend`
+require v6+.
 
 ### Many users, many conversations
 

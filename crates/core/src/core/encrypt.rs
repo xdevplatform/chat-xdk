@@ -3,8 +3,123 @@
 
 use super::*;
 
+/// Resolved connected-app signing context for an outgoing message or read
+/// receipt.
+pub(super) struct ResolvedConnectedApp {
+    pub(super) client_app_id: String,
+    pub(super) owner_id: String,
+}
+
+impl ResolvedConnectedApp {
+    fn as_signing(&self) -> crate::pipeline::ConnectedAppSigning<'_> {
+        crate::pipeline::ConnectedAppSigning {
+            client_app_id: &self.client_app_id,
+            owner_id: &self.owner_id,
+        }
+    }
+}
+
 impl ChatCore {
     // Message Encryption
+
+    /// Resolve the event's `sender_id` and optional connected-app signing
+    /// context, enforcing the 1:1 participant check on both paths.
+    ///
+    /// When connected-app mode is off (`set_identity` has no `client_app_id`),
+    /// `sender_id` resolves from `param_sender` or the session identity and
+    /// must be one of the two participants of any 1:1 conversation id.
+    ///
+    /// When connected-app mode is on, the session identity is the app owner
+    /// (never the event sender). The SDK splits the 1:1 conversation id into
+    /// its two participants, loads their public keys, and picks the
+    /// participant whose `connected_apps` authorizes this `client_app_id` with
+    /// a valid key binding. An explicit `param_sender` overrides inference but
+    /// must be a participant, differ from the app owner, and list this app.
+    pub(super) fn resolve_message_sender(
+        &self,
+        conversation_id: &str,
+        param_sender: Option<&str>,
+    ) -> Result<(String, Option<ResolvedConnectedApp>), SdkError> {
+        if conversation_id.is_empty() {
+            return Err(SdkError::InvalidInput(
+                "conversation_id is empty: pass the conversation id".into(),
+            ));
+        }
+        let Some(client_app_id) = self.client_app_id() else {
+            let sender_id = self.resolve_sender_id(param_sender)?;
+            let canonical = crate::pipeline::canonical_conversation_id(conversation_id, &sender_id);
+            check_one_to_one_participant(&canonical, &sender_id)?;
+            return Ok((sender_id, None));
+        };
+
+        let owner_id = self
+            .owner_user_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                SdkError::InvalidState(
+                    "app owner user_id is not set: call set_identity() first".into(),
+                )
+            })?;
+        let explicit_sender = param_sender.filter(|v| !v.is_empty());
+        if let Some(sender) = explicit_sender {
+            crate::pipeline::validate_user_id("sender_id", sender)?;
+            if sender == owner_id {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
+                     mode: omit sender_id to infer the business account or pass its user id"
+                )));
+            }
+        }
+
+        let Some((p1, p2)) =
+            super::public_keys::resolve_one_to_one_pair(conversation_id, explicit_sender)
+        else {
+            let is_digits =
+                !conversation_id.is_empty() && conversation_id.bytes().all(|b| b.is_ascii_digit());
+            if is_digits {
+                return Err(SdkError::InvalidInput(format!(
+                    "conversation_id '{conversation_id}' must be a 1:1 pair ('userA:userB' or \
+                     'userA-userB') in connected-app mode so the SDK can identify both participants"
+                )));
+            }
+            return Err(SdkError::InvalidInput(format!(
+                "Connected apps cannot send in group or non-1:1 conversation '{conversation_id}': \
+                 connected-app mode only supports 1:1 conversations"
+            )));
+        };
+
+        if p1 == p2 {
+            return Err(SdkError::InvalidInput(format!(
+                "Connected apps cannot send in self-DM conversation '{conversation_id}': \
+                 connected-app mode only supports 1:1 conversations between two distinct users"
+            )));
+        }
+
+        if let Some(sender) = explicit_sender {
+            if sender != p1 && sender != p2 {
+                return Err(SdkError::InvalidInput(format!(
+                    "sender_id '{sender}' is not a participant of 1:1 conversation '{p1}:{p2}'"
+                )));
+            }
+        }
+
+        let resolved_sender = self.resolve_connected_app_sender_from_store(
+            &p1,
+            &p2,
+            &client_app_id,
+            &owner_id,
+            explicit_sender,
+        )?;
+        Ok((
+            resolved_sender,
+            Some(ResolvedConnectedApp {
+                client_app_id,
+                owner_id,
+            }),
+        ))
+    }
 
     /// Parse a raw conversation key supplied in a params struct.
     pub(crate) fn conversation_key_from_bytes(
@@ -17,7 +132,8 @@ impl ChatCore {
 
     /// Encrypt a text message.
     pub fn encrypt_message(&self, params: &EncryptMessageParams) -> Result<SendPayload, SdkError> {
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -77,7 +193,8 @@ impl ChatCore {
             &conversation_key_version,
             &signing_key_version,
         )
-        .send_version(send_version);
+        .send_version(send_version)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         api_params.should_notify = params.should_notify;
         api_params.ttl_msec = params.ttl_msec;
         crate::pipeline::encrypt_and_sign(api_params)
@@ -109,7 +226,8 @@ impl ChatCore {
                     .into(),
             ));
         }
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -171,7 +289,8 @@ impl ChatCore {
             &conversation_key_version,
             &signing_key_version,
         )
-        .send_version(send_version);
+        .send_version(send_version)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         api_params.should_notify = params.should_notify;
         api_params.ttl_msec = params.ttl_msec;
         crate::pipeline::encrypt_and_sign(api_params)
@@ -186,7 +305,8 @@ impl ChatCore {
     /// derived values, apart from `reply_to_message_id`, which must be the id
     /// the event carries.
     pub fn encrypt_reply(&self, params: &EncryptReplyParams) -> Result<SendPayload, SdkError> {
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -253,7 +373,8 @@ impl ChatCore {
             &signing_key_version,
         )
         .send_version(send_version)
-        .embedded_signers(embedded_signers);
+        .embedded_signers(embedded_signers)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         api_params.should_notify = params.should_notify;
         api_params.ttl_msec = params.ttl_msec;
         crate::pipeline::encrypt_and_sign(api_params)
@@ -270,7 +391,8 @@ impl ChatCore {
         params: &EncryptReactionParams,
     ) -> Result<SendPayload, SdkError> {
         let (conversation_id, target_sequence_id) = Self::resolve_reaction_target(params)?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -304,7 +426,8 @@ impl ChatCore {
             &conversation_key_version,
             &signing_key_version,
         )
-        .send_version(send_version);
+        .send_version(send_version)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         if send_version == crate::pipeline::SendVersion::V1 {
             api_params.should_notify =
                 Some(crate::pipeline::is_one_to_one(&conversation_id, &sender_id));
@@ -322,7 +445,8 @@ impl ChatCore {
         params: &EncryptReactionParams,
     ) -> Result<SendPayload, SdkError> {
         let (conversation_id, target_sequence_id) = Self::resolve_reaction_target(params)?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -356,7 +480,8 @@ impl ChatCore {
             &conversation_key_version,
             &signing_key_version,
         )
-        .send_version(send_version);
+        .send_version(send_version)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         if send_version == crate::pipeline::SendVersion::V1 {
             api_params.should_notify = Some(false);
         }
@@ -379,7 +504,8 @@ impl ChatCore {
             params.conversation_id.as_deref(),
             params.target_message_sequence_id.as_deref(),
         )?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let (ckey, conversation_key_version) = self.resolve_conversation_key(
@@ -425,7 +551,8 @@ impl ChatCore {
             &conversation_key_version,
             &signing_key_version,
         )
-        .send_version(send_version);
+        .send_version(send_version)
+        .connected_app(connected_app.as_ref().map(ResolvedConnectedApp::as_signing));
         if send_version == crate::pipeline::SendVersion::V1 {
             api_params.should_notify = Some(false);
         }
@@ -443,6 +570,7 @@ impl ChatCore {
         &self,
         params: &MessageDeleteParams,
     ) -> Result<PreparedAction, SdkError> {
+        self.reject_if_connected_app_mode("prepare_message_delete")?;
         if params.sequence_ids.is_empty() {
             return Err(SdkError::InvalidInput(
                 "sequence_ids is empty: pass at least one message to delete".into(),
@@ -484,8 +612,23 @@ impl ChatCore {
             detail,
             None,
         )?;
+        let action_signatures = vec![signature];
+        let rest_conversation_id =
+            super::conversation_key_store::rest_conversation_id(&conversation_id);
+        let delete_message_action = if params.delete_for_all {
+            "delete_for_all"
+        } else {
+            "delete_for_self"
+        };
+        let request_body = serde_json::json!({
+            "sequence_ids": &params.sequence_ids,
+            "delete_message_action": delete_message_action,
+            "action_signatures": &action_signatures,
+        });
         Ok(PreparedAction {
-            action_signatures: vec![signature],
+            action_signatures,
+            rest_conversation_id,
+            request_body,
         })
     }
 
@@ -513,7 +656,8 @@ impl ChatCore {
                     .into(),
             ));
         }
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let conversation_id =
@@ -527,16 +671,35 @@ impl ChatCore {
                 is_grok: None,
             },
         );
-        let signature = self.sign_action_event(
-            &signing_key_version,
-            &sender_id,
-            &conversation_id,
-            crate::signatures::CURRENT_SIGNATURE_VERSION,
-            detail,
-            None,
-        )?;
+        let signature = match connected_app {
+            Some(app) => self.sign_connected_app_action_event(
+                &app.client_app_id,
+                &app.owner_id,
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                crate::signatures::CURRENT_SIGNATURE_VERSION,
+                detail,
+            )?,
+            None => self.sign_action_event(
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                crate::signatures::CURRENT_SIGNATURE_VERSION,
+                detail,
+                None,
+            )?,
+        };
+        let action_signatures = vec![signature];
+        let rest_conversation_id =
+            super::conversation_key_store::rest_conversation_id(&conversation_id);
+        let request_body = serde_json::json!({
+            "action_signatures": &action_signatures,
+        });
         Ok(PreparedAction {
-            action_signatures: vec![signature],
+            action_signatures,
+            rest_conversation_id,
+            request_body,
         })
     }
 

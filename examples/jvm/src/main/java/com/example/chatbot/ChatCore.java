@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.x.chatxdk.Chat;
+import com.x.chatxdk.ConversationKeyResolver;
 import com.x.chatxdk.FileDecryptor;
 import com.x.chatxdk.FileEncryptor;
 import com.x.chatxdk.PublicKeyResolver;
@@ -144,6 +145,33 @@ public final class ChatCore implements AutoCloseable {
         chat.setResolvePublicKeys(resolver);
     }
 
+    /**
+     * Have the SDK fetch conversation keys on a cold cache (or missing keys
+     * during {@link #decryptBatch(List)} / {@link #recoverSend}) with
+     * {@code resolver}, which receives the REST conversation id ({@code A-B}
+     * for 1:1, {@code g…} for groups) ready to interpolate directly into
+     * {@code GET /2/chat/conversations/{id}/keys}. Signing and the key cache
+     * stay on canonical {@code A:B}.
+     */
+    public void fetchConversationKeysWith(ConversationKeyResolver resolver) {
+        chat.setResolveConversationKeys(resolver);
+    }
+
+    /** Enable or disable the opt-in conversation-key cache. */
+    public void setCacheKeys(boolean enabled) {
+        chat.setCacheKeys(enabled);
+    }
+
+    /** Recover from a send problem through the registered resolvers. */
+    public SendRecovery recoverSend(String conversationId, SendProblem problem, List<String> memberIds)
+            throws Exception {
+        RecoverSendParams params = new RecoverSendParams(conversationId, problem);
+        if (memberIds != null) {
+            params.memberIds(memberIds);
+        }
+        return chat.recoverSend(params);
+    }
+
     // -- Conversation keys --------------------------------------------------
 
     /**
@@ -210,16 +238,22 @@ public final class ChatCore implements AutoCloseable {
     // -- Message encryption -------------------------------------------------
 
     /**
-     * Fields the X API expects for an encrypted message send, plus the
-     * message's {@code eventB64}, which stays local: the message as recipients
-     * receive it, to encrypt the message's files from with {@link #encryptMedia}.
+     * Ready-to-POST encrypted message body plus local metadata: {@code eventB64}
+     * stays local to encrypt the message's files from with {@link #encryptMedia}.
      */
     public record SendBody(
+            JsonNode requestBody,
+            String restConversationId,
             String messageId,
-            String encodedMessageCreateEvent,
-            String encodedMessageEventSignature,
-            String xdkVersion,
-            String eventB64) {}
+            String eventB64) {
+        static SendBody from(SendPayload payload) {
+            return new SendBody(
+                    payload.requestBody,
+                    payload.restConversationId,
+                    payload.messageId,
+                    payload.eventB64);
+        }
+    }
 
     /**
      * Encrypt + sign a fresh message ({@code encryptMessage}); returns fields
@@ -334,13 +368,7 @@ public final class ChatCore implements AutoCloseable {
             params.ttlMsec = ttlMsec;
             payload = chat.encryptReply(params);
         }
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     /**
@@ -373,13 +401,7 @@ public final class ChatCore implements AutoCloseable {
         params.conversationKey = conversationKey;
         params.conversationKeyVersion = conversationKeyVersion;
         SendPayload payload = chat.encryptForward(params);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     /** Encrypt + sign a reaction add/remove targeting a raw event
@@ -414,13 +436,7 @@ public final class ChatCore implements AutoCloseable {
         params.conversationKeyVersion = conversationKeyVersion;
         params.targetAttachmentId = targetAttachmentId;
         SendPayload payload = add ? chat.encryptAddReaction(params) : chat.encryptRemoveReaction(params);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-                payload.messageId,
-                payload.encodedMessageCreateEvent,
-                payload.encodedMessageEventSignature,
-                payload.xdkVersion,
-                payload.eventB64);
+        return SendBody.from(payload);
     }
 
     // -- Group management -----------------------------------------------------
@@ -596,36 +612,17 @@ public final class ChatCore implements AutoCloseable {
     }
 
     /**
-     * Map a prepared conversation change into the X API request shape.
-     *
-     * <p>Works for 1:1 key changes (one signature) and group create / member add
-     * (two signatures). The participant keys and action signatures already have the
-     * request's shape.
+     * Return the SDK's ready-to-POST snake_case JSON request body for a prepared change.
      */
     public static ObjectNode prepToRequest(PreparedConversationChange prep) {
-        ObjectNode body = MAPPER.createObjectNode();
-        body.put("conversation_key_version", prep.conversationKeyVersion);
-        body.set("conversation_participant_keys", MAPPER.valueToTree(prep.conversationParticipantKeys));
-        body.set("action_signatures", MAPPER.valueToTree(prep.actionSignatures));
-        return body;
+        return (ObjectNode) prep.requestBody.deepCopy();
     }
 
     /**
-     * Map a rotating member removal into the members/remove request.
-     *
-     * <p>Both signatures go in {@code action_signatures}. The new key version and the
-     * participant keys for the members who stay go in {@code group_key_rotation_data}.
+     * Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
      */
-    public static ObjectNode removalToRequest(List<String> userIds, PreparedConversationChange prep) {
-        ObjectNode body = MAPPER.createObjectNode();
-        var ids = body.putArray("user_ids");
-        userIds.forEach(ids::add);
-        body.set("action_signatures", MAPPER.valueToTree(prep.actionSignatures));
-        ObjectNode rotation = body.putObject("group_key_rotation_data");
-        rotation.put("conversation_key_version", prep.conversationKeyVersion);
-        rotation.set(
-                "conversation_participant_keys", MAPPER.valueToTree(prep.conversationParticipantKeys));
-        return body;
+    public static ObjectNode removalToRequest(PreparedConversationChange prep) {
+        return (ObjectNode) prep.requestBody.deepCopy();
     }
 
     @Override

@@ -142,12 +142,12 @@ export class ChatBot {
     const reply = generateReply(text);
     // Threaded reply: the raw event being answered supplies the preview, and
     // the sender identity + conversation key resolve from the session.
-    const body = this.core.encryptReply({
+    const payload = this.core.encryptReply({
       conversationId: replyConvId,
       text: reply,
       replyToEvent: eventB64,
     });
-    await this.api.sendMessage(replyConvId, body);
+    await this.api.sendMessage(payload.restConversationId, payload.requestBody);
     console.log(`reply_sent conv=${replyConvId} len=${reply.length}`);
   }
 

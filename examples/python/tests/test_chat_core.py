@@ -239,10 +239,22 @@ class TestChatCore(unittest.TestCase):
             conversation_key=conv_key,
             conversation_key_version="1710000000000",
         )
-        self.assertTrue(body["encoded_message_create_event"])
-        self.assertTrue(body["encoded_message_event_signature"])
-        self.assertTrue(body["message_id"])
-        self.assertTrue(body["xdk_version"])
+        self.assertEqual(body["rest_conversation_id"], "6789-12345")
+        self.assertTrue(body["event_b64"])
+        req = body["request_body"]
+        self.assertEqual(
+            sorted(req),
+            [
+                "encoded_message_create_event",
+                "encoded_message_event_signature",
+                "message_id",
+                "xdk_version",
+            ],
+        )
+        self.assertTrue(req["encoded_message_create_event"])
+        self.assertTrue(req["encoded_message_event_signature"])
+        self.assertTrue(req["message_id"])
+        self.assertTrue(req["xdk_version"])
 
     def test_encrypt_reply_threaded_from_raw_event(self):
         # Replying to the fixture's raw encoded event: the SDK derives the
@@ -256,9 +268,10 @@ class TestChatCore(unittest.TestCase):
             conversation_key_version=self.vectors["event_conversation_key_version"],
             reply_to_event=self.vectors["event_message_b64"],
         )
-        self.assertTrue(body["encoded_message_create_event"])
-        self.assertTrue(body["message_id"])
-        self.assertTrue(body["xdk_version"])
+        req = body["request_body"]
+        self.assertTrue(req["encoded_message_create_event"])
+        self.assertTrue(req["message_id"])
+        self.assertTrue(req["xdk_version"])
 
     def test_decrypt_batch_empty_is_safe(self):
         # Drives the real decrypt_events entry point (batch path) — an empty
@@ -423,7 +436,7 @@ class TestPreparedChanges(unittest.TestCase):
 
         core, keys = self._core_and_keys()
         prep = core.prepare_group_members_remove(keys, "g123", ["2000"])
-        body = removal_to_request(["2000"], prep)
+        body = removal_to_request(prep)
 
         self.assertEqual(body["user_ids"], ["2000"])
         self.assertEqual(len(body["action_signatures"]), 2)
@@ -478,15 +491,16 @@ class TestPreparedChanges(unittest.TestCase):
             conversation_key_version="1",
         )
         self.assertEqual(
-            sorted(body),
+            sorted(body["request_body"]),
             [
                 "encoded_message_create_event",
                 "encoded_message_event_signature",
-                "event_b64",
                 "message_id",
                 "xdk_version",
             ],
         )
+        self.assertTrue(body["event_b64"])
+        self.assertEqual(body["rest_conversation_id"], "1000-2000")
 
     def test_reply_and_reaction_target_one_attachment(self):
         # Attachments carry ids in v1 sends. The chat reads its feature
@@ -591,7 +605,7 @@ class TestPreparedChanges(unittest.TestCase):
             entities=[(0, 5, "mention")],
             ttl_msec=60_000,
         )
-        self.assertTrue(body["encoded_message_create_event"])
+        self.assertTrue(body["request_body"]["encoded_message_create_event"])
         # A reply built from a sequence id names the original by its id too.
         sent = core.decrypt_one(
             body["event_b64"],
@@ -723,3 +737,77 @@ class TestPreparedChanges(unittest.TestCase):
                 ),
                 base64.b64decode(v[f"media_{name}_plaintext_b64"]),
             )
+
+    def test_sender_only_cold_cache_sends_and_recovery_pass_rest_and_group_ids(self):
+        import time
+
+        from chat_xdk import SendProblem, SendRecoveryAction
+
+        alice = _Party("100")
+        bob = _Party("200")
+
+        def make_record(signer, members, conversation_id):
+            prepared = signer.core.prepare_conversation_key_change(
+                [m.public_key for m in members], conversation_id
+            )
+            encoded = _delivered_action(
+                prepared["action_signatures"][0],
+                signer.user_id,
+                conversation_id,
+                "2100000000000000000",
+            )
+            return prepared["conversation_key_version"], {
+                "key_version": prepared["conversation_key_version"],
+                "conversation_id": conversation_id,
+                "encoded_event": encoded,
+            }
+
+        _, dm1 = make_record(bob, [alice, bob], "100:200")
+        time.sleep(0.01)
+        dm2_ver, dm2 = make_record(bob, [alice, bob], "100:200")
+        _, group1 = make_record(bob, [alice, bob], "g900")
+
+        latest_dm = [dm1]
+        asked = []
+        pks = {alice.user_id: [alice.public_key_record], bob.user_id: [bob.public_key_record]}
+        alice.core.fetch_public_keys_with(lambda uid: pks.get(uid, []))
+
+        def fetch_ck(conv_id, versions):
+            asked.append((conv_id, list(versions)))
+            if conv_id == "100-200":
+                return list(latest_dm)
+            if conv_id == "g900":
+                return [group1]
+            return []
+
+        alice.core.fetch_conversation_keys_with(fetch_ck)
+
+        # Cold-cache 1:1 send passes REST "100-200" to hook; signing stays "100:200".
+        sent = alice.core.encrypt_reply(conversation_id="100:200", text="sender-only hello")
+        self.assertEqual(asked, [("100-200", [])])
+
+        bob.core.fetch_public_keys_with(lambda uid: pks.get(uid, []))
+        bob.core.fetch_conversation_keys_with(
+            lambda conv_id, _vers: [dm1] if conv_id == "100-200" else []
+        )
+        bob_dec = bob.core.decrypt_batch([sent["event_b64"]])
+        self.assertEqual(bob_dec["errors"], {})
+        self.assertEqual(len(bob_dec["events"]), 1)
+        self.assertEqual(bob_dec["events"][0]["event"]["conversation_id"], "100:200")
+        self.assertEqual(bob_dec["events"][0]["event"]["content"]["text"], "sender-only hello")
+
+        # Group conversation id passes "g900" unchanged.
+        asked.clear()
+        alice.core.set_cache_keys(False)
+        alice.core.set_cache_keys(True)
+        group_sent = alice.core.encrypt_reply(conversation_id="g900", text="group hello")
+        self.assertTrue(group_sent["event_b64"])
+        self.assertEqual(asked, [("g900", [])])
+
+        # Recovery on conversation_key_out_of_date fetches newer key via REST "100-200".
+        asked.clear()
+        latest_dm[0] = dm2
+        recovery = alice.core.recover_send("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE)
+        self.assertEqual(recovery["action"], SendRecoveryAction.REENCRYPT)
+        self.assertEqual(recovery["conversation_key_version"], dm2_ver)
+        self.assertEqual(asked, [("100-200", [])])

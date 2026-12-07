@@ -2,6 +2,109 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
+### Changed
+
+- Unencrypted messages (`conversation_key_version` absent) are now readable
+  under the default `reject_unverified = true` policy across every binding
+  (Rust, JS/WASM, Python, Go, .NET, JVM, Ruby) — returned with plaintext,
+  `verified: false`, and `conversation_key_version` unset — when the
+  conversation is not known to be encrypted or when the message predates when
+  the conversation became encrypted (so pre-encryption history in mixed-history
+  conversations remains readable, independent of event order in
+  `decrypt_events`). Messages sent unencrypted at or after a conversation's
+  encryption start point (or whose order cannot be established against it) are
+  rejected with a `Verification` error by default; callers that need to read
+  unencrypted messages sent after a conversation became encrypted can call
+  `set_reject_unverified(false)`, which turns off signature verification for
+  all events. All other signed event types (encrypted messages, key changes,
+  read receipts, marked-unread, deletes, group changes, and settings changes)
+  keep strict signature enforcement by default.
+
+### Added
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): support
+  connected apps on public-key records, non-self 1:1 conversation keys,
+  session-level connected-app mode with automatic sender inference, 1:1
+  participant validation, and ready-to-POST `request_body` +
+  `rest_conversation_id` on every send and prepare result (see
+  [`docs/API.md#connected-apps`](docs/API.md#connected-apps)):
+  - **Connected-app mode on `set_identity`:** `SetIdentityParams` accepts an
+    optional `client_app_id` (`clientAppId` in JS/Java, `ClientAppID` in Go,
+    `ClientAppId` in .NET). When set, all six message encrypt calls and
+    `prepare_mark_conversation_read` automatically infer which participant of a
+    1:1 conversation authorized the app from stored/resolved public keys (sync
+    calls use stored keys only; JS/.NET `*Async` calls including
+    `prepareMarkConversationReadAsync` and native bindings call
+    `resolve_public_keys`), throwing clear errors for missing keys, neither
+    participant listing the app, both participants listing it (requiring an
+    explicit `sender_id` override), non-participant or app-owner `sender_id`,
+    groups, and self-DMs.
+  - **1:1 participant check on both paths:** all sends and read receipts reject
+    a resolved `sender_id` that is not one of the two participants of a 1:1
+    conversation ID (checked against the acted-for user in connected-app mode).
+  - **Ready-to-POST `request_body` & `rest_conversation_id`:** added to
+    `SendPayload`, `PreparedConversationChange`, `PreparedGroupMetadataChange`,
+    and `PreparedAction` across every binding (`requestBody` /
+    `restConversationId` in JS/Java, `RequestBody` / `RestConversationID` in
+    Go, `RequestBody` / `RestConversationId` in .NET). Always emits exact
+    `snake_case` JSON matching the X API endpoint, includes
+    `connected_app_conversation_keys` on non-self 1:1 key changes when present,
+    and never includes the secret `conversation_key`.
+  - **Consistent skipping of invalid connected apps:** broken or invalid
+    connected-app entries are skipped identically on passed-in, stored, and
+    hook paths and reported in `PreparedConversationChange.skipped_connected_apps`
+    (`SkippedConnectedApp`: `client_app_id`, `reason`).
+  - **App-signed read receipts:** `prepare_mark_conversation_read` in
+    connected-app mode omits all four outer signature fields (`signature`,
+    `public_key_version`, `signature_version`, `signing_public_key`) and places
+    the signature in `third_party_app_signature` (`ThirdPartyAppSignature`:
+    `signature`, `public_key_version`, `signature_version`,
+    `client_application_id`, `owner_user_id`, without `signing_public_key`),
+    matching encrypted messages.
+  - **Strict connected-app action guard:** in connected-app mode, actions not
+    supported on behalf of another user (`prepare_message_delete`, conversation
+    key-change prepares, all group/settings prepares, and `recover_send` with
+    `recipient_key_changed`) fail with an explicit error instead of falling
+    back to the app owner.
+  - **Join-request invite token:** `GroupJoinRequestParams` accepts an optional
+    `token` (`Token` in Go/.NET) which is included in `request_body` when set
+    so the join-request body can be posted as is.
+  - **JS/TS public-key types:** `PublicKeyRecord` and `ConnectedApp` split into
+    one interface per casing (`PublicKeyRecordSnake | PublicKeyRecordCamel`,
+    `ConnectedAppSnake | ConnectedAppCamel`).
+- Conversation key fetch and sender-only send-problem recovery across Rust,
+  JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
+  - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`
+    in JS, `ResolveConversationKeys` in .NET) and `add_conversation_keys`:
+    hook receives REST conversation ids (`A-B` for 1:1, `g…` for groups) and
+    requested key versions (`[]` for latest), while signing and the key cache
+    stay on the canonical colon form (`A:B`); `add_conversation_keys`
+    atomically parses, decrypts, and verifies every `ConversationKeyRecord`
+    (v6+ verified keys enter as send-eligible and advance monotonic
+    per-conversation high-water marks and signature-version floors; historical
+    pre-v6 keys are accepted for decryption only unless they downgrade a
+    verified signature-version floor, while sending and `recover_send` require
+    v6+).
+  - `recover_send` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET)
+    with typed `SendProblem` (`conversation_key_out_of_date`,
+    `recipient_key_changed`; camelCase in JS) and `SendRecoveryAction`
+    (`reencrypt`, `rotate_key`; camelCase in JS): verifies a strictly newer
+    key on out-of-date errors (rejecting stale/downgrade replays) and
+    refreshes participant public keys + prepares/caches a rotated key change
+    on recipient-key-changed errors.
+  - Cold-cache conversation-key lookup on send (existing send/file/group-metadata
+    methods in blocking bindings; `encryptMessageAsync`, `encryptForwardAsync`,
+    `encryptReplyAsync`, `encryptAddReactionAsync`, `encryptRemoveReactionAsync`,
+    `encryptEditAsync`, `encryptFileAsync`, `fileEncryptorAsync`,
+    `prepareGroupTitleChangeAsync`, `prepareGroupDescriptionChangeAsync`, and
+    `prepareGroupAvatarChangeAsync` / PascalCase equivalents in JS and .NET)
+    and automatic missing-key resolution in `decrypt_events`
+    (`decryptEventsAsync` / `DecryptEventsAsync` in JS and .NET).
+
+## [0.7.13] - 2026-12-05
+
 ### Added
 
 - Python (`chatxdk`): musllinux wheels for Alpine and other musl-based
@@ -23,6 +126,11 @@
   content's `ctas` shape (and typing `TextContent.CTAs` in Go and
   `MessageContent.ctas` in TypeScript). Rejects entries with missing or empty
   `label` or `url` with `InvalidInput`.
+
+## [0.7.12] - 2026-12-04
+
+### Added
+
 - Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`): add prebuilt Linux ARM64
   (`aarch64`) static libraries for both glibc (`libs/linux_arm64/`, default)
   and musl/Alpine (`libs/linux_arm64_musl/`, `-tags musl`) with matching cgo
@@ -1399,7 +1507,14 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.7...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
+[0.7.13]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.12...v0.7.13
+[0.7.12]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.11...v0.7.12
+[0.7.11]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.10...v0.7.11
+[0.7.10]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.9...v0.7.10
+[0.7.9]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.8...v0.7.9
+[0.7.8]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.4...v0.7.5

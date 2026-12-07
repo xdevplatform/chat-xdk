@@ -23,7 +23,9 @@ use chatbot_rs::chat_core::{
     prep_to_request, removal_to_request, ChatCore, ForwardOptions, ReplyOptions, SendBody,
 };
 use chatbot_rs::x_api::{ChatApi, EventItem};
-use common::{delivered, delivered_action, key_change_and_message, party, public_keys_of, texts};
+use common::{
+    delivered, delivered_action, key_change_and_message, party, public_keys_of, texts, Party,
+};
 use serde_json::{json, Value};
 
 fn load_vectors() -> Value {
@@ -127,6 +129,7 @@ fn conversation_key_prepare_and_decrypt_roundtrip() {
 fn encrypt_reply_produces_sendable_payload() {
     let v = load_vectors();
     let core = loaded_core(&v);
+    core.set_identity("12345").expect("set_identity");
     let key = conversation_key(&v);
     let body = core
         .encrypt_reply(
@@ -135,10 +138,24 @@ fn encrypt_reply_produces_sendable_payload() {
             ReplyOptions::default().with_conversation_key(&key, "1710000000000"),
         )
         .expect("encrypt_reply");
-    assert!(!body.encoded_message_create_event.is_empty());
-    assert!(!body.encoded_message_event_signature.is_empty());
+    assert_eq!(body.rest_conversation_id, "6789-12345");
     assert!(!body.message_id.is_empty());
-    assert!(!body.xdk_version.is_empty());
+    assert!(!body.request_body["encoded_message_create_event"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["encoded_message_event_signature"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["message_id"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
+    assert!(!body.request_body["xdk_version"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 }
 
 #[test]
@@ -229,7 +246,7 @@ fn removal_to_request_rotates_for_members_who_stay() {
     let prep = core
         .prepare_group_members_remove(&keys, "g123", &[removed.clone()], &[])
         .expect("prepare_group_members_remove");
-    let body = removal_to_request(&[removed.clone()], &prep);
+    let body = removal_to_request(&prep);
 
     assert_eq!(body["user_ids"], json!([removed]));
     let sigs = body["action_signatures"].as_array().unwrap();
@@ -363,9 +380,8 @@ fn encrypt_reaction_produces_sendable_payload() {
             "1",
         )
         .expect("encrypt_reaction");
-    let json = serde_json::to_value(&body).unwrap();
     assert_eq!(
-        sorted_keys(&json),
+        sorted_keys(&body.request_body),
         [
             "encoded_message_create_event",
             "encoded_message_event_signature",
@@ -588,7 +604,10 @@ fn threaded_reply_with_entities_and_ttl() {
             .with_conversation_key(&key, v["event_conversation_key_version"].as_str().unwrap()),
         )
         .expect("encrypt_reply");
-    assert!(!body.encoded_message_create_event.is_empty());
+    assert!(!body.request_body["encoded_message_create_event"]
+        .as_str()
+        .unwrap_or_default()
+        .is_empty());
 }
 
 #[test]
@@ -599,6 +618,7 @@ fn media_encrypt_decrypt_roundtrip() {
     // truncated file is detected.
     let v = load_vectors();
     let core = loaded_core(&v);
+    core.set_identity("1000").expect("set_identity");
     let key = conversation_key(&v);
     let keys = HashMap::from([("1".to_string(), key.clone())]);
     let plaintext: Vec<u8> = (0..300_000u32)
@@ -913,4 +933,119 @@ fn the_bot_replies_to_a_message_under_a_key_change_whose_signer_sent_no_message(
         .decrypt_batch(&[key_change.as_str(), reply.as_str()]);
     assert!(read.errors.is_empty(), "{:?}", read.errors);
     assert_eq!(texts(&read), [None, Some("You said: hello group")]);
+}
+
+#[test]
+fn sender_only_cold_cache_and_recovery_pass_rest_and_group_ids() {
+    use chat_xdk_core::{ConversationKeyRecord, SendProblem, SendRecoveryAction};
+
+    let alice = party("100");
+    let bob = party("200");
+
+    let make_record = |signer: &Party, members: &[&Party], conversation_id: &str| {
+        let pks: Vec<PublicKeyInput> = members.iter().map(|m| m.public_key.clone()).collect();
+        let prepared = signer
+            .core
+            .prepare_conversation_key_change(&pks, Some(conversation_id))
+            .expect("prepare_conversation_key_change");
+        let encoded = delivered_action(
+            &prepared.action_signatures[0],
+            &signer.user_id,
+            conversation_id,
+            "2100000000000000000",
+        );
+        (
+            prepared.conversation_key_version.clone(),
+            ConversationKeyRecord::new(
+                prepared.conversation_key_version,
+                conversation_id,
+                encoded,
+            ),
+        )
+    };
+
+    let (_dm1_ver, dm1) = make_record(&bob, &[&alice, &bob], "100:200");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let (dm2_ver, dm2) = make_record(&bob, &[&alice, &bob], "100:200");
+    let (_group_ver, group1) = make_record(&bob, &[&alice, &bob], "g900");
+
+    let latest_dm = Arc::new(Mutex::new(dm1.clone()));
+    let latest_dm_ref = Arc::clone(&latest_dm);
+    let asked: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let asked_ref = Arc::clone(&asked);
+    let group1_clone = group1.clone();
+
+    let directory = public_keys_of(&[&alice, &bob]);
+    fetch_public_keys_from(&alice.core, directory.clone());
+    alice.core.fetch_conversation_keys_with(move |conv_id, versions| {
+        asked_ref
+            .lock()
+            .unwrap()
+            .push((conv_id.to_string(), versions.to_vec()));
+        if conv_id == "100-200" {
+            Ok(vec![latest_dm_ref.lock().unwrap().clone()])
+        } else if conv_id == "g900" {
+            Ok(vec![group1_clone.clone()])
+        } else {
+            Ok(Vec::new())
+        }
+    });
+
+    // Cold-cache 1:1 send passes REST "100-200" to hook; signing stays "100:200".
+    let sent = alice
+        .core
+        .encrypt_reply("100:200", "sender-only hello", Default::default())
+        .expect("encrypt_reply");
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![("100-200".to_string(), Vec::<String>::new())]
+    );
+
+    fetch_public_keys_from(&bob.core, directory);
+    let dm1_for_bob = dm1.clone();
+    bob.core.fetch_conversation_keys_with(move |conv_id, _| {
+        if conv_id == "100-200" {
+            Ok(vec![dm1_for_bob.clone()])
+        } else {
+            Ok(Vec::new())
+        }
+    });
+    let bob_dec = bob.core.decrypt_batch(&[sent.event_b64.as_str()]);
+    assert!(bob_dec.errors.is_empty(), "{:?}", bob_dec.errors);
+    assert_eq!(bob_dec.events.len(), 1);
+    assert_eq!(texts(&bob_dec), [Some("sender-only hello")]);
+    match &bob_dec.events[0].event {
+        Event::Message(msg) => {
+            assert_eq!(msg.meta.conversation_id.as_deref(), Some("100:200"));
+        }
+        other => panic!("expected message, got {other:?}"),
+    }
+
+    // Group conversation id passes "g900" unchanged.
+    asked.lock().unwrap().clear();
+    alice.core.set_cache_keys(false);
+    alice.core.set_cache_keys(true);
+    let group_sent = alice
+        .core
+        .encrypt_reply("g900", "group hello", Default::default())
+        .expect("group encrypt_reply");
+    assert!(!group_sent.event_b64.is_empty());
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![("g900".to_string(), Vec::<String>::new())]
+    );
+
+    // Recovery on ConversationKeyOutOfDate fetches newer key via REST "100-200".
+    asked.lock().unwrap().clear();
+    *latest_dm.lock().unwrap() = dm2;
+    let recovery = alice
+        .core
+        .recover_send("100:200", SendProblem::ConversationKeyOutOfDate, None)
+        .expect("recover_send");
+    assert_eq!(recovery.action, SendRecoveryAction::Reencrypt);
+    assert_eq!(recovery.conversation_key_version, dm2_ver);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![("100-200".to_string(), Vec::<String>::new())]
+    );
 }

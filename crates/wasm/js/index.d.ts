@@ -50,85 +50,162 @@ export interface SendPayload {
    * read the message back.
    */
   eventB64: string;
-  /** Base64-encoded Thrift MessageCreateEvent: the send request's `encoded_message_create_event`. */
+  /** Encrypted message payload for `encoded_message_create_event`. */
   encodedMessageCreateEvent: string;
-  /** Base64-encoded ECDSA signature. */
+  /** Base64 signature over the outgoing message. */
   signature: string;
-  /** Base64-encoded Thrift MessageEventSignature: the send request's `encoded_message_event_signature`. */
+  /** Encoded signature payload for `encoded_message_event_signature`. */
   encodedMessageEventSignature: string;
-  /** Signature metadata (signing key version + signature protocol version). */
+  /** Signature metadata (key version and protocol version). */
   signatureInfo: { publicKeyVersion: string; signatureVersion: string };
-  /** Version of the conversation key used to encrypt the content (a snowflake/timestamp string). */
+  /** Conversation key version used for this message. */
   conversationKeyVersion: string;
   /** Whether the X API should send a push notification for this message. */
   shouldNotify: boolean;
   /** Version of the Chat XDK that built this payload. */
   xdkVersion: string;
+  /** Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group) for the X API URL path. */
+  restConversationId: string;
+  /** Ready-to-POST snake_case JSON request body for `POST /2/chat/conversations/{restConversationId}/messages`. */
+  requestBody: Record<string, unknown>;
 }
 
 /**
- * A signed action (conversation-key change, group change, message delete or
- * read receipt), shaped as an entry of a request's `actionSignatures`: the
- * signature is nested under `messageEventSignature`.
+ * A signed action returned by prepare methods, shaped as an entry of a
+ * request's `actionSignatures`.
  */
 export interface ActionSignature {
   messageId: string;
   encodedMessageEventDetail: string;
-  /** The signature over the action, with its versions and the signer's signing public key. */
+  /** Signature fields for this action. */
   messageEventSignature: MessageEventSignature;
 }
 
-/** The signature of an ActionSignature. */
-export interface MessageEventSignature {
-  /** Base64 ECDSA signature of the payload. */
+/** Connected-app signature included on an ActionSignature prepared in connected-app mode. */
+export interface ThirdPartyAppSignature {
+  /** Base64 ECDSA signature produced by the connected app owner. */
   signature: string;
+  /** Key version of the app owner's X Chat public key. */
+  publicKeyVersion: string;
   /** Signature protocol version. */
   signatureVersion: string;
-  /** Version of the signing public key. */
-  publicKeyVersion: string;
-  /** The signer's base64 signing public key, as getPublicKeys returns it. */
-  signingPublicKey: string;
+  /** Client application ID of the connected app. */
+  clientApplicationId?: string | null;
+  /** User ID of the account that owns the connected app. */
+  ownerUserId?: string | null;
+}
+
+/** A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid. */
+export interface SkippedConnectedApp {
+  /** Client application ID on the skipped entry (empty if missing). */
+  clientAppId: string;
+  /** Short explanation of why the entry was skipped. */
+  reason: string;
 }
 
 /**
- * Signed actions for a request that carries no new conversation key and no
- * encrypted group text: the `actionSignatures` it carries. Returned by
- * prepareMessageDelete, prepareMarkConversationRead, prepareGroupLeave (one
- * entry per signed event), prepareGroupAvatarChange, and the admin, invite,
+ * The signature of an ActionSignature.
+ *
+ * For direct user actions, the top-level signature fields are populated and
+ * `thirdPartyAppSignature` is omitted. In connected-app mode, all top-level
+ * signature fields are omitted and `thirdPartyAppSignature` carries the
+ * signature.
+ */
+export interface MessageEventSignature {
+  /** Base64 signature for this action (omitted when `thirdPartyAppSignature` is set). */
+  signature?: string;
+  /** Signature version (omitted when `thirdPartyAppSignature` is set). */
+  signatureVersion?: string;
+  /** Key version of the signer's public key (omitted when `thirdPartyAppSignature` is set). */
+  publicKeyVersion?: string;
+  /** Base64 signing public key of the signer (omitted when `thirdPartyAppSignature` is set). */
+  signingPublicKey?: string;
+  /** Present when prepared in connected-app mode (all top-level signature fields are omitted). */
+  thirdPartyAppSignature?: ThirdPartyAppSignature | null;
+}
+
+/**
+ * Signed actions returned by prepareMessageDelete, prepareMarkConversationRead,
+ * prepareGroupLeave, prepareGroupAvatarChange, and the admin, invite,
  * join-request, message-TTL, screen-capture and conversation-archive prepares.
+ *
+ * Prefer forwarding `requestBody` directly to the endpoint using `restConversationId`
+ * in the URL path.
  */
 export interface PreparedAction {
   actionSignatures: ActionSignature[];
+  /** Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group) for the X API URL path. */
+  restConversationId: string;
+  /** Ready-to-POST snake_case JSON request body for this action's X API endpoint. */
+  requestBody: Record<string, unknown>;
 }
 
 /**
- * A signed group title or description change: the value encrypted under the
- * conversation key and the `actionSignatures` a request carries.
+ * A signed group title or description change.
+ *
+ * Prefer forwarding `requestBody` directly to `PUT /2/chat/conversations/{restConversationId}`.
  */
 export interface PreparedGroupMetadataChange {
-  /** The value encrypted under the conversation key, base64: what the request sends. */
+  /** Encrypted title or description value (base64). */
   encryptedValue: string;
-  /** Version of the conversation key the value is encrypted under. */
+  /** Conversation key version used to encrypt the value. */
   conversationKeyVersion: string;
-  /** The signed change, one entry. */
+  /** Signed action entries for this change. */
   actionSignatures: ActionSignature[];
+  /** Group conversation ID for the X API URL path. */
+  restConversationId: string;
+  /** Ready-to-POST snake_case JSON request body for `PUT /2/chat/conversations/{restConversationId}`. */
+  requestBody: Record<string, unknown>;
+}
+
+/** One connected-app entry from `GET /2/users/{id}/public_keys` (`connected_apps`) in snake_case. */
+export interface ConnectedAppSnake {
+  client_app_id?: string | number | null;
+  owner_id?: string | number | null;
+  public_key?: string | null;
+  public_key_version?: string | number | null;
+  signing_public_key?: string | null;
+  identity_public_key_signature?: string | null;
+}
+
+/** One connected-app entry from `GET /2/users/{id}/public_keys` (`connectedApps`) in camelCase. */
+export interface ConnectedAppCamel {
+  clientAppId?: string | number | null;
+  ownerId?: string | number | null;
+  publicKey?: string | null;
+  publicKeyVersion?: string | number | null;
+  signingPublicKey?: string | null;
+  identityPublicKeySignature?: string | null;
 }
 
 /**
- * A signing key entry for decryptEvent and decryptEvents.
- * Pass all known signing keys for all participants; the SDK matches by userId + version.
+ * One connected-app entry from `GET /2/users/{id}/public_keys`.
+ * Pass the X API response straight through in either snake_case or camelCase;
+ * the SDK verifies each connected app's keys for you.
+ */
+export type ConnectedApp = ConnectedAppSnake | ConnectedAppCamel;
+
+/**
+ * A participant's public-key entry for decryptEvent and decryptEvents.
+ * Pass all participants' public keys; the SDK matches by userId and key version.
  */
 export interface SigningKeyEntry {
-  /** The participant's user ID (snowflake string). */
+  /** The participant's user ID. */
   userId: string;
-  /** Signing key version from the X API (a snowflake/timestamp string). */
+  /** Key version returned by `GET /2/users/{id}/public_keys`. */
   publicKeyVersion: string;
-  /** Base64-encoded signing public key (SEC1 or SPKI). */
+  /** Signing public key returned by `GET /2/users/{id}/public_keys`. */
   publicKey: string;
-  /** Base64-encoded identity public key for this user. */
+  /** Identity public key returned by `GET /2/users/{id}/public_keys`. */
   identityPublicKey: string;
-  /** Base64-encoded raw r||s signature proving the signing key is bound to the identity key. Returned by the X API. */
+  /** Key signature returned by `GET /2/users/{id}/public_keys`. */
   identityPublicKeySignature: string;
+  /** Connected apps authorized for this user. */
+  connectedApps?: ConnectedApp[] | null;
+  /** Version of the connected apps list from the X API. */
+  connectedAppsVersion?: string | null;
+  /** Connected apps metadata field preserved from the X API. */
+  connectedAppsBindingSignature?: string | null;
 }
 
 /** Map of key version → raw conversation key bytes. */
@@ -347,35 +424,94 @@ export interface DecryptEventsResult {
 }
 
 /**
- * One of a user's public keys, as the X API returns it in the `data` of
- * `GET /2/users/{id}/public_keys`: pass the API's records as they are.
- *
- * Each of the four values is read under its snake_case name or the
- * camelCase name the X API client libraries give it, the key version as a
- * string or a number, and any other field, such as `juicebox_config`, is
- * ignored. addPublicKeys leaves out a record without a key version, an
- * identity key or a signing key.
+ * One conversation key record returned for a conversation.
  */
-export interface PublicKeyRecord {
-  /** The version of this key. */
+export interface ConversationKeyRecord {
+  key_version?: string | number | null;
+  conversation_id?: string | null;
+  encoded_event?: string | null;
+  keyVersion?: string | number | null;
+  conversationId?: string | null;
+  encodedEvent?: string | null;
+}
+
+/**
+ * Send failure problem kind passed to `recoverSend` / `recoverSendAsync`.
+ */
+export type SendProblem = "conversationKeyOutOfDate" | "recipientKeyChanged";
+
+/** Next step after `recoverSend` / `recoverSendAsync` succeeds. */
+export type SendRecoveryAction = "reencrypt" | "rotateKey";
+
+/** Params for `recoverSend` and `recoverSendAsync`. */
+export interface RecoverSendParams {
+  /** Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`). */
+  conversationId: string;
+  /** Send problem returned when attempting to send. */
+  problem: SendProblem;
+  /** Group member ids for `recipientKeyChanged` in a group conversation. */
+  memberIds?: string[];
+  /** Explicit conversation key records for `conversationKeyOutOfDate`. */
+  conversationKeys?: ConversationKeyRecord[];
+  /** Explicit public key records keyed by user id for `recipientKeyChanged`. */
+  publicKeys?: PublicKeyRecords;
+  /** Optional sender user id override. */
+  senderId?: string | null;
+  /** Optional signing key version override. */
+  signingKeyVersion?: string | null;
+}
+
+/** Outcome of `recoverSend` / `recoverSendAsync`. */
+export interface SendRecovery {
+  action: SendRecoveryAction;
+  conversationKeyVersion: string;
+  keyChange?: PreparedConversationChange;
+}
+
+/**
+ * A hook that fetches conversation keys: given a REST conversation id
+ * (`A-B` for one-to-one, `g…` for groups) — ready to pass straight to
+ * `GET /2/chat/conversations/:id/keys` — and any specific key versions needed
+ * (empty for latest), returns the matching `ConversationKeyRecord`s. Signing
+ * and the key cache stay on the canonical colon form (`A:B`).
+ */
+export type ResolveConversationKeys = (
+  conversationId: string,
+  keyVersions: string[],
+) => ConversationKeyRecord[] | Promise<ConversationKeyRecord[]>;
+
+/** One public-key record from `GET /2/users/{id}/public_keys` in raw snake_case. */
+export interface PublicKeyRecordSnake {
   public_key_version?: string | number | null;
-  /** The user's identity public key, base64. */
   public_key?: string | null;
-  /** The user's signing public key, base64. */
   signing_public_key?: string | null;
-  /** The signing key's signature over the identity key, base64: what binds the two. */
   identity_public_key_signature?: string | null;
-  /** `public_key_version` under its camelCase name. */
-  publicKeyVersion?: string | number | null;
-  /** `public_key` under its camelCase name. */
-  publicKey?: string | null;
-  /** `signing_public_key` under its camelCase name. */
-  signingPublicKey?: string | null;
-  /** `identity_public_key_signature` under its camelCase name. */
-  identityPublicKeySignature?: string | null;
-  /** Any other field of the API's record; ignored. */
+  connected_apps?: ConnectedAppSnake[] | null;
+  connected_apps_version?: string | number | null;
+  connected_apps_binding_signature?: string | null;
+  /** Additional API fields (such as `juicebox_config`) are ignored. */
   [field: string]: any;
 }
+
+/** One public-key record from `GET /2/users/{id}/public_keys` in camelCase. */
+export interface PublicKeyRecordCamel {
+  publicKeyVersion?: string | number | null;
+  publicKey?: string | null;
+  signingPublicKey?: string | null;
+  identityPublicKeySignature?: string | null;
+  connectedApps?: ConnectedAppCamel[] | null;
+  connectedAppsVersion?: string | number | null;
+  connectedAppsBindingSignature?: string | null;
+  /** Additional API fields (such as `juiceboxConfig`) are ignored. */
+  [field: string]: any;
+}
+
+/**
+ * One of a user's public-key records as returned by `GET /2/users/{id}/public_keys`.
+ * Pass the API response straight through in either snake_case or camelCase;
+ * the SDK verifies each user's and connected app's keys for you.
+ */
+export type PublicKeyRecord = PublicKeyRecordSnake | PublicKeyRecordCamel;
 
 /** Users' public keys: each user's records, by user id. */
 export type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
@@ -419,49 +555,54 @@ export interface ConversationParticipantKey {
  * version per user automatically.
  */
 export interface PublicKeyInput {
-  /** The user's user ID (snowflake string). */
+  /** The user's user ID. */
   userId: string;
-  /** Base64-encoded identity public key (SEC1 or SPKI): the X API's `public_key`. */
+  /** Public key from `GET /2/users/{id}/public_keys` (`public_key`). */
   identityPublicKey: string;
-  /** The key's version, as the X API returns it. */
+  /** Key version from `GET /2/users/{id}/public_keys`. */
   publicKeyVersion: string;
+  /**
+   * Connected apps authorized for this user.
+   * When omitted, prepare calls use any connected apps stored for this user via
+   * `addPublicKeys`, `addSigningKeys`, or `resolvePublicKeys`; pass `[]` to omit them.
+   */
+  connectedApps?: ConnectedApp[] | null;
 }
 
 /**
  * Result from prepareConversationKeyChange, prepareGroupCreate,
  * prepareGroupMembersChange and prepareGroupMembersRemove.
  *
- * Contains everything needed to POST the change to the X API: the new key
- * (to keep locally), the per-participant encrypted copies, and the action
- * signature that lets recipients verify the change.
+ * Prefer forwarding `requestBody` directly to the endpoint using `restConversationId`
+ * in the URL path — it always includes `connected_app_conversation_keys` when
+ * present and never includes the secret `conversationKey`.
  */
 export interface PreparedConversationChange {
   /** Conversation id the change applies to (derived for a one-to-one, or the id you passed). */
   conversationId: string;
   /**
-   * Raw conversation key bytes (32 bytes). Store locally for encrypting
-   * messages. It is secret, so JSON.stringify leaves it out of this object.
+   * Conversation key bytes. Stored in the key cache automatically when `setCacheKeys(true)`
+   * is enabled. Excluded from `JSON.stringify` and `requestBody`.
    */
   conversationKey: Uint8Array;
-  /** Timestamp-based version string for this conversation key. */
+  /** Version string for this conversation key. */
   conversationKeyVersion: string;
-  /** Encrypted keys for each participant: the request's `conversation_participant_keys`, ready to POST to the API. */
+  /** Encrypted keys for each participant (`conversation_participant_keys`). */
   conversationParticipantKeys: ConversationParticipantKey[];
-  /** Action signatures authenticating the change, ready to POST to the API. */
+  /** Encrypted conversation keys for connected apps (`connected_app_conversation_keys`, non-self 1:1s only). */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
+  /** Signed actions authenticating the change (`action_signatures`). */
   actionSignatures: ActionSignature[];
-  /**
-   * prepareGroupCreate and prepareGroupMembersChange, when the params set a
-   * title: the title encrypted under the new conversation key, base64 — the
-   * `group_name` a create request sends, and the `encrypted_title` an
-   * add-members request sends.
-   */
+  /** Encrypted group title (base64), when a title was passed. */
   encryptedTitle?: string;
-  /**
-   * prepareGroupMembersChange only, when the params set a description: the
-   * description encrypted under the new conversation key, base64, as the
-   * signed member add carries it.
-   */
+  /** Encrypted group description (base64), when a description was passed. */
   encryptedDescription?: string;
+  /** Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group) for the X API URL path. */
+  restConversationId: string;
+  /** Ready-to-POST snake_case JSON request body for this change's X API endpoint (never contains `conversationKey`). */
+  requestBody: Record<string, unknown>;
+  /** Connected-app entries skipped because their fields or keys were invalid. */
+  skippedConnectedApps?: SkippedConnectedApp[];
 }
 
 /**
@@ -526,10 +667,17 @@ export interface CallToAction {
 
 /** Params for `setIdentity`. */
 export interface SetIdentityParams {
-  /** Your user ID: the sender of everything this chat signs. */
+  /** Your user ID (or the app owner's user ID when `clientAppId` is set). */
   userId: string;
   /** The `public_key_version` the X API returned when your keys were registered. */
   signingKeyVersion: string;
+  /**
+   * Client application ID. When set, turns on connected-app mode for this session:
+   * 1:1 sends and read receipts automatically infer which participant authorized
+   * this app and sign on their behalf (pass `senderId` on a call only when both
+   * participants authorize this app).
+   */
+  clientAppId?: string | null;
 }
 
 /**
@@ -1001,10 +1149,12 @@ export interface GroupInviteDisableParams {
   signingKeyVersion?: string | null;
 }
 
-/** Parameters for prepareGroupJoinRequest. `requestingUserId` defaults to the sender. */
+/** Parameters for prepareGroupJoinRequest. `requestingUserId` defaults to the sender; pass `token` so `requestBody` is ready to POST as is. */
 export interface GroupJoinRequestParams {
   conversationId: string;
   requestingUserId?: string | null;
+  /** Optional 10-character invite token from the group's invite link, included in `requestBody` when set. */
+  token?: string | null;
   senderId?: string | null;
   signingKeyVersion?: string | null;
 }
@@ -1451,6 +1601,8 @@ export interface Event {
   conversationKeyVersion?: string;
   /** For keyChange events: encrypted conversation keys, one per participant. */
   conversationParticipantKeys?: ConversationParticipantKey[];
+  /** For keyChange events: encrypted conversation keys for connected-app owners, when present. */
+  connectedAppConversationKeys?: ConversationParticipantKey[];
   /** For failure events: why the message failed to deliver. */
   failure?: FailureType;
   /** For rate-limit upsell failures: the account tier whose limit was reached. */
@@ -1631,6 +1783,13 @@ export interface CreateChatOptions {
    * }
    */
   resolvePublicKeys?: ResolvePublicKeys | null;
+  /**
+   * Hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, as passed to
+   * `setResolveConversationKeys`. Setting it turns the key cache on
+   * (`setCacheKeys`).
+   */
+  resolveConversationKeys?: ResolveConversationKeys | null;
 }
 
 /**
@@ -1677,9 +1836,15 @@ export interface FileDecryptor {
  */
 interface ChatCrypto {
   /**
-   * When enabled — the default — `decryptEvent` throws for any signed event
-   * whose signature cannot be verified (invalid, missing, or no matching
-   * signing key) instead of returning it with `verified: false`.
+   * When enabled — the default — `decryptEvent` and `decryptEvents` reject
+   * any signed event whose signature cannot be verified (invalid, missing, or
+   * no matching signing key). Unencrypted messages (no
+   * `conversationKeyVersion`) are returned with `verified: false` when the
+   * conversation is not known to be encrypted or when they predate when the
+   * conversation became encrypted. Messages sent unencrypted after a
+   * conversation became encrypted are rejected by default; call
+   * `setRejectUnverified(false)` to read them, which turns off signature
+   * verification for all events.
    */
   setRejectUnverified(reject: boolean): void;
 
@@ -1747,6 +1912,15 @@ interface ChatCrypto {
    */
   addPublicKeys(records: PublicKeyRecords | null | undefined): void;
 
+  /** Verify and store conversation key records. */
+  addConversationKeys(records: ConversationKeyRecord[]): void;
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`).
+   */
+  recoverSend(params: RecoverSendParams): SendRecovery;
+
   /** Get current public keys. */
   getPublicKeys(): PublicKeys;
 
@@ -1785,7 +1959,13 @@ interface ChatCrypto {
    * stored via `setSigningKeys`, `addSigningKeys` or `addPublicKeys`) makes
    * every signed event land in `errors`; only after
    * `setRejectUnverified(false)` are such events returned with
-   * `verified: false`. A member removal's title and description,
+   * `verified: false`. Unencrypted messages (no `conversationKeyVersion`) are
+   * returned with `verified: false` when the conversation is not known to be
+   * encrypted or when they predate when the conversation became encrypted
+   * (independent of event order in the batch). Messages sent unencrypted
+   * after a conversation became encrypted land in `errors` by default; call
+   * `setRejectUnverified(false)` to read them, which turns off signature
+   * verification for all events. A member removal's title and description,
    * re-encrypted under the new key, aren't changes: they land in `errors`
    * under either policy.
    *
@@ -1819,9 +1999,15 @@ interface ChatCrypto {
    * Under the default reject-unverified policy, no signing keys (passed or
    * stored via `setSigningKeys`, `addSigningKeys` or `addPublicKeys`) makes
    * every signed event throw; only after `setRejectUnverified(false)` are
-   * such events returned with `verified: false`. A member removal's title
-   * and description, re-encrypted under the new key, aren't changes: they
-   * throw a `ChatXdkError` of kind `'invalidInput'` under either policy.
+   * such events returned with `verified: false`. Unencrypted messages (no
+   * `conversationKeyVersion`) are returned with `verified: false` when the
+   * conversation is not known to be encrypted or when they predate when the
+   * conversation became encrypted. Messages sent unencrypted after a
+   * conversation became encrypted throw a `ChatXdkError` of kind
+   * `'verification'` by default; call `setRejectUnverified(false)` to read
+   * them, which turns off signature verification for all events. A member
+   * removal's title and description, re-encrypted under the new key, aren't
+   * changes: they throw a `ChatXdkError` of kind `'invalidInput'` under either policy.
    *
    * A key change that verifies is recorded as decryptEvents records it: its
    * version is the conversation's newest verified one unless a newer is
@@ -2218,6 +2404,103 @@ export declare class ChatWithJuicebox implements ChatCrypto {
    * function or `null`.
    */
   setResolvePublicKeys(resolvePublicKeys: ResolvePublicKeys | null): void;
+
+  /**
+   * Set the hook that fetches conversation keys from
+   * `GET /2/chat/conversations/:id/keys`, or remove it with `null`.
+   *
+   * The hook receives the REST conversation id (`A-B` for 1:1, `g…` for groups)
+   * and requested key versions (`[]` for latest). Signing and the key cache
+   * stay on the canonical colon form (`A:B`). Setting a hook turns the key
+   * cache on (`setCacheKeys`).
+   */
+  setResolveConversationKeys(resolveConversationKeys: ResolveConversationKeys | null): void;
+
+  /**
+   * Recover from a send problem (`conversationKeyOutOfDate` or
+   * `recipientKeyChanged`), invoking `resolveConversationKeys` /
+   * `resolvePublicKeys` when explicit keys are not supplied.
+   */
+  recoverSendAsync(params: RecoverSendParams): Promise<SendRecovery>;
+
+  /**
+   * `encryptMessage`, fetching missing participant public keys (in connected-app
+   * mode) and conversation keys through the hooks.
+   */
+  encryptMessageAsync(params: EncryptMessageParams): Promise<SendPayload>;
+
+  /**
+   * `encryptForward`, fetching missing participant public keys (in connected-app
+   * mode) and conversation keys through the hooks.
+   */
+  encryptForwardAsync(params: EncryptForwardParams): Promise<SendPayload>;
+
+  /**
+   * `encryptReply`, fetching missing participant public keys (in connected-app
+   * mode) and conversation keys through the hooks.
+   */
+  encryptReplyAsync(params: EncryptReplyParams): Promise<SendPayload>;
+
+  /**
+   * `encryptAddReaction`, fetching missing participant public keys (in
+   * connected-app mode) and conversation keys through the hooks.
+   */
+  encryptAddReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptRemoveReaction`, fetching missing participant public keys (in
+   * connected-app mode) and conversation keys through the hooks.
+   */
+  encryptRemoveReactionAsync(params: EncryptReactionParams): Promise<SendPayload>;
+
+  /**
+   * `encryptEdit`, fetching missing participant public keys (in connected-app
+   * mode) and conversation keys through the hooks.
+   */
+  encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
+
+  /**
+   * `prepareMarkConversationRead`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMarkConversationReadAsync(params: MarkConversationReadParams): Promise<PreparedAction>;
+
+  /**
+   * `encryptFile`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  encryptFileAsync(params: EncryptFileParams): Promise<Uint8Array>;
+
+  /**
+   * `fileEncryptor`, fetching the message's conversation key through
+   * `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
+
+  /**
+   * `prepareGroupTitleChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  prepareGroupTitleChangeAsync(
+    params: GroupTitleChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupDescriptionChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   */
+  prepareGroupDescriptionChangeAsync(
+    params: GroupDescriptionChangeParams,
+  ): Promise<PreparedGroupMetadataChange>;
+
+  /**
+   * `prepareGroupAvatarChange`, fetching the group's latest conversation key
+   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted.
+   */
+  prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
+
+  addConversationKeys(records: ConversationKeyRecord[]): void;
+  recoverSend(params: RecoverSendParams): SendRecovery;
 
   /**
    * The users whose public keys a decryptEvents result was missing: the

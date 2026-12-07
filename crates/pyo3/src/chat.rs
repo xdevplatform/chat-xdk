@@ -112,9 +112,15 @@ impl Chat {
         self.inner.has_identity_key()
     }
 
-    /// When enabled — the default — `decrypt_event` raises for any signed
-    /// event whose signature cannot be verified (invalid, missing, or no
-    /// matching signing key) instead of returning it with `verified: false`.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event whose signature cannot be verified (invalid,
+    /// missing, or no matching signing key). Unencrypted messages (no
+    /// ``conversation_key_version``) are returned with ``verified: False``
+    /// when the conversation is not known to be encrypted or when they predate
+    /// when the conversation became encrypted. Messages sent unencrypted after
+    /// a conversation became encrypted are rejected by default; call
+    /// ``set_reject_unverified(False)`` to read them, which turns off
+    /// signature verification for all events.
     pub(crate) fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }
@@ -131,12 +137,12 @@ impl Chat {
         py: Python<'_>,
         params: PyRef<'_, SetIdentityParams>,
     ) -> PyResult<()> {
-        self.inner
-            .set_identity(&chat_xdk_core::SetIdentityParams::new(
-                params.user_id.as_str(),
-                params.signing_key_version.as_str(),
-            ))
-            .map_err(to_py_err)?;
+        let mut core_params = chat_xdk_core::SetIdentityParams::new(
+            params.user_id.as_str(),
+            params.signing_key_version.as_str(),
+        );
+        core_params.client_app_id = params.client_app_id.clone();
+        self.inner.set_identity(&core_params).map_err(to_py_err)?;
         start_feature_read(py, &self.inner);
         Ok(())
     }
@@ -251,6 +257,99 @@ impl Chat {
         Ok(self.inner.missing_public_keys_among(&missing))
     }
 
+    /// Verify and store conversation key records.
+    pub(crate) fn add_conversation_keys(&self, py: Python<'_>, records: Py<PyAny>) -> PyResult<()> {
+        let parsed = if records.is_none(py) {
+            Vec::new()
+        } else {
+            let val: serde_json::Value = json_field(py, &records, "records")?;
+            bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?
+        };
+        py.detach(|| self.inner.add_conversation_keys(&parsed))
+            .map_err(to_py_err)
+    }
+
+    #[pyo3(name = "_needs_conversation_key", signature = (conversation_id, sender_id=None))]
+    pub(crate) fn needs_conversation_key(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+    ) -> Option<String> {
+        self.inner
+            .needs_conversation_key(conversation_id, sender_id)
+    }
+
+    #[pyo3(name = "_needs_conversation_key_for_event")]
+    pub(crate) fn needs_conversation_key_for_event(&self, event_b64: &str) -> Option<String> {
+        self.inner.needs_conversation_key_for_event(event_b64)
+    }
+
+    #[pyo3(name = "_missing_conversation_keys_in_events")]
+    pub(crate) fn missing_conversation_keys_in_events(
+        &self,
+        events: Vec<String>,
+    ) -> HashMap<String, Vec<String>> {
+        let refs: Vec<&str> = events.iter().map(String::as_str).collect();
+        self.inner
+            .missing_conversation_keys_in_events(&refs)
+            .into_iter()
+            .collect()
+    }
+
+    #[pyo3(name = "_missing_public_keys_for_conversation_key_records")]
+    pub(crate) fn missing_public_keys_for_conversation_key_records(
+        &self,
+        py: Python<'_>,
+        records: Py<PyAny>,
+    ) -> PyResult<Vec<String>> {
+        if records.is_none(py) {
+            return Ok(Vec::new());
+        }
+        let val: serde_json::Value = json_field(py, &records, "records")?;
+        let parsed = bindings::parse_conversation_key_records_value(val).map_err(to_py_err)?;
+        Ok(self
+            .inner
+            .missing_public_keys_for_conversation_key_records(&parsed))
+    }
+
+    #[pyo3(name = "_send_recovery_fetch_plan")]
+    pub(crate) fn send_recovery_fetch_plan(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let core_params = params.to_core(py)?;
+        let plan = self
+            .inner
+            .send_recovery_fetch_plan(&core_params)
+            .map_err(to_py_err)?;
+        let out = pyo3::types::PyDict::new(py);
+        let problem_name = match plan.problem {
+            chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversation_key_out_of_date",
+            chat_xdk_core::SendProblem::RecipientKeyChanged => "recipient_key_changed",
+            _ => "unknown",
+        };
+        out.set_item("problem", problem_name)?;
+        out.set_item("conversation_id", plan.conversation_id)?;
+        out.set_item("fetch_conversation_keys", plan.fetch_conversation_keys)?;
+        out.set_item("fetch_public_keys", plan.fetch_public_keys)?;
+        Ok(out.into())
+    }
+
+    /// Recover from a send problem (``SendProblem.CONVERSATION_KEY_OUT_OF_DATE``
+    /// or ``SendProblem.RECIPIENT_KEY_CHANGED``).
+    pub(crate) fn recover_send(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, RecoverSendParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let core_params = params.to_core(py)?;
+        let result = py
+            .detach(|| self.inner.recover_send(&core_params))
+            .map_err(to_py_err)?;
+        send_recovery_to_pydict(py, result)
+    }
+
     /// The users whose public keys the prepare call ``call`` would be
     /// missing with ``params``: the members it encrypts its key to who have
     /// no stored public key. Empty when ``params`` passes ``public_keys``.
@@ -258,6 +357,18 @@ impl Chat {
     /// The prepare methods of ``chat_xdk.Chat`` call this before they run
     /// the hook ``set_resolve_public_keys`` set. ``call`` is the prepare
     /// method's name without ``prepare_``.
+    #[pyo3(name = "_missing_public_keys_for_send")]
+    #[pyo3(signature = (conversation_id=None, target_event=None, sender_id=None))]
+    pub(crate) fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        self.inner
+            .missing_public_keys_for_send(conversation_id, target_event, sender_id)
+    }
+
     #[pyo3(name = "_missing_public_keys_for")]
     pub(crate) fn missing_public_keys_for(
         &self,
@@ -573,7 +684,14 @@ impl Chat {
     ///         the version the event carries. Under the default
     ///         reject-unverified policy no usable signing key makes every
     ///         signed event raise; only after ``set_reject_unverified(False)``
-    ///         are such events returned with ``verified: False``.
+    ///         are such events returned with ``verified: False``. Unencrypted
+    ///         messages (``conversation_key_version: None``) are returned with
+    ///         ``verified: False`` when the conversation is not known to be
+    ///         encrypted or when they predate when the conversation became
+    ///         encrypted; messages sent unencrypted after a conversation
+    ///         became encrypted raise ``VerificationError`` (call
+    ///         ``set_reject_unverified(False)`` to read them, which turns off
+    ///         signature verification for all events).
     ///
     /// Returns:
     ///     A dictionary representing the decrypted event.
@@ -618,7 +736,7 @@ impl Chat {
             .inner
             .encrypt_message(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a forward of an existing message for the X API.
@@ -642,7 +760,7 @@ impl Chat {
             .inner
             .encrypt_forward(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reply message for the X API.
@@ -666,7 +784,7 @@ impl Chat {
             .inner
             .encrypt_reply(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reaction-add for the X API.
@@ -681,13 +799,14 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_add_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_add_reaction(&params.to_core())
+            .encrypt_add_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reaction-remove for the X API.
@@ -702,13 +821,14 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_remove_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_remove_reaction(&params.to_core())
+            .encrypt_remove_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a message edit for the X API.
@@ -730,7 +850,7 @@ impl Chat {
             .inner
             .encrypt_edit(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Decrypt an encrypted conversation key (ECIES).
@@ -1088,7 +1208,7 @@ impl Chat {
     ) -> PyResult<Py<PyAny>> {
         let prepared = self
             .inner
-            .prepare_mark_conversation_read(&params.to_core())
+            .prepare_mark_conversation_read(&params.to_core(py)?)
             .map_err(to_py_err)?;
         prepared_action_to_pydict(py, &prepared)
     }
@@ -1481,7 +1601,7 @@ impl Chat {
 
 /// A `ConversationKeyResult` as the dict `extract_conversation_keys` returns
 /// and `decrypt_events` returns as `conversation_keys`.
-fn conversation_keys_dict(
+pub(crate) fn conversation_keys_dict(
     py: Python<'_>,
     result: chat_xdk_core::ConversationKeyResult,
 ) -> PyResult<Bound<'_, pyo3::types::PyDict>> {

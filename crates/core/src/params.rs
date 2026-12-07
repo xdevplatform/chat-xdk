@@ -41,8 +41,8 @@ use zeroize::Zeroize;
 
 use crate::crypto::keys::XChatConversationKey;
 use crate::types::{
-    AttachmentDescriptor, CallToAction, EntityDescriptor, PublicKeyInput, QuickReply,
-    ScreenCaptureChange, SigningKeyEntry,
+    AttachmentDescriptor, CallToAction, ConversationKeyRecord, EntityDescriptor, PublicKeyInput,
+    PublicKeyRecord, QuickReply, ScreenCaptureChange, SendProblem, SigningKeyEntry,
 };
 
 /// Convert an override string into storage form: an empty string means
@@ -56,20 +56,31 @@ fn non_empty(s: impl Into<String>) -> Option<String> {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SetIdentityParams {
-    /// Your user id: the sender of everything this chat signs.
+    /// Your user id (or the app owner's user id in connected-app mode).
     pub user_id: String,
     /// The `public_key_version` the X API returned when your keys were
     /// registered.
     pub signing_key_version: String,
+    /// Client application ID. When set, turns on connected-app mode for this
+    /// session: sends and read receipts sign with the app owner's key on behalf
+    /// of the participant whose `connected_apps` authorizes this app.
+    pub client_app_id: Option<String>,
 }
 
 impl SetIdentityParams {
-    /// Create params with both fields.
+    /// Create params with `user_id` and `signing_key_version`.
     pub fn new(user_id: impl Into<String>, signing_key_version: impl Into<String>) -> Self {
         Self {
             user_id: user_id.into(),
             signing_key_version: signing_key_version.into(),
+            client_app_id: None,
         }
+    }
+
+    /// Enable connected-app mode for this session using `client_app_id`.
+    pub fn with_client_app_id(mut self, client_app_id: impl Into<String>) -> Self {
+        self.client_app_id = non_empty(client_app_id);
+        self
     }
 }
 
@@ -245,6 +256,13 @@ impl EncryptMessageParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 impl Drop for EncryptMessageParams {
@@ -404,6 +422,13 @@ impl EncryptForwardParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -689,6 +714,13 @@ impl EncryptReplyParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 impl Drop for EncryptReplyParams {
@@ -838,6 +870,13 @@ impl EncryptReactionParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -991,6 +1030,13 @@ impl EncryptEditParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 impl Drop for EncryptEditParams {
@@ -1126,6 +1172,13 @@ impl MarkConversationReadParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required in connected-app mode when both
+    /// participants authorize this app).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1981,8 +2034,9 @@ impl GroupInviteDisableParams {
 
 /// Parameters for [`crate::ChatCore::prepare_group_join_request`].
 ///
-/// `requesting_user_id` defaults to the sender when unset or empty. The
-/// invite token a request carries is not part of the signature.
+/// `requesting_user_id` defaults to the sender when unset or empty. Pass the
+/// group's invite `token` so `request_body` is ready to POST directly; the
+/// token is not part of the signature.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct GroupJoinRequestParams {
@@ -1990,6 +2044,9 @@ pub struct GroupJoinRequestParams {
     pub conversation_id: String,
     /// User ID asking to join. The sender when unset.
     pub requesting_user_id: Option<String>,
+    /// Optional 10-character invite token from the group's invite link.
+    /// Included in `request_body` when set so the body can be POSTed as is.
+    pub token: Option<String>,
     /// User ID of the sender signing the request; resolves from the session
     /// identity when unset.
     pub sender_id: Option<String>,
@@ -2004,6 +2061,7 @@ impl GroupJoinRequestParams {
         Self {
             conversation_id: conversation_id.into(),
             requesting_user_id: None,
+            token: None,
             sender_id: None,
             signing_key_version: None,
         }
@@ -2012,6 +2070,12 @@ impl GroupJoinRequestParams {
     /// Set the user asking to join.
     pub fn with_requesting_user_id(mut self, requesting_user_id: impl Into<String>) -> Self {
         self.requesting_user_id = non_empty(requesting_user_id);
+        self
+    }
+
+    /// Set the group invite token to include in `request_body`.
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = non_empty(token);
         self
     }
 
@@ -2645,6 +2709,78 @@ impl std::fmt::Debug for DecryptFileWithKeyParams {
             )
             .field("key", &"[REDACTED]")
             .finish()
+    }
+}
+
+/// Parameters for [`crate::ChatCore::recover_send`] and
+/// [`crate::ChatCore::recover_send_with_version`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RecoverSendParams {
+    /// Conversation id (`A:B`, `A-B`, bare recipient id, or `g…`).
+    pub conversation_id: String,
+    /// Send problem to recover from.
+    pub problem: SendProblem,
+    /// Group member ids, used when recovering from [`SendProblem::RecipientKeyChanged`]
+    /// in a group conversation (optional for one-to-one conversations, where the
+    /// two participants are derived from `conversation_id`).
+    pub member_ids: Option<Vec<String>>,
+    /// Conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
+    /// When unset, the SDK fetches the latest key through the
+    /// `resolve_conversation_keys` hook.
+    pub conversation_keys: Option<Vec<ConversationKeyRecord>>,
+    /// Public key records keyed by user id for [`SendProblem::RecipientKeyChanged`].
+    /// When unset, the SDK forces a fresh fetch through the `resolve_public_keys` hook.
+    pub public_keys: Option<HashMap<String, Vec<PublicKeyRecord>>>,
+    /// Optional sender user id override (defaults to session identity).
+    pub sender_id: Option<String>,
+    /// Optional signing key version override (defaults to session identity).
+    pub signing_key_version: Option<String>,
+}
+
+impl RecoverSendParams {
+    /// Create params for recovering from `problem` on `conversation_id`.
+    pub fn new(conversation_id: impl Into<String>, problem: SendProblem) -> Self {
+        Self {
+            conversation_id: conversation_id.into(),
+            problem,
+            member_ids: None,
+            conversation_keys: None,
+            public_keys: None,
+            sender_id: None,
+            signing_key_version: None,
+        }
+    }
+
+    /// Set the group member ids for [`SendProblem::RecipientKeyChanged`].
+    pub fn with_member_ids(mut self, member_ids: Vec<String>) -> Self {
+        if !member_ids.is_empty() {
+            self.member_ids = Some(member_ids);
+        }
+        self
+    }
+
+    /// Supply conversation key records for [`SendProblem::ConversationKeyOutOfDate`].
+    pub fn with_conversation_keys(mut self, records: Vec<ConversationKeyRecord>) -> Self {
+        self.conversation_keys = Some(records);
+        self
+    }
+
+    /// Supply refreshed public keys for [`SendProblem::RecipientKeyChanged`].
+    pub fn with_public_keys(mut self, records: HashMap<String, Vec<PublicKeyRecord>>) -> Self {
+        self.public_keys = Some(records);
+        self
+    }
+
+    /// Override the sender user id and signing key version.
+    pub fn with_identity(
+        mut self,
+        sender_id: impl Into<String>,
+        signing_key_version: impl Into<String>,
+    ) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self.signing_key_version = non_empty(signing_key_version);
+        self
     }
 }
 

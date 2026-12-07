@@ -196,14 +196,8 @@ namespace ChatBot.Net472
                     var payload = chat.EncryptMessage(new EncryptMessageParams(canonicalConvId!, text));
                     await PostJsonAsync(
                         http,
-                        $"{baseUrl}/2/chat/conversations/{Uri.EscapeDataString(canonicalConvId!.Replace(':', '-'))}/messages",
-                        new Dictionary<string, string>
-                        {
-                            ["message_id"] = payload.MessageId,
-                            ["encoded_message_create_event"] = payload.EncodedMessageCreateEvent,
-                            ["encoded_message_event_signature"] = payload.EncodedMessageEventSignature,
-                            ["xdk_version"] = payload.XdkVersion,
-                        });
+                        $"{baseUrl}/2/chat/conversations/{Uri.EscapeDataString(payload.RestConversationId)}/messages",
+                        payload.RequestBody);
                     Console.WriteLine($"Sent encrypted message id={payload.MessageId} (sig v{payload.SignatureInfo.SignatureVersion})");
 
                     // 3. Read back and decrypt the latest page to confirm end-to-end round-trip

@@ -14,8 +14,18 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 | JavaScript / WASM, servers that keep their keys | `@xdevplatform/chat-xdk-server` | wasm-bindgen | [crates/wasm/js-server/README.md](crates/wasm/js-server/README.md) |
 | Go | `github.com/xdevplatform/chat-xdk/go/chatxdk` | cgo | [go/chatxdk/README.md](go/chatxdk/README.md) |
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
-| JVM | `com.x.chatxdk` | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
+| JVM | `com.x:chatxdk` (`https://maven.x.com` for `0.8.0+`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
 | Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
+
+### Installing JVM (`com.x:chatxdk` `0.8.0+`)
+
+Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
+
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.0")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.0'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.0</version></dependency>`
+
+Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
 ## Examples
 
@@ -37,16 +47,23 @@ Every binding follows the same shape (names are camelCase in JS, snake_case in
 Python/Rust, PascalCase in .NET/Go):
 
 1. **Load keys** — import a private-key blob, or recover from Juicebox (below).
-2. **Set identity** — `setIdentity({ userId, signingKeyVersion })` once per
-   instance, where `signingKeyVersion` is the `public_key_version` returned
-   when your keys were registered; every signed action defaults its sender and
-   signing-key version to these values. Optionally `setCacheKeys(true)` and
+2. **Set identity** — `setIdentity({ userId, signingKeyVersion, clientAppId? })`
+   once per instance, where `signingKeyVersion` is the `public_key_version`
+   returned when your keys were registered; every signed action defaults its
+   sender and signing-key version to these values (passing `clientAppId` turns
+   on connected-app mode for 1:1 sends and read receipts — see
+   [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
    later without replacing the set. Or set a `resolvePublicKeys` hook that
    fetches `GET /2/users/{id}/public_keys`: the SDK then fetches the public
-   keys a call lacks itself, and the key cache is on (see
-   [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
+   keys a call lacks itself (including any connected apps), and the key cache
+   is on (see [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
+   Sender-only apps can also set a `resolveConversationKeys` hook backed by
+   `GET /2/chat/conversations/:id/keys` (or feed records directly via
+   `addConversationKeys`) so cold-cache sends and `decryptEvents` fetch
+   missing conversation keys automatically (see
+   [Conversation keys and send recovery](docs/API.md#conversation-keys-get-2chatconversationsidkeys-and-send-recovery)).
 3. **Initial load** — `decryptEvents({events})`: batch-decrypts a backlog,
    extracting conversation keys from `KeyChange` events and matching signing
    keys by user automatically. With a hook set, it fetches the public keys the
@@ -68,8 +85,11 @@ Python/Rust, PascalCase in .NET/Go):
    cache on, `conversationKeys` can be left out, and a key change that
    verifies here is cached as one in a batch is.
 5. **Reply** — `encryptMessage({conversationId, text})` or
-   `encryptReply({conversationId, text, replyToEvent})` → POST the result to
-   the X Chat API.
+   `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
+   directly to `/2/chat/conversations/${restConversationId}/messages` (every
+   send and prepare result returns `requestBody` and `restConversationId`). If a send is rejected with `ConversationKeyOutOfDate` or
+   `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
+   `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — a message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's

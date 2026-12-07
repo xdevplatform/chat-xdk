@@ -172,6 +172,29 @@ public final class XChatClient {
     // -- Conversation / key management ---------------------------------------
 
     /**
+     * GET conversation keys ({@code GET /2/chat/conversations/{id}/keys}).
+     *
+     * <p>{@code conversationId} goes straight into the URL path because the
+     * SDK's {@code setResolveConversationKeys} resolver already passes the REST
+     * id ({@code A-B} for 1:1, {@code g…} for groups) with no {@code :} → {@code -}
+     * conversion needed.
+     */
+    public List<com.x.chatxdk.Types.ConversationKeyRecord> getConversationKeys(
+            String conversationId, List<String> keyVersions) throws Exception {
+        String qs = (keyVersions != null && !keyVersions.isEmpty())
+                ? "?key_versions=" + enc(String.join(",", keyVersions))
+                : "";
+        JsonNode data = get("/2/chat/conversations/" + enc(conversationId) + "/keys" + qs).path("data");
+        List<com.x.chatxdk.Types.ConversationKeyRecord> records = new ArrayList<>();
+        if (data.isArray()) {
+            for (JsonNode item : data) {
+                records.add(mapper.treeToValue(item, com.x.chatxdk.Types.ConversationKeyRecord.class));
+            }
+        }
+        return records;
+    }
+
+    /**
      * POST a prepared conversation-key change (initialize or rotate).
      *
      * <p>{@code body} is the request shape built by {@link ChatCore#prepToRequest}.
@@ -296,16 +319,10 @@ public final class XChatClient {
     // -- Sending --------------------------------------------------------------
 
     /**
-     * POST an encrypted message produced by {@link ChatCore#encryptReply}.
-     * Only the send fields go out; {@code eventB64} stays local.
+     * POST an encrypted message's {@code requestBody} verbatim; {@code eventB64} stays local.
      */
     public void sendMessage(String conversationId, ChatCore.SendBody body) throws Exception {
-        var payload = mapper.createObjectNode();
-        payload.put("message_id", body.messageId());
-        payload.put("encoded_message_create_event", body.encodedMessageCreateEvent());
-        payload.put("encoded_message_event_signature", body.encodedMessageEventSignature());
-        payload.put("xdk_version", body.xdkVersion());
-        post("/2/chat/conversations/" + enc(conversationId.replace(":", "-")) + "/messages", payload);
+        post("/2/chat/conversations/" + enc(conversationId.replace(":", "-")) + "/messages", body.requestBody());
     }
 
     private static String enc(String s) {

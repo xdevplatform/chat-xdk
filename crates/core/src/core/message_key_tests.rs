@@ -184,8 +184,8 @@ fn payment_receipt_attachments_are_not_surfaced() {
 
 // Reply previews.
 
-const AUTHOR: &str = "1001";
-const REPLIER: &str = "1002";
+const AUTHOR: &str = "1491585161162473473";
+const REPLIER: &str = "2";
 
 struct ReplyFixture {
     author: Party,

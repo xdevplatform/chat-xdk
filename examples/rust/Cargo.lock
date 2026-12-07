@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "chat-xdk-core"
-version = "0.7.6"
+version = "0.7.13"
 dependencies = [
  "aes-gcm",
  "base64",

@@ -15,7 +15,7 @@ use crate::thrift::product::{
 };
 use crate::utils::encrypted_file_size;
 
-const AUTHOR: &str = "1001";
+const AUTHOR: &str = "1491585161162473473";
 const KEY_VERSION: &str = "7";
 
 /// A party whose session identity is its own user id, sending v1.
@@ -416,7 +416,7 @@ fn a_message_with_files_takes_the_id_its_files_derive() {
         (
             "another sender",
             send(
-                message_params("two photos", &ckey).with_identity("1002", SIGNING_KEY_VERSION),
+                message_params("two photos", &ckey).with_identity("2", SIGNING_KEY_VERSION),
                 &["photo-a", "photo-b"],
             ),
         ),
@@ -998,7 +998,7 @@ fn a_send_takes_its_identity_from_the_params_then_the_session() {
 
     let author = author();
     let as_other = SigningKeyEntry::new(
-        "1002",
+        "2",
         "2",
         &author.entry.public_key,
         &author.entry.identity_public_key,
@@ -1011,7 +1011,7 @@ fn a_send_takes_its_identity_from_the_params_then_the_session() {
             &anonymous.entry,
         ),
         (&author, None, &author.entry),
-        (&author, Some(("1002", "2")), &as_other),
+        (&author, Some(("2", "2")), &as_other),
     ];
     for (party, identity, signing_key) in cases {
         for params in sends("identity") {

@@ -14,12 +14,19 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- Stamped by scripts/version.sh in lockstep with the binding, so the
          example always resolves the jar that `mvn install` just produced. -->
-    <chatxdk.version>0.7.12</chatxdk.version>
+    <chatxdk.version>0.8.0</chatxdk.version>
   </properties>
 
+  <repositories>
+    <repository>
+      <id>x-maven</id>
+      <url>https://maven.x.com</url>
+    </repository>
+  </repositories>
+
   <dependencies>
-    <!-- The chat-xdk JVM binding, available after
-         `cd ../../crates/jvm/java/chatxdk && mvn install`. -->
+    <!-- Published 0.8.0+ artifacts resolve from https://maven.x.com; for local
+         source builds, run `cd ../../crates/jvm/java/chatxdk && mvn install`. -->
     <dependency>
       <groupId>com.x</groupId>
       <artifactId>chatxdk</artifactId>

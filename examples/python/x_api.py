@@ -143,6 +143,25 @@ class XChatClient:
 
     # -- Conversation / key management ---------------------------------------
 
+    def get_conversation_keys(
+        self, conversation_id: str, key_versions: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """GET ``/2/chat/conversations/{id}/keys``.
+
+        ``conversation_id`` goes straight into the URL path because the SDK's
+        ``resolve_conversation_keys`` hook already supplies the REST id
+        (``A-B`` for 1:1, ``g…`` for groups) with no ``:`` → ``-`` conversion.
+        """
+        qs = f"?key_versions={','.join(key_versions)}" if key_versions else ""
+        req = urllib.request.Request(
+            f"{BASE_URL}/2/chat/conversations/{conversation_id}/keys{qs}",
+            headers={"Authorization": f"Bearer {self._token}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read().decode() or "{}")
+            return list(body.get("data") or [])
+
     def add_conversation_keys(self, conversation_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST a prepared conversation-key change (initialize or rotate).
 
@@ -256,19 +275,12 @@ class XChatClient:
 
     # -- Sending ------------------------------------------------------------
 
-    SEND_FIELDS = (
-        "message_id",
-        "encoded_message_create_event",
-        "encoded_message_event_signature",
-        "xdk_version",
-    )
+    def send_message(self, conversation_id: str, body: dict[str, Any]) -> Any:
+        """POST an encrypted message's ``request_body`` produced by ``ChatCore``.
 
-    def send_message(self, conversation_id: str, body: dict[str, str]) -> Any:
-        """POST an encrypted message produced by ``ChatCore.encrypt_reply``.
-
-        Only the send fields go out; ``event_b64`` stays local. For a 1:1
-        conversation, ``conversation_id`` is the recipient's user ID; the
-        server constructs the canonical conversation ID.
+        For a 1:1 conversation, ``conversation_id`` is the REST id (``A-B``)
+        or the recipient's user ID.
         """
-        request = SendMessageRequest.model_validate({k: body[k] for k in self.SEND_FIELDS})
+        payload = body["request_body"] if "request_body" in body else body
+        request = SendMessageRequest.model_validate(payload)
         return self.client.chat.send_message(conversation_id.replace(":", "-"), request)

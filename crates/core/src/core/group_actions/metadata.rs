@@ -72,7 +72,7 @@ impl ChatCore {
         let avatar_url = require_text("new_avatar_url", &params.new_avatar_url)?;
         let key_version = match params.conversation_key_version.as_str() {
             "" => self
-                .newest_cached_key(&ctx.conversation_id)
+                .resolve_or_fetch_newest_key(&ctx.conversation_id)
                 .ok_or_else(|| {
                     SdkError::InvalidState(format!(
                         "conversation_key_version is not set and no conversation key is \
@@ -91,10 +91,16 @@ impl ChatCore {
             &ctx,
             group_detail(GroupChange::GroupAvatarChange(GroupAvatarUrlChange {
                 custom_avatar_url: Some(avatar_url.to_string()),
-                conversation_key_version: Some(key_version),
+                conversation_key_version: Some(key_version.clone()),
             })),
         )?;
-        Ok(one_action(signature))
+        let request_body = serde_json::json!({
+            "modified_fields": ["group_avatar_url"],
+            "conversation_key_version": &key_version,
+            "group_avatar_url": avatar_url,
+            "action_signatures": [&signature],
+        });
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 
     /// Encrypt a new group description under the conversation key and sign
@@ -138,10 +144,30 @@ impl ChatCore {
         crate::pipeline::validate_key_version("conversation_key_version", &key_version)?;
         let (encrypted_value, signature) =
             sign_metadata(&ctx, field, value, &key, &key_version, false)?;
+        let action_signatures = vec![signature];
+        let rest_conversation_id =
+            crate::core::conversation_key_store::rest_conversation_id(&ctx.conversation_id);
+        let field_name = match field {
+            GroupMetadata::Title => "group_name",
+            GroupMetadata::Description => "group_description",
+        };
+        let mut body = serde_json::Map::new();
+        body.insert("modified_fields".into(), serde_json::json!([field_name]));
+        body.insert(
+            "conversation_key_version".into(),
+            serde_json::json!(&key_version),
+        );
+        body.insert(field_name.into(), serde_json::json!(&encrypted_value));
+        body.insert(
+            "action_signatures".into(),
+            serde_json::json!(&action_signatures),
+        );
         Ok(PreparedGroupMetadataChange {
             encrypted_value,
             conversation_key_version: key_version,
-            action_signatures: vec![signature],
+            action_signatures,
+            rest_conversation_id,
+            request_body: serde_json::Value::Object(body),
         })
     }
 }

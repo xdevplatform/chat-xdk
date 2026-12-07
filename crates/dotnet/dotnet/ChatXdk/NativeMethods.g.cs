@@ -158,18 +158,24 @@ namespace ChatXdk
         /// <summary>
         ///  Enable (non-zero) or disable (0) rejection of unverified events.
         ///
-        ///  When enabled — the default — `chat_xdk_decrypt_event` returns an error for
-        ///  any signed event whose signature cannot be verified (invalid, missing, or
-        ///  no matching signing key) instead of returning it with `verified: false`.
+        ///  When enabled — the default — `chat_xdk_decrypt_event` and
+        ///  `chat_xdk_decrypt_events` reject any signed event whose signature cannot
+        ///  be verified (invalid, missing, or no matching signing key). Unencrypted
+        ///  messages (no `conversation_key_version`) are returned with
+        ///  `verified: false` when the conversation is not known to be encrypted or
+        ///  when they predate the conversation's encryption start. Messages sent
+        ///  unencrypted after a conversation became encrypted are rejected by default;
+        ///  disable this check with `0` to read them, which turns off signature
+        ///  verification for all events.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_set_reject_unverified", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_set_reject_unverified(ChatHandle* handle, int reject);
 
         /// <summary>
         ///  Set the session identity from a params JSON document:
-        ///  `{"user_id": "...", "signing_key_version": "..."}`. They become the
-        ///  defaults wherever a params document omits `sender_id` /
-        ///  `signing_key_version`.
+        ///  `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
+        ///  `client_app_id` is optional; when set, turns on connected-app mode for 1:1
+        ///  sends and read receipts.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_set_identity", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_set_identity(ChatHandle* handle, byte* params_json);
@@ -337,6 +343,33 @@ namespace ChatXdk
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_missing_public_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_missing_public_keys(ChatHandle* handle, byte* missing_signing_keys_json);
+
+        /// <summary>
+        ///  Verify and store conversation key records.
+        ///
+        ///  `records_json` may be a JSON array of conversation key records, or empty /
+        ///  `null`. Returns `ok_void()` on success or an error if any record fails
+        ///  validation, decryption, or signature verification.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_add_conversation_keys", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_add_conversation_keys(ChatHandle* handle, byte* records_json);
+
+        /// <summary>
+        ///  Plan a conversation-key or signer-public-key fetch for bindings driving
+        ///  `resolve_conversation_keys` / `resolve_public_keys` hooks.
+        ///
+        ///  `request_json` is a tagged object (`for_send`, `for_event`, `for_events`,
+        ///  `for_records`, or `for_recovery`).
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_conversation_key_fetch_plan", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_conversation_key_fetch_plan(ChatHandle* handle, byte* request_json);
+
+        /// <summary>
+        ///  Recover from a send problem (`conversation_key_out_of_date` or
+        ///  `recipient_key_changed`). Returns `SendRecovery` JSON in `data`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_recover_send", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_recover_send(ChatHandle* handle, byte* params_json);
 
         /// <summary>
         ///  Lock the SDK, clearing keys from memory.
@@ -589,7 +622,13 @@ namespace ChatXdk
         ///  `chat_xdk_decrypt_events`). With no signing keys passed or stored, signed
         ///  events fail decryption under the default reject-unverified policy
         ///  (disable it via `chat_xdk_set_reject_unverified` to have them returned
-        ///  with `verified: false` instead). A member removal's title and
+        ///  with `verified: false` instead). Unencrypted messages (no
+        ///  `conversation_key_version`) are returned with `verified: false` when the
+        ///  conversation is not known to be encrypted or when they predate when the
+        ///  conversation became encrypted; messages sent unencrypted after a
+        ///  conversation became encrypted fail with a `verification` error (disable
+        ///  rejection via `chat_xdk_set_reject_unverified` to read them, which turns
+        ///  off signature verification for all events). A member removal's title and
         ///  description, re-encrypted under the new key, aren't changes: they fail
         ///  with an `invalid_input` error under either policy.
         ///

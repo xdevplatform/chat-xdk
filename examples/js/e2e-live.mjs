@@ -196,7 +196,7 @@ const body = core.encryptReply({
 await api.sendMessage(canonicalConv, body);
 console.log(`sent live encrypted message: ${JSON.stringify(marker)}`);
 
-const { event: one, b64: oneB64 } = await awaitDecrypted(api, core, conv, convKeys, body.message_id);
+const { event: one, b64: oneB64 } = await awaitDecrypted(api, core, conv, convKeys, body.requestBody.message_id);
 assert(messageText(one) === `@user ${marker}`, `round-trip text mismatch: ${JSON.stringify(one)}`);
 assert(one.verified === true, "own sent message failed signature verification");
 console.log("sent message decrypted + verified via the single-event path");
@@ -210,7 +210,7 @@ const add = core.encryptReaction({
   conversationKeyVersion: kv,
 });
 await api.sendMessage(canonicalConv, add);
-const { event: reaction } = await awaitDecrypted(api, core, conv, convKeys, add.message_id);
+const { event: reaction } = await awaitDecrypted(api, core, conv, convKeys, add.requestBody.message_id);
 assert(
   reaction.content?.contentType === "reaction" && reaction.content?.emoji === "\u{1f44d}",
   `expected a reaction event, got ${JSON.stringify(reaction.content)}`,
@@ -255,7 +255,7 @@ if (process.env.CHATXDK_E2E_MEDIA === "1") {
     ],
     ttlMsec: 24 * 60 * 60 * 1000,
   });
-  const ciphertext = core.encryptMedia(plaintext, mediaMsg.event_b64, key, kv, mediaHashKey);
+  const ciphertext = core.encryptMedia(plaintext, mediaMsg.eventB64, key, kv, mediaHashKey);
   await api.finishMediaUpload(canonicalConv, upload, ciphertext);
   console.log(`encrypted media uploaded: ${mediaHashKey} (${ciphertext.length} bytes)`);
   await api.sendMessage(canonicalConv, mediaMsg);
@@ -296,13 +296,7 @@ if (process.env.CHATXDK_E2E_GROUPS === "1") {
   });
   let members = [myId];
   try {
-    await api.createConversation({
-      conversationId: groupId,
-      groupMembers: members,
-      groupAdmins: [myId],
-      groupName: gPrep.encryptedTitle,
-      ...prepToRequest(gPrep),
-    });
+    await api.createConversation(prepToRequest(gPrep));
   } catch {
     // Some deployments reject single-member groups; fall back to creating
     // with both participants (skipping the member-add below).
@@ -313,13 +307,7 @@ if (process.env.CHATXDK_E2E_GROUPS === "1") {
       title: "chat-xdk e2e",
     });
     members = [myId, partnerId];
-    await api.createConversation({
-      conversationId: groupId,
-      groupMembers: members,
-      groupAdmins: [myId],
-      groupName: gPrep.encryptedTitle,
-      ...prepToRequest(gPrep),
-    });
+    await api.createConversation(prepToRequest(gPrep));
   }
   const gkv = gPrep.conversationKeyVersion;
   const gkey = gPrep.conversationKey;
@@ -332,8 +320,8 @@ if (process.env.CHATXDK_E2E_GROUPS === "1") {
     conversationKey: gkey,
     conversationKeyVersion: gkv,
   });
-  await api.sendMessage(groupId, gBody);
-  const { event: gOne } = await awaitDecrypted(api, core, groupId, { [gkv]: gkey }, gBody.message_id);
+  await api.sendMessage(groupId, gBody.requestBody);
+  const { event: gOne } = await awaitDecrypted(api, core, groupId, { [gkv]: gkey }, gBody.requestBody.message_id);
   assert(
     messageText(gOne) === gMarker && gOne.verified === true,
     `group message round-trip failed: ${JSON.stringify(gOne)}`,
@@ -347,10 +335,7 @@ if (process.env.CHATXDK_E2E_GROUPS === "1") {
       currentMemberIds: members,
       currentAdminIds: [myId],
     });
-    await api.addGroupMembers(groupId, {
-      userIds: [partnerId],
-      ...prepToRequest(mPrep),
-    });
+    await api.addGroupMembers(groupId, prepToRequest(mPrep));
     console.log(
       `group member add: ${partnerId} added (key rotated to ${mPrep.conversationKeyVersion})`,
     );
@@ -361,7 +346,7 @@ if (process.env.CHATXDK_E2E_GROUPS === "1") {
     userIds: [partnerId],
     remainingMemberIds: [myId],
   });
-  await api.removeGroupMembers(groupId, removalToRequest([partnerId], rPrep));
+  await api.removeGroupMembers(groupId, removalToRequest(rPrep));
   console.log(
     `group member remove: ${partnerId} removed (key rotated to ${rPrep.conversationKeyVersion})`,
   );

@@ -17,7 +17,7 @@ use std::os::raw::c_char;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 
-use chat_xdk_core::bindings::{self, FeatureSwitches};
+use chat_xdk_core::bindings::{self, ConversationKeyBindings, FeatureSwitches};
 use chat_xdk_core::crypto::keys::XChatConversationKey;
 use chat_xdk_core::error::{ErrorKind, SdkError};
 #[cfg(feature = "juicebox")]
@@ -34,7 +34,8 @@ use chat_xdk_core::{
     GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams, KeyChangeCall,
     MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
     MessageTtlRemoveParams, MissingSigningKey, PublicKeyInput, PublicKeyRecord, QuickReply,
-    ScreenCaptureChange, ScreenCaptureParams, SetIdentityParams, SigningKeyEntry,
+    RecoverSendParams, ScreenCaptureChange, ScreenCaptureParams, SendProblem, SetIdentityParams,
+    SigningKeyEntry,
 };
 
 /// The version of this C ABI: the functions and the shapes of their
@@ -566,9 +567,15 @@ pub extern "C" fn chat_xdk_has_identity_key(handle: *const ChatHandle) -> FfiRes
 
 /// Enable (non-zero) or disable (0) rejection of unverified events.
 ///
-/// When enabled — the default — `chat_xdk_decrypt_event` returns an error for
-/// any signed event whose signature cannot be verified (invalid, missing, or
-/// no matching signing key) instead of returning it with `verified: false`.
+/// When enabled — the default — `chat_xdk_decrypt_event` and
+/// `chat_xdk_decrypt_events` reject any signed event whose signature cannot
+/// be verified (invalid, missing, or no matching signing key). Unencrypted
+/// messages (no `conversation_key_version`) are returned with
+/// `verified: false` when the conversation is not known to be encrypted or
+/// when they predate the conversation's encryption start. Messages sent
+/// unencrypted after a conversation became encrypted are rejected by default;
+/// disable this check with `0` to read them, which turns off signature
+/// verification for all events.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_reject_unverified(
     handle: *const ChatHandle,
@@ -584,9 +591,9 @@ pub extern "C" fn chat_xdk_set_reject_unverified(
 }
 
 /// Set the session identity from a params JSON document:
-/// `{"user_id": "...", "signing_key_version": "..."}`. They become the
-/// defaults wherever a params document omits `sender_id` /
-/// `signing_key_version`.
+/// `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
+/// `client_app_id` is optional; when set, turns on connected-app mode for 1:1
+/// sends and read receipts.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_identity(
     handle: *const ChatHandle,
@@ -601,10 +608,9 @@ pub extern "C" fn chat_xdk_set_identity(
             Ok(p) => p,
             Err(e) => return e,
         };
-        match h
-            .inner
-            .set_identity(&SetIdentityParams::new(p.user_id, p.signing_key_version))
-        {
+        let mut params = SetIdentityParams::new(p.user_id, p.signing_key_version);
+        params.client_app_id = p.client_app_id;
+        match h.inner.set_identity(&params) {
             Ok(()) => ok_void(),
             Err(e) => err_from(e),
         }
@@ -911,6 +917,124 @@ pub extern "C" fn chat_xdk_missing_public_keys(
             };
         let missing = bindings::missing_signing_keys_in_order(missing);
         ok_user_ids(&h.inner.missing_public_keys_among(&missing))
+    })
+}
+
+/// Verify and store conversation key records.
+///
+/// `records_json` may be a JSON array of conversation key records, or empty /
+/// `null`. Returns `ok_void()` on success or an error if any record fails
+/// validation, decryption, or signature verification.
+#[no_mangle]
+pub extern "C" fn chat_xdk_add_conversation_keys(
+    handle: *const ChatHandle,
+    records_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let records = match bindings::parse_conversation_key_records(try_str!(records_json)) {
+            Ok(records) => records,
+            Err(e) => return err_from(e),
+        };
+        match h.inner.add_conversation_keys(&records) {
+            Ok(()) => ok_void(),
+            Err(e) => err_from(e),
+        }
+    })
+}
+
+/// Plan a conversation-key or signer-public-key fetch for bindings driving
+/// `resolve_conversation_keys` / `resolve_public_keys` hooks.
+///
+/// `request_json` is a tagged object (`for_send`, `for_event`, `for_events`,
+/// `for_records`, or `for_recovery`).
+#[no_mangle]
+pub extern "C" fn chat_xdk_conversation_key_fetch_plan(
+    handle: *const ChatHandle,
+    request_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let req: FfiConversationKeyFetchPlanRequest = match parse_params(try_str!(request_json)) {
+            Ok(req) => req,
+            Err(e) => return e,
+        };
+        let result_json = match req {
+            FfiConversationKeyFetchPlanRequest::ForSend {
+                conversation_id,
+                sender_id,
+            } => {
+                let sender = sender_id.as_deref().filter(|s| !s.is_empty());
+                serde_json::to_string(&h.inner.needs_conversation_key(&conversation_id, sender))
+            }
+            FfiConversationKeyFetchPlanRequest::ForEvent { event_b64 } => {
+                serde_json::to_string(&h.inner.needs_conversation_key_for_event(&event_b64))
+            }
+            FfiConversationKeyFetchPlanRequest::ForEvents { events } => {
+                let refs: Vec<&str> = events.iter().map(String::as_str).collect();
+                serde_json::to_string(&h.inner.missing_conversation_keys_in_events(&refs))
+            }
+            FfiConversationKeyFetchPlanRequest::ForRecords { records } => {
+                let parsed = match bindings::parse_conversation_key_records_value(records) {
+                    Ok(r) => r,
+                    Err(e) => return err_from(e),
+                };
+                serde_json::to_string(
+                    &h.inner
+                        .missing_public_keys_for_conversation_key_records(&parsed),
+                )
+            }
+            FfiConversationKeyFetchPlanRequest::ForRecovery { params } => {
+                let core_params = match params.into_core() {
+                    Ok(p) => p,
+                    Err(e) => return err_from(e),
+                };
+                match h.inner.send_recovery_fetch_plan(&core_params) {
+                    Ok(plan) => serde_json::to_string(&plan),
+                    Err(e) => return err_from(e),
+                }
+            }
+        };
+        match result_json {
+            Ok(json) => ok_data(&json),
+            Err(e) => internal_error(e),
+        }
+    })
+}
+
+/// Recover from a send problem (`conversation_key_out_of_date` or
+/// `recipient_key_changed`). Returns `SendRecovery` JSON in `data`.
+#[no_mangle]
+pub extern "C" fn chat_xdk_recover_send(
+    handle: *const ChatHandle,
+    params_json: *const c_char,
+) -> FfiResult {
+    catch_ffi(|| {
+        if handle.is_null() {
+            return err_result("Null handle");
+        }
+        let h = unsafe { &*handle };
+        let p: FfiRecoverSendParams = match parse_params(try_str!(params_json)) {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let params = match p.into_core() {
+            Ok(v) => v,
+            Err(e) => return err_from(e),
+        };
+        match h.inner.recover_send(&params) {
+            Ok(recovery) => match events::json_send_recovery(&recovery) {
+                Ok(json) => ok_data(&json),
+                Err(e) => internal_error(e),
+            },
+            Err(e) => err_from(e),
+        }
     })
 }
 

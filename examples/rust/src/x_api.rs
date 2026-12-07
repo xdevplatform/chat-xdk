@@ -51,6 +51,7 @@ mod http_impl {
     use std::io::Read;
 
     use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use chat_xdk_core::ConversationKeyRecord;
     use serde_json::Value;
 
     use super::*;
@@ -163,6 +164,34 @@ mod http_impl {
         }
 
         // -- Conversation / key management ---------------------------------
+
+        /// GET conversation keys (`GET /2/chat/conversations/{id}/keys`).
+        ///
+        /// `conversation_id` goes straight into the URL path because the SDK's
+        /// `set_resolve_conversation_keys` hook already passes the REST id
+        /// (`A-B` for 1:1, `g…` for groups) with no `:` → `-` conversion.
+        pub fn get_conversation_keys(
+            &self,
+            conversation_id: &str,
+            key_versions: &[String],
+        ) -> Result<Vec<ConversationKeyRecord>, String> {
+            let mut path = format!("/2/chat/conversations/{conversation_id}/keys");
+            if !key_versions.is_empty() {
+                path.push_str(&format!("?key_versions={}", key_versions.join(",")));
+            }
+            let v = self.get_json(&path)?;
+            let items = match &v["data"] {
+                Value::Array(a) => a.clone(),
+                _ => vec![],
+            };
+            items
+                .into_iter()
+                .map(|record| {
+                    serde_json::from_value::<ConversationKeyRecord>(record)
+                        .map_err(|e| e.to_string())
+                })
+                .collect()
+        }
 
         /// POST a prepared conversation-key change (initialize or rotate).
         ///
@@ -393,7 +422,7 @@ mod http_impl {
             Ok((items, key_events, next))
         }
 
-        /// Only the send fields go out; `event_b64` stays local.
+        /// POSTs `body.request_body` verbatim; `event_b64` stays local.
         fn send_message(
             &self,
             conversation_id: &str,
@@ -405,7 +434,7 @@ mod http_impl {
             );
             ureq::post(&format!("{}{}", self.base_url, path))
                 .set("Authorization", &self.auth())
-                .send_json(serde_json::to_value(body).map_err(|e| e.to_string())?)
+                .send_json(body.request_body.clone())
                 .map_err(|e| e.to_string())?;
             Ok(())
         }

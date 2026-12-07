@@ -116,6 +116,28 @@ public sealed class XChatClient
     // -- Conversation / key management ---------------------------------------
 
     /// <summary>
+    /// GET conversation keys (<c>GET /2/chat/conversations/{id}/keys</c>).
+    ///
+    /// <paramref name="conversationId"/> goes straight into the URL path because
+    /// the SDK's <c>ResolveConversationKeys</c> hook already supplies the REST id
+    /// (<c>A-B</c> for 1:1, <c>g…</c> for groups) with no <c>:</c> → <c>-</c>
+    /// conversion needed.
+    /// </summary>
+    public async Task<IReadOnlyList<ChatXdk.ConversationKeyRecord>> GetConversationKeysAsync(
+        string conversationId, IReadOnlyList<string>? keyVersions = null)
+    {
+        var qs = keyVersions is { Count: > 0 }
+            ? "?key_versions=" + Uri.EscapeDataString(string.Join(",", keyVersions))
+            : "";
+        var doc = await _http.GetFromJsonAsync<JsonElement>(
+            $"{_baseUrl}/2/chat/conversations/{Uri.EscapeDataString(conversationId)}/keys{qs}");
+        if (!doc.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            return Array.Empty<ChatXdk.ConversationKeyRecord>();
+        return data.Deserialize<List<ChatXdk.ConversationKeyRecord>>()
+            ?? new List<ChatXdk.ConversationKeyRecord>();
+    }
+
+    /// <summary>
     /// POST a prepared conversation-key change (initialize or rotate).
     /// <paramref name="body"/> is the request shape built by
     /// <see cref="EventHelpers.PrepToRequest"/>. For a 1:1, <paramref name="conversationId"/>
@@ -237,20 +259,13 @@ public sealed class XChatClient
     // -- Sending ------------------------------------------------------------
 
     /// <summary>
-    /// POST an encrypted message produced by <see cref="ChatCore.EncryptReply"/>.
-    /// Only the send fields go out; <c>EventB64</c> stays local.
+    /// POST an encrypted message's <c>RequestBody</c> verbatim; <c>EventB64</c> stays local.
     /// </summary>
     public async Task SendMessageAsync(string conversationId, SendBody body)
     {
-        var payload = new Dictionary<string, string>
-        {
-            ["message_id"] = body.MessageId,
-            ["encoded_message_create_event"] = body.EncodedMessageCreateEvent,
-            ["encoded_message_event_signature"] = body.EncodedMessageEventSignature,
-            ["xdk_version"] = body.XdkVersion,
-        };
         var resp = await _http.PostAsJsonAsync(
-            $"{_baseUrl}/2/chat/conversations/{Uri.EscapeDataString(conversationId.Replace(':', '-'))}/messages", payload);
+            $"{_baseUrl}/2/chat/conversations/{Uri.EscapeDataString(conversationId.Replace(':', '-'))}/messages",
+            body.RequestBody);
         resp.EnsureSuccessStatusCode();
     }
 

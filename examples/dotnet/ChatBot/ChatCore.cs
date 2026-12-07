@@ -128,6 +128,34 @@ public sealed class ChatCore : IDisposable
         _chat.ResolvePublicKeys = resolvePublicKeys;
     }
 
+    /// <summary>
+    /// Have the SDK fetch conversation keys on a cold cache (or missing keys
+    /// during <see cref="DecryptBatchAsync"/> / <see cref="RecoverSendAsync"/>)
+    /// using <paramref name="fetchConversationKeys"/>, which receives the REST
+    /// conversation id (<c>A-B</c> for 1:1, <c>g…</c> for groups) ready to
+    /// interpolate directly into <c>GET /2/chat/conversations/{id}/keys</c>.
+    /// Signing and the key cache stay on canonical <c>A:B</c>.
+    /// </summary>
+    public void FetchConversationKeysWith(
+        Func<string, IReadOnlyList<string>, Task<IReadOnlyList<ConversationKeyRecord>?>> fetchConversationKeys)
+    {
+        _chat.ResolveConversationKeys = fetchConversationKeys;
+    }
+
+    /// <summary>Enable or disable the conversation-key cache.</summary>
+    public void SetCacheKeys(bool enabled) => _chat.SetCacheKeys(enabled);
+
+    /// <summary>
+    /// Recover from a send problem (<see cref="SendProblem.ConversationKeyOutOfDate"/>
+    /// or <see cref="SendProblem.RecipientKeyChanged"/>) through the registered hooks.
+    /// </summary>
+    public Task<SendRecovery> RecoverSendAsync(
+        string conversationId, SendProblem problem, IReadOnlyList<string>? memberIds = null)
+        => _chat.RecoverSendAsync(new RecoverSendParams(conversationId, problem)
+        {
+            MemberIds = memberIds,
+        });
+
     // -- Conversation keys --------------------------------------------------
 
     /// <summary>
@@ -233,14 +261,89 @@ public sealed class ChatCore : IDisposable
                 QuickReply = quickReply,
                 TtlMsec = ttlMsec,
             });
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
+
+    /// <summary>
+    /// Async version of <see cref="EncryptReply"/>: awaits <c>ResolveConversationKeys</c>
+    /// on a cold cache when no explicit conversation key is passed.
+    /// </summary>
+    public async Task<SendBody> EncryptReplyAsync(
+        string conversationId,
+        string text,
+        byte[]? conversationKey = null,
+        string? conversationKeyVersion = null,
+        string? replyToEvent = null,
+        string? replyToSequenceId = null,
+        IReadOnlyList<string>? replyToCkces = null,
+        IReadOnlyList<EntityDescriptor>? entities = null,
+        IReadOnlyList<AttachmentDescriptor>? attachments = null,
+        long? ttlMsec = null,
+        QuickReply? quickReply = null,
+        string? replyToAttachmentId = null)
+    {
+        var payload = replyToEvent is null && replyToSequenceId is null && replyToAttachmentId is null
+            ? await _chat.EncryptMessageAsync(new EncryptMessageParams(conversationId, text)
+            {
+                ConversationKey = conversationKey,
+                ConversationKeyVersion = conversationKeyVersion,
+                Entities = entities,
+                Attachments = attachments,
+                QuickReply = quickReply,
+                TtlMsec = ttlMsec,
+            })
+            : await _chat.EncryptReplyAsync(new EncryptReplyParams(conversationId, text, replyToEvent)
+            {
+                ConversationKey = conversationKey,
+                ConversationKeyVersion = conversationKeyVersion,
+                ReplyToSequenceId = replyToSequenceId,
+                ReplyToCkces = replyToCkces,
+                ReplyToAttachmentId = replyToAttachmentId,
+                Entities = entities,
+                Attachments = attachments,
+                QuickReply = quickReply,
+                TtlMsec = ttlMsec,
+            });
+        return SendBody.From(payload);
+    }
+
+    /// <summary>
+    /// Async version of <see cref="EncryptForward"/>: awaits <c>ResolveConversationKeys</c>
+    /// on a cold cache when no explicit conversation key is passed.
+    /// </summary>
+    public async Task<SendBody> EncryptForwardAsync(
+        string conversationId,
+        string forwardedText,
+        string? text = null,
+        IReadOnlyList<EntityDescriptor>? forwardedEntities = null,
+        IReadOnlyList<EntityDescriptor>? entities = null,
+        IReadOnlyList<AttachmentDescriptor>? attachments = null,
+        byte[]? conversationKey = null,
+        string? conversationKeyVersion = null)
+    {
+        var payload = await _chat.EncryptForwardAsync(new EncryptForwardParams(conversationId, forwardedText)
+        {
+            ForwardedEntities = forwardedEntities,
+            Text = text,
+            Entities = entities,
+            Attachments = attachments,
+            ConversationKey = conversationKey,
+            ConversationKeyVersion = conversationKeyVersion,
+        });
+        return SendBody.From(payload);
+    }
+
+    /// <summary>
+    /// Async version of <see cref="PrepareGroupTitleChange"/>: awaits
+    /// <c>ResolveConversationKeys</c> on a cold cache when no explicit key is passed.
+    /// </summary>
+    public Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
+        string conversationId, string title, byte[]? conversationKey = null, string? conversationKeyVersion = null)
+        => _chat.PrepareGroupTitleChangeAsync(new GroupTitleChangeParams(conversationId, title)
+        {
+            ConversationKey = conversationKey,
+            ConversationKeyVersion = conversationKeyVersion,
+        });
 
     /// <summary>
     /// Encrypt + sign a forward of an existing message, as the X apps' forward
@@ -274,13 +377,7 @@ public sealed class ChatCore : IDisposable
             ConversationKey = conversationKey,
             ConversationKeyVersion = conversationKeyVersion,
         });
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     /// <summary>Encrypt + sign a reaction add/remove targeting a raw event
@@ -304,13 +401,7 @@ public sealed class ChatCore : IDisposable
             TargetAttachmentId = targetAttachmentId,
         };
         var payload = add ? _chat.EncryptAddReaction(parameters) : _chat.EncryptRemoveReaction(parameters);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     // -- Group management -----------------------------------------------------
@@ -483,16 +574,18 @@ public sealed class ChatCore : IDisposable
 }
 
 /// <summary>
-/// Fields the X API expects for an encrypted message send, plus the message's
-/// <c>EventB64</c>, which stays local: the message as recipients receive it, to
-/// encrypt the message's files from with <see cref="ChatCore.EncryptMedia"/>.
+/// Ready-to-POST encrypted message body plus local metadata (<c>EventB64</c>
+/// stays local to encrypt the message's files from with <see cref="ChatCore.EncryptMedia"/>).
 /// </summary>
 public sealed record SendBody(
+    JsonElement RequestBody,
+    string RestConversationId,
     string MessageId,
-    string EncodedMessageCreateEvent,
-    string EncodedMessageEventSignature,
-    string XdkVersion,
-    string EventB64);
+    string EventB64)
+{
+    public static SendBody From(SendPayload payload) =>
+        new(payload.RequestBody, payload.RestConversationId, payload.MessageId, payload.EventB64);
+}
 
 /// <summary>Pull the plain text out of a decrypted Message event, or null.</summary>
 public static class EventHelpers
@@ -508,36 +601,14 @@ public static class EventHelpers
     }
 
     /// <summary>
-    /// Map a prepared conversation change into the X API request shape
-    /// (snake_case field names, ready to serialize as the JSON body).
-    ///
-    /// Works for 1:1 key changes (one signature) and group create / member add
-    /// (two signatures). The participant keys and action signatures already
-    /// have the request's shape.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a prepared change.
     /// </summary>
     public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep) =>
-        new()
-        {
-            ["conversation_key_version"] = prep.ConversationKeyVersion,
-            ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            ["action_signatures"] = prep.ActionSignatures,
-        };
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 
     /// <summary>
-    /// Map a rotating member removal into the members/remove request.
-    /// Both signatures go in <c>action_signatures</c>. The new key version and
-    /// the participant keys for the members who stay go in <c>group_key_rotation_data</c>.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
     /// </summary>
-    public static Dictionary<string, object?> RemovalToRequest(
-        IReadOnlyList<string> userIds, PreparedConversationChange prep) =>
-        new()
-        {
-            ["user_ids"] = userIds,
-            ["action_signatures"] = prep.ActionSignatures,
-            ["group_key_rotation_data"] = new Dictionary<string, object?>
-            {
-                ["conversation_key_version"] = prep.ConversationKeyVersion,
-                ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            },
-        };
+    public static Dictionary<string, object?> RemovalToRequest(PreparedConversationChange prep) =>
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 }

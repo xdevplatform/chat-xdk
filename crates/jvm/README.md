@@ -15,7 +15,56 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 - **JDK 8+** and **Maven**
 - **Rust** (stable) to build the native `chat_xdk_ffi` library
 
-## Setup
+## Installation
+
+Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.com` (earlier `0.7.x` releases remain on Maven Central). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`) and loads it automatically.
+
+### Maven (`pom.xml`)
+
+```xml
+<repositories>
+  <repository>
+    <id>x-maven</id>
+    <url>https://maven.x.com</url>
+  </repository>
+</repositories>
+
+<dependencies>
+  <dependency>
+    <groupId>com.x</groupId>
+    <artifactId>chatxdk</artifactId>
+    <version>0.8.0</version>
+  </dependency>
+</dependencies>
+```
+
+### Gradle (Kotlin DSL — `build.gradle.kts`)
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://maven.x.com")
+}
+
+dependencies {
+    implementation("com.x:chatxdk:0.8.0")
+}
+```
+
+### Gradle (Groovy DSL — `build.gradle`)
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url 'https://maven.x.com' }
+}
+
+dependencies {
+    implementation 'com.x:chatxdk:0.8.0'
+}
+```
+
+## Building from source
 
 From the repo root, build the native library:
 
@@ -29,7 +78,7 @@ Run the JVM tests (builds the cdylib, then `mvn test` with `jna.library.path` po
 make jvm-test
 ```
 
-For your app, depend on the `com.x:chatxdk` artifact. The published jar bundles `chat_xdk_ffi` for macOS (arm64, x64), Linux (x64, arm64) and Windows (x64) and loads it from the jar. A jar you build with `mvn install` from `crates/jvm/java/chatxdk` bundles none, so JNA loads the library from `jna.library.path` (or the system library path).
+A jar you build locally with `mvn install` from `crates/jvm/java/chatxdk` bundles no native library, so JNA loads `chat_xdk_ffi` from `jna.library.path` (or the system library path).
 
 ## Quick Start
 
@@ -131,9 +180,11 @@ PreparedConversationChange created =
         chat.prepareGroupCreate(new GroupCreateParams(groupId, memberIds, adminIds));
 ```
 
-- Only `decryptEvents` and the four prepare calls above call the resolver.
-  `decryptEvent` does not: it verifies with the signing keys it is passed,
-  or with the stored ones.
+- `decryptEvents`, the four prepare calls above, `addConversationKeys`,
+  `recoverSend`, and cold-cache sends (when `setResolveConversationKeys` is
+  also set and fetches records with missing signer keys) call the resolver.
+  `decryptEvent` does not: it verifies with the signing keys it is passed, or
+  with the stored ones.
 - Setting a resolver turns the key cache on (`setCacheKeys(true)`). The
   resolver runs on the calling thread, at most once per call, and an
   exception it throws is thrown by the decrypt or prepare call.
@@ -147,11 +198,39 @@ PreparedConversationChange created =
 - With no `publicKeys`, the prepare calls read the stored keys of
   `memberIds` and `adminIds` (create), `currentMemberIds` and `newMemberIds`
   (members change), `remainingMemberIds` (members remove), and `memberIds`
-  or the two users of a one-to-one `conversationId` (key change). A member
+  or the two users of a one-to-one `conversationId` (key change). Connected
+  apps on those records are handled automatically — post `requestBody` using
+  `restConversationId` in the URL path, and call
+  `new SetIdentityParams(...).withClientAppId(...)` once to enable
+  connected-app mode for 1:1 sends and read receipts (see
+  [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.
 - A call that passes `signingKeys` or `publicKeys` uses them as is and never
   calls the resolver.
+
+### Conversation keys and send recovery
+
+Set a `ConversationKeyResolver` with `setResolveConversationKeys` to fetch
+keys from `GET /2/chat/conversations/:id/keys` on a cold cache or during
+`decryptEvents` / `recoverSend`:
+
+```java
+// conversationId is already in REST form ("A-B" for 1:1, "g..." for groups).
+chat.setResolveConversationKeys((conversationId, keyVersions) ->
+        fetchConversationKeys(conversationId, keyVersions));
+
+SendPayload sent = chat.encryptMessage(new EncryptMessageParams("100:200", "hello"));
+SendRecovery recovery = chat.recoverSend(
+        new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+```
+
+The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while
+signing and the key cache stay on canonical `A:B`. Use
+`addConversationKeys(records)` to verify and cache records directly: v6+
+verified keys are send-eligible, while historical pre-v6 keys are cached for
+decryption only (unless they downgrade an established v6+ sequence floor);
+sending and `recoverSend` require v6+.
 
 ### Many users, many conversations
 

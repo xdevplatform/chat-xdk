@@ -12,7 +12,8 @@ use crate::thrift::product::{
     MessageAttachment as ThriftAttachment, MessageEntryContents as Contents,
 };
 
-const AUTHOR: &str = "1001";
+const AUTHOR: &str = "1491585161162473473";
+const AUTHOR_BUCKET: &str = "3473";
 const KEY_VERSION: &str = "7";
 
 fn author() -> Party {
@@ -198,7 +199,7 @@ fn sends_are_v0_until_the_answer_turns_v1_on() {
     let fetch = start_read(&party.core, &endpoint).expect("a GET");
     assert_eq!(
         fetch.url,
-        format!("{endpoint}?bucket={AUTHOR}"),
+        format!("{endpoint}?bucket={AUTHOR_BUCKET}"),
         "its sender's bucket"
     );
     let ckey = key(3);
@@ -338,7 +339,7 @@ fn setting_the_identity_moves_the_reads_to_the_senders_bucket() {
         .set_identity(&SetIdentityParams::new(AUTHOR, SIGNING_KEY_VERSION))
         .unwrap();
     let bucketed = party.core.start_features().expect("its bucket's GET");
-    assert_eq!(bucketed.url, format!("{endpoint}?bucket={AUTHOR}"));
+    assert_eq!(bucketed.url, format!("{endpoint}?bucket={AUTHOR_BUCKET}"));
     let ckey = key(3);
     let payload = party
         .core

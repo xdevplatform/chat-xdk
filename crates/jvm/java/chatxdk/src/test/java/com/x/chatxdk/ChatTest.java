@@ -15,6 +15,8 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1285,7 +1287,8 @@ class ChatTest {
                     json.fieldNames().forEachRemaining(fields::add);
                     assertEquals(
                             listOf("conversation_id", "conversation_key_version",
-                                    "conversation_participant_keys", "action_signatures"),
+                                    "conversation_participant_keys", "action_signatures",
+                                    "rest_conversation_id", "request_body"),
                             fields);
                 }
             }
@@ -1890,6 +1893,108 @@ class ChatTest {
             assertEquals("RateLimitUpsell", event.path("failure").asText());
             assertEquals("Premium", event.path("rate_limit_tier").asText());
             assertEquals(v.get("event_sender_id").asText(), event.path("sender_id").asText());
+        }
+    }
+
+    @Test
+    void vectorsUnencryptedMessagesDefaultPolicyAndDowngradeProtection() throws Exception {
+        JsonNode v = loadVectors();
+        List<SigningKeyEntry> signingKeys = eventSigningKeys(v);
+
+        try (Chat fresh = new Chat()) {
+            JsonNode plain = fresh.decryptEvent(
+                    new DecryptEventParams(v.get("event_unencrypted_b64").asText(), mapOf()));
+            assertEquals("Message", plain.path("type").asText());
+            assertEquals(v.get("event_unencrypted_text").asText(), plain.path("content").path("text").asText());
+            assertTrue(plain.path("conversation_key_version").isMissingNode()
+                    || plain.path("conversation_key_version").isNull());
+            assertFalse(plain.path("verified").asBoolean());
+
+            ChatXdkException receiptEx = assertThrows(
+                    ChatXdkException.class,
+                    () -> fresh.decryptEvent(new DecryptEventParams(
+                            v.get("event_unsigned_read_receipt_b64").asText(), mapOf())));
+            assertEquals(ChatXdkException.Kind.VERIFICATION, receiptEx.getKind());
+
+            for (String evB64 : listOf(
+                    v.get("event_unencrypted_before_encryption_b64").asText(),
+                    v.get("event_unencrypted_b64").asText())) {
+                ChatXdkException suppliedEx = assertThrows(
+                        ChatXdkException.class,
+                        () -> fresh.decryptEvent(new DecryptEventParams(evB64, conversationKeys(v))));
+                assertEquals(ChatXdkException.Kind.VERIFICATION, suppliedEx.getKind());
+                assertTrue(suppliedEx.getMessage().contains("known to be encrypted"), suppliedEx.getMessage());
+            }
+            Map<String, byte[]> tsKeys = mapOf("1700000000000", b64(v, "conversation_key_b64"));
+            JsonNode beforeTs = fresh.decryptEvent(new DecryptEventParams(
+                    v.get("event_unencrypted_before_encryption_b64").asText(), tsKeys));
+            assertEquals(
+                    v.get("event_unencrypted_before_encryption_text").asText(),
+                    beforeTs.path("content").path("text").asText());
+            assertFalse(beforeTs.path("verified").asBoolean());
+            ChatXdkException atTsEx = assertThrows(
+                    ChatXdkException.class,
+                    () -> fresh.decryptEvent(new DecryptEventParams(
+                            v.get("event_unencrypted_b64").asText(), tsKeys)));
+            assertEquals(ChatXdkException.Kind.VERIFICATION, atTsEx.getKind());
+        }
+
+        for (boolean newestFirst : new boolean[] { false, true }) {
+            try (Chat mixed = new Chat()) {
+                mixed.importKeys(new ImportKeysParams(
+                        b64(v, "private_keys_concat_b64"),
+                        v.get("event_recipient_key_version").asText()));
+                List<String> events = new ArrayList<>(listOf(
+                        v.get("event_unencrypted_before_encryption_b64").asText(),
+                        v.get("event_key_change_b64").asText(),
+                        v.get("event_message_b64").asText(),
+                        v.get("event_unencrypted_b64").asText(),
+                        v.get("event_unencrypted_other_conversation_b64").asText()));
+                if (newestFirst) {
+                    Collections.reverse(events);
+                }
+                String plainIdx = newestFirst ? "1" : "3";
+
+                DecryptEventsParams params = new DecryptEventsParams(events);
+                params.signingKeys = signingKeys;
+                DecryptEventsResult batch = mixed.decryptEvents(params);
+                assertEquals(1, batch.errors.size(), batch.errors.toString());
+                assertTrue(batch.errors.containsKey(plainIdx), batch.errors.toString());
+                assertTrue(batch.errors.get(plainIdx).contains("known to be encrypted"), batch.errors.get(plainIdx));
+
+                Map<String, JsonNode> msgs = new HashMap<>();
+                for (DecryptedEvent item : batch.events) {
+                    if ("Message".equals(item.event.path("type").asText())) {
+                        msgs.put(item.event.path("content").path("text").asText(), item.event);
+                    }
+                }
+                assertEquals(3, msgs.size(), msgs.keySet().toString());
+                assertTrue(msgs.get(v.get("event_message_text").asText()).path("verified").asBoolean());
+                assertFalse(msgs.get(v.get("event_unencrypted_before_encryption_text").asText())
+                        .path("verified").asBoolean());
+                assertFalse(msgs.get(v.get("event_unencrypted_other_conversation_text").asText())
+                        .path("verified").asBoolean());
+
+                JsonNode prior = mixed.decryptEvent(new DecryptEventParams(
+                        v.get("event_unencrypted_before_encryption_b64").asText(), mapOf()));
+                assertEquals(
+                        v.get("event_unencrypted_before_encryption_text").asText(),
+                        prior.path("content").path("text").asText());
+                assertFalse(prior.path("verified").asBoolean());
+
+                ChatXdkException hwEx = assertThrows(
+                        ChatXdkException.class,
+                        () -> mixed.decryptEvent(new DecryptEventParams(
+                                v.get("event_unencrypted_b64").asText(), mapOf())));
+                assertEquals(ChatXdkException.Kind.VERIFICATION, hwEx.getKind());
+                assertTrue(hwEx.getMessage().contains("known to be encrypted"), hwEx.getMessage());
+
+                mixed.setRejectUnverified(false);
+                JsonNode allowed = mixed.decryptEvent(
+                        new DecryptEventParams(v.get("event_unencrypted_b64").asText(), mapOf()));
+                assertEquals(v.get("event_unencrypted_text").asText(), allowed.path("content").path("text").asText());
+                assertFalse(allowed.path("verified").asBoolean());
+            }
         }
     }
 

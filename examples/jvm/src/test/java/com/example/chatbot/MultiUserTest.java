@@ -127,7 +127,7 @@ class MultiUserTest {
                     assertEquals(Arrays.asList(null, text), ChatCoreTest.texts(page));
                     // The reply takes the conversation's key from the chat's key cache.
                     ChatCore.SendBody body = chat.encryptReply(conversationId, "hi", null, null);
-                    assertFalse(body.encodedMessageCreateEvent().isEmpty());
+                    assertFalse(body.requestBody().path("encoded_message_create_event").asText().isEmpty());
                 }
                 // The chat holds no key for a conversation it has not read.
                 ChatXdkException noKey = assertThrows(

@@ -185,10 +185,13 @@ impl Chat {
         }
     }
 
-    /// When enabled — the default — `decrypt_event` returns an error for any
-    /// signed event whose signature cannot be verified (invalid, missing, or
-    /// no matching signing key) instead of returning it with
-    /// `verified: false`.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event whose signature cannot be verified (invalid,
+    /// missing, or no matching signing key). Unencrypted messages are returned
+    /// with `verified: false` when the conversation is not known to be
+    /// encrypted or the message precedes the conversation's encryption start
+    /// point; unencrypted messages at or after that point are rejected as a
+    /// downgrade. See [`crate::ChatCore::set_reject_unverified`].
     pub fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }
@@ -242,10 +245,53 @@ impl Chat {
     pub fn missing_public_keys_for(&self, call: crate::KeyChangeCall<'_>) -> Vec<String> {
         self.inner.missing_public_keys_for(call)
     }
+    /// The users whose public keys a connected-app send or read receipt would
+    /// be missing; see [`crate::ChatCore::missing_public_keys_for_send`].
+    pub fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        self.inner
+            .missing_public_keys_for_send(conversation_id, target_event, sender_id)
+    }
+    /// The connected-app client application ID configured via
+    /// [`Self::set_identity`]; see [`crate::ChatCore::client_app_id`].
+    pub fn client_app_id(&self) -> Option<String> {
+        self.inner.client_app_id()
+    }
     /// Set the hook that fetches users' public keys, or remove it; see
     /// [`crate::ChatCore::set_resolve_public_keys`].
     pub fn set_resolve_public_keys(&self, hook: Option<crate::ResolvePublicKeys>) {
         self.inner.set_resolve_public_keys(hook);
+    }
+    /// Verify and store conversation keys; see
+    /// [`crate::ChatCore::add_conversation_keys`].
+    pub fn add_conversation_keys(&self, records: &[ConversationKeyRecord]) -> Result<(), SdkError> {
+        self.inner.add_conversation_keys(records)
+    }
+    /// Set the hook that fetches conversation keys, or remove it; see
+    /// [`crate::ChatCore::set_resolve_conversation_keys`].
+    pub fn set_resolve_conversation_keys(&self, hook: Option<crate::ResolveConversationKeys>) {
+        self.inner.set_resolve_conversation_keys(hook);
+    }
+    /// Recover from a send problem; see [`crate::ChatCore::recover_send`].
+    pub fn recover_send(
+        &self,
+        params: &crate::RecoverSendParams,
+    ) -> Result<SendRecovery, SdkError> {
+        self.inner.recover_send(params)
+    }
+    /// Like [`Self::recover_send`] with a caller-supplied conversation key
+    /// version; see [`crate::ChatCore::recover_send_with_version`].
+    pub fn recover_send_with_version(
+        &self,
+        params: &crate::RecoverSendParams,
+        conversation_key_version: &str,
+    ) -> Result<SendRecovery, SdkError> {
+        self.inner
+            .recover_send_with_version(params, conversation_key_version)
     }
     /// The URL of this chat's feature switches; see
     /// [`crate::ChatCore::feature_switches_url`].
@@ -1792,6 +1838,7 @@ mod tests {
                 "conv-1",
                 "2",
                 &ckey,
+                &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
             )

@@ -185,12 +185,18 @@ created = chat.prepare_group_create(
   they are passed no `public_keys`, call the hook for the members who have
   no stored key.
 
-No other method calls the hook: `decrypt_event` fetches no keys.
+- `add_conversation_keys`, `recover_send`, and cold-cache sends (when
+  `set_resolve_conversation_keys` is also set and fetches records with missing
+  signer keys) also call the hook. `decrypt_event` fetches no keys.
 
 The hook is called with a list of user ids and returns a dict from user id
-to that user's records, leaving out a user it has nothing for. A record is
-read as the X API sends it; other fields, such as `juicebox_config`, are
-ignored. The hook runs on the calling thread, and an exception it raises
+to that user's records, leaving out a user it has nothing for. Pass each record
+straight from the X API — connected apps are handled automatically (post
+`request_body` using `rest_conversation_id` in the URL path, and pass
+`client_app_id=...` once on `SetIdentityParams` to enable connected-app mode
+for 1:1 sends and read receipts; see
+[Connected apps](../../docs/API.md#connected-apps)), while other fields such as
+`juicebox_config` are ignored. The hook runs on the calling thread, and an exception it raises
 reaches the caller. Setting a hook turns the key cache on. A lookup that
 brought no key is not repeated for a minute.
 
@@ -223,6 +229,33 @@ if user_ids:
 list a user again for a minute when the lookup brought no key.
 `add_public_keys` adds to the stored signing keys, as `add_signing_keys`
 does.
+
+### Conversation keys and send recovery
+
+Set a conversation-keys hook with `set_resolve_conversation_keys` to fetch
+keys from `GET /2/chat/conversations/:id/keys` on a cold cache or during
+`decrypt_events` / `recover_send`:
+
+```python
+# `conversation_id` is already in REST form (`A-B` for 1:1, `g…` for groups).
+def resolve_conversation_keys(conversation_id, key_versions):
+    return fetch_conversation_keys(conversation_id, key_versions)
+
+chat.set_resolve_conversation_keys(resolve_conversation_keys)
+
+# Cold cache: existing send/file/group-metadata calls fetch the key automatically.
+sent = chat.encrypt_message(EncryptMessageParams("100:200", "hello"))
+recovery = chat.recover_send(
+    RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE)
+)
+```
+
+The hook receives the REST id (`A-B` for 1:1, `g…` for groups) while signing
+and the key cache stay on canonical `A:B`. Use `add_conversation_keys(records)`
+to verify and cache records directly: v6+ verified keys are send-eligible,
+while historical pre-v6 keys are cached for decryption only (unless they
+downgrade an established v6+ sequence floor); sending and `recover_send`
+require v6+.
 
 ### Many users, many conversations
 

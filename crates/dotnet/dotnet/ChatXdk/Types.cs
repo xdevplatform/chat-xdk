@@ -122,6 +122,14 @@ namespace ChatXdk
         /// </summary>
         [JsonPropertyName("xdk_version")]
         public string XdkVersion { get; init; } = "";
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for <c>POST /2/chat/conversations/{RestConversationId}/messages</c>.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     // Action signatures (group operations)
@@ -145,62 +153,158 @@ namespace ChatXdk
         public MessageEventSignature MessageEventSignature { get; init; } = new();
     }
 
-    /// <summary>The signature of an <see cref="ActionSignature"/>.</summary>
-    public sealed class MessageEventSignature
+    /// <summary>
+    /// Connected-app signature included on a <see cref="MessageEventSignature"/> in connected-app mode.
+    /// </summary>
+    public sealed class ThirdPartyAppSignature
     {
-        /// <summary>Base64 ECDSA signature of the payload.</summary>
+        /// <summary>Base64 ECDSA signature produced by the connected app owner.</summary>
         [JsonPropertyName("signature")]
         public string Signature { get; init; } = "";
+
+        /// <summary>Key version of the app owner's X Chat public key.</summary>
+        [JsonPropertyName("public_key_version")]
+        public string PublicKeyVersion { get; init; } = "";
 
         /// <summary>Signature protocol version.</summary>
         [JsonPropertyName("signature_version")]
         public string SignatureVersion { get; init; } = "";
 
-        /// <summary>Version of the signing public key.</summary>
-        [JsonPropertyName("public_key_version")]
-        public string PublicKeyVersion { get; init; } = "";
+        /// <summary>Client application ID of the connected app.</summary>
+        [JsonPropertyName("client_application_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ClientApplicationId { get; init; }
 
-        /// <summary>The signer's base64 signing public key, as <see cref="Chat.GetPublicKeys"/> returns it.</summary>
-        [JsonPropertyName("signing_public_key")]
-        public string SigningPublicKey { get; init; } = "";
+        /// <summary>User ID of the account that owns the connected app.</summary>
+        [JsonPropertyName("owner_user_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? OwnerUserId { get; init; }
+    }
+
+    /// <summary>A connected-app entry skipped when preparing conversation keys because its fields or keys were invalid.</summary>
+    public sealed class SkippedConnectedApp
+    {
+        /// <summary>Client application ID on the skipped entry (empty if missing).</summary>
+        [JsonPropertyName("client_app_id")]
+        public string ClientAppId { get; init; } = "";
+
+        /// <summary>Short explanation of why the entry was skipped.</summary>
+        [JsonPropertyName("reason")]
+        public string Reason { get; init; } = "";
     }
 
     /// <summary>
-    /// Signed actions for a request that does not rotate a conversation key: the
-    /// <c>action_signatures</c> it carries. Returned by <see cref="Chat.PrepareMessageDelete"/>,
-    /// <see cref="Chat.PrepareMarkConversationRead"/>, and the group-action prepares other than
-    /// <see cref="Chat.PrepareGroupMembersRemove"/>; <see cref="Chat.PrepareGroupLeave"/> returns
-    /// one entry per signed event.
+    /// The signature of an <see cref="ActionSignature"/>.
+    /// For direct user actions, the top-level fields are populated and <see cref="ThirdPartyAppSignature"/>
+    /// is null. In connected-app mode, all top-level fields are empty (omitted in <see cref="PreparedAction.RequestBody"/>)
+    /// and <see cref="ThirdPartyAppSignature"/> carries the signature.
+    /// </summary>
+    public sealed class MessageEventSignature
+    {
+        /// <summary>Base64 signature for this action (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
+        [JsonPropertyName("signature")]
+        public string Signature { get; init; } = "";
+
+        /// <summary>Signature version (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
+        [JsonPropertyName("signature_version")]
+        public string SignatureVersion { get; init; } = "";
+
+        /// <summary>Key version of the signer's public key (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
+        [JsonPropertyName("public_key_version")]
+        public string PublicKeyVersion { get; init; } = "";
+
+        /// <summary>Base64 signing public key of the signer (empty when <see cref="ThirdPartyAppSignature"/> is set).</summary>
+        [JsonPropertyName("signing_public_key")]
+        public string SigningPublicKey { get; init; } = "";
+
+        /// <summary>Present when prepared in connected-app mode (all top-level signature fields are omitted in RequestBody).</summary>
+        [JsonPropertyName("third_party_app_signature")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ThirdPartyAppSignature? ThirdPartyAppSignature { get; init; }
+    }
+
+    /// <summary>
+    /// Signed actions for a request that does not rotate a conversation key.
+    /// Prefer forwarding <see cref="RequestBody"/> directly using <see cref="RestConversationId"/> in the URL path.
     /// </summary>
     public sealed class PreparedAction
     {
         /// <summary>The signed action, as the request's <c>action_signatures</c> entries.</summary>
         [JsonPropertyName("action_signatures")]
         public List<ActionSignature> ActionSignatures { get; init; } = new();
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for this action's X API endpoint.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     /// <summary>
-    /// A signed group title or description change: the value encrypted under the
-    /// conversation key and the <c>action_signatures</c> a request carries. Returned by
-    /// <see cref="Chat.PrepareGroupTitleChange"/> and
-    /// <see cref="Chat.PrepareGroupDescriptionChange"/>.
+    /// A signed group title or description change.
+    /// Prefer forwarding <see cref="RequestBody"/> directly to <c>PUT /2/chat/conversations/{RestConversationId}</c>.
     /// </summary>
     public sealed class PreparedGroupMetadataChange
     {
-        /// <summary>The value encrypted under the conversation key, base64: what the request sends.</summary>
+        /// <summary>Encrypted title or description value (base64).</summary>
         [JsonPropertyName("encrypted_value")]
         public string EncryptedValue { get; init; } = "";
 
-        /// <summary>Version of the conversation key the value is encrypted under.</summary>
+        /// <summary>Conversation key version used to encrypt the value.</summary>
         [JsonPropertyName("conversation_key_version")]
         public string ConversationKeyVersion { get; init; } = "";
 
-        /// <summary>The signed change, as the request's <c>action_signatures</c> entries.</summary>
+        /// <summary>Signed action entries for this change.</summary>
         [JsonPropertyName("action_signatures")]
         public List<ActionSignature> ActionSignatures { get; init; } = new();
+
+        /// <summary>Group conversation ID for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body for <c>PUT /2/chat/conversations/{RestConversationId}</c>.</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
     }
 
     // Key / recipient types
+
+    /// <summary>
+    /// One connected-app entry from <c>GET /2/users/{id}/public_keys</c> (<c>connected_apps</c>).
+    /// </summary>
+    public sealed class ConnectedApp
+    {
+        /// <summary>The connected app's client application id.</summary>
+        [JsonPropertyName("client_app_id")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string ClientAppId { get; init; } = "";
+
+        /// <summary>The user id of the account that owns the connected app.</summary>
+        [JsonPropertyName("owner_id")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string OwnerId { get; init; } = "";
+
+        /// <summary>The app owner's base64 identity public key.</summary>
+        [JsonPropertyName("public_key")]
+        public string PublicKey { get; init; } = "";
+
+        /// <summary>The version of the app owner's public key.</summary>
+        [JsonPropertyName("public_key_version")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string PublicKeyVersion { get; init; } = "";
+
+        /// <summary>The app owner's base64 signing public key.</summary>
+        [JsonPropertyName("signing_public_key")]
+        public string SigningPublicKey { get; init; } = "";
+
+        /// <summary>
+        /// The signing key's base64 signature over the identity key, which binds the two.
+        /// </summary>
+        [JsonPropertyName("identity_public_key_signature")]
+        public string IdentityPublicKeySignature { get; init; } = "";
+    }
 
     /// <summary>A signing key entry for <see cref="Chat.DecryptEvent"/> and <see cref="Chat.DecryptEvents"/>.</summary>
     public sealed class SigningKeyEntry
@@ -227,6 +331,24 @@ namespace ChatXdk
         /// </summary>
         [JsonPropertyName("identity_public_key_signature")]
         public required string IdentityPublicKeySignature { get; init; }
+
+        /// <summary>Connected third-party apps authorized for this user.</summary>
+        [JsonPropertyName("connected_apps")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<ConnectedApp>? ConnectedApps { get; init; }
+
+        /// <summary>Version of the <c>connected_apps</c> list.</summary>
+        [JsonPropertyName("connected_apps_version")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ConnectedAppsVersion { get; init; }
+
+        /// <summary>
+        /// List-level binding signature over <c>connected_apps</c> (store-only; individual apps
+        /// are verified via each app's <c>identity_public_key_signature</c>).
+        /// </summary>
+        [JsonPropertyName("connected_apps_binding_signature")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ConnectedAppsBindingSignature { get; init; }
     }
 
     /// <summary>Public key entry for the prepare methods (<see cref="Chat.PrepareConversationKeyChange"/>).</summary>
@@ -242,16 +364,25 @@ namespace ChatXdk
         /// <summary>The key's version, as the X API returns it.</summary>
         [JsonPropertyName("public_key_version")]
         public required string PublicKeyVersion { get; init; }
+
+        /// <summary>
+        /// Connected third-party apps authorized for this user (<c>connected_apps</c>).
+        /// When omitted (null), prepare calls use connected apps stored for this user.
+        /// </summary>
+        [JsonPropertyName("connected_apps")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<ConnectedApp>? ConnectedApps { get; init; }
     }
 
     /// <summary>
     /// One of a user's public keys, as the X API returns it: an element of the <c>data</c>
     /// array of <c>GET /2/users/{id}/public_keys</c>. That array deserializes into records as
     /// it is, with <c>JsonSerializer.Deserialize&lt;List&lt;PublicKeyRecord&gt;&gt;</c>: a
-    /// <c>public_key_version</c> written as a string or as a number is read, and the fields the
-    /// SDK does not use, such as <c>juicebox_config</c>, are ignored. Pass a user's records to
-    /// <see cref="Chat.AddPublicKeys"/>, or return them from <see cref="Chat.ResolvePublicKeys"/>.
-    /// A record without a key version, an identity key or a signing key is left out.
+    /// <c>public_key_version</c> written as a string or as a number is read, <c>connected_apps</c>
+    /// metadata is preserved, and the fields the SDK does not use, such as <c>juicebox_config</c>,
+    /// are ignored. Pass a user's records to <see cref="Chat.AddPublicKeys"/>, or return them from
+    /// <see cref="Chat.ResolvePublicKeys"/>. A record without a key version, an identity key or a
+    /// signing key is left out.
     /// </summary>
     public sealed class PublicKeyRecord
     {
@@ -273,6 +404,48 @@ namespace ChatXdk
         /// </summary>
         [JsonPropertyName("identity_public_key_signature")]
         public string IdentityPublicKeySignature { get; init; } = "";
+
+        /// <summary>Connected third-party apps authorized for this user.</summary>
+        [JsonPropertyName("connected_apps")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<ConnectedApp>? ConnectedApps { get; init; }
+
+        /// <summary>Version of the <c>connected_apps</c> list.</summary>
+        [JsonPropertyName("connected_apps_version")]
+        [JsonConverter(typeof(OptionalPublicKeyVersionConverter))]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ConnectedAppsVersion { get; init; }
+
+        /// <summary>
+        /// List-level binding signature over <c>connected_apps</c> (store-only; individual apps
+        /// are verified via each app's <c>identity_public_key_signature</c>).
+        /// </summary>
+        [JsonPropertyName("connected_apps_binding_signature")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ConnectedAppsBindingSignature { get; init; }
+    }
+
+    internal sealed class OptionalPublicKeyVersionConverter : JsonConverter<string?>
+    {
+        private static readonly PublicKeyVersionConverter Inner = new();
+
+        public override bool HandleNull => true;
+
+        public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+                return null;
+            var value = Inner.Read(ref reader, typeof(string), options);
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
+        {
+            if (value is null)
+                writer.WriteNullValue();
+            else
+                writer.WriteStringValue(value);
+        }
     }
 
     /// <summary>
@@ -347,6 +520,14 @@ namespace ChatXdk
         [JsonPropertyName("conversation_participant_keys")]
         public List<ConversationParticipantKey> ConversationParticipantKeys { get; init; } = new();
 
+        /// <summary>
+        /// The conversation key encrypted once per connected-app owner
+        /// (<c>connected_app_conversation_keys</c>), present when any participant has connected apps.
+        /// </summary>
+        [JsonPropertyName("connected_app_conversation_keys")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<ConversationParticipantKey>? ConnectedAppConversationKeys { get; init; }
+
         /// <summary>Action signatures authenticating the change, ready to POST.</summary>
         [JsonPropertyName("action_signatures")]
         public List<ActionSignature> ActionSignatures { get; init; } = new();
@@ -370,6 +551,19 @@ namespace ChatXdk
         [JsonPropertyName("encrypted_description")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? EncryptedDescription { get; init; }
+
+        /// <summary>Conversation ID in dash form (<c>A-B</c> for a 1:1, or <c>g…</c> for a group) for the X API URL path.</summary>
+        [JsonPropertyName("rest_conversation_id")]
+        public string RestConversationId { get; init; } = "";
+
+        /// <summary>Ready-to-POST snake_case JSON request body (includes connected-app keys when present, never the conversation key).</summary>
+        [JsonPropertyName("request_body")]
+        public JsonElement RequestBody { get; init; }
+
+        /// <summary>Connected-app entries skipped because their fields or keys were invalid.</summary>
+        [JsonPropertyName("skipped_connected_apps")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<SkippedConnectedApp>? SkippedConnectedApps { get; init; }
     }
 
     /// <summary>
@@ -622,6 +816,60 @@ namespace ChatXdk
         /// <see cref="Chat.MissingPublicKeys"/> reads the users to fetch keys for from this map.
         /// </summary>
         public Dictionary<string, MissingSigningKey> MissingSigningKeys { get; init; } = new();
+    }
+
+    /// <summary>One conversation key record.</summary>
+    public sealed class ConversationKeyRecord
+    {
+        [JsonPropertyName("key_version")]
+        [JsonConverter(typeof(PublicKeyVersionConverter))]
+        public string KeyVersion { get; init; } = "";
+
+        [JsonPropertyName("conversation_id")]
+        public string ConversationId { get; init; } = "";
+
+        [JsonPropertyName("encoded_event")]
+        public string EncodedEvent { get; init; } = "";
+    }
+
+    /// <summary>Send problem passed to <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendProblem
+    {
+        ConversationKeyOutOfDate,
+        RecipientKeyChanged,
+    }
+
+    /// <summary>Action returned by <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public enum SendRecoveryAction
+    {
+        Reencrypt,
+        RotateKey,
+    }
+
+    /// <summary>Parameters for <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class RecoverSendParams
+    {
+        public RecoverSendParams(string conversationId, SendProblem problem)
+        {
+            ConversationId = conversationId;
+            Problem = problem;
+        }
+
+        public string ConversationId { get; }
+        public SendProblem Problem { get; }
+        public IReadOnlyList<string>? MemberIds { get; init; }
+        public IReadOnlyList<ConversationKeyRecord>? ConversationKeys { get; init; }
+        public IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>? PublicKeys { get; init; }
+        public string? SenderId { get; init; }
+        public string? SigningKeyVersion { get; init; }
+    }
+
+    /// <summary>Result of <see cref="Chat.RecoverSend"/> and <see cref="Chat.RecoverSendAsync"/>.</summary>
+    public sealed class SendRecovery
+    {
+        public SendRecoveryAction Action { get; init; }
+        public string ConversationKeyVersion { get; init; } = "";
+        public PreparedConversationChange? KeyChange { get; init; }
     }
 
     /// <summary>
@@ -1553,8 +1801,8 @@ namespace ChatXdk
     /// <summary>Parameters for <see cref="Chat.SetIdentity"/>.</summary>
     public sealed class SetIdentityParams
     {
-        /// <summary>Create params with both fields.</summary>
-        /// <param name="userId">Your user ID: the sender of everything this chat signs.</param>
+        /// <summary>Create params with user ID and signing key version.</summary>
+        /// <param name="userId">Your user ID (or the app owner's user ID when <see cref="ClientAppId"/> is set).</param>
         /// <param name="signingKeyVersion">
         /// The <c>public_key_version</c> the X API returned when your keys were registered.
         /// </param>
@@ -1564,10 +1812,12 @@ namespace ChatXdk
             SigningKeyVersion = signingKeyVersion;
         }
 
-        /// <summary>Your user ID: the sender of everything this chat signs.</summary>
+        /// <summary>Your user ID (or the app owner's user ID in connected-app mode).</summary>
         public string UserId { get; }
         /// <summary>The <c>public_key_version</c> the X API returned when your keys were registered.</summary>
         public string SigningKeyVersion { get; }
+        /// <summary>Client application ID. When set, turns on connected-app mode for 1:1 sends and read receipts.</summary>
+        public string? ClientAppId { get; init; }
     }
 
     /// <summary>Parameters for <see cref="Chat.ImportKeys"/>.</summary>
@@ -2182,6 +2432,8 @@ namespace ChatXdk
         public GroupJoinRequestParams(string conversationId) => ConversationId = conversationId;
         public string ConversationId { get; }
         public string? RequestingUserId { get; init; }
+        /// <summary>Optional 10-character invite token included in <see cref="PreparedAction.RequestBody"/> when set.</summary>
+        public string? Token { get; init; }
         public string? SenderId { get; init; }
         public string? SigningKeyVersion { get; init; }
     }

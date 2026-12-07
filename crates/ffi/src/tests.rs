@@ -1325,3 +1325,404 @@ fn juicebox_calls_without_a_config_fail_with_the_cores_invalid_state_error() {
     assert_eq!(data(chat_xdk_is_unlocked(chat)).as_deref(), Some("true"));
     chat_xdk_free(chat);
 }
+
+#[test]
+fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
+    let (admin, admin_keys) = party("5001");
+    let (member, member_keys) = party("5002");
+    let (app_owner, app_keys) = party("9001");
+
+    let app_json = serde_json::json!({
+        "client_app_id": "app-1",
+        "owner_id": "9001",
+        "public_key": app_keys["identity_public_key"],
+        "public_key_version": app_keys["public_key_version"],
+        "signing_public_key": app_keys["public_key"],
+        "identity_public_key_signature": app_keys["identity_public_key_signature"],
+    });
+    let mut member_rec = public_key_record(&member_keys);
+    member_rec["connected_apps"] = serde_json::json!([app_json]);
+    member_rec["connected_apps_version"] = serde_json::json!("3");
+    member_rec["connected_apps_binding_signature"] = serde_json::json!("apps-sig");
+
+    let records = c(&serde_json::json!({
+        "5001": [public_key_record(&admin_keys)],
+        "5002": [member_rec],
+    })
+    .to_string());
+    data(chat_xdk_add_public_keys(admin, records.as_ptr()));
+
+    // 1. Keyless group create omits connected_app_conversation_keys (1:1 only).
+    let create = c(&serde_json::json!({
+        "conversation_id": "g1",
+        "member_ids": ["5001", "5002"],
+        "admin_ids": ["5001"],
+    })
+    .to_string());
+    let created = document(prepare::chat_xdk_prepare_group_create(
+        admin,
+        create.as_ptr(),
+    ));
+    assert!(created.get("connected_app_conversation_keys").is_none());
+
+    // 2. Slim PublicKeyInput (no connected_apps) in a 1:1 enriches from stored connected_apps.
+    let slim = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), public_key_input(&member_keys)],
+    })
+    .to_string());
+    let rotated = document(chat_xdk_prepare_conversation_key_change(
+        admin,
+        slim.as_ptr(),
+    ));
+    let app_keys_out = rotated["connected_app_conversation_keys"]
+        .as_array()
+        .unwrap();
+    assert_eq!(app_keys_out.len(), 1);
+    assert_eq!(app_keys_out[0]["user_id"], "9001");
+
+    // The app owner decrypts the conversation key from connected_app_conversation_keys.
+    let enc_b64 = c(app_keys_out[0]["encrypted_conversation_key"]
+        .as_str()
+        .unwrap());
+    let dec = data(chat_xdk_decrypt_conversation_key(
+        app_owner,
+        enc_b64.as_ptr(),
+    ))
+    .unwrap();
+    assert_eq!(dec, rotated["conversation_key"].as_str().unwrap());
+
+    // 3. Explicit empty connected_apps overrides stored connected_apps.
+    let mut member_opted_out = public_key_input(&member_keys);
+    member_opted_out["connected_apps"] = serde_json::json!([]);
+    let opt_out = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_opted_out],
+    })
+    .to_string());
+    let opted_out = document(chat_xdk_prepare_conversation_key_change(
+        admin,
+        opt_out.as_ptr(),
+    ));
+    assert!(opted_out.get("connected_app_conversation_keys").is_none());
+
+    // 4. Explicit PublicKeyInput with connected_apps works on a chat with no store.
+    let (fresh, _) = party("5001");
+    let mut member_with_apps = public_key_input(&member_keys);
+    member_with_apps["connected_apps"] = serde_json::json!([app_json]);
+    let explicit = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_with_apps],
+    })
+    .to_string());
+    let direct = document(chat_xdk_prepare_conversation_key_change(
+        fresh,
+        explicit.as_ptr(),
+    ));
+    assert_eq!(
+        direct["connected_app_conversation_keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        direct["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
+
+    // Verify request_body & rest_conversation_id on key change (includes connected_app_conversation_keys, never conversation_key).
+    assert_eq!(rotated["rest_conversation_id"], "5001-5002");
+    assert_eq!(
+        rotated["request_body"]["connected_app_conversation_keys"][0]["user_id"],
+        "9001"
+    );
+    assert!(rotated["request_body"].get("conversation_key").is_none());
+
+    // 5. Connected-app mode via set_identity(client_app_id): sender is inferred from stored public keys.
+    let app_identity = c(&serde_json::json!({
+        "user_id": "9001",
+        "signing_key_version": "1",
+        "client_app_id": "app-1",
+    })
+    .to_string());
+    data(chat_xdk_set_identity(app_owner, app_identity.as_ptr()));
+    // Missing keys reported via missing_public_keys_for("send", ...) and sync send rejects.
+    let send_lookup = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+    })
+    .to_string());
+    let send_call = c("send");
+    let missing_for_send = document(prepare::chat_xdk_missing_public_keys_for(
+        app_owner,
+        send_call.as_ptr(),
+        send_lookup.as_ptr(),
+    ));
+    assert_eq!(missing_for_send, serde_json::json!(["5001", "5002"]));
+    let enc_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "text": "hello from connected app over FFI",
+        "conversation_key": dec,
+        "conversation_key_version": rotated["conversation_key_version"],
+    })
+    .to_string());
+    let missing_err = error(chat_xdk_encrypt_message(app_owner, enc_params.as_ptr()));
+    assert_eq!(missing_err["kind"], "invalid_input");
+
+    // Load both participants' public keys into app_owner and send without passing sender_id.
+    data(chat_xdk_add_public_keys(app_owner, records.as_ptr()));
+    let sent = document(chat_xdk_encrypt_message(app_owner, enc_params.as_ptr()));
+    assert_eq!(sent["rest_conversation_id"], "5001-5002");
+    assert_eq!(sent["request_body"]["message_id"], sent["message_id"]);
+    assert_eq!(
+        sent["request_body"]["encoded_message_create_event"],
+        sent["encoded_message_create_event"]
+    );
+    let dec_params = c(&serde_json::json!({
+        "event_b64": sent["event_b64"],
+        "conversation_keys": {
+            rotated["conversation_key_version"].as_str().unwrap(): dec,
+        },
+    })
+    .to_string());
+    let decrypted = document(chat_xdk_decrypt_event(admin, dec_params.as_ptr()));
+    assert_eq!(decrypted["verified"], true);
+    assert_eq!(decrypted["sender_id"], "5002");
+    assert_eq!(
+        decrypted["content"]["text"],
+        "hello from connected app over FFI"
+    );
+
+    let read_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "seen_until_sequence_id": "2011626338877079553",
+    })
+    .to_string());
+    let read_action = document(prepare::chat_xdk_prepare_mark_conversation_read(
+        app_owner,
+        read_params.as_ptr(),
+    ));
+    assert_eq!(read_action["rest_conversation_id"], "5001-5002");
+    assert_eq!(
+        read_action["request_body"]["action_signatures"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let read_sig = &read_action["action_signatures"][0]["message_event_signature"];
+    assert_eq!(
+        read_sig
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec!["third_party_app_signature".to_string()]
+    );
+    let tp = &read_sig["third_party_app_signature"];
+    assert_eq!(tp["client_application_id"], "app-1");
+    assert_eq!(tp["owner_user_id"], "9001");
+    assert!(!tp["signature"].as_str().unwrap().is_empty());
+    assert!(!tp["signature_version"].as_str().unwrap().is_empty());
+    assert!(!tp["public_key_version"].as_str().unwrap().is_empty());
+    assert!(tp.get("signing_public_key").is_none());
+    let body_sig = &read_action["request_body"]["action_signatures"][0]["message_event_signature"];
+    assert_eq!(body_sig, read_sig);
+
+    // 6. Broken connected app entry is skipped and reported in skipped_connected_apps.
+    let mut bad_app = app_json.clone();
+    bad_app["identity_public_key_signature"] = serde_json::json!("AAAA");
+    let mut member_with_bad_app = public_key_input(&member_keys);
+    member_with_bad_app["connected_apps"] = serde_json::json!([bad_app]);
+    let with_bad = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), member_with_bad_app],
+    })
+    .to_string());
+    let skipped_res = document(chat_xdk_prepare_conversation_key_change(
+        fresh,
+        with_bad.as_ptr(),
+    ));
+    assert!(skipped_res.get("connected_app_conversation_keys").is_none());
+    assert_eq!(
+        skipped_res["skipped_connected_apps"][0]["client_app_id"],
+        "app-1"
+    );
+    assert!(!skipped_res["skipped_connected_apps"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .is_empty());
+
+    // 7. Participant sender_id who does not list the app is rejected, and
+    //    unsupported actions in connected-app mode fail with invalid_input.
+    let unauth_sender = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "text": "admin does not list app",
+        "sender_id": "5001",
+        "conversation_key": dec,
+        "conversation_key_version": rotated["conversation_key_version"],
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_encrypt_message(app_owner, unauth_sender.as_ptr()))["kind"],
+        "invalid_input"
+    );
+
+    let del_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "sequence_ids": ["10"],
+        "delete_for_all": true,
+    })
+    .to_string());
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_message_delete(
+            app_owner,
+            del_params.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    assert_eq!(
+        error(chat_xdk_prepare_conversation_key_change(
+            app_owner,
+            slim.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_group_create(
+            app_owner,
+            create.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    let archive_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "archived": true,
+    })
+    .to_string());
+    assert_eq!(
+        error(prepare::chat_xdk_prepare_conversation_archive(
+            app_owner,
+            archive_params.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+    let recover_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "problem": "recipient_key_changed",
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_recover_send(app_owner, recover_params.as_ptr()))["kind"],
+        "invalid_input"
+    );
+    let recover_plan = c(&serde_json::json!({
+        "kind": "for_recovery",
+        "params": {
+            "conversation_id": rotated["conversation_id"],
+            "problem": "recipient_key_changed",
+        },
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_conversation_key_fetch_plan(
+            app_owner,
+            recover_plan.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
+
+    // 8. prepare_group_join_request with token includes token in request_body.
+    let join_params = c(&serde_json::json!({
+        "conversation_id": "g1",
+        "token": "AbCdEf1234",
+    })
+    .to_string());
+    let join_res = document(prepare::chat_xdk_prepare_group_join_request(
+        admin,
+        join_params.as_ptr(),
+    ));
+    assert_eq!(join_res["request_body"]["token"], "AbCdEf1234");
+
+    for chat in [fresh, admin, member, app_owner] {
+        chat_xdk_free(chat);
+    }
+}
+
+#[test]
+fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
+    let (alice, alice_pk) = party("100");
+    let (bob, bob_pk) = party("200");
+
+    let bob_records = c(&serde_json::json!({ "200": [public_key_record(&bob_pk)] }).to_string());
+    let alice_records =
+        c(&serde_json::json!({ "100": [public_key_record(&alice_pk)] }).to_string());
+    data(chat_xdk_add_public_keys(alice, bob_records.as_ptr()));
+    data(chat_xdk_add_public_keys(bob, alice_records.as_ptr()));
+
+    let empty = c("[]");
+    assert!(data(chat_xdk_add_conversation_keys(alice, empty.as_ptr())).is_none());
+
+    let bad = c(r#"[{"key_version":"1","conversation_id":"100:200","encoded_event":"bad!!"}]"#);
+    assert!(
+        error(chat_xdk_add_conversation_keys(alice, bad.as_ptr()))["message"]
+            .as_str()
+            .is_some()
+    );
+
+    let recover_rkc = c(&serde_json::json!({
+        "conversation_id": "100-200",
+        "problem": "recipient_key_changed",
+        "public_keys": { "200": [public_key_record(&bob_pk)] },
+    })
+    .to_string());
+    let rkc = document(chat_xdk_recover_send(alice, recover_rkc.as_ptr()));
+    assert_eq!(rkc["action"], "rotate_key");
+    let rotated_ver = rkc["conversation_key_version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!rotated_ver.is_empty());
+    assert_eq!(rkc["key_change"]["conversation_id"], "100:200");
+
+    let msg_params = c(&serde_json::json!({
+        "conversation_id": "100-200",
+        "text": "hello after rotate",
+    })
+    .to_string());
+    let sent = document(chat_xdk_encrypt_message(alice, msg_params.as_ptr()));
+    assert_eq!(sent["conversation_key_version"], rotated_ver);
+
+    let plan_req = c(&serde_json::json!({
+        "kind": "for_events",
+        "events": [sent["event_b64"].as_str().unwrap()],
+    })
+    .to_string());
+    let grouped = document(chat_xdk_conversation_key_fetch_plan(bob, plan_req.as_ptr()));
+    assert_eq!(grouped["100-200"], serde_json::json!([rotated_ver]));
+
+    let send_plan_req = c(&serde_json::json!({
+        "kind": "for_send",
+        "conversation_id": "100:200",
+    })
+    .to_string());
+    let needed = document(chat_xdk_conversation_key_fetch_plan(
+        bob,
+        send_plan_req.as_ptr(),
+    ));
+    assert_eq!(needed, serde_json::json!("100-200"));
+
+    // A fresh handle avoids the negative-lookup cooldown recorded on `bob`.
+    let carol = new_chat();
+    let event_plan_req = c(&serde_json::json!({
+        "kind": "for_event",
+        "event_b64": sent["event_b64"].as_str().unwrap(),
+    })
+    .to_string());
+    let needed_for_event = document(chat_xdk_conversation_key_fetch_plan(
+        carol,
+        event_plan_req.as_ptr(),
+    ));
+    assert_eq!(needed_for_event, serde_json::json!("100-200"));
+    chat_xdk_free(carol);
+
+    chat_xdk_free(alice);
+    chat_xdk_free(bob);
+}

@@ -152,12 +152,20 @@ user id. After registering the keys from `generate_keypairs`, call
 `set_identity` stores the **session identity**.
 Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
-from it. An explicit per-call value always overrides, and an omitted value and
-its explicit equivalent produce byte-identical signed output for the same
-logical inputs. Calling a signing method with neither a per-call value nor a
-session identity is an error. After `set_identity`, the bindings read the
-feature switches again for the sender's bucket, the last four digits of the
-user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
+from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
+`ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
+the entire `Chat` session: on 1:1 sends and read receipts, the SDK infers which
+participant authorized that app and signs on their behalf, and rejects actions
+not supported in connected-app mode (message deletes, key-change prepares, and
+group/settings actions). Because connected-app mode applies to the whole
+session, an app owner that also sends its own direct DMs or runs group actions
+should use a separate `Chat` instance without `client_app_id` (see
+[Connected apps](#connected-apps)). On both paths, sending or marking read in a
+1:1 conversation checks that the resolved event sender is one of the two
+participants in the conversation ID. Calling a signing method with neither a
+per-call value nor a session identity is an error. After `set_identity`, the
+bindings read the feature switches again for the sender's bucket, the last four
+digits of the user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
 
 `decrypt_events`
 reports the version to encrypt with per conversation, in `latest_versions`:
@@ -207,9 +215,9 @@ document's `guesses_remaining`. The message reads
 | 20 | **prepare_group_create** | `prepare_group_create(&GroupCreateParams) → PreparedConversationChange` | `prepareGroupCreate(params: GroupCreateParams) → PreparedConversationChange` | `prepare_group_create(GroupCreateParams) → dict` | `PrepareGroupCreate(GroupCreateParams) (*PreparedConversationChange, error)` | `prepareGroupCreate(GroupCreateParams)` | `PrepareGroupCreate(GroupCreateParams)` | `prepare_group_create(GroupCreateParams)` → `PreparedConversationChange` |
 | 49 | **prepare_group_members_remove** | `prepare_group_members_remove(&GroupMembersRemoveParams) → PreparedConversationChange` | `prepareGroupMembersRemove(params) → PreparedConversationChange` | `prepare_group_members_remove(GroupMembersRemoveParams) → dict` | `PrepareGroupMembersRemove(GroupMembersRemoveParams) (*PreparedConversationChange, error)` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` | `PrepareGroupMembersRemove(GroupMembersRemoveParams)` | `prepare_group_members_remove(GroupMembersRemoveParams)` → `PreparedConversationChange` |
 | 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params) → PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` |
-| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params) → PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
-| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params) → PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
-| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params) → PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
+| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params)` / `prepareGroupTitleChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` / `PrepareGroupTitleChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
+| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params)` / `prepareGroupAvatarChangeAsync(params)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` / `PrepareGroupAvatarChangeAsync(…)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
+| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params)` / `prepareGroupDescriptionChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` / `PrepareGroupDescriptionChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
 | 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params) → PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` |
 | 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params) → PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` |
 | 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params) → PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` |
@@ -256,8 +264,11 @@ hook](#public-keys-and-the-hook).
 | 23b | **add_public_keys** | `add_public_keys(&HashMap<String, Vec<PublicKeyRecord>>)` | `addPublicKeys(records: PublicKeyRecords)` | `add_public_keys(dict[str, list[dict]])` | `AddPublicKeys(records map[string][]PublicKeyRecord) error` | `addPublicKeys(Map<String, List<PublicKeyRecord>>)` | `AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>)` | `add_public_keys(records)` |
 | 23c | **missing_public_keys** | `missing_public_keys(&DecryptEventsResult) → Vec<String>` | `missingPublicKeys(result) → string[]` | `missing_public_keys(result) → list[str]` | `MissingPublicKeys(*DecryptEventsResult) ([]string, error)` | `missingPublicKeys(DecryptEventsResult)` → `List<String>` | `MissingPublicKeys(DecryptEventsResult)` → `IReadOnlyList<string>` | `missing_public_keys(result)` → `Array<String>` |
 | 23d | **set_resolve_public_keys** | `set_resolve_public_keys(Option<ResolvePublicKeys>)` | `createChat({ resolvePublicKeys })`, `setResolvePublicKeys(hook)` | `set_resolve_public_keys(hook)` | `SetResolvePublicKeys(hook)` | `setResolvePublicKeys(PublicKeyResolver)` | `ResolvePublicKeys` property | `set_resolve_public_keys(resolver = nil, &block)` |
+| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → Result<()>` | `addConversationKeys(records: ConversationKeyRecord[])` | `add_conversation_keys(records) → None` | `AddConversationKeys([]ConversationKeyRecord) error` | `addConversationKeys(List<ConversationKeyRecord>)` | `AddConversationKeys(IReadOnlyList<ConversationKeyRecord>?)` | `add_conversation_keys(records)` |
+| 23f | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` |
+| 23g | **recover_send** | `recover_send(&RecoverSendParams) → SendRecovery` (+ `recover_send_with_version`) | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams) (*SendRecovery, error)` | `recoverSend(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams) → SendRecovery` |
 | 24 | **decrypt_events** | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `decryptEvents(params: DecryptEventsParams) → DecryptEventsResult` | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `DecryptEvents(DecryptEventsParams) (*DecryptEventsResult, error)` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `DecryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `decrypt_events(DecryptEventsParams)` → `DecryptEventsResult` |
-| 24a | **decrypt_events**, fetching missing public keys through the hook | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
+| 24a | **decrypt_events**, fetching missing public keys and conversation keys through the hooks | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
 | 25 | **decrypt_event** | `decrypt_event(DecryptEventParams) → Event` | `decryptEvent(params: DecryptEventParams) → Event` | `decrypt_event(DecryptEventParams) → dict` | `DecryptEvent(DecryptEventParams) (*Event, error)` | `decryptEvent(DecryptEventParams)` → `JsonNode` | `DecryptEvent(DecryptEventParams)` → `JsonElement` | `decrypt_event(DecryptEventParams)` → `Hash` |
 
 **Session stores for the decrypt/encrypt paths.** Both decrypt methods accept
@@ -278,17 +289,22 @@ unset or empty key fields and fall back to the chat's opt-in session stores:
   is given, by key version:
 
   - the key of each key change whose signature verified, from
-    `decrypt_events` and from `decrypt_event`;
+    `decrypt_events` and from `decrypt_event` (send-eligible);
+  - the key of each v6+ key change verified by `add_conversation_keys` or
+    `recover_send` (send-eligible), and historical pre-v6 key changes
+    accepted by `add_conversation_keys` as decrypt-only (subject to the
+    conversation's verified v6+ signature-version floor);
   - the key each prepare call makes: `prepare_conversation_key_change`,
     `prepare_group_create`, `prepare_group_members_change` and
-    `prepare_group_members_remove`.
+    `prepare_group_members_remove` (send-eligible).
 
   A call that omits its conversation key reads it from the cache. The
   `encrypt_*` methods, the group title and description prepares and
-  `prepare_group_avatar_change` use the conversation's newest key.
-  `decrypt_event`, `decrypt_file` and `file_decryptor` use the key at the
-  version the event names, so a message under an older key still decrypts.
-  Disabling clears the cache; the cached keys zeroize on drop.
+  `prepare_group_avatar_change` use the conversation's newest send-eligible
+  key (never a decrypt-only pre-v6 key). `decrypt_event`, `decrypt_file` and
+  `file_decryptor` use the key at the version the event names, so a message
+  under an older or historical pre-v6 key still decrypts. Disabling clears
+  the cache; the cached keys zeroize on drop.
 
   `extract_conversation_keys` never feeds the cache: that method adopts
   every decryptable key without signature checks, and the cache holds
@@ -306,6 +322,11 @@ unset or empty key fields and fall back to the chat's opt-in session stores:
   signing keys, in the shape the X API returns them, and
   `set_resolve_public_keys(hook)` sets a hook that fetches them when a call
   lacks them. See [Public keys and the hook](#public-keys-and-the-hook).
+- `add_conversation_keys(records)` verifies and caches `ConversationKeyRecord`s
+  from `GET /2/chat/conversations/:id/keys`, and
+  `set_resolve_conversation_keys(hook)` sets a hook that fetches them on a
+  cold cache or during `decrypt_events` / `recover_send`. See
+  [Conversation keys and send recovery](#conversation-keys-get-2chatconversationsidkeys-and-send-recovery).
 
 An explicit non-empty value always wins over the stores. The stores do not
 change the two decrypt contracts: `decrypt_events` collects per-event errors
@@ -455,10 +476,14 @@ events. Group ids (`g…`) and non-numeric ids pass through unchanged.
 // JS
 interface PreparedConversationChange {
   conversationId: string;           // derived (one-to-one) or the id you passed
-  conversationKey: Uint8Array;      // raw 32-byte key — store locally
-  conversationKeyVersion: string;   // timestamp-based version
-  conversationParticipantKeys: ConversationParticipantKey[];  // ready to POST
-  actionSignatures: ActionSignature[];                      // ready to POST
+  conversationKey: Uint8Array;      // secret key bytes — excluded from JSON.stringify and requestBody
+  conversationKeyVersion: string;   // version string
+  conversationParticipantKeys: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];  // non-self 1:1s only
+  actionSignatures: ActionSignature[];
+  restConversationId: string;       // dash-form ID for the X API URL path (A-B or g...)
+  requestBody: Record<string, unknown>; // ready-to-POST snake_case JSON body (includes connected_app_conversation_keys when present, never conversation_key)
+  skippedConnectedApps?: SkippedConnectedApp[]; // any invalid connected-app entries skipped
 }
 ```
 
@@ -466,35 +491,32 @@ interface PreparedConversationChange {
 # Python
 {
     "conversation_id": "17380288:1491585161162473473",
-    "conversation_key": b"...",              # raw 32 bytes
-    "conversation_key_version": "171000...", # timestamp string
+    "conversation_key": b"...",
+    "conversation_key_version": "171000...",
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
+    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present in non-self 1:1s when a participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
+    "rest_conversation_id": "17380288-1491585161162473473",
+    "request_body": { "conversation_key_version": "...", "conversation_participant_keys": [...], "action_signatures": [...] },
+    # optional: "skipped_connected_apps": [ {"client_app_id": "app-1", "reason": "..."} ]
 }
 ```
 
 **Example — one-to-one creation / key rotation:**
 
 ```typescript
-// 1. App fetches public keys (self + recipient) from X API
-//    (GET /2/users/{id}/public_keys for each user)
-const publicKeys: PublicKeyInput[] = await fetchPublicKeys([myId, recipientId]);
-
-// 2. SDK generates, encrypts, and signs the change (id derived for a 1:1;
-//    the sender identity resolves from setIdentity — set senderId /
-//    signingKeyVersion on the params to override)
-const result = chat.prepareConversationKeyChange({ publicKeys });
-
-// 3. App POSTs to X API (request bodies take snake_case keys; URL paths take
-//    the conversation id in its hyphen form)
-await api.post(`/2/chat/conversations/${result.conversationId.replaceAll(":", "-")}/keys`, {
-  conversation_key_version: result.conversationKeyVersion,
-  conversation_participant_keys: result.conversationParticipantKeys,
-  action_signatures: result.actionSignatures,
+// 1. Prepare the key change (with a resolvePublicKeys hook set, publicKeys is fetched for you)
+const result = await chat.prepareConversationKeyChangeAsync({
+  conversationId: `${myId}:${recipientId}`,
 });
 
-// 4. App stores the conversation key locally
-cache.set(result.conversationId, result.conversationKey, result.conversationKeyVersion);
+// 2. Log any skipped broken connected-app entries (never blocks the 1:1)
+if (result.skippedConnectedApps?.length) {
+  console.warn("Skipped invalid connected apps:", result.skippedConnectedApps);
+}
+
+// 3. POST requestBody directly using restConversationId in the URL
+await api.post(`/2/chat/conversations/${result.restConversationId}/keys`, result.requestBody);
 ```
 
 For a group key rotation, set `conversationId` to the existing group's id,
@@ -889,7 +911,9 @@ GroupChangeEvent.GroupInviteDisable,{message_id},{sender_id},{conversation_id},{
 #### prepare_group_join_request
 
 Sign a request to join a group. `requesting_user_id` defaults to the sender.
-An invite token the request also carries is not part of the signature.
+Pass optional `token` (`Token` in Go and .NET) to include the invite token in
+`request_body` so the body can be posted directly as is; the invite token is
+not part of the signature.
 Returns one `PreparedAction` signature, over:
 
 ```text
@@ -1569,13 +1593,13 @@ each user's records, by user id; leave out a user it has nothing for.
 
 | | Set it | Calls that use it |
 |---|---|---|
-| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync` |
-| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync` |
-| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events` and the four prepare calls |
-| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents` and the four prepare calls |
-| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents` and the four prepare calls |
-| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events` and the four prepare calls |
-| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events` and the four prepare calls |
+| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `resolveConversationKeys` fetches records with missing signer keys |
+| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `ResolveConversationKeys` fetches records with missing signer keys |
+| Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents`, the four prepare calls, `AddConversationKeys`, `RecoverSend`, and cold-cache sends when `SetResolveConversationKeys` is also set |
+| JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
+| Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 
 In JS and .NET the hook is asynchronous, so only the `Async` methods call
 it; the methods without `Async` never do. In the other languages the hook
@@ -1603,6 +1627,90 @@ With a hook set:
   remembered either way.
 
 Without a hook, nothing changes: the methods behave as they did.
+
+### Conversation keys (`GET /2/chat/conversations/:id/keys`) and send recovery
+
+Apps that send without pulling full message history — or recover after a key
+rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`,
+`encoded_event`) into `add_conversation_keys`, or register a fetch hook via
+`set_resolve_conversation_keys` (`ResolveConversationKeys` in .NET,
+`createChat({ resolveConversationKeys })` in JS):
+
+- The hook receives `(conversation_id, key_versions)` where `conversation_id`
+  is the REST conversation id (`A-B` for 1:1, `g…` for groups) — ready to
+  interpolate directly into `GET /2/chat/conversations/:id/keys` with no
+  `:` → `-` conversion — and `key_versions` is empty for the latest key or
+  lists specific missing key versions. Signing and the key cache stay on the
+  canonical colon form (`A:B`). Setting the hook turns the key cache on
+  (`set_cache_keys(true)`).
+- `add_conversation_keys(records)` returns `()` / `void` / `None` / `nil` /
+  `error` and validates every record atomically: every `encoded_event` is
+  parsed, checked against any outer `key_version` and `conversation_id`, and
+  decrypted with this chat's identity key. Key changes signed at v6+ are
+  strictly verified against an identity-bound stored signing key, cached as
+  send-eligible, and advance the monotonic per-conversation high-water mark and
+  signature-version floor. Historical pre-v6 key changes are accepted for
+  decryption only (never for sending or `recover_send`) unless they violate an
+  established signature-version floor (for example, a pre-v6 key at a newer
+  sequence number than a verified v6+ key) or fail 1:1 signature verification.
+  Any tampered, mismatched, unsigned, downgraded, or undecryptable record fails
+  the call without caching any key.
+- With a conversation-keys hook set, cold-cache sends fetch the latest key
+  automatically — via existing send/file/group-metadata methods in blocking
+  bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS
+  and .NET (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
+  `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
+  `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
+  `prepareGroupDescriptionChangeAsync`, `prepareGroupAvatarChangeAsync` /
+  PascalCase equivalents in .NET) — and `decrypt_events` (`decryptEventsAsync`
+  / `DecryptEventsAsync` in JS and .NET) resolves missing conversation keys
+  automatically.
+- `recover_send(RecoverSendParams)` (`recoverSendAsync` / `RecoverSendAsync`
+  in JS and .NET for hook-backed async recovery) takes a typed `SendProblem`
+  and returns `SendRecovery { action: SendRecoveryAction, conversation_key_version, key_change? }`:
+  - `SendProblem::ConversationKeyOutOfDate` (`"conversation_key_out_of_date"`,
+    JS `"conversationKeyOutOfDate"`): fetches (or uses supplied
+    `conversation_keys`), verifies a strictly newer conversation key (rejecting
+    stale/downgrade replays), updates the cache, and returns
+    `SendRecoveryAction::Reencrypt` (`"reencrypt"`) so the caller can
+    re-encrypt and retry the send.
+  - `SendProblem::RecipientKeyChanged` (`"recipient_key_changed"`, JS
+    `"recipientKeyChanged"`): clears public-key lookup cooldowns, fetches (or
+    uses supplied `public_keys`) for all participants, prepares and caches a
+    rotated conversation key change, and returns
+    `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
+    `key_change` to publish before retrying. Not supported in connected-app
+    mode: fails up front with `InvalidInput` without fetching keys or mutating
+    cache state.
+
+```typescript
+const chat = await createChat({
+  resolvePublicKeys: async (userIds) => {
+    const out = {};
+    for (const id of userIds) out[id] = await api.getPublicKeys(id);
+    return out;
+  },
+  // `conversationId` is already in REST form (`A-B` for 1:1, `g…` for groups).
+  resolveConversationKeys: async (conversationId, keyVersions) => {
+    const qs = keyVersions.length ? `?key_versions=${keyVersions.join(",")}` : "";
+    const resp = await api.get(`/2/chat/conversations/${conversationId}/keys${qs}`);
+    return resp.data ?? [];
+  },
+});
+
+// Cold cache: fetches the conversation's latest key automatically.
+const payload = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+
+// On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+const recovery = await chat.recoverSendAsync({
+  conversationId: "100:200",
+  problem: "conversationKeyOutOfDate",
+});
+if (recovery.action === "rotateKey") {
+  // POST recovery.keyChange to /2/chat/conversations/{id}/keys first.
+}
+const retried = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+```
 
 **Public keys for prepare calls.** `prepare_conversation_key_change`,
 `prepare_group_create`, `prepare_group_members_change` and
@@ -1881,6 +1989,38 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 
 #### Shared types
 
+**ConnectedApp** — one entry of a user's `connected_apps` array returned by
+`GET /2/users/{id}/public_keys`. Pass the X API response to the SDK as usual
+(`resolvePublicKeys`, `addPublicKeys`, `SigningKeyEntry`, or `PublicKeyInput`;
+JS accepts `ConnectedAppSnake | ConnectedAppCamel`). The SDK preserves each
+user's connected apps and verifies their keys and signatures for you.
+
+When you prepare a **non-self 1:1** key change
+(`prepare_conversation_key_change`), the SDK includes any eligible connected
+apps in `PreparedConversationChange.request_body` (and also exposes them on
+`connected_app_conversation_keys`). Any broken or invalid connected-app entry
+is skipped consistently on every path (passed-in, stored, or fetched via a
+hook) and reported in `skipped_connected_apps` (`{ clientAppId, reason }`)
+rather than failing the 1:1 key change. Group conversations
+(`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, and group `prepare_conversation_key_change`)
+and self-DMs (`user:user`) never include connected apps. When a
+`PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
+SDK uses any connected apps already stored for that user; passing an explicit
+empty list (`[]`) opts out. On decrypt, messages and read receipts sent by a
+connected app are verified automatically. See [Connected apps](#connected-apps)
+for an end-to-end walkthrough, and [`docs/CRYPTO.md`](CRYPTO.md) for wire
+details:
+```typescript
+// JS — one interface per casing so raw API responses pass straight in
+type ConnectedApp = ConnectedAppSnake | ConnectedAppCamel;
+
+interface SkippedConnectedApp {
+  clientAppId: string;
+  reason: string;
+}
+```
+
 **SigningKeyEntry** — used by both methods. Every field maps directly to one
 entry of the X API public keys response, so you can pass the API data through
 unchanged:
@@ -1892,6 +2032,9 @@ interface SigningKeyEntry {
   publicKey: string;                  // base64 signing public key ("signing_public_key")
   identityPublicKey: string;          // base64 identity public key ("public_key")
   identityPublicKeySignature: string; // base64 raw r||s binding signature ("identity_public_key_signature")
+  connectedApps?: ConnectedApp[] | null;         // optional; API spelling `connected_apps` also accepted
+  connectedAppsVersion?: string | null;          // optional; API spelling `connected_apps_version` also accepted
+  connectedAppsBindingSignature?: string | null; // optional; API spelling `connected_apps_binding_signature` also accepted
 }
 ```
 ```python
@@ -1902,19 +2045,23 @@ interface SigningKeyEntry {
   "public_key": "BASE64...",                    # signing public key
   "identity_public_key": "BASE64...",
   "identity_public_key_signature": "BASE64...",
+  # optional: "connected_apps": [...], "connected_apps_version": "...",
+  #           "connected_apps_binding_signature": "..."
 }
 ```
 
 The SDK verifies each entry's identity binding (`identityPublicKeySignature`)
-before trusting it for signature verification, so all fields are required.
-In Rust, `SigningKeyEntry::new` takes them in the order above.
+before trusting it for signature verification, so all five core fields are
+required. In Rust, `SigningKeyEntry::new` takes them in the order above, with
+`.with_connected_apps(...)` for connected apps.
 
 **PublicKeyRecord** — one element of the `data` array that
 `GET /2/users/{id}/public_keys` returns. `add_public_keys` takes each user's
 records by user id, and a public-keys hook returns them the same way, so the
-API's response passes through unchanged. The SDK reads four fields, under
-the API's snake_case names or their camelCase forms, takes the version as a
-string or a number, and ignores every other field:
+API's response passes through unchanged. The SDK reads the key fields and
+optional `connected_apps` metadata under the API's snake_case names or their
+camelCase forms, takes versions/ids as strings or numbers, and ignores every
+other field:
 ```typescript
 // JS
 interface PublicKeyRecord {
@@ -1922,6 +2069,9 @@ interface PublicKeyRecord {
   public_key?: string | null;                     // base64 identity public key
   signing_public_key?: string | null;             // base64 signing public key
   identity_public_key_signature?: string | null;  // base64 binding signature
+  connected_apps?: ConnectedApp[] | null;         // connected third-party apps
+  connected_apps_version?: string | number | null;
+  connected_apps_binding_signature?: string | null;
   [field: string]: any;                           // camelCase forms and other fields
 }
 type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
@@ -1930,13 +2080,14 @@ type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<Publi
 ```python
 # Python: records by user id
 {"123": [{"public_key_version": "1", "public_key": "BASE64...",
-          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64..."}]}
+          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64...",
+          "connected_apps": [...]}]}
 ```
-Rust, Go, .NET and the JVM have a `PublicKeyRecord` type with those four
-fields (`PublicKeyRecord::new` in Rust takes them in the order above); in
-Go, .NET and on the JVM it unmarshals from the API's JSON. One record
-becomes one stored signing-key entry: the SDK checks its identity binding
-before it verifies with it or encrypts to it.
+Rust, Go, .NET, JVM, and Ruby have a `PublicKeyRecord` type with these fields
+(`PublicKeyRecord::new` in Rust takes the four core fields in the order above,
+with `.with_connected_apps(...)`); in Go, .NET, and on the JVM it unmarshals
+from the API's JSON. One record becomes one stored entry (with its `connected_apps` preserved): the
+SDK verifies each user's and connected app's keys for you.
 
 **MissingSigningKey** — an entry of a batch result's `missing_signing_keys`:
 the `user_id` of an event's sender and the `public_key_version` its
@@ -1952,32 +2103,46 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 { "1": b"\x01\x02...", "2": b"\x03\x04..." }
 ```
 
-**Unencrypted events**: Events without a `conversationKeyVersion` carry no verifiable signature, so under the default reject-unverified policy they are **rejected** (`decryptEvent` throws; `decryptEvents` records them in `errors`). After `setRejectUnverified(false)` they are returned with `conversationKeyVersion: null` and `verified: false`.
+#### Verification policy
+
+`setRejectUnverified(true)` (the default) rejects every signed event whose signature cannot be verified — including encrypted messages, key changes, read receipts, marked-unread markers, deletes, group changes, and settings changes.
+
+| Event | Default (`setRejectUnverified(true)`) | Permissive (`setRejectUnverified(false)`) |
+|---|---|---|
+| Encrypted message (`conversationKeyVersion` set) | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| KeyChange, ReadReceipt, MarkedUnread, MessageDeleted, ConversationDeleted, GroupChange, SettingsChange | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| Unencrypted message (`conversationKeyVersion` absent) — unencrypted conversation or before encryption started | Returned with `conversationKeyVersion: null`, `verified: false` | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Unencrypted message (`conversationKeyVersion` absent) — at or after encryption started | **Rejected** (`verification` error, downgrade protection) | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Typing, Failure, MemberDeleted | Always returned (unsigned by protocol) | Always returned |
+
+"Rejected" means `decryptEvent` throws/returns a `verification` error and `decryptEvents` records the event in `errors`.
+
+**Unencrypted messages and mixed history**: An unencrypted message (no `conversationKeyVersion`) is readable by default with `conversationKeyVersion: null` and `verified: false` when the conversation is not known to be encrypted, or when the message predates when the conversation became encrypted (so older unencrypted history in a conversation that later became encrypted stays readable, including when mixed into the same `decryptEvents` batch in any order). Messages sent unencrypted after a conversation became encrypted are rejected by default; call `setRejectUnverified(false)` to read them, which turns off signature verification for all events. Unencrypted messages carry no sender authentication; check `verified` (and `conversationKeyVersion`) before treating a message as authenticated. See [CRYPTO.md — Unencrypted Messages & Downgrade Protection](CRYPTO.md#unencrypted-messages--downgrade-protection) for the ordering rules.
 
 ### Message Encryption
 
 | # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
 |---|--------|------|-----|--------|-----|------|------|------|
-| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params: EncryptMessageParams) → SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
-| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params: EncryptForwardParams) → SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
-| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params: EncryptReplyParams) → SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
-| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params: EncryptReactionParams) → SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
-| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params: EncryptReactionParams) → SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
-| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params: EncryptEditParams) → SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
+| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params)` / `encryptMessageAsync(params)` → `SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` / `EncryptMessageAsync(…)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
+| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params)` / `encryptForwardAsync(params)` → `SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` / `EncryptForwardAsync(…)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
+| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params)` / `encryptReplyAsync(params)` → `SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` / `EncryptReplyAsync(…)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
+| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params)` / `encryptAddReactionAsync(params)` → `SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` / `EncryptAddReactionAsync(…)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
+| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
+| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
 | 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params: MessageDeleteParams) → PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
-| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params: MarkConversationReadParams) → PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
+| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params)` / `prepareMarkConversationReadAsync(params)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` / `PrepareMarkConversationReadAsync(…)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
 
 Required fields of `EncryptMessageParams` (all bindings, names per language
 idiom): `conversation_id` and `text`. Everything else is an optional override:
 
 - `sender_id` / `signing_key_version` — resolve from the session identity
-  (`set_identity`) when omitted.
+  (`set_identity`) when omitted, or inferred automatically in connected-app
+  mode (pass `sender_id` in connected-app mode only when both participants of a
+  1:1 authorize the same app). On both paths, `sender_id` must be one of the
+  two participants of any 1:1 conversation ID.
 - `conversation_key` / `conversation_key_version` — resolve from the opt-in
   key cache (`set_cache_keys`) when omitted. The pair travels together: set
-  both or neither. When set, `conversation_key` is the **raw 32-byte key**
-  (`Uint8Array` in JS, `bytes` in Python, `[]byte` in Go, `byte[]` in
-  JVM/.NET) from `prepare_conversation_key_change()` /
-  `decrypt_conversation_key()`.
+  both or neither.
 - `entities`, `attachments`, `quick_reply`, `ctas`, `should_notify` (defaults to true), `ttl_msec`.
 
 An omitted value and its explicit equivalent produce byte-identical signed
@@ -2277,7 +2442,38 @@ a `PreparedAction` shaped as for deletes, whose entry's
 signature covers the read point and its time, so a recipient's
 `decrypt_event` returns a signed receipt as a `ReadReceipt` event with
 `verified` set, `seen_until_sequence_id`, and `seen_at_msec`. The identity overrides
-and the canonical one-to-one id work as for deletes.
+and the canonical one-to-one id work as for deletes. Post `readAction.requestBody`
+directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`.
+
+**Sending as a connected app** — pass `clientAppId` (`client_app_id` in
+Rust/Python/Ruby, `ClientAppID` in Go, `ClientAppId` in .NET) once in
+`setIdentity`. On every 1:1 send or read receipt, the SDK automatically infers
+which participant authorized your app and signs on their behalf — no per-call
+connected-app argument is needed. See [Connected apps](#connected-apps) for the
+full end-to-end walkthrough.
+
+```typescript
+// JS: configure once, then send without repeating connected-app details
+appChat.setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId });
+
+const payload = await appChat.encryptMessageAsync({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  text: "Your order has shipped!",
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${payload.restConversationId}/messages`,
+  payload.requestBody,
+);
+
+const readAction = await appChat.prepareMarkConversationReadAsync({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  seenUntilSequenceId: lastSequenceId,
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
+```
 
 **Action signatures.** Every prepare method returns its signed actions in
 the shape a request's `action_signatures` carries them, so they serialize
@@ -2436,12 +2632,203 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 });
 ```
 
+### Connected apps
+
+A connected app lets a business manage its 1:1 X Chat conversations (such as
+customer support) through a third-party platform without sharing the business's
+private keys. Once the business authorizes the app via OAuth with DM access, X
+automatically includes the app in `GET /2/users/{id}/public_keys`. Pass that
+response straight to the SDK as usual — the SDK verifies the app's keys and
+signatures for you.
+
+Only **non-self 1:1** encrypted conversations support connected apps; group
+conversations, self-DMs, and unencrypted messages never do. In connected-app
+mode, this SDK supports signing 1:1 encrypted messages (messages, replies,
+forwards, reactions, and edits) and 1:1 read receipts, and rejects other
+`prepare_*` actions so a connected-app session never falls back to signing as
+the app owner.
+
+#### 1. Set up the connected app's session once
+
+Use a dedicated `Chat` session with the **app owner's** own keys and pass
+`clientAppId` to `setIdentity` to turn on connected-app mode (no business
+private keys are ever loaded or shared). Connected-app mode applies to the
+whole `Chat` session, so if the app owner also sends its own direct DMs or
+runs group/key-change actions, use a separate `Chat` instance without
+`clientAppId`:
+
+```typescript
+import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
+
+async function fetchPublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
+  const records: PublicKeyRecords = {};
+  for (const userId of userIds) {
+    const res = await xApi.get(`/2/users/${userId}/public_keys`);
+    if (res.data?.length) records[userId] = res.data;
+  }
+  return records;
+}
+
+const appChat = await createChat({ resolvePublicKeys: fetchPublicKeys });
+appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+appChat.setIdentity({
+  userId: appOwnerId,
+  signingKeyVersion: appOwnerKeyVersion,
+  clientAppId,
+});
+```
+
+**Choosing how to supply public keys:**
+- **`resolvePublicKeys` hook (recommended for servers)** — fetches each
+  participant's public keys on demand and caches them across conversations.
+  Pairs with the `*Async` calls in JS and .NET (and runs automatically on all
+  calls in Rust, Python, Go, JVM, and Ruby).
+- **`addPublicKeys` up front** — preload the participants' records yourself
+  when you already fetched them (e.g. from your own cache) or want synchronous
+  calls (`encryptMessage`, `prepareMarkConversationRead`) to never do I/O.
+
+#### 2. Starting or rotating a 1:1 conversation (any client)
+
+When a customer or the business starts a 1:1 conversation (or rotates its key)
+with `prepareConversationKeyChangeAsync`, post `prep.requestBody` straight to
+`POST /2/chat/conversations/${prep.restConversationId}/keys`. `requestBody` is
+already in the X API's `snake_case` shape, automatically includes connected-app
+entries when any participant has them, and never contains the secret
+conversation key:
+
+```typescript
+const prep = await customerChat.prepareConversationKeyChangeAsync({
+  conversationId: `${customerId}:${businessId}`,
+});
+
+// Broken connected-app entries never block a 1:1 — log or alert if any were skipped.
+if (prep.skippedConnectedApps?.length) {
+  console.warn("Skipped invalid connected apps:", prep.skippedConnectedApps);
+}
+
+await xApi.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
+```
+
+**`requestBody` vs individual fields:**
+- **Prefer `requestBody` + `restConversationId`** when calling the X API
+  directly — you cannot forget `connected_app_conversation_keys`, accidentally
+  include the secret `conversationKey`, or mismatch `snake_case` field names.
+- **Individual fields** (`conversationKeyVersion`,
+  `conversationParticipantKeys`, `connectedAppConversationKeys`,
+  `actionSignatures`) remain available if your HTTP client (such as a typed
+  wrapper) takes camelCase arguments.
+- **Handling `skippedConnectedApps`:** if a participant's public-keys record
+  contains a broken connected-app entry, the SDK skips only that entry so the
+  1:1 conversation still works, and lists `{ clientAppId, reason }` in
+  `prep.skippedConnectedApps` so you can log or alert on it.
+
+(Group prepares and self-DMs omit connected apps automatically.)
+
+#### 3. Read the business's 1:1 messages in the connected app
+
+Call `GET /2/chat/conversations/{id}/events` with the business's OAuth token
+and pass the returned events (including `meta.conversation_key_events`) straight
+into `decryptEventsAsync` on `appChat`. The connected app decrypts the
+conversation with its own identity — no special parameters are needed:
+
+```typescript
+const page = await xApiAsBusiness.get(
+  `/2/chat/conversations/${customerId}-${businessId}/events`,
+);
+const events = [
+  ...(page.meta?.conversation_key_events ?? []),
+  ...(page.data ?? []).map((e) => e.encoded_event),
+];
+
+const { events: decrypted } = await appChat.decryptEventsAsync({ events });
+for (const ev of decrypted) {
+  if (ev.type === "message") {
+    console.log(ev.senderId, ev.content?.text);
+  }
+}
+```
+
+#### 4. Send a message or read receipt as the business
+
+Because `clientAppId` was set in `setIdentity`, just call `encryptMessageAsync`
+(or `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`,
+`encryptRemoveReactionAsync`, `encryptEditAsync`) or
+`prepareMarkConversationReadAsync` with the 1:1 conversation ID. The SDK checks
+both participants' public keys, infers which participant authorized your app,
+and signs on their behalf. Post `requestBody` directly with the business's
+OAuth token:
+
+```typescript
+const conversationId = `${customerId}:${businessId}`;
+
+// Reply to the customer — the SDK infers businessId automatically
+const payload = await appChat.encryptMessageAsync({
+  conversationId,
+  text: "Your order has shipped!",
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${payload.restConversationId}/messages`,
+  payload.requestBody,
+);
+
+// Mark the conversation read on behalf of the business
+const readAction = await appChat.prepareMarkConversationReadAsync({
+  conversationId,
+  seenUntilSequenceId: lastSequenceId,
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
+```
+
+**Sync vs async in connected-app mode:**
+- **Async (`encrypt*Async`, `prepareMarkConversationReadAsync` in JS and .NET):**
+  automatically calls your `resolvePublicKeys` hook if either participant's
+  public keys aren't loaded yet.
+- **Sync (`encrypt*`, `prepareMarkConversationRead` in JS and .NET):** uses only
+  public keys already stored via `addPublicKeys` (or earlier `decryptEvents*`
+  calls) and throws a clear error if either participant's keys are missing. In
+  Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
+  `resolve_public_keys` hook directly when one is set.
+
+**When to pass `senderId`:**
+- Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
+  whose `connected_apps` lists your `clientAppId`.
+- Pass `senderId: businessId` only if **both** participants in a 1:1 happen to
+  authorize the same connected app (otherwise the SDK throws and asks you to
+  choose). Any explicit `senderId` must still be a participant of the 1:1,
+  must authorize your `clientAppId`, and cannot be the app owner. In
+  connected-app mode, the SDK never falls back to sending as the app owner,
+  rejects groups and self-DMs, and rejects unsupported actions
+  (`prepareMessageDelete`, conversation key-change prepares,
+  `recoverSend` with `recipientKeyChanged`, and all
+  group/settings prepares). Use a separate `Chat` instance without
+  `clientAppId` for the app owner's own DMs and actions.
+
+#### 5. Recipients decrypt and verify with no extra code
+
+On the customer's (or business's) side, call `decryptEventsAsync` or
+`decryptEvent` as usual. As long as the SDK has the business's public-keys
+record (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK
+verifies the connected app's signature automatically:
+
+```typescript
+const event = customerChat.decryptEvent({ eventB64 });
+// event.type === "message"
+// event.verified === true
+// event.senderId === businessId
+// event.content?.text === "Your order has shipped!"
+```
+
+For protocol and wire details, see [`docs/CRYPTO.md`](CRYPTO.md).
+
 ### Files (Media)
 
 | # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
 |---|--------|------|-----|--------|-----|------|------|------|
-| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params: EncryptFileParams) → Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` |
-| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params: FileEncryptorParams) → FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) |
+| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params)` / `encryptFileAsync(params)` → `Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` / `EncryptFileAsync(…)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` |
+| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params)` / `fileEncryptorAsync(params)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` / `FileEncryptorAsync(…)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) |
 | 35 | **decrypt_file** | `decrypt_file(DecryptFileParams) → Vec<u8>` | `decryptFile(params: DecryptFileParams) → Uint8Array` | `decrypt_file(DecryptFileParams) → bytes` | `DecryptFile(DecryptFileParams) ([]byte, error)` | `decryptFile(DecryptFileParams)` → `byte[]` | `DecryptFile(DecryptFileParams)` → `byte[]` | `decrypt_file(DecryptFileParams)` → binary `String` |
 | 36 | **file_decryptor** | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `fileDecryptor(params: FileDecryptorParams) → FileDecryptor` | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `FileDecryptor(FileDecryptorParams) (*FileDecryptor, error)` | `fileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `FileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `file_decryptor(FileDecryptorParams)` → `FileDecryptor` (or block) |
 | 63 | **encrypt_file_with_key** | `encrypt_file_with_key(&EncryptFileWithKeyParams) → Vec<u8>` | `encryptFileWithKey(params: EncryptFileWithKeyParams) → Uint8Array` | `encrypt_file_with_key(EncryptFileWithKeyParams) → bytes` | `EncryptFileWithKey(EncryptFileWithKeyParams) ([]byte, error)` | `encryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `EncryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `encrypt_file_with_key(EncryptFileWithKeyParams)` → binary `String` |
@@ -3286,7 +3673,7 @@ Stateless helpers: `ChatXdkUtilities.BytesToBase64`, `DetectMimeType`, etc. (`cr
 
 ### JVM
 
-`com.x.chatxdk` — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
+`com.x:chatxdk` (`com.x.chatxdk` package; `0.8.0+` published at `https://maven.x.com`, see [`crates/jvm/README.md`](../crates/jvm/README.md#installation)) — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -3486,7 +3873,7 @@ absent-on-a-preview) as an untrusted preview — render the claim only from the
 validated original. The validation contract is specified in
 [CRYPTO.md — Reply preview validation](CRYPTO.md#reply-preview-validation).
 
-**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption. Because there is no signature to verify, the default reject-unverified policy **rejects** these messages (`decryptEvent` throws; `decryptEvents` records them in `errors`); they are returned only after `setRejectUnverified(false)`, with `verified: false`. When returned, the `content` is parsed identically to encrypted messages.
+**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption and carries no sender signature. Under the default reject-unverified policy, it is returned with `verified: false` when the conversation is not known to be encrypted or when it predates when the conversation became encrypted. Messages sent unencrypted after a conversation became encrypted are rejected by default; call `setRejectUnverified(false)` to read them, which turns off signature verification for all events (see [Verification policy](#verification-policy)). When returned, the `content` is parsed identically to encrypted messages.
 
 ### MessageContent
 
@@ -3530,12 +3917,13 @@ named fields: give a `match` a wildcard arm and end a variant's pattern in
 
 ### SendPayload
 
-Returned by `encrypt_message()` and all `encrypt_*()` methods. The fields the
-send request takes carry its names: send `message_id`,
-`encoded_message_create_event`, `encoded_message_event_signature` and
-`xdk_version` as they are (JS returns them camelCased, as `messageId`,
-`encodedMessageCreateEvent`, `encodedMessageEventSignature` and
-`xdkVersion`).
+Returned by `encrypt_message()` and all `encrypt_*()` methods. Prefer posting
+`request_body` directly to
+`POST /2/chat/conversations/{rest_conversation_id}/messages` (`requestBody` and
+`restConversationId` in JS/Java, `RequestBody` and `RestConversationID` in Go,
+`RequestBody` and `RestConversationId` in .NET). The individual fields
+(`message_id`, `encoded_message_create_event`,
+`encoded_message_event_signature`, `xdk_version`) remain available as well.
 
 The SDK generates the `message_id` (a UUID) and embeds it in the signed
 event: derived from its files for a v1 message with files (see
@@ -3888,6 +4276,7 @@ interface KeyChangeEvent {
   conversationKeyVersion: string;
   verified: boolean;
   conversationParticipantKeys: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];
 }
 
 // The same type a prepared change carries in conversationParticipantKeys.

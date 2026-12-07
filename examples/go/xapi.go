@@ -149,6 +149,28 @@ func (c *XChatClient) GetEvents(conversationID string, maxResults int, paginatio
 
 // -- Conversation / key management -------------------------------------------
 
+// GetConversationKeys fetches conversation keys from
+// GET /2/chat/conversations/{id}/keys.
+//
+// conversationID goes straight into the URL path because the SDK's
+// SetResolveConversationKeys hook already passes the REST id (A-B for 1:1,
+// g… for groups) with no ":" -> "-" conversion needed.
+func (c *XChatClient) GetConversationKeys(conversationID string, keyVersions []string) ([]chatxdk.ConversationKeyRecord, error) {
+	path := fmt.Sprintf("/2/chat/conversations/%s/keys", url.PathEscape(conversationID))
+	if len(keyVersions) > 0 {
+		q := url.Values{}
+		q.Set("key_versions", strings.Join(keyVersions, ","))
+		path += "?" + q.Encode()
+	}
+	var out struct {
+		Data []chatxdk.ConversationKeyRecord `json:"data"`
+	}
+	if err := c.do(http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
 // AddConversationKeys posts a prepared conversation-key change (initialize or
 // rotate). body is the request shape built by PrepToRequest. For a 1:1,
 // conversationID may be the recipient's user ID; the server derives (and
@@ -299,9 +321,8 @@ func (c *XChatClient) DownloadMedia(conversationID, mediaHashKey string) ([]byte
 
 // -- Sending -------------------------------------------------------------------
 
-// SendMessage posts an encrypted message produced by ChatCore.EncryptReply.
-// Only the send fields go out; EventB64 stays local.
+// SendMessage posts an encrypted message's RequestBody verbatim; EventB64 stays local.
 func (c *XChatClient) SendMessage(conversationID string, body *SendBody) error {
 	path := fmt.Sprintf("/2/chat/conversations/%s/messages", url.PathEscape(apiConvID(conversationID)))
-	return c.do(http.MethodPost, path, body, nil)
+	return c.do(http.MethodPost, path, body.RequestBody, nil)
 }

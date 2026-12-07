@@ -16,6 +16,15 @@ module ChatBot
       get("/2/users/#{user_id}/public_keys")["data"] || []
     end
 
+    # GET /2/chat/conversations/{id}/keys.
+    # conversation_id goes straight into the path because the SDK's
+    # set_resolve_conversation_keys hook already supplies the REST id
+    # ("A-B" for 1:1, "g..." for groups) with no ":" -> "-" conversion.
+    def get_conversation_keys(conversation_id, key_versions = [])
+      qs = key_versions.empty? ? "" : "?key_versions=#{URI.encode_www_form_component(key_versions.join(','))}"
+      get("/2/chat/conversations/#{URI.encode_www_form_component(conversation_id)}/keys#{qs}")["data"] || []
+    end
+
     def get_conversations
       get("/2/chat/conversations")["data"] || []
     end
@@ -29,16 +38,8 @@ module ChatBot
     end
 
     def send_message(conversation_id, payload)
-      path_id = conversation_id.tr(":", "-")
-      post(
-        "/2/chat/conversations/#{path_id}/messages",
-        {
-          "message_id" => payload.message_id,
-          "encoded_message_create_event" => payload.encoded_message_create_event,
-          "encoded_message_event_signature" => payload.encoded_message_event_signature,
-          "xdk_version" => payload.xdk_version
-        }
-      )
+      path_id = payload.rest_conversation_id.empty? ? conversation_id.tr(":", "-") : payload.rest_conversation_id
+      post("/2/chat/conversations/#{path_id}/messages", payload.request_body)
     end
 
     private

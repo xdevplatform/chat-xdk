@@ -41,7 +41,6 @@ use chatbot_rs::chat_core::{
     message_text, prep_to_request, removal_to_request, ChatCore, ReplyOptions,
 };
 use chatbot_rs::x_api::{ChatApi, HttpChatApi};
-use serde_json::json;
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|s| !s.is_empty())
@@ -443,12 +442,7 @@ fn groups_flow(api: &HttpChatApi, core: &ChatCore, my_id: &str, partner_id: &str
         )
         .expect("prepare_group_create");
     let mut members = vec![my_id.to_string()];
-    let mut body = prep_to_request(&prep);
-    body["conversation_id"] = json!(group_id);
-    body["group_members"] = json!(members);
-    body["group_admins"] = json!([my_id]);
-    body["group_name"] = json!(prep.encrypted_title);
-    if api.create_conversation(&body).is_err() {
+    if api.create_conversation(&prep_to_request(&prep)).is_err() {
         // Some deployments reject single-member groups; fall back to creating
         // with both participants (skipping the member-add below).
         prep = core
@@ -461,12 +455,8 @@ fn groups_flow(api: &HttpChatApi, core: &ChatCore, my_id: &str, partner_id: &str
             )
             .expect("prepare_group_create fallback");
         members = vec![my_id.to_string(), partner_id.to_string()];
-        let mut body = prep_to_request(&prep);
-        body["conversation_id"] = json!(group_id);
-        body["group_members"] = json!(members);
-        body["group_admins"] = json!([my_id]);
-        body["group_name"] = json!(prep.encrypted_title);
-        api.create_conversation(&body).expect("create_conversation");
+        api.create_conversation(&prep_to_request(&prep))
+            .expect("create_conversation");
     }
     let kv = prep.conversation_key_version.clone();
     let key = prep
@@ -506,9 +496,7 @@ fn groups_flow(api: &HttpChatApi, core: &ChatCore, my_id: &str, partner_id: &str
                 &[my_id.to_string()],
             )
             .expect("prepare_group_members_change");
-        let mut body = prep_to_request(&prep);
-        body["user_ids"] = json!([partner_id]);
-        api.add_group_members(&group_id, &body)
+        api.add_group_members(&group_id, &prep_to_request(&prep))
             .expect("add_group_members");
         eprintln!(
             "group member add: {partner_id} added (key rotated to {})",
@@ -524,7 +512,7 @@ fn groups_flow(api: &HttpChatApi, core: &ChatCore, my_id: &str, partner_id: &str
             &[my_id.to_string()],
         )
         .expect("prepare_group_members_remove");
-    let body = removal_to_request(&[partner_id.to_string()], &prep);
+    let body = removal_to_request(&prep);
     api.remove_group_members(&group_id, &body)
         .expect("remove_group_members");
     eprintln!(
