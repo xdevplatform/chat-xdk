@@ -2655,7 +2655,8 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
     app_owner
         .core
         .set_identity(
-            &SetIdentityParams::new(&app_owner.user_id, KEY_VERSION).with_client_app_id("app-1"),
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
         )
         .unwrap();
 
@@ -2667,17 +2668,26 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
     let user_b_record = record(&user_b).with_connected_apps(vec![app.clone()]);
     app_owner
         .core
-        .set_resolve_public_keys(Arc::new(move |ids: &[String]| {
+        .set_resolve_public_keys(Some(Arc::new(move |ids: &[String]| {
             hook_calls_ref.lock().unwrap().push(ids.to_vec());
             let mut out = HashMap::new();
             if ids.iter().any(|id| id == &user_b_id) {
                 out.insert(user_b_id.clone(), vec![user_b_record.clone()]);
             }
             out
-        }));
+        })));
 
-    let user_a_input = user_a.public_key.clone().with_connected_apps(vec![app]);
-    let user_b_slim = user_b.public_key.clone();
+    let user_a_input = PublicKeyInput::new(
+        &user_a.user_id,
+        &user_a.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    )
+    .with_connected_apps(vec![app]);
+    let user_b_slim = PublicKeyInput::new(
+        &user_b.user_id,
+        &user_b.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
 
     let ambiguous = app_owner
         .core
@@ -2686,7 +2696,7 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
             "4700",
         )
         .unwrap_err();
-    assert_eq!(ambiguous.kind(), ErrorKind::InvalidInput);
+    assert!(matches!(ambiguous, SdkError::InvalidInput(_)), "{ambiguous:?}");
     assert!(
         ambiguous.to_string().contains("Both participants"),
         "expected ambiguity error when hook reveals second participant also lists app, got: {ambiguous}"
@@ -2702,7 +2712,7 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
         .core
         .prepare_conversation_key_change_with_version(
             &ConversationKeyChangeParams::new(vec![user_a_input, user_b_slim])
-                .with_identity(&user_a.user_id, KEY_VERSION),
+                .with_identity(&user_a.user_id, SIGNING_KEY_VERSION),
             "4701",
         )
         .expect("explicit sender_id should disambiguate mixed passed + hook connected_apps");
