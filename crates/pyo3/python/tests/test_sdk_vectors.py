@@ -694,7 +694,7 @@ class TestPythonSdkVectors(unittest.TestCase):
         )
 
         v = _load_vectors()
-        signing_keys = [_event_signing_key(v)]
+        signing_keys = _fixture_signing_keys(v)
 
         # Fresh chat: unencrypted message in unknown conversation decodes by default.
         fresh = Chat()
