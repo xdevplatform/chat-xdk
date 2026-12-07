@@ -271,18 +271,38 @@ class ChatTest < Minitest::Test
           )
         end
 
-        supplied_err = assert_raises(ChatXdk::VerificationError) do
+        [v["event_unencrypted_before_encryption_b64"], v["event_unencrypted_b64"]].each do |ev_b64|
+          supplied_err = assert_raises(ChatXdk::VerificationError) do
+            fresh.decrypt_event(
+              ChatXdk::DecryptEventParams.new(
+                event_b64: ev_b64,
+                conversation_keys: conversation_keys_map(v)
+              )
+            )
+          end
+          assert_includes supplied_err.message, "known to be encrypted"
+        end
+
+        ts_keys = { "1700000000000" => v_bytes("conversation_key_b64") }
+        before_ts = fresh.decrypt_event(
+          ChatXdk::DecryptEventParams.new(
+            event_b64: v["event_unencrypted_before_encryption_b64"],
+            conversation_keys: ts_keys
+          )
+        )
+        assert_equal v["event_unencrypted_before_encryption_text"], before_ts.dig("content", "text")
+        assert_equal false, before_ts["verified"]
+        assert_raises(ChatXdk::VerificationError) do
           fresh.decrypt_event(
             ChatXdk::DecryptEventParams.new(
               event_b64: v["event_unencrypted_b64"],
-              conversation_keys: conversation_keys_map(v)
+              conversation_keys: ts_keys
             )
           )
         end
-        assert_includes supplied_err.message, "known to be encrypted"
       end
 
-      [true, false].each do |key_change_first|
+      [false, true].each do |newest_first|
         ChatXdk::Chat.open do |mixed|
           mixed.import_keys(
             ChatXdk::ImportKeysParams.new(
@@ -290,21 +310,35 @@ class ChatTest < Minitest::Test
               signing_key_version: v["event_recipient_key_version"]
             )
           )
-          events = if key_change_first
-                     [v["event_key_change_b64"], v["event_unencrypted_b64"], v["event_unencrypted_other_conversation_b64"]]
-                   else
-                     [v["event_unencrypted_b64"], v["event_key_change_b64"], v["event_unencrypted_other_conversation_b64"]]
-                   end
-          plain_idx = key_change_first ? "1" : "0"
+          events = [
+            v["event_unencrypted_before_encryption_b64"],
+            v["event_key_change_b64"],
+            v["event_message_b64"],
+            v["event_unencrypted_b64"],
+            v["event_unencrypted_other_conversation_b64"]
+          ]
+          events.reverse! if newest_first
+          plain_idx = newest_first ? "1" : "3"
           mixed_batch = mixed.decrypt_events(
             ChatXdk::DecryptEventsParams.new(events: events, signing_keys: event_signing_keys(v))
           )
           assert_equal [plain_idx], mixed_batch.errors.keys
           assert_includes mixed_batch.errors[plain_idx], "known to be encrypted"
           msgs = mixed_batch.events.map(&:event).select { |e| e["type"] == "Message" }
-          assert_equal 1, msgs.length
-          assert_equal v["event_unencrypted_other_conversation_text"], msgs[0].dig("content", "text")
-          assert_equal false, msgs[0]["verified"]
+                            .each_with_object({}) { |m, h| h[m.dig("content", "text")] = m }
+          assert_equal 3, msgs.length
+          assert_equal true, msgs[v["event_message_text"]]["verified"]
+          assert_equal false, msgs[v["event_unencrypted_before_encryption_text"]]["verified"]
+          assert_equal false, msgs[v["event_unencrypted_other_conversation_text"]]["verified"]
+
+          prior = mixed.decrypt_event(
+            ChatXdk::DecryptEventParams.new(
+              event_b64: v["event_unencrypted_before_encryption_b64"],
+              conversation_keys: {}
+            )
+          )
+          assert_equal v["event_unencrypted_before_encryption_text"], prior.dig("content", "text")
+          assert_equal false, prior["verified"]
         end
       end
 

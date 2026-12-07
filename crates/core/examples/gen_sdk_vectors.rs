@@ -91,6 +91,10 @@ const CKEY_MEDIA_HASH_KEY: &str = "fixture-conversation-key-media";
 const UNENCRYPTED_MESSAGE_ID: &str = "plain-msg-1";
 const UNENCRYPTED_TEXT: &str = "fixture unencrypted message";
 const UNENCRYPTED_MEDIA_HASH_KEY: &str = "fixture-plain-media";
+const UNENCRYPTED_BEFORE_MESSAGE_ID: &str = "plain-msg-before-1";
+const UNENCRYPTED_BEFORE_TEXT: &str = "fixture unencrypted before encryption";
+const UNENCRYPTED_BEFORE_SEQUENCE_ID: &str = "0";
+const UNENCRYPTED_BEFORE_CREATED_AT_MSEC: &str = "1699999999000";
 const UNENCRYPTED_OTHER_CONVERSATION_ID: &str = "1111:3333";
 const UNENCRYPTED_OTHER_MESSAGE_ID: &str = "plain-msg-2";
 const UNENCRYPTED_OTHER_TEXT: &str = "fixture unencrypted other conversation";
@@ -499,6 +503,16 @@ fn main() {
         &[FixtureAttachment::Media(UNENCRYPTED_MEDIA_HASH_KEY)],
     )
     .expect("frame unencrypted message");
+    let event_unencrypted_before_encryption_b64 = internals::frame_unencrypted_message_event_at(
+        UNENCRYPTED_BEFORE_SEQUENCE_ID,
+        UNENCRYPTED_BEFORE_CREATED_AT_MSEC,
+        EVENT_SENDER_ID,
+        EVENT_CONVERSATION_ID,
+        UNENCRYPTED_BEFORE_MESSAGE_ID,
+        UNENCRYPTED_BEFORE_TEXT,
+        &[],
+    )
+    .expect("frame pre-encryption unencrypted message");
     let event_unencrypted_other_conversation_b64 = internals::frame_unencrypted_message_event(
         EVENT_SENDER_ID,
         UNENCRYPTED_OTHER_CONVERSATION_ID,
@@ -693,6 +707,8 @@ fn main() {
         "media_conversation_key_encrypted_b64": B64.encode(&media_conversation_key_encrypted),
         "media_conversation_key_plaintext_b64": B64.encode(&media_conversation_key_plaintext),
         "event_unencrypted_b64": event_unencrypted_b64,
+        "event_unencrypted_before_encryption_b64": event_unencrypted_before_encryption_b64,
+        "event_unencrypted_before_encryption_text": UNENCRYPTED_BEFORE_TEXT,
         "event_unencrypted_text": UNENCRYPTED_TEXT,
         "event_unencrypted_other_conversation_id": UNENCRYPTED_OTHER_CONVERSATION_ID,
         "event_unencrypted_other_conversation_b64": event_unencrypted_other_conversation_b64,

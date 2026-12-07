@@ -86,6 +86,8 @@ struct Vectors {
     media_conversation_key_encrypted_b64: String,
     media_conversation_key_plaintext_b64: String,
     event_unencrypted_b64: String,
+    event_unencrypted_before_encryption_b64: String,
+    event_unencrypted_before_encryption_text: String,
     event_unencrypted_text: String,
     event_unencrypted_other_conversation_id: String,
     event_unencrypted_other_conversation_b64: String,
@@ -603,49 +605,77 @@ fn vectors_unencrypted_messages_default_policy_and_downgrade_protection() {
         .unwrap_err();
     assert_eq!(err.kind(), chat_xdk_core::error::ErrorKind::Verification);
 
-    // 3. Passing a conversation key to decrypt_event marks the call as
-    //    encrypted and rejects the unencrypted message.
+    // 3. Passing a non-timestamp conversation key to decrypt_event fails closed
+    //    for both pre- and post-encryption unencrypted messages; passing a
+    //    ms-timestamp conversation key allows strictly earlier messages and
+    //    rejects messages at or after that timestamp.
+    for ev in [
+        &v.event_unencrypted_before_encryption_b64,
+        &v.event_unencrypted_b64,
+    ] {
+        let err = fresh
+            .decrypt_event(&DecryptEventParams::new(ev.clone(), fixture_key_map(&v)))
+            .unwrap_err();
+        assert_eq!(err.kind(), chat_xdk_core::error::ErrorKind::Verification);
+        assert!(
+            err.to_string().contains("known to be encrypted"),
+            "unexpected error: {err}"
+        );
+    }
+    let ts_key_map = [(
+        "1700000000000".to_string(),
+        XChatConversationKey::from_bytes(B64.decode(&v.conversation_key_b64).unwrap()).unwrap(),
+    )]
+    .into_iter()
+    .collect::<std::collections::HashMap<_, _>>();
+    match fresh
+        .decrypt_event(&DecryptEventParams::new(
+            v.event_unencrypted_before_encryption_b64.clone(),
+            ts_key_map.clone(),
+        ))
+        .unwrap()
+    {
+        chat_xdk_core::Event::Message(msg) => {
+            assert_eq!(
+                msg.text(),
+                Some(v.event_unencrypted_before_encryption_text.as_str())
+            );
+            assert!(msg.conversation_key_version.is_none());
+            assert!(!msg.verified);
+        }
+        other => panic!("Expected pre-encryption Event::Message, got {:?}", other),
+    }
     let err = fresh
         .decrypt_event(&DecryptEventParams::new(
             v.event_unencrypted_b64.clone(),
-            fixture_key_map(&v),
+            ts_key_map,
         ))
         .unwrap_err();
     assert_eq!(err.kind(), chat_xdk_core::error::ErrorKind::Verification);
-    assert!(
-        err.to_string().contains("known to be encrypted"),
-        "unexpected error: {err}"
-    );
 
-    // 4. In decrypt_events, mixing KeyChange + unencrypted for the same
-    //    conversation rejects the unencrypted message regardless of order,
-    //    while allowing an unencrypted message in another conversation.
-    for key_change_first in [true, false] {
+    // 4. Mixed-history decrypt_events batch: pre-encryption unencrypted message
+    //    (seq 0) succeeds with verified = false, KeyChange + encrypted message
+    //    (seq 1) verify, unencrypted message at/after start (seq 1) is
+    //    rejected, and another conversation's unencrypted message succeeds —
+    //    independent of event order.
+    for newest_first in [false, true] {
         let chat = chat_xdk_core::ChatCore::new();
         chat.import_keys(
             &ImportKeysParams::new(B64.decode(&v.private_keys_concat_b64).unwrap().to_vec())
                 .with_signing_key_version(&v.event_recipient_key_version),
         )
         .unwrap();
-        let (events, plain_idx) = if key_change_first {
-            (
-                vec![
-                    v.event_key_change_b64.clone(),
-                    v.event_unencrypted_b64.clone(),
-                    v.event_unencrypted_other_conversation_b64.clone(),
-                ],
-                1usize,
-            )
-        } else {
-            (
-                vec![
-                    v.event_unencrypted_b64.clone(),
-                    v.event_key_change_b64.clone(),
-                    v.event_unencrypted_other_conversation_b64.clone(),
-                ],
-                0usize,
-            )
-        };
+        let mut events = vec![
+            v.event_unencrypted_before_encryption_b64.clone(),
+            v.event_key_change_b64.clone(),
+            v.event_message_b64.clone(),
+            v.event_unencrypted_b64.clone(),
+            v.event_unencrypted_other_conversation_b64.clone(),
+        ];
+        if newest_first {
+            events.reverse();
+        }
+        let plain_idx = if newest_first { 1usize } else { 3usize };
         let result = chat.decrypt_events(
             &DecryptEventsParams::new(events).with_signing_keys(signing_keys.clone()),
         );
@@ -655,27 +685,44 @@ fn vectors_unencrypted_messages_default_policy_and_downgrade_protection() {
             "unexpected error: {:?}",
             result.errors
         );
-        let other_msg = result
+        let mut decoded_msgs: Vec<(&str, bool, bool)> = result
             .events
             .iter()
-            .find_map(|e| match &e.event {
-                chat_xdk_core::Event::Message(m) => Some(m),
+            .filter_map(|e| match &e.event {
+                chat_xdk_core::Event::Message(m) => Some((
+                    m.text().unwrap_or(""),
+                    m.verified,
+                    m.conversation_key_version.is_some(),
+                )),
                 _ => None,
             })
-            .expect("other conversation unencrypted message must succeed");
-        assert_eq!(
-            other_msg.meta.conversation_id.as_deref(),
-            Some(v.event_unencrypted_other_conversation_id.as_str())
-        );
-        assert_eq!(
-            other_msg.text(),
-            Some(v.event_unencrypted_other_conversation_text.as_str())
-        );
-        assert!(other_msg.conversation_key_version.is_none());
-        assert!(!other_msg.verified);
+            .collect();
+        decoded_msgs.sort_unstable();
+        let mut expected_msgs = vec![
+            (v.event_message_text.as_str(), true, true),
+            (
+                v.event_unencrypted_before_encryption_text.as_str(),
+                false,
+                false,
+            ),
+            (
+                v.event_unencrypted_other_conversation_text.as_str(),
+                false,
+                false,
+            ),
+        ];
+        expected_msgs.sort_unstable();
+        assert_eq!(decoded_msgs, expected_msgs);
 
-        // High-water mark now rejects later single-event unencrypted messages
-        // for the encrypted conversation, until set_reject_unverified(false).
+        // Follow-up single-event decrypt on the same Chat: pre-encryption
+        // message still succeeds, while at/after encryption start fails until
+        // set_reject_unverified(false).
+        assert!(chat
+            .decrypt_event(&DecryptEventParams::new(
+                v.event_unencrypted_before_encryption_b64.clone(),
+                Default::default(),
+            ))
+            .is_ok());
         let err = chat
             .decrypt_event(&DecryptEventParams::new(
                 v.event_unencrypted_b64.clone(),

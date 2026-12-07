@@ -440,9 +440,10 @@ async function main() {
   assert.equal(failure.rateLimitTier, "premium");
   assert.equal(failure.senderId, v.event_sender_id);
 
-  // Unencrypted messages decode under the default reject-unverified policy only
-  // when the conversation is not known to be encrypted; non-message signed
-  // events without a signature remain rejected.
+  // Unencrypted messages decode under the default reject-unverified policy when
+  // the conversation is not known to be encrypted or when the message predates
+  // the conversation's encryption start; non-message signed events without a
+  // signature remain rejected.
   {
     const fresh = new Chat();
     const plain = fresh.decryptEvent({ eventB64: v.event_unencrypted_b64, conversationKeys: {} });
@@ -457,46 +458,79 @@ async function main() {
       (e) => e.kind === "verification",
     );
 
-    // Supplying a conversation key in decryptEvent rejects the unencrypted message.
+    // Non-timestamp supplied key fails closed; ms-timestamp supplied key allows
+    // strictly earlier messages and rejects messages at/after the key version.
+    for (const eventB64 of [v.event_unencrypted_before_encryption_b64, v.event_unencrypted_b64]) {
+      assert.throws(
+        () =>
+          fresh.decryptEvent({
+            eventB64,
+            conversationKeys: { [v.event_conversation_key_version]: b64ToBytes(v.conversation_key_b64) },
+          }),
+        (e) => e.kind === "verification" && e.message.includes("known to be encrypted"),
+      );
+    }
+    const tsKeys = { "1700000000000": b64ToBytes(v.conversation_key_b64) };
+    const beforeWithTsKey = fresh.decryptEvent({
+      eventB64: v.event_unencrypted_before_encryption_b64,
+      conversationKeys: tsKeys,
+    });
+    assert.equal(beforeWithTsKey.type, "message");
+    assert.equal(beforeWithTsKey.content.text, v.event_unencrypted_before_encryption_text);
+    assert.equal(beforeWithTsKey.conversationKeyVersion ?? null, null);
+    assert.equal(beforeWithTsKey.verified, false);
     assert.throws(
-      () =>
-        fresh.decryptEvent({
-          eventB64: v.event_unencrypted_b64,
-          conversationKeys: { [v.event_conversation_key_version]: b64ToBytes(v.conversation_key_b64) },
-        }),
+      () => fresh.decryptEvent({ eventB64: v.event_unencrypted_b64, conversationKeys: tsKeys }),
       (e) => e.kind === "verification" && e.message.includes("known to be encrypted"),
     );
 
-    // Mixed decryptEvents batch rejects the unencrypted message for the encrypted
-    // conversation in either order, while allowing an unencrypted message for
-    // another conversation in the same batch.
-    for (const keyChangeFirst of [true, false]) {
+    // Mixed-history decryptEvents batch: pre-encryption unencrypted message
+    // succeeds, KeyChange + encrypted verify, at/after-start unencrypted
+    // message is rejected, and another conversation's unencrypted message
+    // succeeds — independent of event order.
+    for (const newestFirst of [false, true]) {
       const mixed = new Chat();
       mixed.importKeys({
         keys: b64ToBytes(v.private_keys_concat_b64),
         signingKeyVersion: v.event_recipient_key_version,
       });
-      const events = keyChangeFirst
-        ? [v.event_key_change_b64, v.event_unencrypted_b64, v.event_unencrypted_other_conversation_b64]
-        : [v.event_unencrypted_b64, v.event_key_change_b64, v.event_unencrypted_other_conversation_b64];
-      const plainIdx = keyChangeFirst ? "1" : "0";
+      const events = [
+        v.event_unencrypted_before_encryption_b64,
+        v.event_key_change_b64,
+        v.event_message_b64,
+        v.event_unencrypted_b64,
+        v.event_unencrypted_other_conversation_b64,
+      ];
+      if (newestFirst) events.reverse();
+      const plainIdx = newestFirst ? "1" : "3";
       const batch = mixed.decryptEvents({ events, signingKeys });
       assert.deepEqual(Object.keys(batch.errors), [plainIdx]);
       assert.match(batch.errors[plainIdx], /known to be encrypted/);
-      const otherMsg = batch.events.find((e) => e.event.type === "message")?.event;
-      assert.ok(otherMsg);
-      assert.equal(otherMsg.conversationId, v.event_unencrypted_other_conversation_id);
-      assert.equal(otherMsg.content.text, v.event_unencrypted_other_conversation_text);
-      assert.equal(otherMsg.conversationKeyVersion ?? null, null);
-      assert.equal(otherMsg.verified, false);
 
-      // Once the conversation has a high-water mark, single-event decrypt rejects it.
+      const msgs = batch.events
+        .filter((e) => e.event.type === "message")
+        .map((e) => [e.event.content.text, e.event.verified, (e.event.conversationKeyVersion ?? null) !== null])
+        .sort((a, b) => a[0].localeCompare(b[0]));
+      const expected = [
+        [v.event_message_text, true, true],
+        [v.event_unencrypted_before_encryption_text, false, false],
+        [v.event_unencrypted_other_conversation_text, false, false],
+      ].sort((a, b) => a[0].localeCompare(b[0]));
+      assert.deepEqual(msgs, expected);
+
+      // Follow-up single-event decrypt: pre-encryption succeeds, post-encryption fails.
+      const priorPlain = mixed.decryptEvent({
+        eventB64: v.event_unencrypted_before_encryption_b64,
+        conversationKeys: {},
+      });
+      assert.equal(priorPlain.content.text, v.event_unencrypted_before_encryption_text);
+      assert.equal(priorPlain.verified, false);
       assert.throws(
         () => mixed.decryptEvent({ eventB64: v.event_unencrypted_b64, conversationKeys: {} }),
         (e) => e.kind === "verification" && e.message.includes("known to be encrypted"),
       );
 
-      // setRejectUnverified(false) still allows it through.
+      // setRejectUnverified(false) still allows post-encryption unencrypted messages.
       mixed.setRejectUnverified(false);
       const allowed = mixed.decryptEvent({ eventB64: v.event_unencrypted_b64, conversationKeys: {} });
       assert.equal(allowed.type, "message");

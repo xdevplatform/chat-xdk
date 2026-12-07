@@ -7,17 +7,18 @@
 - Unencrypted messages (`conversation_key_version` absent) are now readable
   under the default `reject_unverified = true` policy across every binding
   (Rust, JS/WASM, Python, Go, .NET, JVM, Ruby) — returned with plaintext,
-  `verified: false`, and `conversation_key_version` unset — **only** when the
-  conversation is not known to be encrypted (no verified conversation-key
-  high-water mark, no cached key, no conversation key supplied for that
-  conversation in the call, and no key change or encrypted message for that
-  conversation anywhere in a `decrypt_events` batch, regardless of event
-  order). Once a conversation is known to be encrypted, unencrypted messages
-  for it are rejected with a `Verification` error to prevent downgrade
-  attacks. All other signed event types (encrypted messages, key changes, read
-  receipts, marked-unread, deletes, group changes, and settings changes) keep
-  strict signature enforcement by default, and `set_reject_unverified(false)`
-  is unchanged.
+  `verified: false`, and `conversation_key_version` unset — when the
+  conversation is not known to be encrypted or when the message predates when
+  the conversation became encrypted (so pre-encryption history in mixed-history
+  conversations remains readable, independent of event order in
+  `decrypt_events`). Messages sent unencrypted at or after a conversation's
+  encryption start point (or whose order cannot be established against it) are
+  rejected with a `Verification` error by default; callers that need to read
+  unencrypted messages sent after a conversation became encrypted can call
+  `set_reject_unverified(false)`, which turns off signature verification for
+  all events. All other signed event types (encrypted messages, key changes,
+  read receipts, marked-unread, deletes, group changes, and settings changes)
+  keep strict signature enforcement by default.
 
 ### Added
 

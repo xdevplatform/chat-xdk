@@ -78,6 +78,11 @@ pub struct ChatCore {
     /// for each v6+ `signature_version`. Rejects newer-sequence signature
     /// version downgrades while allowing older-sequence historical backfill.
     ckce_verified_floor: std::sync::RwLock<HashMap<String, BTreeMap<i32, i64>>>,
+    /// Per canonical conversation id, the earliest observed encryption boundary
+    /// (sequence id / timestamp / observed key versions), used to allow
+    /// pre-encryption unencrypted history while rejecting post-encryption
+    /// unencrypted downgrades.
+    conversation_encryption_start: std::sync::RwLock<HashMap<String, key_cache::EncryptionStart>>,
     /// User id of this instance's owner, set by [`Self::set_identity`] and
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
@@ -139,8 +144,9 @@ impl ChatCore {
     /// Create a new `ChatCore` with no keys loaded.
     ///
     /// `reject_unverified` defaults to `true` — signed events that cannot be
-    /// verified, and unencrypted messages in conversations known to be
-    /// encrypted, are rejected. Call `set_reject_unverified(false)` to opt out.
+    /// verified, and unencrypted messages at or after a conversation's
+    /// encryption start point, are rejected. Call `set_reject_unverified(false)`
+    /// to opt out.
     pub fn new() -> Self {
         Self {
             keypair_manager: KeypairManager::new(),
@@ -148,6 +154,7 @@ impl ChatCore {
             conversation_key_high_water: std::sync::RwLock::new(HashMap::new()),
             key_change_signature_floor: std::sync::RwLock::new(HashMap::new()),
             ckce_verified_floor: std::sync::RwLock::new(HashMap::new()),
+            conversation_encryption_start: std::sync::RwLock::new(HashMap::new()),
             owner_user_id: std::sync::RwLock::new(None),
             cache_keys: std::sync::atomic::AtomicBool::new(false),
             conversation_key_cache: std::sync::RwLock::new(HashMap::new()),
@@ -165,14 +172,14 @@ impl ChatCore {
     /// verified (invalid, missing, or no matching signing key). Unencrypted
     /// messages (no `conversation_key_version`) carry no signature and are
     /// returned with `conversation_key_version: None` and `verified: false`
-    /// only when the conversation is not known to be encrypted (no verified
-    /// key high-water mark, no cached key, no conversation key supplied for
-    /// that conversation in the call, and no key change or encrypted message
-    /// for that conversation in the batch); otherwise they are rejected to
-    /// prevent downgrade attacks. When disabled, every event is returned, with
-    /// `verified: false` when it does not verify. Event types that never carry
-    /// a signature (typing, failure, member-account-delete) are unaffected
-    /// either way.
+    /// when the conversation is not known to be encrypted, or when the message
+    /// is strictly ordered before the conversation's encryption start point
+    /// (pre-encryption history); unencrypted messages at or after the
+    /// encryption start point — or whose order cannot be established against
+    /// it — are rejected to prevent downgrade attacks. When disabled, every
+    /// event is returned, with `verified: false` when it does not verify.
+    /// Event types that never carry a signature (typing, failure,
+    /// member-account-delete) are unaffected either way.
     pub fn set_reject_unverified(&self, reject: bool) {
         self.reject_unverified
             .store(reject, std::sync::atomic::Ordering::Relaxed);

@@ -116,12 +116,11 @@ impl Chat {
     /// reject any signed event whose signature cannot be verified (invalid,
     /// missing, or no matching signing key). Unencrypted messages (no
     /// ``conversation_key_version``) are returned with ``verified: False``
-    /// only when the conversation is not known to be encrypted (no verified
-    /// key history, no cached key, no conversation key supplied for that
-    /// conversation in the call, and no key change or encrypted message for
-    /// that conversation in the batch); otherwise they are rejected to prevent
-    /// downgrade attacks. When disabled, unverified events are returned with
-    /// ``verified: False``.
+    /// when the conversation is not known to be encrypted or when they predate
+    /// when the conversation became encrypted. Messages sent unencrypted after
+    /// a conversation became encrypted are rejected by default; call
+    /// ``set_reject_unverified(False)`` to read them, which turns off
+    /// signature verification for all events.
     pub(crate) fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }
@@ -675,8 +674,12 @@ impl Chat {
     ///         signed event raise; only after ``set_reject_unverified(False)``
     ///         are such events returned with ``verified: False``. Unencrypted
     ///         messages (``conversation_key_version: None``) are returned with
-    ///         ``verified: False`` only when the conversation is not known to
-    ///         be encrypted; otherwise they raise ``VerificationError``.
+    ///         ``verified: False`` when the conversation is not known to be
+    ///         encrypted or when they predate when the conversation became
+    ///         encrypted; messages sent unencrypted after a conversation
+    ///         became encrypted raise ``VerificationError`` (call
+    ///         ``set_reject_unverified(False)`` to read them, which turns off
+    ///         signature verification for all events).
     ///
     /// Returns:
     ///     A dictionary representing the decrypted event.

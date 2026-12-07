@@ -571,12 +571,11 @@ pub extern "C" fn chat_xdk_has_identity_key(handle: *const ChatHandle) -> FfiRes
 /// `chat_xdk_decrypt_events` reject any signed event whose signature cannot
 /// be verified (invalid, missing, or no matching signing key). Unencrypted
 /// messages (no `conversation_key_version`) are returned with
-/// `verified: false` only when the conversation is not known to be encrypted
-/// (no verified key history, no cached key, no conversation key supplied for
-/// that conversation in the call, and no key change or encrypted message for
-/// that conversation in the batch); otherwise they are rejected to prevent
-/// downgrade attacks. When disabled, unverified events are returned with
-/// `verified: false`.
+/// `verified: false` when the conversation is not known to be encrypted or
+/// when they predate the conversation's encryption start. Messages sent
+/// unencrypted after a conversation became encrypted are rejected by default;
+/// disable this check with `0` to read them, which turns off signature
+/// verification for all events.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_reject_unverified(
     handle: *const ChatHandle,

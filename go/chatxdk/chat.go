@@ -137,12 +137,11 @@ func (c *Chat) HasIdentityKey() bool {
 // When enabled — the default — DecryptEvent and DecryptEvents reject any
 // signed event whose signature cannot be verified (invalid, missing, or no
 // matching signing key). Unencrypted messages (nil ConversationKeyVersion) are
-// returned with Verified=false only when the conversation is not known to be
-// encrypted (no verified key history, no cached key, no conversation key
-// supplied for that conversation in the call, and no key change or encrypted
-// message for that conversation in the batch); otherwise they are rejected to
-// prevent downgrade attacks. When disabled, unverified events are returned
-// with Verified=false.
+// returned with Verified=false when the conversation is not known to be
+// encrypted or when they predate when the conversation became encrypted.
+// Messages sent unencrypted after a conversation became encrypted are rejected
+// by default; call SetRejectUnverified(false) to read them, which turns off
+// signature verification for all events.
 func (c *Chat) SetRejectUnverified(reject bool) {
 	defer runtime.KeepAlive(c)
 	_ = ffiSetRejectUnverified(c.h, reject)
@@ -1217,8 +1216,11 @@ func (c *Chat) PrepareMarkConversationRead(params MarkConversationReadParams) (*
 // signed event fails under the default reject-unverified policy; only after
 // SetRejectUnverified(false) are such events returned with Verified=false.
 // Unencrypted messages (nil ConversationKeyVersion) are returned with
-// Verified=false only when the conversation is not known to be encrypted;
-// otherwise they fail with an ErrorKindVerification error. A
+// Verified=false when the conversation is not known to be encrypted or when
+// they predate when the conversation became encrypted; messages sent
+// unencrypted after a conversation became encrypted fail with an
+// ErrorKindVerification error (call SetRejectUnverified(false) to read them,
+// which turns off signature verification for all events). A
 // member removal's title and description, re-encrypted under the new key,
 // aren't changes: they fail with an ErrorKindInvalidInput error under either
 // policy.

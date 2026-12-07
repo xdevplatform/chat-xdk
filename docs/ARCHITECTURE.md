@@ -526,6 +526,7 @@ Holds:
 - `reject_unverified: bool` — signature verification policy (defaults to `true`)
 - `conversation_key_high_water: RwLock<HashMap<String, u64>>` — per-conversation monotonic high-water mark of verified key versions, backing the anti-downgrade guarantee on `latest_version`
 - `ckce_verified_floor: RwLock<HashMap<String, BTreeMap<i32, i64>>>` — per-conversation earliest verified `sequence_id` per v6+ `signature_version`, rejecting newer-sequence signature-version downgrades while allowing older-sequence historical pre-v6 backfill
+- `conversation_encryption_start: RwLock<HashMap<String, EncryptionStart>>` — per-conversation earliest observed encryption boundary (earliest `sequence_id` / `created_at_msec` and observed key versions), allowing pre-encryption unencrypted history while rejecting unencrypted messages at or after the encryption start point under `reject_unverified`
 - `owner_user_id: RwLock<Option<String>>` — the session identity's user id, set by `set_identity`
 - `conversation_key_cache` — the opt-in key cache (`set_cache_keys`): per conversation, every key version whose key change verified in `decrypt_events`, `decrypt_event`, `add_conversation_keys`, or `recover_send`, every key a prepare call of this instance made (all send-eligible), and historical pre-v6 keys accepted by `add_conversation_keys` (decrypt-only)
 - `signing_key_cache` — other users' public keys, by user id and key version, filled by `set_signing_keys`, `add_signing_keys` and `add_public_keys`; the decrypt calls verify with it and the prepare calls that make a conversation key encrypt to it when they are passed no keys
@@ -716,10 +717,10 @@ Developer                          SDK
     │  Step 4: Unencrypted messages (conversation_key_version is None)
     │  chat.decrypt_event(params)   // event_b64, keys, signing_keys
     │──────────────────────────────▶│  1. Detect: conversation_key_version is None
-    │                               │  2. If conversation is known encrypted → rejected
-    │  Event::Message               │     under reject_unverified (downgrade protection);
-    │  (verified=false)             │     otherwise returned with key_version=None,
-    │◀──────────────────────────────│     verified=false
+    │                               │  2. If conversation is known encrypted and message is
+    │  Event::Message               │     at/after its encryption start → rejected under
+    │  (verified=false)             │     reject_unverified; pre-encryption history or
+    │◀──────────────────────────────│     unencrypted conversations return verified=false
     ▼                               ▼
 ```
 

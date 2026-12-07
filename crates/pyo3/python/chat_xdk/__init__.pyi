@@ -1060,8 +1060,11 @@ class Chat:
 
         When enabled, signed events whose signature cannot be verified are
         rejected, and unencrypted messages are returned with ``verified: False``
-        only when the conversation is not known to be encrypted; otherwise they
-        are rejected to prevent downgrade attacks."""
+        when the conversation is not known to be encrypted or when they predate
+        when the conversation became encrypted. Messages sent unencrypted after
+        a conversation became encrypted are rejected by default; call
+        ``set_reject_unverified(False)`` to read them, which turns off signature
+        verification for all events."""
 
     # Session state
     def set_identity(self, params: SetIdentityParams) -> None: ...

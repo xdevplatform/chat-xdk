@@ -103,6 +103,8 @@ namespace ChatXdk.Tests
             [JsonPropertyName("media_conversation_key_encrypted_b64")] public string MediaConversationKeyEncryptedB64 { get; init; } = "";
             [JsonPropertyName("media_conversation_key_plaintext_b64")] public string MediaConversationKeyPlaintextB64 { get; init; } = "";
             [JsonPropertyName("event_unencrypted_b64")] public string EventUnencryptedB64 { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_before_encryption_b64")] public string EventUnencryptedBeforeEncryptionB64 { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_before_encryption_text")] public string EventUnencryptedBeforeEncryptionText { get; init; } = "";
             [JsonPropertyName("event_unencrypted_text")] public string EventUnencryptedText { get; init; } = "";
             [JsonPropertyName("event_unencrypted_other_conversation_id")] public string EventUnencryptedOtherConversationId { get; init; } = "";
             [JsonPropertyName("event_unencrypted_other_conversation_b64")] public string EventUnencryptedOtherConversationB64 { get; init; } = "";
@@ -2400,39 +2402,65 @@ namespace ChatXdk.Tests
                     () => fresh.DecryptEvent(new DecryptEventParams(v.EventUnsignedReadReceiptB64, new Dictionary<string, byte[]>())));
                 Assert.Equal(ChatXdkErrorKind.Verification, receiptEx.Kind);
 
-                // Supplying conversation keys rejects the unencrypted message.
-                var suppliedEx = Assert.Throws<ChatXdkException>(
-                    () => fresh.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, ConversationKeys(v))));
-                Assert.Equal(ChatXdkErrorKind.Verification, suppliedEx.Kind);
-                Assert.Contains("known to be encrypted", suppliedEx.Message);
+                // Non-timestamp supplied key fails closed; ms-timestamp supplied key
+                // allows strictly earlier messages and rejects messages at/after it.
+                foreach (var evB64 in new[] { v.EventUnencryptedBeforeEncryptionB64, v.EventUnencryptedB64 })
+                {
+                    var suppliedEx = Assert.Throws<ChatXdkException>(
+                        () => fresh.DecryptEvent(new DecryptEventParams(evB64, ConversationKeys(v))));
+                    Assert.Equal(ChatXdkErrorKind.Verification, suppliedEx.Kind);
+                    Assert.Contains("known to be encrypted", suppliedEx.Message);
+                }
+                var tsKeys = new Dictionary<string, byte[]>
+                {
+                    ["1700000000000"] = Convert.FromBase64String(v.ConversationKeyB64),
+                };
+                var beforeWithTs = fresh.DecryptEvent(new DecryptEventParams(v.EventUnencryptedBeforeEncryptionB64, tsKeys));
+                Assert.Equal(v.EventUnencryptedBeforeEncryptionText, beforeWithTs.GetProperty("content").GetProperty("text").GetString());
+                Assert.False(beforeWithTs.GetProperty("verified").GetBoolean());
+                var atWithTsEx = Assert.Throws<ChatXdkException>(
+                    () => fresh.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, tsKeys)));
+                Assert.Equal(ChatXdkErrorKind.Verification, atWithTsEx.Kind);
             }
 
-            // Mixed batch rejects the unencrypted message for the encrypted conversation
-            // in either order, while allowing an unencrypted message for another conversation.
-            foreach (var keyChangeFirst in new[] { true, false })
+            // Mixed-history batch: pre-encryption succeeds, KeyChange + encrypted verify,
+            // at/after-start unencrypted is rejected, and another conversation's
+            // unencrypted message succeeds — independent of event order.
+            foreach (var newestFirst in new[] { false, true })
             {
                 using var mixed = new Chat();
                 mixed.ImportKeys(new ImportKeysParams(Convert.FromBase64String(v.PrivateKeysConcatB64))
                 {
                     SigningKeyVersion = v.EventRecipientKeyVersion,
                 });
-                var events = keyChangeFirst
-                    ? new[] { v.EventKeyChangeB64, v.EventUnencryptedB64, v.EventUnencryptedOtherConversationB64 }
-                    : new[] { v.EventUnencryptedB64, v.EventKeyChangeB64, v.EventUnencryptedOtherConversationB64 };
-                var plainIdx = keyChangeFirst ? "1" : "0";
+                var events = new List<string>
+                {
+                    v.EventUnencryptedBeforeEncryptionB64,
+                    v.EventKeyChangeB64,
+                    v.EventMessageB64,
+                    v.EventUnencryptedB64,
+                    v.EventUnencryptedOtherConversationB64,
+                };
+                if (newestFirst) events.Reverse();
+                var plainIdx = newestFirst ? "1" : "3";
 
                 var batch = mixed.DecryptEvents(new DecryptEventsParams(events) { SigningKeys = signingKeys });
                 Assert.Single(batch.Errors);
                 Assert.True(batch.Errors.ContainsKey(plainIdx));
                 Assert.Contains("known to be encrypted", batch.Errors[plainIdx]);
 
-                var otherMsg = batch.Events
+                var msgs = batch.Events
                     .Select(item => item.Event)
-                    .Single(ev => ev.GetProperty("type").GetString() == "Message");
-                Assert.Equal(v.EventUnencryptedOtherConversationId, otherMsg.GetProperty("conversation_id").GetString());
-                Assert.Equal(v.EventUnencryptedOtherConversationText, otherMsg.GetProperty("content").GetProperty("text").GetString());
-                Assert.True(!otherMsg.TryGetProperty("conversation_key_version", out var kv) || kv.ValueKind == JsonValueKind.Null);
-                Assert.False(otherMsg.GetProperty("verified").GetBoolean());
+                    .Where(ev => ev.GetProperty("type").GetString() == "Message")
+                    .ToDictionary(ev => ev.GetProperty("content").GetProperty("text").GetString()!);
+                Assert.Equal(3, msgs.Count);
+                Assert.True(msgs[v.EventMessageText].GetProperty("verified").GetBoolean());
+                Assert.False(msgs[v.EventUnencryptedBeforeEncryptionText].GetProperty("verified").GetBoolean());
+                Assert.False(msgs[v.EventUnencryptedOtherConversationText].GetProperty("verified").GetBoolean());
+
+                var prior = mixed.DecryptEvent(new DecryptEventParams(v.EventUnencryptedBeforeEncryptionB64, new Dictionary<string, byte[]>()));
+                Assert.Equal(v.EventUnencryptedBeforeEncryptionText, prior.GetProperty("content").GetProperty("text").GetString());
+                Assert.False(prior.GetProperty("verified").GetBoolean());
 
                 var hwEx = Assert.Throws<ChatXdkException>(
                     () => mixed.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, new Dictionary<string, byte[]>())));

@@ -256,11 +256,10 @@ namespace ChatXdk
         /// and <see cref="DecryptEvents"/> reject any signed event whose signature cannot
         /// be verified (invalid, missing, or no matching signing key). Unencrypted messages
         /// (null <c>conversation_key_version</c>) are returned with <c>verified: false</c>
-        /// only when the conversation is not known to be encrypted (no verified key history,
-        /// no cached key, no conversation key supplied for that conversation in the call,
-        /// and no key change or encrypted message for that conversation in the batch);
-        /// otherwise they are rejected to prevent downgrade attacks. When false, unverified
-        /// events are returned with <c>verified: false</c>.
+        /// when the conversation is not known to be encrypted or when they predate when
+        /// the conversation became encrypted. Messages sent unencrypted after a conversation
+        /// became encrypted are rejected by default; call <see cref="SetRejectUnverified"/>(false)
+        /// to read them, which turns off signature verification for all events.
         /// </summary>
         public void SetRejectUnverified(bool reject)
         {
@@ -948,9 +947,12 @@ namespace ChatXdk
         /// and <see cref="AddPublicKeys"/>) throws; only after
         /// <see cref="SetRejectUnverified"/>(false) are such events returned with
         /// <c>verified: false</c>. Unencrypted messages (null <c>conversation_key_version</c>)
-        /// are returned with <c>verified: false</c> only when the conversation is not known
-        /// to be encrypted; otherwise they throw a <see cref="ChatXdkException"/> of kind
-        /// <see cref="ChatXdkErrorKind.Verification"/>. A member removal's title and description, re-encrypted under
+        /// are returned with <c>verified: false</c> when the conversation is not known to be
+        /// encrypted or when they predate when the conversation became encrypted; messages sent
+        /// unencrypted after a conversation became encrypted throw a
+        /// <see cref="ChatXdkException"/> of kind <see cref="ChatXdkErrorKind.Verification"/>
+        /// (call <see cref="SetRejectUnverified"/>(false) to read them, which turns off signature
+        /// verification for all events). A member removal's title and description, re-encrypted under
         /// the new key, aren't changes: they throw a <see cref="ChatXdkException"/> of kind
         /// <see cref="ChatXdkErrorKind.InvalidInput"/> under either policy.
         /// A key change that verifies is recorded as <see cref="DecryptEvents"/> records it:

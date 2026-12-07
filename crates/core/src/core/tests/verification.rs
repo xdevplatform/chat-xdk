@@ -244,6 +244,15 @@ fn reject_unverified_rejects_keychange_without_matching_signing_key() {
 }
 
 fn build_unencrypted_message_in(conversation_id: Option<&str>, text: &str) -> String {
+    build_unencrypted_message_at(conversation_id, Some("seq-1"), Some("1700000000000"), text)
+}
+
+fn build_unencrypted_message_at(
+    conversation_id: Option<&str>,
+    sequence_id: Option<&str>,
+    created_at_msec: Option<&str>,
+    text: &str,
+) -> String {
     let mce = ThriftMCE::new(
         Some(build_plaintext_content(text)),
         None::<String>,
@@ -259,12 +268,12 @@ fn build_unencrypted_message_in(conversation_id: Option<&str>, text: &str) -> St
         None,
     );
     let event = ThriftMessageEvent::new(
-        Some("seq-1".to_string()),
+        sequence_id.map(str::to_string),
         Some("msg-plain-1".to_string()),
         Some("910003".to_string()),
         conversation_id.map(str::to_string),
         None::<String>,
-        Some("1700000000000".to_string()),
+        created_at_msec.map(str::to_string),
         Some(ThriftDetail::MessageCreateEvent(mce)),
         None::<crate::thrift::event::MessageEventRelaySource>,
         None::<crate::thrift::event::MessageEventSignature>,
@@ -387,7 +396,84 @@ fn reject_unverified_allows_unencrypted_message_only_when_conversation_not_known
         .decrypt_event_with(&plain_b, &Default::default(), &[])
         .is_ok());
 
-    // 4) reject_unverified = false remains permissive for every case.
+    // 4) Key-only ms-timestamp version (supplied or prepared/cached) allows
+    //    pre-encryption messages strictly before that timestamp and rejects
+    //    messages at or after it (or without created_at_msec).
+    let ts_core = ChatCore::new();
+    let ts_reg = ts_core.generate_keypairs().unwrap();
+    let ts_key = ts_core.generate_conversation_key().unwrap();
+    let plain_before_ts =
+        build_unencrypted_message_at(Some("100:200"), Some("100"), Some("1760000001000"), "old");
+    let plain_at_ts =
+        build_unencrypted_message_at(Some("100:200"), Some("300"), Some("1760000003000"), "at");
+    let plain_after_ts =
+        build_unencrypted_message_at(Some("100:200"), Some("500"), Some("1760000005000"), "new");
+    let plain_no_ts =
+        build_unencrypted_message_at(Some("100:200"), Some("100"), None, "missing ts");
+
+    let ts_keys = HashMap::from([
+        ("1760000003000".to_string(), ts_key.clone()),
+        ("1760000006000".to_string(), ts_key.clone()),
+    ]);
+    match ts_core
+        .decrypt_event_with(&plain_before_ts, &ts_keys, &[])
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert_eq!(msg.text(), Some("old"));
+            assert!(msg.conversation_key_version.is_none());
+            assert!(!msg.verified);
+        }
+        other => panic!("Expected pre-encryption Event::Message, got {:?}", other),
+    }
+    for rejected in [&plain_at_ts, &plain_after_ts, &plain_no_ts] {
+        let err = ts_core
+            .decrypt_event_with(rejected, &ts_keys, &[])
+            .expect_err("at/after/missing timestamp must be rejected");
+        assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
+        assert!(
+            err.to_string().contains("known to be encrypted"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // Prepared key with ms-timestamp version in cache uses that timestamp.
+    ts_core
+        .set_identity(&crate::SetIdentityParams::new("100", "1"))
+        .unwrap();
+    ts_core.set_cache_keys(true);
+    let _ = ts_core
+        .prepare_conversation_key_change_with_version(
+            &crate::ConversationKeyChangeParams::new(vec![
+                PublicKeyInput::new("100", &ts_reg.public_key.public_key, "1"),
+                PublicKeyInput::new("200", &ts_reg.public_key.public_key, "1"),
+            ]),
+            "1760000003000",
+        )
+        .unwrap();
+    assert!(ts_core
+        .decrypt_event_with(&plain_before_ts, &Default::default(), &[])
+        .is_ok());
+    assert_eq!(
+        ts_core
+            .decrypt_event_with(&plain_after_ts, &Default::default(), &[])
+            .unwrap_err()
+            .kind(),
+        crate::error::ErrorKind::Verification
+    );
+
+    // Non-timestamp supplied key version fails closed even for low timestamps.
+    let low_ts_plain = build_unencrypted_message_at(Some("100:200"), Some("1"), Some("500"), "low");
+    let synth_keys = HashMap::from([("1001".to_string(), ts_key)]);
+    assert_eq!(
+        ChatCore::new()
+            .decrypt_event_with(&low_ts_plain, &synth_keys, &[])
+            .unwrap_err()
+            .kind(),
+        crate::error::ErrorKind::Verification
+    );
+
+    // 5) reject_unverified = false remains permissive for every case.
     core.set_reject_unverified(false);
     for ev in [&plain_a, &plain_a_reversed, &plain_no_conv] {
         match core.decrypt_event_with(ev, &conv_keys, &[]).unwrap() {
