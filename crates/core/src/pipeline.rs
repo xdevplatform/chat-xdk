@@ -15,7 +15,7 @@ use crate::protocol::serialization::{base64_decode, base64_encode};
 use crate::signatures::{MESSAGE_SIGNATURE_VERSION, SIGNATURE_VERSION};
 use crate::thrift::event::{
     MessageCreateEvent, MessageEvent, MessageEventDetail, MessageEventSignature,
-    MessageSigningKeyInfo,
+    MessageSigningKeyInfo, ThirdPartyAppSignature,
 };
 use crate::thrift::product::{
     AddressRichTextContent, CallToAction as ThriftCallToAction, CashtagRichTextContent,
@@ -84,17 +84,25 @@ impl EmbeddedSigner {
     /// The signer of `event`, when it carries a numeric sender id and
     /// signing-key version.
     pub(crate) fn of(event: &MessageEvent) -> Option<Self> {
+        let sig = event.message_event_signature.as_ref()?;
+        if let Some(app_sig) = crate::core::active_third_party_app_signature(sig) {
+            return Some(Self {
+                sender_id: app_sig.owner_user_id.as_deref()?.parse().ok()?,
+                public_key_version: app_sig.public_key_version.as_deref()?.parse().ok()?,
+            });
+        }
         Some(Self {
             sender_id: event.sender_id.as_deref()?.parse().ok()?,
-            public_key_version: event
-                .message_event_signature
-                .as_ref()?
-                .public_key_version
-                .as_deref()?
-                .parse()
-                .ok()?,
+            public_key_version: sig.public_key_version.as_deref()?.parse().ok()?,
         })
     }
+}
+
+/// Connected-app signing metadata for an outgoing `MessageCreateEvent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectedAppSigning<'a> {
+    pub client_app_id: &'a str,
+    pub owner_id: &'a str,
 }
 
 /// Parameters for [`encrypt_and_sign`].
@@ -118,6 +126,9 @@ pub struct EncryptAndSignParams<'a> {
     /// The signers of the events the contents embed (a reply's quoted
     /// original and edit), listed in a v1 send's signature.
     pub embedded_signers: Vec<EmbeddedSigner>,
+    /// When set, places the signature in `third_party_app_signature` (field 6)
+    /// and leaves the direct sender `signature` empty.
+    pub connected_app: Option<ConnectedAppSigning<'a>>,
 }
 
 impl<'a> EncryptAndSignParams<'a> {
@@ -147,7 +158,14 @@ impl<'a> EncryptAndSignParams<'a> {
             ttl_msec: None,
             send_version: SendVersion::V0,
             embedded_signers: Vec::new(),
+            connected_app: None,
         }
+    }
+
+    /// Sign as a connected app owner acting on behalf of `sender_id`.
+    pub fn connected_app(mut self, connected_app: Option<ConnectedAppSigning<'a>>) -> Self {
+        self.connected_app = connected_app;
+        self
     }
 
     /// Set the wire format to send in (default: [`SendVersion::V0`]).
@@ -297,6 +315,7 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
             Some(signature_version.clone()),
             None,
             None,
+            None,
         )),
         ..Default::default()
     };
@@ -311,23 +330,56 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
         SendVersion::V0 => None,
         SendVersion::V1 => Some(signing_key_infos(&params)),
     };
-    let signature_struct = MessageEventSignature::new(
-        Some(signature_b64.clone()),
-        Some(params.signing_key_version.to_string()),
-        Some(signature_version.clone()),
-        None,
-        signing_key_infos,
-    );
+    let signature_struct = match params.connected_app {
+        Some(app) => MessageEventSignature::new(
+            None::<String>,
+            None::<String>,
+            None::<String>,
+            None::<String>,
+            signing_key_infos,
+            Some(ThirdPartyAppSignature::new(
+                Some(app.client_app_id.to_string()),
+                Some(app.owner_id.to_string()),
+                Some(signature_b64.clone()),
+                Some(params.signing_key_version.to_string()),
+                Some(signature_version.clone()),
+                None::<String>,
+            )),
+        ),
+        None => MessageEventSignature::new(
+            Some(signature_b64.clone()),
+            Some(params.signing_key_version.to_string()),
+            Some(signature_version.clone()),
+            None::<String>,
+            signing_key_infos,
+            None::<ThirdPartyAppSignature>,
+        ),
+    };
     let signature_bytes = serialize_thrift(&signature_struct)?;
     let encoded_message_event_signature = base64_encode(&signature_bytes);
     outgoing.detail = Some(detail);
     outgoing.message_event_signature = Some(signature_struct);
     let event_b64 = base64_encode(&serialize_thrift(&outgoing)?);
 
+    let rest_conversation_id = crate::core::rest_conversation_id(
+        outgoing
+            .conversation_id
+            .as_deref()
+            .unwrap_or(params.conversation_id),
+    );
+    let encoded_message_create_event = base64_encode(&event_bytes);
+    let xdk_version = crate::XDK_VERSION.to_string();
+    let request_body = serde_json::json!({
+        "message_id": params.message_id,
+        "encoded_message_create_event": &encoded_message_create_event,
+        "encoded_message_event_signature": &encoded_message_event_signature,
+        "xdk_version": &xdk_version,
+    });
+
     Ok(SendPayload {
         message_id: params.message_id.to_string(),
         event_b64,
-        encoded_message_create_event: base64_encode(&event_bytes),
+        encoded_message_create_event,
         signature: signature_b64,
         encoded_message_event_signature,
         signature_info: SignatureInfo {
@@ -336,16 +388,20 @@ pub fn encrypt_and_sign(params: EncryptAndSignParams<'_>) -> Result<SendPayload,
         },
         conversation_key_version: params.conversation_key_version.to_string(),
         should_notify,
-        xdk_version: crate::XDK_VERSION.to_string(),
+        xdk_version,
+        rest_conversation_id,
+        request_body,
     })
 }
 
 /// The signing keys a v1 send asks the X API to fill in for recipients: those
-/// of the events its contents embed, then the sender's own, each listed once,
+/// of the events its contents embed, then the signer's own, each listed once,
 /// by member id and signing-key version.
 fn signing_key_infos(params: &EncryptAndSignParams<'_>) -> Vec<MessageSigningKeyInfo> {
-    let own = params
-        .sender_id
+    let signer_id = params
+        .connected_app
+        .map_or(params.sender_id, |app| app.owner_id);
+    let own = signer_id
         .parse()
         .ok()
         .zip(params.signing_key_version.parse().ok())

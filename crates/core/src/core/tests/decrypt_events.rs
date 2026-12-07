@@ -280,6 +280,7 @@ fn ckey_sig_v6_enforcement_gates_adoption_by_sequence_number() {
             )]),
             None,
             None,
+            None,
         );
         let sig_struct = crate::thrift::event::MessageEventSignature::new(
             Some(signature),
@@ -290,6 +291,7 @@ fn ckey_sig_v6_enforcement_gates_adoption_by_sequence_number() {
                     .clone(),
             ),
             Some(action_sig.message_event_signature.signature_version.clone()),
+            None,
             None,
             None,
         );
@@ -419,6 +421,7 @@ pub(super) fn build_ordered_keychange(
         )]),
         None,
         None,
+        None,
     );
     let sig_struct = crate::thrift::event::MessageEventSignature::new(
         Some(signature),
@@ -429,6 +432,7 @@ pub(super) fn build_ordered_keychange(
                 .clone(),
         ),
         Some(action_sig.message_event_signature.signature_version.clone()),
+        None,
         None,
         None,
     );
@@ -620,38 +624,38 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
     //   600:      rotated KeyChange (key 2)
     //   900:      unencrypted message in a separate unencrypted conversation
     let old_a1 = build_plain(
-        "100:200",
+        "200:910003",
         Some("2000000000000000100"),
         Some("1760000001000"),
         "old plain 1",
     );
     let old_a2 = build_plain(
-        "100:200",
+        "200:910003",
         Some("2000000000000000200"),
         Some("1760000002000"),
         "old plain 2",
     );
     let at_a = build_plain(
-        "100:200",
+        "200:910003",
         Some("2000000000000000300"),
         Some("1760000003000"),
         "at start plain",
     );
     let post_a = build_plain(
-        "100:200",
+        "200:910003",
         Some("2000000000000000500"),
         Some("1760000005000"),
         "post plain",
     );
     let post_a_hyphen = build_plain(
-        "200-100",
+        "910003-200",
         Some("2000000000000000800"),
         Some("1760000008000"),
         "post plain hyphen",
     );
-    let no_seq_a = build_plain("100:200", None, Some("1760000001000"), "no seq plain");
+    let no_seq_a = build_plain("200:910003", None, Some("1760000001000"), "no seq plain");
     let plain_b = build_plain(
-        "100:300",
+        "300:910003",
         Some("2000000000000000900"),
         Some("1760000009000"),
         "plain B",
@@ -685,7 +689,7 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         let signing_keys = [signing_key_entry_for(&reg, "910003")];
         let (kc1, ckey1) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000003000",
             Some("2000000000000000300"),
             Some("1760000003000"),
@@ -694,14 +698,14 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         let enc1 = build_encrypted(
             &core,
             &ckey1,
-            "100:200",
+            "200:910003",
             "1760000003000",
             "2000000000000000400",
             "1760000004000",
         );
         let (kc2, _) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000006000",
             Some("2000000000000000600"),
             Some("1760000006000"),
@@ -790,7 +794,7 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         let signing_keys = [signing_key_entry_for(&reg, "910003")];
         let (kc2, _) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000006000",
             Some("2000000000000000600"),
             Some("1760000006000"),
@@ -801,7 +805,7 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
 
         let (kc1, _) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000003000",
             Some("2000000000000000300"),
             Some("1760000003000"),
@@ -824,7 +828,7 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         let enc_a = build_encrypted(
             &core,
             &ckey,
-            "100:200",
+            "200:910003",
             "1760000003000",
             "2000000000000000400",
             "1760000004000",
@@ -862,14 +866,14 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         core.set_signing_keys(&[signing_key_entry_for(&reg, "910003")]);
         let (kc1, _) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000003000",
             Some("2000000000000000300"),
             Some("1760000003000"),
             false,
         );
         core.add_conversation_keys(&[ConversationKeyRecord {
-            conversation_id: "100-200".to_string(),
+            conversation_id: "200-910003".to_string(),
             key_version: "1760000003000".to_string(),
             encoded_event: kc1,
         }])
@@ -894,7 +898,7 @@ fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
         let signing_keys = [signing_key_entry_for(&reg, "910003")];
         let (kc1, _) = build_ordered_keychange(
             &core,
-            "100:200",
+            "200:910003",
             "1760000003000",
             Some("2000000000000000300"),
             Some("1760000003000"),

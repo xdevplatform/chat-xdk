@@ -481,7 +481,8 @@ Auto-generated from `event.thrift`. Key types:
 | `MessageEvent` | Top-level event container with metadata and detail union |
 | `MessageEventDetail` | Union: `MessageCreateEvent`, `ConversationKeyChangeEvent`, `GroupChangeEvent`, `MessageFailureEvent`, `MessageTypingEvent`, `MessageDeleteEvent`, `ConversationDeleteEvent`, `ConversationMetadataChangeEvent`, `MemberAccountDeleteEvent`, etc. |
 | `MessageCreateEvent` | Encrypted message content with key version, notification, TTL |
-| `MessageEventSignature` | Signature, public key version, signing public key |
+| `ConversationKeyChangeEvent` | Conversation key version, participant encrypted keys, and optional connected-app owner encrypted keys |
+| `MessageEventSignature` | Signature, public key version, signing public key, and optional `ThirdPartyAppSignature` |
 
 #### `thrift/product.rs` — Content Wire Types (generated)
 

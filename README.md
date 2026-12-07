@@ -37,16 +37,18 @@ Every binding follows the same shape (names are camelCase in JS, snake_case in
 Python/Rust, PascalCase in .NET/Go):
 
 1. **Load keys** — import a private-key blob, or recover from Juicebox (below).
-2. **Set identity** — `setIdentity({ userId, signingKeyVersion })` once per
-   instance, where `signingKeyVersion` is the `public_key_version` returned
-   when your keys were registered; every signed action defaults its sender and
-   signing-key version to these values. Optionally `setCacheKeys(true)` and
+2. **Set identity** — `setIdentity({ userId, signingKeyVersion, clientAppId? })`
+   once per instance, where `signingKeyVersion` is the `public_key_version`
+   returned when your keys were registered; every signed action defaults its
+   sender and signing-key version to these values (passing `clientAppId` turns
+   on connected-app mode for 1:1 sends and read receipts — see
+   [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
    later without replacing the set. Or set a `resolvePublicKeys` hook that
    fetches `GET /2/users/{id}/public_keys`: the SDK then fetches the public
-   keys a call lacks itself, and the key cache is on (see
-   [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
+   keys a call lacks itself (including any connected apps), and the key cache
+   is on (see [Public keys and the hook](docs/API.md#public-keys-and-the-hook)).
    Sender-only apps can also set a `resolveConversationKeys` hook backed by
    `GET /2/chat/conversations/:id/keys` (or feed records directly via
    `addConversationKeys`) so cold-cache sends and `decryptEvents` fetch
@@ -73,8 +75,9 @@ Python/Rust, PascalCase in .NET/Go):
    cache on, `conversationKeys` can be left out, and a key change that
    verifies here is cached as one in a batch is.
 5. **Reply** — `encryptMessage({conversationId, text})` or
-   `encryptReply({conversationId, text, replyToEvent})` → POST the result to
-   the X Chat API. If a send is rejected with `ConversationKeyOutOfDate` or
+   `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
+   directly to `/2/chat/conversations/${restConversationId}/messages` (every
+   send and prepare result returns `requestBody` and `restConversationId`). If a send is rejected with `ConversationKeyOutOfDate` or
    `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
    `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — a message with files is built first: start each upload, list

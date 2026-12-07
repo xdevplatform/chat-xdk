@@ -843,13 +843,19 @@ pub struct KeyChangeEvent {
     /// Encrypted keys for each participant.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub conversation_participant_keys: Vec<ConversationParticipantKey>,
+
+    /// Encrypted keys for connected-app owners (`connected_app_conversation_keys`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub connected_app_conversation_keys: Vec<ConversationParticipantKey>,
 }
 
 impl KeyChangeEvent {
-    /// Find the encrypted key for a specific user.
+    /// Find the encrypted key for a specific user (participant or connected app owner).
     pub fn find_key_for_user(&self, user_id: &str) -> Option<&ConversationParticipantKey> {
         self.conversation_participant_keys
             .iter()
+            .chain(self.connected_app_conversation_keys.iter())
             .find(|k| k.user_id == user_id)
     }
 }
@@ -1318,6 +1324,16 @@ pub struct SendPayload {
 
     /// Version of the Chat XDK that built this payload.
     pub xdk_version: String,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for
+    /// `POST /2/chat/conversations/{rest_conversation_id}/messages`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 fn default_true() -> bool {
@@ -1565,7 +1581,6 @@ pub struct PublicKeyRegistration {
 /// Pass the full set of known signing keys for participants; the SDK selects
 /// the one matching the `public_key_version` embedded in the message signature.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
 pub struct SigningKeyEntry {
     /// ID of the user that owns this signing key.
@@ -1579,6 +1594,35 @@ pub struct SigningKeyEntry {
     /// Base64-encoded raw r||s signature proving the signing key is bound
     /// to the identity key. Returned by the X API on the public key response.
     pub identity_public_key_signature: String,
+    /// Connected apps authorized for this user (`connected_apps`).
+    ///
+    /// Each app's `identity_public_key_signature` is verified via
+    /// [`crate::ChatCore::verify_key_binding`] before encrypting to or
+    /// verifying with that app's keys.
+    #[serde(
+        default,
+        alias = "connectedApps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<ConnectedApp>>,
+    /// Version of the `connected_apps` list (`connected_apps_version`).
+    /// Preserved from `GET /2/users/{id}/public_keys`; store-only.
+    #[serde(
+        default,
+        alias = "connectedAppsVersion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps_version: Option<String>,
+    /// List-level binding signature over `connected_apps`
+    /// (`connected_apps_binding_signature`). Preserved from
+    /// `GET /2/users/{id}/public_keys`; store-only (individual apps are
+    /// verified via each app's `identity_public_key_signature`).
+    #[serde(
+        default,
+        alias = "connectedAppsBindingSignature",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps_binding_signature: Option<String>,
 }
 
 impl SigningKeyEntry {
@@ -1596,6 +1640,92 @@ impl SigningKeyEntry {
             public_key: public_key.into(),
             identity_public_key: identity_public_key.into(),
             identity_public_key_signature: identity_public_key_signature.into(),
+            connected_apps: None,
+            connected_apps_version: None,
+            connected_apps_binding_signature: None,
+        }
+    }
+
+    /// Attach connected third-party apps authorized for this user.
+    pub fn with_connected_apps(mut self, connected_apps: Vec<ConnectedApp>) -> Self {
+        self.connected_apps = Some(connected_apps);
+        self
+    }
+
+    /// Attach the version of the `connected_apps` list.
+    pub fn with_connected_apps_version(mut self, version: impl Into<String>) -> Self {
+        self.connected_apps_version = Some(version.into());
+        self
+    }
+
+    /// Attach the binding signature over the `connected_apps` list.
+    pub fn with_connected_apps_binding_signature(mut self, signature: impl Into<String>) -> Self {
+        self.connected_apps_binding_signature = Some(signature.into());
+        self
+    }
+}
+
+#[cfg(feature = "js")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsSigningKeyEntry {
+    pub user_id: String,
+    pub public_key_version: String,
+    pub public_key: String,
+    pub identity_public_key: String,
+    pub identity_public_key_signature: String,
+    #[serde(
+        default,
+        alias = "connected_apps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<JsConnectedApp>>,
+    #[serde(
+        default,
+        alias = "connected_apps_version",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps_version: Option<String>,
+    #[serde(
+        default,
+        alias = "connected_apps_binding_signature",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps_binding_signature: Option<String>,
+}
+
+#[cfg(feature = "js")]
+impl From<SigningKeyEntry> for JsSigningKeyEntry {
+    fn from(value: SigningKeyEntry) -> Self {
+        Self {
+            user_id: value.user_id,
+            public_key_version: value.public_key_version,
+            public_key: value.public_key,
+            identity_public_key: value.identity_public_key,
+            identity_public_key_signature: value.identity_public_key_signature,
+            connected_apps: value
+                .connected_apps
+                .map(|apps| apps.into_iter().map(Into::into).collect()),
+            connected_apps_version: value.connected_apps_version,
+            connected_apps_binding_signature: value.connected_apps_binding_signature,
+        }
+    }
+}
+
+#[cfg(feature = "js")]
+impl From<JsSigningKeyEntry> for SigningKeyEntry {
+    fn from(value: JsSigningKeyEntry) -> Self {
+        Self {
+            user_id: value.user_id,
+            public_key_version: value.public_key_version,
+            public_key: value.public_key,
+            identity_public_key: value.identity_public_key,
+            identity_public_key_signature: value.identity_public_key_signature,
+            connected_apps: value
+                .connected_apps
+                .map(|apps| apps.into_iter().map(Into::into).collect()),
+            connected_apps_version: value.connected_apps_version,
+            connected_apps_binding_signature: value.connected_apps_binding_signature,
         }
     }
 }
@@ -1816,15 +1946,166 @@ impl MissingSigningKey {
     }
 }
 
+/// One connected-app entry from `GET /2/users/{id}/public_keys` (`connected_apps`).
+///
+/// Carries a connected third-party app's identity and signing keys so the SDK
+/// can encrypt conversation keys to the app owner and verify signatures made
+/// by the app on the user's behalf.
+///
+/// Deserializes from either the X API's `snake_case` shape or `camelCase`,
+/// accepting whole numbers or strings for `client_app_id`, `owner_id`, and
+/// `public_key_version`, and ignoring unknown fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ConnectedApp {
+    /// The connected app's client application id (`client_app_id`).
+    pub client_app_id: String,
+    /// The user id of the account that owns the connected app (`owner_id`).
+    pub owner_id: String,
+    /// The app owner's identity public key (`public_key`), base64.
+    pub public_key: String,
+    /// The version of the app owner's public key (`public_key_version`).
+    pub public_key_version: String,
+    /// The app owner's signing public key (`signing_public_key`), base64.
+    pub signing_public_key: String,
+    /// The signing key's signature over the identity key
+    /// (`identity_public_key_signature`), base64: what binds the two.
+    pub identity_public_key_signature: String,
+}
+
+impl ConnectedApp {
+    /// One connected app record from `GET /2/users/{id}/public_keys`.
+    pub fn new(
+        client_app_id: impl Into<String>,
+        owner_id: impl Into<String>,
+        public_key: impl Into<String>,
+        public_key_version: impl Into<String>,
+        signing_public_key: impl Into<String>,
+        identity_public_key_signature: impl Into<String>,
+    ) -> Self {
+        Self {
+            client_app_id: client_app_id.into(),
+            owner_id: owner_id.into(),
+            public_key: public_key.into(),
+            public_key_version: public_key_version.into(),
+            signing_public_key: signing_public_key.into(),
+            identity_public_key_signature: identity_public_key_signature.into(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ConnectedApp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct AppVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for AppVisitor {
+            type Value = ConnectedApp;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a connected app entry from GET /2/users/{id}/public_keys")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut app = ConnectedApp::default();
+                while let Some(name) = map.next_key::<String>()? {
+                    let field = match name.as_str() {
+                        "client_app_id" | "clientAppId" => &mut app.client_app_id,
+                        "owner_id" | "ownerId" => &mut app.owner_id,
+                        "public_key" | "publicKey" => &mut app.public_key,
+                        "public_key_version" | "publicKeyVersion" => &mut app.public_key_version,
+                        "signing_public_key" | "signingPublicKey" => &mut app.signing_public_key,
+                        "identity_public_key_signature" | "identityPublicKeySignature" => {
+                            &mut app.identity_public_key_signature
+                        }
+                        _ => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    let RecordValue(value) = map.next_value()?;
+                    if field.is_empty() {
+                        *field = value;
+                    }
+                }
+                Ok(app)
+            }
+        }
+
+        deserializer.deserialize_map(AppVisitor)
+    }
+}
+
+#[cfg(feature = "js")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsConnectedApp {
+    pub client_app_id: String,
+    pub owner_id: String,
+    pub public_key: String,
+    pub public_key_version: String,
+    pub signing_public_key: String,
+    pub identity_public_key_signature: String,
+}
+
+#[cfg(feature = "js")]
+impl<'de> Deserialize<'de> for JsConnectedApp {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ConnectedApp::deserialize(deserializer).map(Into::into)
+    }
+}
+
+#[cfg(feature = "js")]
+impl From<ConnectedApp> for JsConnectedApp {
+    fn from(value: ConnectedApp) -> Self {
+        Self {
+            client_app_id: value.client_app_id,
+            owner_id: value.owner_id,
+            public_key: value.public_key,
+            public_key_version: value.public_key_version,
+            signing_public_key: value.signing_public_key,
+            identity_public_key_signature: value.identity_public_key_signature,
+        }
+    }
+}
+
+#[cfg(feature = "js")]
+impl From<JsConnectedApp> for ConnectedApp {
+    fn from(value: JsConnectedApp) -> Self {
+        Self {
+            client_app_id: value.client_app_id,
+            owner_id: value.owner_id,
+            public_key: value.public_key,
+            public_key_version: value.public_key_version,
+            signing_public_key: value.signing_public_key,
+            identity_public_key_signature: value.identity_public_key_signature,
+        }
+    }
+}
+
+/// A connected-app entry skipped when preparing conversation keys because its
+/// fields or key binding were invalid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
+#[non_exhaustive]
+pub struct SkippedConnectedApp {
+    /// The connected app's client application ID (empty if missing on the entry).
+    pub client_app_id: String,
+    /// Short explanation of why the entry was skipped.
+    pub reason: String,
+}
+
 /// One of a user's public keys, as the X API returns it in the `data` of
 /// `GET /2/users/{id}/public_keys`.
 ///
 /// A record deserializes from the API's own JSON: each field under its
 /// snake_case name or the camelCase name the X API client libraries give
-/// it, a `public_key_version` written as a string or a number, and any
-/// other field, such as `juicebox_config`, ignored. A field that is absent
-/// or null is empty, and [`crate::ChatCore::add_public_keys`] leaves out a
-/// record that lacks one.
+/// it, a `public_key_version` written as a string or a number, `connected_apps`
+/// metadata preserved, and any other field, such as `juicebox_config`, ignored.
+/// A required field that is absent or null is empty, and
+/// [`crate::ChatCore::add_public_keys`] leaves out a record that lacks one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct PublicKeyRecord {
@@ -1837,6 +2118,21 @@ pub struct PublicKeyRecord {
     /// The signing key's signature over the identity key
     /// (`identity_public_key_signature`), base64: what binds the two.
     pub identity_public_key_signature: String,
+    /// Connected apps authorized for this user (`connected_apps`).
+    ///
+    /// Each app's `identity_public_key_signature` is verified before encrypting
+    /// to or verifying with that app's keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connected_apps: Vec<ConnectedApp>,
+    /// Version of the `connected_apps` list (`connected_apps_version`).
+    /// Preserved from `GET /2/users/{id}/public_keys`; store-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_apps_version: Option<String>,
+    /// List-level binding signature over `connected_apps`
+    /// (`connected_apps_binding_signature`). Preserved from
+    /// `GET /2/users/{id}/public_keys`; store-only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_apps_binding_signature: Option<String>,
 }
 
 impl PublicKeyRecord {
@@ -1852,7 +2148,28 @@ impl PublicKeyRecord {
             public_key: public_key.into(),
             signing_public_key: signing_public_key.into(),
             identity_public_key_signature: identity_public_key_signature.into(),
+            connected_apps: Vec::new(),
+            connected_apps_version: None,
+            connected_apps_binding_signature: None,
         }
+    }
+
+    /// Attach connected third-party apps authorized for this user.
+    pub fn with_connected_apps(mut self, connected_apps: Vec<ConnectedApp>) -> Self {
+        self.connected_apps = connected_apps;
+        self
+    }
+
+    /// Attach the version of the `connected_apps` list.
+    pub fn with_connected_apps_version(mut self, version: impl Into<String>) -> Self {
+        self.connected_apps_version = Some(version.into());
+        self
+    }
+
+    /// Attach the binding signature over the `connected_apps` list.
+    pub fn with_connected_apps_binding_signature(mut self, signature: impl Into<String>) -> Self {
+        self.connected_apps_binding_signature = Some(signature.into());
+        self
     }
 }
 
@@ -1873,23 +2190,56 @@ impl<'de> Deserialize<'de> for PublicKeyRecord {
             ) -> Result<Self::Value, A::Error> {
                 let mut record = PublicKeyRecord::default();
                 while let Some(name) = map.next_key::<String>()? {
-                    let field = match name.as_str() {
-                        "public_key_version" | "publicKeyVersion" => &mut record.public_key_version,
-                        "public_key" | "publicKey" => &mut record.public_key,
-                        "signing_public_key" | "signingPublicKey" => &mut record.signing_public_key,
-                        "identity_public_key_signature" | "identityPublicKeySignature" => {
-                            &mut record.identity_public_key_signature
+                    match name.as_str() {
+                        "public_key_version"
+                        | "publicKeyVersion"
+                        | "public_key"
+                        | "publicKey"
+                        | "signing_public_key"
+                        | "signingPublicKey"
+                        | "identity_public_key_signature"
+                        | "identityPublicKeySignature" => {
+                            let field = match name.as_str() {
+                                "public_key_version" | "publicKeyVersion" => {
+                                    &mut record.public_key_version
+                                }
+                                "public_key" | "publicKey" => &mut record.public_key,
+                                "signing_public_key" | "signingPublicKey" => {
+                                    &mut record.signing_public_key
+                                }
+                                _ => &mut record.identity_public_key_signature,
+                            };
+                            // A record carrying a field under both names keeps
+                            // the first non-empty value.
+                            let RecordValue(value) = map.next_value()?;
+                            if field.is_empty() {
+                                *field = value;
+                            }
+                        }
+                        "connected_apps" | "connectedApps" => {
+                            if let Some(apps) = map.next_value::<Option<Vec<ConnectedApp>>>()? {
+                                if record.connected_apps.is_empty() {
+                                    record.connected_apps = apps;
+                                }
+                            }
+                        }
+                        "connected_apps_version" | "connectedAppsVersion" => {
+                            let RecordValue(value) = map.next_value()?;
+                            if record.connected_apps_version.is_none() && !value.is_empty() {
+                                record.connected_apps_version = Some(value);
+                            }
+                        }
+                        "connected_apps_binding_signature" | "connectedAppsBindingSignature" => {
+                            let RecordValue(value) = map.next_value()?;
+                            if record.connected_apps_binding_signature.is_none()
+                                && !value.is_empty()
+                            {
+                                record.connected_apps_binding_signature = Some(value);
+                            }
                         }
                         _ => {
                             map.next_value::<serde::de::IgnoredAny>()?;
-                            continue;
                         }
-                    };
-                    // A record that carries a field under both of its names
-                    // keeps the first value that is not empty.
-                    let RecordValue(value) = map.next_value()?;
-                    if field.is_empty() {
-                        *field = value;
                     }
                 }
                 Ok(record)
@@ -2132,7 +2482,6 @@ pub struct DecryptEventsResult {
 /// `GET /2/users/{id}/public_keys` endpoint. Pass the full array; the SDK
 /// will group by user and pick the latest version per user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
 pub struct PublicKeyInput {
     /// The user's ID.
@@ -2142,6 +2491,17 @@ pub struct PublicKeyInput {
     pub identity_public_key: String,
     /// The key's version, as the X API returns it.
     pub public_key_version: String,
+    /// Connected third-party apps authorized for this user (`connected_apps`).
+    ///
+    /// When omitted (`None`), prepare calls use connected apps stored for this
+    /// user via `add_public_keys`, `add_signing_keys`, or `resolve_public_keys`.
+    /// When provided (`Some`), those connected apps are used as passed.
+    #[serde(
+        default,
+        alias = "connectedApps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<ConnectedApp>>,
 }
 
 impl PublicKeyInput {
@@ -2155,6 +2515,56 @@ impl PublicKeyInput {
             user_id: user_id.into(),
             identity_public_key: identity_public_key.into(),
             public_key_version: public_key_version.into(),
+            connected_apps: None,
+        }
+    }
+
+    /// Attach connected third-party apps authorized for this user.
+    pub fn with_connected_apps(mut self, connected_apps: Vec<ConnectedApp>) -> Self {
+        self.connected_apps = Some(connected_apps);
+        self
+    }
+}
+
+#[cfg(feature = "js")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsPublicKeyInput {
+    pub user_id: String,
+    pub identity_public_key: String,
+    pub public_key_version: String,
+    #[serde(
+        default,
+        alias = "connected_apps",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub connected_apps: Option<Vec<JsConnectedApp>>,
+}
+
+#[cfg(feature = "js")]
+impl From<PublicKeyInput> for JsPublicKeyInput {
+    fn from(value: PublicKeyInput) -> Self {
+        Self {
+            user_id: value.user_id,
+            identity_public_key: value.identity_public_key,
+            public_key_version: value.public_key_version,
+            connected_apps: value
+                .connected_apps
+                .map(|apps| apps.into_iter().map(Into::into).collect()),
+        }
+    }
+}
+
+#[cfg(feature = "js")]
+impl From<JsPublicKeyInput> for PublicKeyInput {
+    fn from(value: JsPublicKeyInput) -> Self {
+        Self {
+            user_id: value.user_id,
+            identity_public_key: value.identity_public_key,
+            public_key_version: value.public_key_version,
+            connected_apps: value
+                .connected_apps
+                .map(|apps| apps.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -2225,6 +2635,13 @@ pub struct PreparedConversationChange {
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub conversation_participant_keys: Vec<ConversationParticipantKey>,
 
+    /// Encrypted copies of the conversation key for connected-app owners: the
+    /// request's `connected_app_conversation_keys`, ready to POST to the API
+    /// when non-empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub connected_app_conversation_keys: Vec<ConversationParticipantKey>,
+
     /// Action signatures authenticating the change, ready to POST to the API.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub action_signatures: Vec<ActionSignature>,
@@ -2238,9 +2655,27 @@ pub struct PreparedConversationChange {
 
     /// The group's description encrypted under the new conversation key,
     /// base64, as the signed member add carries it. Set by
-    /// `prepare_group_members_change` when its params carry a description.
+    /// `prepare_group_members_change` and `prepare_group_members_remove` when
+    /// their params carry a description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encrypted_description: Option<String>,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for this change's X API
+    /// endpoint. Includes `connected_app_conversation_keys` when non-empty and
+    /// never includes the secret `conversation_key`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
+
+    /// Connected-app entries skipped during key preparation because their
+    /// fields or key binding were invalid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "js", js_camel(wrap))]
+    pub skipped_connected_apps: Vec<SkippedConnectedApp>,
 }
 
 /// A signed group title or description change, ready to send to the X API.
@@ -2262,6 +2697,15 @@ pub struct PreparedGroupMetadataChange {
     /// The signed change, as the request's `action_signatures` entries.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub action_signatures: Vec<ActionSignature>,
+
+    /// Conversation ID in dash form (`g…`) for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for
+    /// `PUT /2/chat/conversations/{rest_conversation_id}`.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 /// Signed actions for a request that does not rotate a conversation key.
@@ -2277,6 +2721,15 @@ pub struct PreparedAction {
     /// The signed action, as the request's `action_signatures` entries.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub action_signatures: Vec<ActionSignature>,
+
+    /// Conversation ID in dash form (`A-B` for a 1:1, or `g…` for a group)
+    /// for the X API request URL.
+    #[serde(default)]
+    pub rest_conversation_id: String,
+
+    /// Ready-to-POST snake_case JSON request body for the action's X API endpoint.
+    #[serde(default)]
+    pub request_body: serde_json::Value,
 }
 
 /// A recipient entry for encrypting a conversation key per participant.
@@ -2386,6 +2839,7 @@ mod tests {
                     public_key_version: "v1".to_string(),
                 },
             ],
+            connected_app_conversation_keys: vec![],
         };
 
         assert_eq!(
@@ -2442,6 +2896,7 @@ mod tests {
                 encrypted_conversation_key: "ekey".to_string(),
                 public_key_version: "1".to_string(),
             }],
+            connected_app_conversation_keys: vec![],
         }
     }
 
@@ -2483,6 +2938,13 @@ mod tests {
             conversation_key_version: "v1".to_string(),
             should_notify: true,
             xdk_version: "0.6.0".to_string(),
+            rest_conversation_id: "1-2".to_string(),
+            request_body: serde_json::json!({
+                "message_id": "mid",
+                "encoded_message_create_event": "enc",
+                "encoded_message_event_signature": "esig",
+                "xdk_version": "0.6.0",
+            }),
         };
         let json = serde_json::to_string(&payload).unwrap();
         assert!(json.contains("\"xdk_version\":\"0.6.0\""));
@@ -2713,9 +3175,13 @@ mod tests {
                 encrypted_conversation_key: "ekey".to_string(),
                 public_key_version: "1".to_string(),
             }],
+            connected_app_conversation_keys: vec![],
             action_signatures: vec![],
             encrypted_title: None,
             encrypted_description: None,
+            rest_conversation_id: "1-2".to_string(),
+            request_body: serde_json::json!({}),
+            skipped_connected_apps: vec![],
         }
     }
 
@@ -2730,14 +3196,28 @@ mod tests {
                 "public_key_version": "1",
             }])
         );
+        assert!(json.get("connected_app_conversation_keys").is_none());
         assert_eq!(json["conversation_key_version"], "5");
         assert!(json.get("encrypted_title").is_none());
         assert!(json.get("encrypted_description").is_none());
 
         let mut added = prepared_change();
+        added.connected_app_conversation_keys = vec![ConversationParticipantKey {
+            user_id: "9".to_string(),
+            encrypted_conversation_key: "app_ekey".to_string(),
+            public_key_version: "3".to_string(),
+        }];
         added.encrypted_title = Some("ZW5jcnlwdGVkIHRpdGxl".to_string());
         added.encrypted_description = Some("ZW5jcnlwdGVkIGRlc2NyaXB0aW9u".to_string());
         let json = serde_json::to_value(added).unwrap();
+        assert_eq!(
+            json["connected_app_conversation_keys"],
+            serde_json::json!([{
+                "user_id": "9",
+                "encrypted_conversation_key": "app_ekey",
+                "public_key_version": "3",
+            }])
+        );
         assert_eq!(json["encrypted_title"], "ZW5jcnlwdGVkIHRpdGxl");
         assert_eq!(
             json["encrypted_description"],
@@ -2789,14 +3269,27 @@ mod tests {
     #[cfg(feature = "js")]
     #[test]
     fn test_js_prepared_change_is_camel_case() {
-        let json =
-            serde_json::to_value(JsPreparedConversationChange::from(prepared_change())).unwrap();
+        let mut change = prepared_change();
+        change.connected_app_conversation_keys = vec![ConversationParticipantKey {
+            user_id: "9".to_string(),
+            encrypted_conversation_key: "app_ekey".to_string(),
+            public_key_version: "3".to_string(),
+        }];
+        let json = serde_json::to_value(JsPreparedConversationChange::from(change)).unwrap();
         assert_eq!(
             json["conversationParticipantKeys"],
             serde_json::json!([{
                 "userId": "2",
                 "encryptedConversationKey": "ekey",
                 "publicKeyVersion": "1",
+            }])
+        );
+        assert_eq!(
+            json["connectedAppConversationKeys"],
+            serde_json::json!([{
+                "userId": "9",
+                "encryptedConversationKey": "app_ekey",
+                "publicKeyVersion": "3",
             }])
         );
     }
@@ -2976,6 +3469,187 @@ mod tests {
         let partial: PublicKeyRecord =
             serde_json::from_value(serde_json::json!({ "public_key_version": 1.5 })).unwrap();
         assert_eq!(partial, PublicKeyRecord::default());
+
+        // Connected apps and metadata are kept under both snake_case and camelCase,
+        // accepting string or integer IDs/versions and ignoring unknown fields.
+        let with_apps: PublicKeyRecord = serde_json::from_value(serde_json::json!({
+            "public_key_version": "7",
+            "public_key": "identity",
+            "signing_public_key": "signing",
+            "identity_public_key_signature": "binding",
+            "connected_apps": [
+                {
+                    "client_app_id": 42,
+                    "owner_id": 9001,
+                    "public_key": "app-id-pub",
+                    "public_key_version": 3,
+                    "signing_public_key": "app-sig-pub",
+                    "identity_public_key_signature": "app-bind-sig",
+                    "extra_field": "ignored",
+                }
+            ],
+            "connected_apps_version": 5,
+            "connected_apps_binding_signature": "apps-sig",
+        }))
+        .unwrap();
+        let expected_app = ConnectedApp::new(
+            "42",
+            "9001",
+            "app-id-pub",
+            "3",
+            "app-sig-pub",
+            "app-bind-sig",
+        );
+        assert_eq!(
+            with_apps,
+            expected
+                .clone()
+                .with_connected_apps(vec![expected_app.clone()])
+                .with_connected_apps_version("5")
+                .with_connected_apps_binding_signature("apps-sig")
+        );
+
+        let camel_apps: PublicKeyRecord = serde_json::from_value(serde_json::json!({
+            "publicKeyVersion": "7",
+            "publicKey": "identity",
+            "signingPublicKey": "signing",
+            "identityPublicKeySignature": "binding",
+            "connectedApps": [
+                {
+                    "clientAppId": "42",
+                    "ownerId": "9001",
+                    "publicKey": "app-id-pub",
+                    "publicKeyVersion": "3",
+                    "signingPublicKey": "app-sig-pub",
+                    "identityPublicKeySignature": "app-bind-sig",
+                }
+            ],
+            "connectedAppsVersion": "5",
+            "connectedAppsBindingSignature": "apps-sig",
+        }))
+        .unwrap();
+        assert_eq!(camel_apps, with_apps);
+
+        // PublicKeyInput keeps optional connected_apps in snake_case and camelCase.
+        let pk_snake: PublicKeyInput = serde_json::from_value(serde_json::json!({
+            "user_id": "100",
+            "identity_public_key": "id-pub",
+            "public_key_version": "7",
+            "connected_apps": [
+                {
+                    "client_app_id": "42",
+                    "owner_id": "9001",
+                    "public_key": "app-id-pub",
+                    "public_key_version": "3",
+                    "signing_public_key": "app-sig-pub",
+                    "identity_public_key_signature": "app-bind-sig",
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(pk_snake.connected_apps, Some(vec![expected_app.clone()]));
+        let pk_camel: PublicKeyInput = serde_json::from_value(serde_json::json!({
+            "user_id": "100",
+            "identity_public_key": "id-pub",
+            "public_key_version": "7",
+            "connectedApps": [
+                {
+                    "clientAppId": "42",
+                    "ownerId": "9001",
+                    "publicKey": "app-id-pub",
+                    "publicKeyVersion": "3",
+                    "signingPublicKey": "app-sig-pub",
+                    "identityPublicKeySignature": "app-bind-sig",
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(pk_camel, pk_snake);
+
+        // Omitting connected_apps leaves it None (distinct from Some([])).
+        let pk_slim: PublicKeyInput = serde_json::from_value(serde_json::json!({
+            "user_id": "100",
+            "identity_public_key": "id-pub",
+            "public_key_version": "7",
+        }))
+        .unwrap();
+        assert_eq!(pk_slim.connected_apps, None);
+        let pk_empty: PublicKeyInput = serde_json::from_value(serde_json::json!({
+            "user_id": "100",
+            "identity_public_key": "id-pub",
+            "public_key_version": "7",
+            "connected_apps": [],
+        }))
+        .unwrap();
+        assert_eq!(pk_empty.connected_apps, Some(vec![]));
+    }
+
+    #[cfg(feature = "js")]
+    #[test]
+    fn test_js_connected_app_inputs_accept_api_snake_case_and_camel_case() {
+        let pk_api: JsPublicKeyInput = serde_json::from_value(serde_json::json!({
+            "userId": "100",
+            "identityPublicKey": "id-pub",
+            "publicKeyVersion": "7",
+            "connected_apps": [
+                {
+                    "client_app_id": "42",
+                    "owner_id": "9001",
+                    "public_key": "app-id-pub",
+                    "public_key_version": "3",
+                    "signing_public_key": "app-sig-pub",
+                    "identity_public_key_signature": "app-bind-sig",
+                }
+            ]
+        }))
+        .unwrap();
+        let pk_camel: JsPublicKeyInput = serde_json::from_value(serde_json::json!({
+            "userId": "100",
+            "identityPublicKey": "id-pub",
+            "publicKeyVersion": "7",
+            "connectedApps": [
+                {
+                    "clientAppId": "42",
+                    "ownerId": "9001",
+                    "publicKey": "app-id-pub",
+                    "publicKeyVersion": "3",
+                    "signingPublicKey": "app-sig-pub",
+                    "identityPublicKeySignature": "app-bind-sig",
+                }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(PublicKeyInput::from(pk_api), PublicKeyInput::from(pk_camel));
+
+        let sk_api: JsSigningKeyEntry = serde_json::from_value(serde_json::json!({
+            "userId": "100",
+            "publicKeyVersion": "7",
+            "publicKey": "sig-pub",
+            "identityPublicKey": "id-pub",
+            "identityPublicKeySignature": "bind-sig",
+            "connected_apps": [
+                {
+                    "client_app_id": "42",
+                    "owner_id": "9001",
+                    "public_key": "app-id-pub",
+                    "public_key_version": "3",
+                    "signing_public_key": "app-sig-pub",
+                    "identity_public_key_signature": "app-bind-sig",
+                }
+            ],
+            "connected_apps_version": "5",
+            "connected_apps_binding_signature": "apps-sig",
+        }))
+        .unwrap();
+        let sk_entry = SigningKeyEntry::from(sk_api);
+        let apps = sk_entry.connected_apps.as_ref().unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].owner_id, "9001");
+        assert_eq!(sk_entry.connected_apps_version.as_deref(), Some("5"));
+        assert_eq!(
+            sk_entry.connected_apps_binding_signature.as_deref(),
+            Some("apps-sig")
+        );
     }
 
     #[test]

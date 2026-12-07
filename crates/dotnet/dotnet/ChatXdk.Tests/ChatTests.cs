@@ -1325,13 +1325,14 @@ namespace ChatXdk.Tests
 
             Assert.Equal("7", sig.MessageEventSignature.PublicKeyVersion);
             var prefix = $"MarkConversationReadEvent,{sig.MessageId},111,g999,seq-1,";
+            // On .NET Framework (net472) on Windows, DateTimeOffset.UtcNow ticks at ~15.6 ms
+            // resolution while Rust's SystemTime::now uses GetSystemTimePreciseAsFileTime, so
+            // seen_at can land up to one timer tick outside [before, after].
+            const long clockSlackMs = 50;
             var signedNow = false;
-            // .NET Framework 4.7.2 DateTimeOffset.UtcNow uses the coarse 15.6ms Windows tick
-            // while Rust SystemTime::now() uses GetSystemTimePreciseAsFileTime.
-            var upper = after + 25;
-            for (var seenAt = before; seenAt <= upper && !signedNow; seenAt++)
+            for (var seenAt = before - clockSlackMs; seenAt <= after + clockSlackMs && !signedNow; seenAt++)
                 signedNow = Signs(chat, sig, $"{prefix}{seenAt}");
-            Assert.True(signedNow, $"seen_at in [{before}, {upper}]");
+            Assert.True(signedNow, $"seen_at in [{before - clockSlackMs}, {after + clockSlackMs}]");
         }
 
         [Fact]
@@ -1417,7 +1418,7 @@ namespace ChatXdk.Tests
                     var json = JsonSerializer.SerializeToElement(change, options);
                     Assert.False(json.TryGetProperty("conversation_key", out _), json.GetRawText());
                     Assert.Equal(
-                        new[] { "conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures" },
+                        new[] { "conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures", "rest_conversation_id", "request_body" },
                         json.EnumerateObject().Select(p => p.Name).ToArray());
                 }
             }

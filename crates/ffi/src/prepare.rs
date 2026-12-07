@@ -380,10 +380,21 @@ pub extern "C" fn chat_xdk_missing_public_keys_for(
                 h.inner
                     .missing_public_keys_for(KeyChangeCall::GroupMembersRemove(&params))
             }
+            "send" => {
+                let p: FfiSendPublicKeyLookupParams = match parse_params(params_json) {
+                    Ok(p) => p,
+                    Err(e) => return e,
+                };
+                h.inner.missing_public_keys_for_send(
+                    p.conversation_id.as_deref(),
+                    p.target_event.as_deref(),
+                    p.sender_id.as_deref(),
+                )
+            }
             other => {
                 return err_result(&format!(
                     "Unknown call '{}': pass conversation_key_change, group_create, \
-                     group_members_change or group_members_remove",
+                     group_members_change, group_members_remove or send",
                     other
                 ))
             }
@@ -668,6 +679,7 @@ pub extern "C" fn chat_xdk_prepare_group_join_request(
         };
         let mut params = GroupJoinRequestParams::new(p.conversation_id);
         params.requesting_user_id = p.requesting_user_id;
+        params.token = p.token;
         params.sender_id = p.sender_id;
         params.signing_key_version = p.signing_key_version;
         ffi_prepared_action(h.inner.prepare_group_join_request(&params))

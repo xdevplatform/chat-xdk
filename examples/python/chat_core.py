@@ -331,7 +331,7 @@ class ChatCore:
         attachments: list[dict[str, Any]] | None = None,
         quick_reply: QuickReply | None = None,
         ttl_msec: int | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a message, returning fields ready for the X API send.
 
         Without a reply target this sends a fresh message via
@@ -389,11 +389,8 @@ class ChatCore:
                 )
             )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -408,7 +405,7 @@ class ChatCore:
         attachments: list[dict[str, Any]] | None = None,
         conversation_key: bytes | None = None,
         conversation_key_version: str | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a forward of an existing message, as the X apps'
         forward sheet sends it.
 
@@ -435,11 +432,8 @@ class ChatCore:
             )
         )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -454,7 +448,7 @@ class ChatCore:
         target_message_sequence_id: str | None = None,
         target_event: str | None = None,
         target_attachment_id: str | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Encrypt + sign a reaction add/remove.
 
         The target is ``conversation_id`` and ``target_message_sequence_id``,
@@ -480,11 +474,8 @@ class ChatCore:
             )
         )
         return {
-            # The SDK generates the message id and returns it in the payload.
-            "message_id": payload.message_id,
-            "encoded_message_create_event": payload.encoded_message_create_event,
-            "encoded_message_event_signature": payload.encoded_message_event_signature,
-            "xdk_version": payload.xdk_version,
+            "request_body": dict(payload.request_body),
+            "rest_conversation_id": payload.rest_conversation_id,
             "event_b64": payload.event_b64,
         }
 
@@ -698,30 +689,10 @@ def message_text(event: dict[str, Any]) -> str | None:
 
 
 def prep_to_request(prep: dict[str, Any]) -> dict[str, Any]:
-    """Map a prepared conversation change into the X API request shape.
-
-    Works for 1:1 key changes (one signature) and group create / member add
-    (two signatures). The participant keys and action signatures already have
-    the request's shape.
-    """
-    return {
-        "conversation_key_version": prep["conversation_key_version"],
-        "conversation_participant_keys": prep["conversation_participant_keys"],
-        "action_signatures": prep["action_signatures"],
-    }
+    """Return the SDK's ready-to-POST snake_case request body for a prepared change."""
+    return dict(prep["request_body"])
 
 
-def removal_to_request(user_ids: list[str], prep: dict[str, Any]) -> dict[str, Any]:
-    """Map a rotating member removal into the members/remove request.
-
-    Both signatures go in ``action_signatures``. The new key version and the
-    participant keys for the members who stay go in ``group_key_rotation_data``.
-    """
-    return {
-        "user_ids": user_ids,
-        "action_signatures": prep["action_signatures"],
-        "group_key_rotation_data": {
-            "conversation_key_version": prep["conversation_key_version"],
-            "conversation_participant_keys": prep["conversation_participant_keys"],
-        },
-    }
+def removal_to_request(prep: dict[str, Any]) -> dict[str, Any]:
+    """Return the SDK's ready-to-POST snake_case request body for a member removal."""
+    return dict(prep["request_body"])

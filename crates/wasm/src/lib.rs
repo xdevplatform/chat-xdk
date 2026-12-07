@@ -365,18 +365,15 @@ impl Chat {
         self.inner.import_keys(&core_params).map_err(sdk_error)
     }
 
-    /// Set the session identity: `{ userId, signingKeyVersion }`, used as
-    /// defaults wherever a params object omits `senderId` /
-    /// `signingKeyVersion`.
+    /// Set the session identity: `{ userId, signingKeyVersion, clientAppId? }`.
+    /// Passing `clientAppId` turns on connected-app mode for 1:1 sends and read receipts.
     #[wasm_bindgen(js_name = setIdentity)]
     pub fn set_identity(&self, params: JsValue) -> Result<(), JsValue> {
         let p: JsSetIdentityParams = from_js_params("setIdentity", params)?;
-        self.inner
-            .set_identity(&chat_xdk_core::SetIdentityParams::new(
-                p.user_id,
-                p.signing_key_version,
-            ))
-            .map_err(sdk_error)
+        let mut core_params =
+            chat_xdk_core::SetIdentityParams::new(p.user_id, p.signing_key_version);
+        core_params.client_app_id = p.client_app_id;
+        self.inner.set_identity(&core_params).map_err(sdk_error)
     }
 
     /// Enable or disable the conversation-key cache (off by default).
@@ -531,10 +528,18 @@ impl Chat {
                 self.inner
                     .missing_public_keys_for(KeyChangeCall::GroupMembersRemove(&p.into_core()))
             }
+            "send" => {
+                let p: JsSendPublicKeyLookupParams = from_js_params("send", params)?;
+                self.inner.missing_public_keys_for_send(
+                    p.conversation_id.as_deref(),
+                    p.target_event.as_deref(),
+                    p.sender_id.as_deref(),
+                )
+            }
             other => {
                 return Err(invalid_input(format!(
                     "Invalid call '{other}': expected conversationKeyChange, groupCreate, \
-                     groupMembersChange or groupMembersRemove"
+                     groupMembersChange, groupMembersRemove or send"
                 )))
             }
         };
@@ -1610,12 +1615,40 @@ fn prepared_change_to_js(
         &participant_keys_val,
     )
     .map_err(|_| internal_error("Failed to set conversationParticipantKeys"))?;
+    if !js_prepared.connected_app_conversation_keys.is_empty() {
+        let app_keys_val = js_prepared
+            .connected_app_conversation_keys
+            .serialize(&serializer)
+            .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
+        js_sys::Reflect::set(&obj, &"connectedAppConversationKeys".into(), &app_keys_val)
+            .map_err(|_| internal_error("Failed to set connectedAppConversationKeys"))?;
+    }
     let action_signatures_val = js_prepared
         .action_signatures
         .serialize(&serializer)
         .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
     js_sys::Reflect::set(&obj, &"actionSignatures".into(), &action_signatures_val)
         .map_err(|_| internal_error("Failed to set actionSignatures"))?;
+    js_sys::Reflect::set(
+        &obj,
+        &"restConversationId".into(),
+        &JsValue::from_str(&js_prepared.rest_conversation_id),
+    )
+    .map_err(|_| internal_error("Failed to set restConversationId"))?;
+    let request_body_val = js_prepared
+        .request_body
+        .serialize(&serializer)
+        .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
+    js_sys::Reflect::set(&obj, &"requestBody".into(), &request_body_val)
+        .map_err(|_| internal_error("Failed to set requestBody"))?;
+    if !js_prepared.skipped_connected_apps.is_empty() {
+        let skipped_val = js_prepared
+            .skipped_connected_apps
+            .serialize(&serializer)
+            .map_err(|e| internal_error(format!("Serialization failed: {:?}", e)))?;
+        js_sys::Reflect::set(&obj, &"skippedConnectedApps".into(), &skipped_val)
+            .map_err(|_| internal_error("Failed to set skippedConnectedApps"))?;
+    }
 
     Ok(obj.into())
 }
@@ -1928,6 +1961,19 @@ fn entity_tuples_to_descs(tuples: Vec<(i32, i32, String)>) -> Vec<chat_xdk_core:
 struct JsSetIdentityParams {
     user_id: String,
     signing_key_version: String,
+    #[serde(default)]
+    client_app_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsSendPublicKeyLookupParams {
+    #[serde(default)]
+    conversation_id: Option<String>,
+    #[serde(default)]
+    target_event: Option<String>,
+    #[serde(default)]
+    sender_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -2328,6 +2374,7 @@ impl JsGroupInviteDisableParams {
 struct JsGroupJoinRequestParams {
     conversation_id: String,
     requesting_user_id: Option<String>,
+    token: Option<String>,
     sender_id: Option<String>,
     signing_key_version: Option<String>,
 }
@@ -2336,6 +2383,7 @@ impl JsGroupJoinRequestParams {
     fn into_core(self) -> chat_xdk_core::GroupJoinRequestParams {
         let mut params = chat_xdk_core::GroupJoinRequestParams::new(self.conversation_id);
         params.requesting_user_id = self.requesting_user_id;
+        params.token = self.token;
         params.sender_id = self.sender_id;
         params.signing_key_version = self.signing_key_version;
         params

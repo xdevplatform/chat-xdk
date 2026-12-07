@@ -9,21 +9,6 @@ import { Client } from "@xdevplatform/xdk";
 
 const BASE_URL = "https://api.x.com";
 
-/** CamelCase object keys to the snake_case the X API reads. */
-function toSnake(value) {
-  if (Array.isArray(value)) return value.map(toSnake);
-  if (value instanceof Uint8Array) return value;
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`),
-        toSnake(item),
-      ]),
-    );
-  }
-  return value;
-}
-
 export class XChatClient {
   constructor(accessToken) {
     this.client = new Client({ accessToken });
@@ -133,15 +118,31 @@ export class XChatClient {
     });
   }
 
-  /** POST an encrypted message produced by ChatCore.encryptReply. */
-  async sendMessage(conversationId, body) {
-    return this.client.chat.sendMessage(conversationId.replaceAll(":", "-"), {
-      messageId: body.message_id,
-      encodedMessageCreateEvent: body.encoded_message_create_event,
-      encodedMessageEventSignature: body.encoded_message_event_signature,
-      xdkVersion: body.xdk_version,
-      conversationToken: body.conversation_token,
+  async #postJson(path, body, label) {
+    const resp = await fetch(`${BASE_URL}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
     });
+    if (!resp.ok) {
+      throw new Error(`${label} failed: HTTP ${resp.status} ${await resp.text()}`);
+    }
+    const text = await resp.text();
+    return text ? JSON.parse(text) : {};
+  }
+
+  /** POST an encrypted message using the SDK's ready-to-POST `requestBody`. */
+  async sendMessage(conversationId, body) {
+    const restId = body?.restConversationId || conversationId.replaceAll(":", "-");
+    const requestBody = body?.requestBody ?? body;
+    return this.#postJson(
+      `/2/chat/conversations/${encodeURIComponent(restId)}/messages`,
+      requestBody,
+      "send message",
+    );
   }
 
   // -- Conversation / key management ----------------------------------------
@@ -172,14 +173,13 @@ export class XChatClient {
 
   /**
    * POST a prepared conversation-key change (initialize or rotate).
-   * `body` is the request shape built by `prepToRequest`. For a 1:1,
-   * `conversationId` may be the recipient's user ID; the server derives
-   * (and returns) the canonical conversation ID.
+   * `body` is `prep.requestBody` (snake_case).
    */
   async addConversationKeys(conversationId, body) {
-    return this.client.chat.addConversationKeys(
-      conversationId.replaceAll(":", "-"),
+    return this.#postJson(
+      `/2/chat/conversations/${encodeURIComponent(conversationId.replaceAll(":", "-"))}/keys`,
       body,
+      "add conversation keys",
     );
   }
 
@@ -189,55 +189,27 @@ export class XChatClient {
     return String(resp.data?.conversationId ?? "");
   }
 
-  /**
-   * Create a group conversation. `body` carries `conversationId`,
-   * `groupMembers`, `groupAdmins`, and the two-signature key change from
-   * `ChatCore.prepareGroupCreateAsync`.
-   */
+  /** Create a group conversation using `prep.requestBody`. */
   async createConversation(body) {
-    return this.client.chat.createConversation(body);
+    return this.#postJson("/2/chat/conversations", body, "create conversation");
   }
 
-  /**
-   * Add members to a group. `body` carries `userIds` plus the rotated key
-   * change from `ChatCore.prepareGroupMembersChangeAsync`.
-   */
+  /** Add members to a group using `prep.requestBody`. */
   async addGroupMembers(conversationId, body) {
-    return this.client.chat.addGroupMembers(conversationId, body);
+    return this.#postJson(
+      `/2/chat/conversations/${encodeURIComponent(conversationId)}/members`,
+      body,
+      "add group members",
+    );
   }
 
-  /**
-   * Remove members from a group. `body` is the camelCase shape from
-   * `removalToRequest`: `userIds`, both `actionSignatures`, and
-   * `groupKeyRotationData`. The published XDK client has no method for
-   * `POST /2/chat/conversations/{id}/members/remove`, so this posts the
-   * snake_case wire body directly.
-   */
+  /** Remove members from a group using `prep.requestBody`. */
   async removeGroupMembers(conversationId, body) {
-    const wire = {
-      user_ids: body.userIds,
-      action_signatures: toSnake(body.actionSignatures),
-      group_key_rotation_data: {
-        conversation_key_version: body.groupKeyRotationData.conversationKeyVersion,
-        conversation_participant_keys: toSnake(body.groupKeyRotationData.conversationParticipantKeys),
-      },
-    };
-    const resp = await fetch(
-      `${BASE_URL}/2/chat/conversations/${encodeURIComponent(conversationId)}/members/remove`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(wire),
-      },
+    return this.#postJson(
+      `/2/chat/conversations/${encodeURIComponent(conversationId)}/members/remove`,
+      body,
+      "remove group members",
     );
-    if (!resp.ok) {
-      throw new Error(`remove group members failed: HTTP ${resp.status} ${await resp.text()}`);
-    }
-    const text = await resp.text();
-    return text ? JSON.parse(text) : {};
   }
 
   // -- Media (encrypted files) ------------------------------------------------

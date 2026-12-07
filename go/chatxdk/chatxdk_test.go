@@ -1864,7 +1864,9 @@ func TestPrepareMessageDelete(t *testing.T) {
 		signed.SigningPublicKey != keys.Signing {
 		t.Errorf("unexpected message_event_signature: %+v", signed)
 	}
-	var body map[string][]map[string]any
+	var body struct {
+		ActionSignatures []map[string]any `json:"action_signatures"`
+	}
 	data, err := json.Marshal(prepared)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -1872,7 +1874,7 @@ func TestPrepareMessageDelete(t *testing.T) {
 	if err := json.Unmarshal(data, &body); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	entry := body["action_signatures"][0]
+	entry := body.ActionSignatures[0]
 	if _, flat := entry["signature"]; flat {
 		t.Errorf("signature is flat in %s", data)
 	}
@@ -2699,13 +2701,13 @@ func TestPreparedConversationChangeJSONLeavesOutTheKey(t *testing.T) {
 		if _, leaked := fields["conversation_key"]; leaked {
 			t.Errorf("%s: JSON carries the conversation key: %s", name, data)
 		}
-		for _, field := range []string{"conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures"} {
+		for _, field := range []string{"conversation_id", "conversation_key_version", "conversation_participant_keys", "action_signatures", "rest_conversation_id", "request_body"} {
 			if _, ok := fields[field]; !ok {
 				t.Errorf("%s: JSON lacks %s: %s", name, field, data)
 			}
 		}
-		if len(fields) != 4 {
-			t.Errorf("%s: expected 4 JSON fields, got %d: %s", name, len(fields), data)
+		if len(fields) != 6 {
+			t.Errorf("%s: expected 6 JSON fields, got %d: %s", name, len(fields), data)
 		}
 	}
 }

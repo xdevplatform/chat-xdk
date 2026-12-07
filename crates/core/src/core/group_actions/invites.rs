@@ -11,7 +11,7 @@ use crate::thrift::event::{
 };
 use crate::types::PreparedAction;
 
-use super::{group_detail, one_action, require_text, sign_change};
+use super::{action_signatures_only_body, group_detail, one_action, require_text, sign_change};
 
 impl ChatCore {
     /// Sign enabling a group invite.
@@ -38,7 +38,23 @@ impl ChatCore {
                 affiliate_id: affiliate.map(str::to_string),
             })),
         )?;
-        Ok(one_action(signature))
+        let mut body = serde_json::Map::new();
+        body.insert("invite_url".into(), serde_json::json!(invite_url));
+        if let Some(msec) = expires {
+            body.insert(
+                "validity_expiry_timestamp_msec".into(),
+                serde_json::json!(msec.to_string()),
+            );
+        }
+        if let Some(aff) = affiliate {
+            body.insert("affiliate_user_id".into(), serde_json::json!(aff));
+        }
+        body.insert("action_signatures".into(), serde_json::json!([&signature]));
+        Ok(one_action(
+            &ctx.conversation_id,
+            signature,
+            serde_json::Value::Object(body),
+        ))
     }
 
     /// Sign disabling a group invite.
@@ -66,7 +82,8 @@ impl ChatCore {
                 disabled_by_member_id: Some(disabled_by),
             })),
         )?;
-        Ok(one_action(signature))
+        let request_body = action_signatures_only_body(&signature);
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
 
     /// Sign a request to join a group.
@@ -99,7 +116,16 @@ impl ChatCore {
                 requesting_user_id: Some(requesting),
             })),
         )?;
-        Ok(one_action(signature))
+        let mut body = serde_json::Map::new();
+        if let Some(token) = params.token.as_deref().filter(|t| !t.is_empty()) {
+            body.insert("token".into(), serde_json::json!(token));
+        }
+        body.insert("action_signatures".into(), serde_json::json!([&signature]));
+        Ok(one_action(
+            &ctx.conversation_id,
+            signature,
+            serde_json::Value::Object(body),
+        ))
     }
 
     /// Sign rejecting group join requests.

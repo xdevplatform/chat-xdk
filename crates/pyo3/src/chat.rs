@@ -137,12 +137,12 @@ impl Chat {
         py: Python<'_>,
         params: PyRef<'_, SetIdentityParams>,
     ) -> PyResult<()> {
-        self.inner
-            .set_identity(&chat_xdk_core::SetIdentityParams::new(
-                params.user_id.as_str(),
-                params.signing_key_version.as_str(),
-            ))
-            .map_err(to_py_err)?;
+        let mut core_params = chat_xdk_core::SetIdentityParams::new(
+            params.user_id.as_str(),
+            params.signing_key_version.as_str(),
+        );
+        core_params.client_app_id = params.client_app_id.clone();
+        self.inner.set_identity(&core_params).map_err(to_py_err)?;
         start_feature_read(py, &self.inner);
         Ok(())
     }
@@ -357,6 +357,18 @@ impl Chat {
     /// The prepare methods of ``chat_xdk.Chat`` call this before they run
     /// the hook ``set_resolve_public_keys`` set. ``call`` is the prepare
     /// method's name without ``prepare_``.
+    #[pyo3(name = "_missing_public_keys_for_send")]
+    #[pyo3(signature = (conversation_id=None, target_event=None, sender_id=None))]
+    pub(crate) fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        self.inner
+            .missing_public_keys_for_send(conversation_id, target_event, sender_id)
+    }
+
     #[pyo3(name = "_missing_public_keys_for")]
     pub(crate) fn missing_public_keys_for(
         &self,
@@ -724,7 +736,7 @@ impl Chat {
             .inner
             .encrypt_message(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a forward of an existing message for the X API.
@@ -748,7 +760,7 @@ impl Chat {
             .inner
             .encrypt_forward(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reply message for the X API.
@@ -772,7 +784,7 @@ impl Chat {
             .inner
             .encrypt_reply(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reaction-add for the X API.
@@ -787,13 +799,14 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_add_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_add_reaction(&params.to_core())
+            .encrypt_add_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a reaction-remove for the X API.
@@ -808,13 +821,14 @@ impl Chat {
     ///     The ``SendPayload`` to send to the X API.
     pub(crate) fn encrypt_remove_reaction(
         &self,
+        py: Python<'_>,
         params: PyRef<'_, EncryptReactionParams>,
     ) -> PyResult<SendPayload> {
         let payload = self
             .inner
-            .encrypt_remove_reaction(&params.to_core())
+            .encrypt_remove_reaction(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Encrypt a message edit for the X API.
@@ -836,7 +850,7 @@ impl Chat {
             .inner
             .encrypt_edit(&params.to_core(py)?)
             .map_err(to_py_err)?;
-        Ok(to_py_send_payload(payload))
+        to_py_send_payload(payload)
     }
 
     /// Decrypt an encrypted conversation key (ECIES).
@@ -1194,7 +1208,7 @@ impl Chat {
     ) -> PyResult<Py<PyAny>> {
         let prepared = self
             .inner
-            .prepare_mark_conversation_read(&params.to_core())
+            .prepare_mark_conversation_read(&params.to_core(py)?)
             .map_err(to_py_err)?;
         prepared_action_to_pydict(py, &prepared)
     }

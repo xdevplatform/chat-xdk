@@ -50,6 +50,12 @@ type SendPayload struct {
 	ShouldNotify                 bool          `json:"should_notify"`
 	// XdkVersion is the version of the Chat XDK that built the payload.
 	XdkVersion string `json:"xdk_version"`
+	// RestConversationID is the conversation ID in dash form (A-B for a 1:1,
+	// or g... for a group) for the X API request URL.
+	RestConversationID string `json:"rest_conversation_id"`
+	// RequestBody is the ready-to-POST snake_case JSON request body for
+	// POST /2/chat/conversations/{RestConversationID}/messages.
+	RequestBody json.RawMessage `json:"request_body"`
 }
 
 // SignatureInfo contains metadata about the signing key used.
@@ -68,6 +74,59 @@ type ConversationParticipantKey struct {
 	PublicKeyVersion         string `json:"public_key_version"`
 }
 
+// ConnectedApp is one connected-app entry from GET /2/users/{id}/public_keys
+// (connected_apps).
+type ConnectedApp struct {
+	ClientAppID                string `json:"client_app_id"`
+	OwnerID                    string `json:"owner_id"`
+	PublicKey                  string `json:"public_key"`
+	PublicKeyVersion           string `json:"public_key_version"`
+	SigningPublicKey           string `json:"signing_public_key"`
+	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+}
+
+// UnmarshalJSON reads a connected app as the X API sends it, accepting
+// client_app_id, owner_id, and public_key_version as strings or numbers.
+func (a *ConnectedApp) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ClientAppID                keyVersion `json:"client_app_id"`
+		OwnerID                    keyVersion `json:"owner_id"`
+		PublicKey                  string     `json:"public_key"`
+		PublicKeyVersion           keyVersion `json:"public_key_version"`
+		SigningPublicKey           string     `json:"signing_public_key"`
+		IdentityPublicKeySignature string     `json:"identity_public_key_signature"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*a = ConnectedApp{
+		ClientAppID:                string(wire.ClientAppID),
+		OwnerID:                    string(wire.OwnerID),
+		PublicKey:                  wire.PublicKey,
+		PublicKeyVersion:           string(wire.PublicKeyVersion),
+		SigningPublicKey:           wire.SigningPublicKey,
+		IdentityPublicKeySignature: wire.IdentityPublicKeySignature,
+	}
+	return nil
+}
+
+// SkippedConnectedApp records a connected-app entry skipped when preparing
+// conversation keys because its fields or keys were invalid.
+type SkippedConnectedApp struct {
+	ClientAppID string `json:"client_app_id"`
+	Reason      string `json:"reason"`
+}
+
+// ThirdPartyAppSignature is the connected-app signature included on a
+// MessageEventSignature prepared in connected-app mode.
+type ThirdPartyAppSignature struct {
+	Signature           string `json:"signature"`
+	PublicKeyVersion    string `json:"public_key_version"`
+	SignatureVersion    string `json:"signature_version"`
+	ClientApplicationID string `json:"client_application_id,omitempty"`
+	OwnerUserID         string `json:"owner_user_id,omitempty"`
+}
+
 // SigningKeyEntry is used for signature verification in DecryptEvent and DecryptEvents.
 // Every field maps to one entry of the X API public keys response, so the API
 // data can be passed through unchanged.
@@ -84,6 +143,14 @@ type SigningKeyEntry struct {
 	// IdentityPublicKeySignature is the base64-encoded raw r||s signature proving
 	// the signing key is bound to the identity key. Returned by the X API.
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+	// ConnectedApps are the third-party apps authorized for this user.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+	// ConnectedAppsVersion is the version of the connected_apps list (store-only).
+	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
+	// ConnectedAppsBindingSignature is the list-level binding signature over
+	// connected_apps (store-only; each app is verified via its own
+	// identity_public_key_signature).
+	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
 // PublicKeyInput is one row from GET /2/users/{id}/public_keys, passed to the prepare methods.
@@ -94,6 +161,39 @@ type PublicKeyInput struct {
 	IdentityPublicKey string `json:"identity_public_key"`
 	// PublicKeyVersion is the key's version, as the X API returns it.
 	PublicKeyVersion string `json:"public_key_version"`
+	// ConnectedApps are optional connected apps authorized for this user.
+	// When nil, prepare calls enrich from connected apps stored for this user
+	// via AddPublicKeys, AddSigningKeys, or SetResolvePublicKeys. Pass an
+	// empty non-nil slice ([]ConnectedApp{}) to explicitly omit connected apps.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+}
+
+// MarshalJSON preserves the distinction between nil ConnectedApps (omitted so
+// prepare calls enrich from stored keys) and an explicit empty slice
+// ([]ConnectedApp{}, serialized as "connected_apps":[]).
+func (p PublicKeyInput) MarshalJSON() ([]byte, error) {
+	if p.ConnectedApps == nil {
+		return json.Marshal(struct {
+			UserID            string `json:"user_id"`
+			IdentityPublicKey string `json:"identity_public_key"`
+			PublicKeyVersion  string `json:"public_key_version"`
+		}{
+			UserID:            p.UserID,
+			IdentityPublicKey: p.IdentityPublicKey,
+			PublicKeyVersion:  p.PublicKeyVersion,
+		})
+	}
+	return json.Marshal(struct {
+		UserID            string         `json:"user_id"`
+		IdentityPublicKey string         `json:"identity_public_key"`
+		PublicKeyVersion  string         `json:"public_key_version"`
+		ConnectedApps     []ConnectedApp `json:"connected_apps"`
+	}{
+		UserID:            p.UserID,
+		IdentityPublicKey: p.IdentityPublicKey,
+		PublicKeyVersion:  p.PublicKeyVersion,
+		ConnectedApps:     p.ConnectedApps,
+	})
 }
 
 // ConversationKeyBundle holds the conversation keys a batch's key changes
@@ -258,24 +358,48 @@ type PublicKeyRecord struct {
 	// IdentityPublicKeySignature is the signing key's signature over the
 	// identity key, base64: what binds the two.
 	IdentityPublicKeySignature string `json:"identity_public_key_signature"`
+	// ConnectedApps are the third-party apps authorized for this user.
+	ConnectedApps []ConnectedApp `json:"connected_apps,omitempty"`
+	// ConnectedAppsVersion is the version of the connected_apps list (store-only).
+	ConnectedAppsVersion *string `json:"connected_apps_version,omitempty"`
+	// ConnectedAppsBindingSignature is the list-level binding signature over
+	// connected_apps (store-only; each app is verified via its own
+	// identity_public_key_signature).
+	ConnectedAppsBindingSignature *string `json:"connected_apps_binding_signature,omitempty"`
 }
 
 // UnmarshalJSON reads a record as the X API sends it.
 func (r *PublicKeyRecord) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		PublicKeyVersion           keyVersion `json:"public_key_version"`
-		PublicKey                  string     `json:"public_key"`
-		SigningPublicKey           string     `json:"signing_public_key"`
-		IdentityPublicKeySignature string     `json:"identity_public_key_signature"`
+		PublicKeyVersion              keyVersion     `json:"public_key_version"`
+		PublicKey                     string         `json:"public_key"`
+		SigningPublicKey              string         `json:"signing_public_key"`
+		IdentityPublicKeySignature    string         `json:"identity_public_key_signature"`
+		ConnectedApps                 []ConnectedApp `json:"connected_apps"`
+		ConnectedAppsVersion          *keyVersion    `json:"connected_apps_version"`
+		ConnectedAppsBindingSignature *string        `json:"connected_apps_binding_signature"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
+	var appsVersion *string
+	if wire.ConnectedAppsVersion != nil && string(*wire.ConnectedAppsVersion) != "" {
+		v := string(*wire.ConnectedAppsVersion)
+		appsVersion = &v
+	}
+	var appsSig *string
+	if wire.ConnectedAppsBindingSignature != nil && *wire.ConnectedAppsBindingSignature != "" {
+		s := *wire.ConnectedAppsBindingSignature
+		appsSig = &s
+	}
 	*r = PublicKeyRecord{
-		PublicKeyVersion:           string(wire.PublicKeyVersion),
-		PublicKey:                  wire.PublicKey,
-		SigningPublicKey:           wire.SigningPublicKey,
-		IdentityPublicKeySignature: wire.IdentityPublicKeySignature,
+		PublicKeyVersion:              string(wire.PublicKeyVersion),
+		PublicKey:                     wire.PublicKey,
+		SigningPublicKey:              wire.SigningPublicKey,
+		IdentityPublicKeySignature:    wire.IdentityPublicKeySignature,
+		ConnectedApps:                 wire.ConnectedApps,
+		ConnectedAppsVersion:          appsVersion,
+		ConnectedAppsBindingSignature: appsSig,
 	}
 	return nil
 }
@@ -402,10 +526,11 @@ type PreparedConversationChange struct {
 	// ConversationKey is the raw 32-byte conversation key that was generated.
 	// Unlike a string, the byte slice can be zeroed once no longer needed.
 	// It is secret, so it never appears in the JSON of this struct.
-	ConversationKey             []byte                       `json:"-"`
-	ConversationKeyVersion      string                       `json:"conversation_key_version"`
-	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
-	ActionSignatures            []ActionSignature            `json:"action_signatures"`
+	ConversationKey              []byte                       `json:"-"`
+	ConversationKeyVersion       string                       `json:"conversation_key_version"`
+	ConversationParticipantKeys  []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ConnectedAppConversationKeys []ConversationParticipantKey `json:"connected_app_conversation_keys,omitempty"`
+	ActionSignatures             []ActionSignature            `json:"action_signatures"`
 	// EncryptedTitle is set by PrepareGroupCreate and
 	// PrepareGroupMembersChange when the params carry a title: the title
 	// encrypted under the new conversation key, base64, the group_name a
@@ -416,6 +541,15 @@ type PreparedConversationChange struct {
 	// params carry a description: the description encrypted under the new
 	// conversation key, base64, as the signed member add carries it.
 	EncryptedDescription *string `json:"encrypted_description,omitempty"`
+	// RestConversationID is the conversation ID in dash form (A-B for a 1:1,
+	// or g... for a group) for the X API request URL.
+	RestConversationID string `json:"rest_conversation_id"`
+	// RequestBody is the ready-to-POST snake_case JSON request body for this
+	// change's X API endpoint (never contains ConversationKey).
+	RequestBody json.RawMessage `json:"request_body"`
+	// SkippedConnectedApps lists any connected-app entries skipped because
+	// their fields or keys were invalid.
+	SkippedConnectedApps []SkippedConnectedApp `json:"skipped_connected_apps,omitempty"`
 }
 
 // ConversationKeyChangeParams are the parameters for PrepareConversationKeyChange.
@@ -488,11 +622,13 @@ type GroupCreateParams struct {
 
 // SetIdentityParams are the parameters for SetIdentity.
 type SetIdentityParams struct {
-	// UserID is your user ID: the sender of everything this chat signs.
+	// UserID is your user ID (or the app owner's user ID in connected-app mode).
 	UserID string `json:"user_id"`
 	// SigningKeyVersion is the public_key_version the X API returned when
 	// your keys were registered.
 	SigningKeyVersion string `json:"signing_key_version"`
+	// ClientAppID turns on connected-app mode when non-empty.
+	ClientAppID string `json:"client_app_id,omitempty"`
 }
 
 // ImportKeysParams are the parameters for ImportKeys.
@@ -716,11 +852,11 @@ type EncryptReplyParams struct {
 	// original being replied to; empty replies to the whole message. It
 	// needs ReplyToEvent, and ReplyToAttachments must stay nil: the preview
 	// quotes only that attachment.
-	ReplyToAttachmentID string         `json:"reply_to_attachment_id,omitempty"`
-	QuickReply          *QuickReply    `json:"quick_reply,omitempty"`
-	CTAs                []CallToAction `json:"ctas,omitempty"`
-	ShouldNotify        *bool          `json:"should_notify,omitempty"`
-	TTLMsec             *int64         `json:"ttl_msec,omitempty"`
+	ReplyToAttachmentID string              `json:"reply_to_attachment_id,omitempty"`
+	QuickReply          *QuickReply         `json:"quick_reply,omitempty"`
+	CTAs                []CallToAction      `json:"ctas,omitempty"`
+	ShouldNotify        *bool               `json:"should_notify,omitempty"`
+	TTLMsec             *int64              `json:"ttl_msec,omitempty"`
 }
 
 // EncryptReactionParams are the parameters for EncryptAddReaction/EncryptRemoveReaction.
@@ -770,14 +906,14 @@ type EncryptEditParams struct {
 	UpdatedText string `json:"updated_text"`
 	// Entities are rich-text entities for the replacement text; nil clears
 	// any entities the original carried.
-	Entities                []EntityTuple `json:"entities,omitempty"`
-	ConversationID          string        `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
-	TargetMessageSequenceID string        `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
-	TargetMessageID         string        `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent
-	SenderID                string        `json:"sender_id,omitempty"`                  // empty = session identity
-	SigningKeyVersion       string        `json:"signing_key_version,omitempty"`        // empty = session identity
-	ConversationKey         []byte        `json:"conversation_key,omitempty"`           // raw 32-byte key; nil = key cache
-	ConversationKeyVersion  string        `json:"conversation_key_version,omitempty"`   // empty = key cache
+	Entities                []EntityTuple       `json:"entities,omitempty"`
+	ConversationID          string              `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
+	TargetMessageSequenceID string              `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
+	TargetMessageID         string              `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent
+	SenderID                string              `json:"sender_id,omitempty"`                  // empty = session identity
+	SigningKeyVersion       string              `json:"signing_key_version,omitempty"`        // empty = session identity
+	ConversationKey         []byte              `json:"conversation_key,omitempty"`           // raw 32-byte key; nil = key cache
+	ConversationKeyVersion  string              `json:"conversation_key_version,omitempty"`   // empty = key cache
 }
 
 // ScreenCaptureChange is the setting signed by PrepareScreenCapture.
@@ -913,10 +1049,12 @@ type GroupInviteDisableParams struct {
 }
 
 // GroupJoinRequestParams are the parameters for PrepareGroupJoinRequest.
-// An empty RequestingUserID uses the sender. An invite token is not signed.
+// An empty RequestingUserID uses the sender. Set Token so RequestBody is ready
+// to POST as is; the token is not signed.
 type GroupJoinRequestParams struct {
 	ConversationID    string `json:"conversation_id"`
 	RequestingUserID  string `json:"requesting_user_id,omitempty"`
+	Token             string `json:"token,omitempty"`
 	SenderID          string `json:"sender_id,omitempty"`
 	SigningKeyVersion string `json:"signing_key_version,omitempty"`
 }
@@ -1005,8 +1143,8 @@ type MarkConversationReadParams struct {
 	SeenUntilSequenceID string `json:"seen_until_sequence_id"`
 	// SeenAtMsec is when the conversation was read, in milliseconds since
 	// the Unix epoch; nil takes the current time.
-	SeenAtMsec        *int64 `json:"seen_at_msec,omitempty"`
-	SenderID          string `json:"sender_id,omitempty"`           // empty = session identity
+	SeenAtMsec        *int64              `json:"seen_at_msec,omitempty"`
+	SenderID          string              `json:"sender_id,omitempty"`           // empty = session identity
 	SigningKeyVersion string `json:"signing_key_version,omitempty"` // empty = session identity
 }
 
@@ -1118,13 +1256,20 @@ type ActionSignature struct {
 }
 
 // MessageEventSignature is the signature of an ActionSignature.
+// For direct user actions, the four top-level fields are populated and
+// ThirdPartyAppSignature is nil. In connected-app mode, all four top-level
+// fields are empty (omitted in JSON) and ThirdPartyAppSignature carries the
+// signature.
 type MessageEventSignature struct {
-	Signature        string `json:"signature"`
-	SignatureVersion string `json:"signature_version"`
-	PublicKeyVersion string `json:"public_key_version"`
+	Signature        string `json:"signature,omitempty"`
+	SignatureVersion string `json:"signature_version,omitempty"`
+	PublicKeyVersion string `json:"public_key_version,omitempty"`
 	// SigningPublicKey is the signer's base64 signing public key, as
 	// GetPublicKeys returns it.
-	SigningPublicKey string `json:"signing_public_key"`
+	SigningPublicKey string `json:"signing_public_key,omitempty"`
+	// ThirdPartyAppSignature is set when prepared in connected-app mode (all
+	// top-level signature fields are empty/omitted).
+	ThirdPartyAppSignature *ThirdPartyAppSignature `json:"third_party_app_signature,omitempty"`
 }
 
 // PreparedAction holds the signed actions for a request that does not rotate a
@@ -1133,7 +1278,9 @@ type MessageEventSignature struct {
 // prepares other than PrepareGroupMembersRemove; PrepareGroupLeave returns one
 // entry per signed event.
 type PreparedAction struct {
-	ActionSignatures []ActionSignature `json:"action_signatures"`
+	ActionSignatures   []ActionSignature `json:"action_signatures"`
+	RestConversationID string            `json:"rest_conversation_id"`
+	RequestBody        json.RawMessage   `json:"request_body"`
 }
 
 // PreparedGroupMetadataChange is a signed group title or description change,
@@ -1146,6 +1293,8 @@ type PreparedGroupMetadataChange struct {
 	// encrypted under.
 	ConversationKeyVersion string            `json:"conversation_key_version"`
 	ActionSignatures       []ActionSignature `json:"action_signatures"`
+	RestConversationID     string            `json:"rest_conversation_id"`
+	RequestBody            json.RawMessage   `json:"request_body"`
 }
 
 // orEmpty returns a non-nil slice so JSON marshals it as [] rather than null.
@@ -1342,16 +1491,22 @@ type MediaHashReference struct {
 // KeyChangeEvent indicates a conversation key rotation.
 type KeyChangeEvent struct {
 	EventMeta
-	ConversationKeyVersion      string                       `json:"conversation_key_version"`
-	ConversationParticipantKeys []ConversationParticipantKey `json:"conversation_participant_keys"`
-	Verified                    bool                         `json:"verified"`
+	ConversationKeyVersion       string                       `json:"conversation_key_version"`
+	ConversationParticipantKeys  []ConversationParticipantKey `json:"conversation_participant_keys"`
+	ConnectedAppConversationKeys []ConversationParticipantKey `json:"connected_app_conversation_keys,omitempty"`
+	Verified                     bool                         `json:"verified"`
 }
 
-// FindKeyForUser returns the encrypted key for a specific user.
+// FindKeyForUser returns the encrypted key for a specific user (participant or connected app owner).
 func (kc *KeyChangeEvent) FindKeyForUser(userID string) *ConversationParticipantKey {
 	for i := range kc.ConversationParticipantKeys {
 		if kc.ConversationParticipantKeys[i].UserID == userID {
 			return &kc.ConversationParticipantKeys[i]
+		}
+	}
+	for i := range kc.ConnectedAppConversationKeys {
+		if kc.ConnectedAppConversationKeys[i].UserID == userID {
+			return &kc.ConnectedAppConversationKeys[i]
 		}
 	}
 	return nil

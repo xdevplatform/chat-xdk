@@ -212,11 +212,8 @@ async function sendMessage(text) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      conversation_id: signConvId,
-      message_id: messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      conversation_id: payload.restConversationId,
+      request_body: payload.requestBody,
     }),
   });
   renderMessage({ id: messageId, type: "message", senderId: botUserId, content: { text } });

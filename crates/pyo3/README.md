@@ -190,9 +190,13 @@ created = chat.prepare_group_create(
   signer keys) also call the hook. `decrypt_event` fetches no keys.
 
 The hook is called with a list of user ids and returns a dict from user id
-to that user's records, leaving out a user it has nothing for. A record is
-read as the X API sends it; other fields, such as `juicebox_config`, are
-ignored. The hook runs on the calling thread, and an exception it raises
+to that user's records, leaving out a user it has nothing for. Pass each record
+straight from the X API — connected apps are handled automatically (post
+`request_body` using `rest_conversation_id` in the URL path, and pass
+`client_app_id=...` once on `SetIdentityParams` to enable connected-app mode
+for 1:1 sends and read receipts; see
+[Connected apps](../../docs/API.md#connected-apps)), while other fields such as
+`juicebox_config` are ignored. The hook runs on the calling thread, and an exception it raises
 reaches the caller. Setting a hook turns the key cache on. A lookup that
 brought no key is not repeated for a minute.
 

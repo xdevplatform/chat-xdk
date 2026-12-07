@@ -328,14 +328,9 @@ public class E2ELiveTests
         // exercises PrepareGroupMembersChangeAsync with the partner.
         var prep = await core.PrepareGroupCreateAsync(null, groupId, new[] { myId }, new[] { myId }, "chat-xdk e2e");
         var members = new List<string> { myId };
-        var body = EventHelpers.PrepToRequest(prep);
-        body["conversation_id"] = groupId;
-        body["group_members"] = members;
-        body["group_admins"] = new[] { myId };
-        body["group_name"] = prep.EncryptedTitle;
         try
         {
-            await api.CreateConversationAsync(body);
+            await api.CreateConversationAsync(EventHelpers.PrepToRequest(prep));
         }
         catch
         {
@@ -344,12 +339,7 @@ public class E2ELiveTests
             prep = await core.PrepareGroupCreateAsync(
                 null, groupId, new[] { myId, partnerId }, new[] { myId }, "chat-xdk e2e");
             members = new List<string> { myId, partnerId };
-            body = EventHelpers.PrepToRequest(prep);
-            body["conversation_id"] = groupId;
-            body["group_members"] = members;
-            body["group_admins"] = new[] { myId };
-            body["group_name"] = prep.EncryptedTitle;
-            await api.CreateConversationAsync(body);
+            await api.CreateConversationAsync(EventHelpers.PrepToRequest(prep));
         }
         var kv = prep.ConversationKeyVersion;
         var key = prep.ConversationKey;
@@ -370,15 +360,13 @@ public class E2ELiveTests
         {
             var mPrep = await core.PrepareGroupMembersChangeAsync(
                 null, groupId, new[] { partnerId }, members, new[] { myId });
-            var mBody = EventHelpers.PrepToRequest(mPrep);
-            mBody["user_ids"] = new[] { partnerId };
-            await api.AddGroupMembersAsync(groupId, mBody);
+            await api.AddGroupMembersAsync(groupId, EventHelpers.PrepToRequest(mPrep));
             Console.WriteLine($"group member add: {partnerId} added (key rotated to {mPrep.ConversationKeyVersion})");
         }
 
         // The caller is the one member who stays.
         var rPrep = await core.PrepareGroupMembersRemoveAsync(null, groupId, new[] { partnerId }, new[] { myId });
-        await api.RemoveGroupMembersAsync(groupId, EventHelpers.RemovalToRequest(new[] { partnerId }, rPrep));
+        await api.RemoveGroupMembersAsync(groupId, EventHelpers.RemovalToRequest(rPrep));
         Console.WriteLine(
             $"group member remove: {partnerId} removed (key rotated to {rPrep.ConversationKeyVersion})");
     }

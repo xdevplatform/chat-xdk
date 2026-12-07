@@ -126,10 +126,12 @@ module ChatXdk
     # @param params [SetIdentityParams]
     def set_identity(params)
       require_params!(params, SetIdentityParams)
-      json = JSON.generate(
+      doc = {
         "user_id" => params.user_id,
         "signing_key_version" => params.signing_key_version
-      )
+      }
+      doc["client_app_id"] = params.client_app_id unless params.client_app_id.nil?
+      json = JSON.generate(doc)
       with_handle do |h|
         Native.consume(Native.chat_xdk_set_identity(h, Native.utf8_ptr(json)))
         FeatureFetch.start(h)
@@ -588,6 +590,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_mark_conversation_read(params)
       require_params!(params, MarkConversationReadParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "seen_until_sequence_id" => params.seen_until_sequence_id
@@ -740,6 +743,7 @@ module ChatXdk
       require_params!(params, GroupJoinRequestParams)
       doc = { "conversation_id" => params.conversation_id }
       doc["requesting_user_id"] = params.requesting_user_id unless params.requesting_user_id.nil?
+      doc["token"] = params.token unless params.token.nil?
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_group_join_request)
     end
@@ -857,6 +861,7 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_message(params)
       require_params!(params, EncryptMessageParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -886,6 +891,7 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_forward(params)
       require_params!(params, EncryptForwardParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -915,6 +921,7 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_reply(params)
       require_params!(params, EncryptReplyParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -954,6 +961,11 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_add_reaction(params)
       require_params!(params, EncryptReactionParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
           resolve_conversation_key_for(params.conversation_id, params.sender_id)
@@ -970,6 +982,11 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_remove_reaction(params)
       require_params!(params, EncryptReactionParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
           resolve_conversation_key_for(params.conversation_id, params.sender_id)
@@ -986,6 +1003,11 @@ module ChatXdk
     # @return [SendPayload]
     def encrypt_edit(params)
       require_params!(params, EncryptEditParams)
+      resolve_public_keys_for_send(
+        conversation_id: params.conversation_id,
+        target_event: params.target_event,
+        sender_id: params.sender_id
+      )
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         if params.conversation_id && !params.conversation_id.empty?
           resolve_conversation_key_for(params.conversation_id, params.sender_id)
@@ -1347,6 +1369,16 @@ module ChatXdk
         )
       end
       parse_user_ids(raw)
+    end
+
+    def resolve_public_keys_for_send(conversation_id: nil, target_event: nil, sender_id: nil)
+      return if current_resolver.nil?
+
+      doc = {}
+      doc["conversation_id"] = conversation_id unless conversation_id.nil? || conversation_id.empty?
+      doc["target_event"] = target_event unless target_event.nil? || target_event.empty?
+      doc["sender_id"] = sender_id unless sender_id.nil? || sender_id.empty?
+      resolve_public_keys_for("send", nil, JSON.generate(doc))
     end
 
     def resolve_public_keys_for(call_name, public_keys, params_json)

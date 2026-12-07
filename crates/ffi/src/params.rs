@@ -277,6 +277,8 @@ pub(crate) struct FfiGroupJoinRequestParams {
     #[serde(default)]
     pub(crate) requesting_user_id: Option<String>,
     #[serde(default)]
+    pub(crate) token: Option<String>,
+    #[serde(default)]
     pub(crate) sender_id: Option<String>,
     #[serde(default)]
     pub(crate) signing_key_version: Option<String>,
@@ -354,6 +356,16 @@ pub(crate) struct FfiMarkConversationReadParams {
 }
 
 #[derive(serde::Deserialize)]
+pub(crate) struct FfiSendPublicKeyLookupParams {
+    #[serde(default)]
+    pub(crate) conversation_id: Option<String>,
+    #[serde(default)]
+    pub(crate) target_event: Option<String>,
+    #[serde(default)]
+    pub(crate) sender_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 pub(crate) struct FfiConversationKeyChangeParams {
     #[serde(default)]
     pub(crate) public_keys: Option<Vec<PublicKeyInput>>,
@@ -410,6 +422,8 @@ pub(crate) struct FfiGroupCreateParams {
 pub(crate) struct FfiSetIdentityParams {
     pub(crate) user_id: String,
     pub(crate) signing_key_version: String,
+    #[serde(default)]
+    pub(crate) client_app_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

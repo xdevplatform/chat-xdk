@@ -22,6 +22,57 @@
 
 ### Added
 
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): support
+  connected apps on public-key records, non-self 1:1 conversation keys,
+  session-level connected-app mode with automatic sender inference, 1:1
+  participant validation, and ready-to-POST `request_body` +
+  `rest_conversation_id` on every send and prepare result (see
+  [`docs/API.md#connected-apps`](docs/API.md#connected-apps)):
+  - **Connected-app mode on `set_identity`:** `SetIdentityParams` accepts an
+    optional `client_app_id` (`clientAppId` in JS/Java, `ClientAppID` in Go,
+    `ClientAppId` in .NET). When set, all six message encrypt calls and
+    `prepare_mark_conversation_read` automatically infer which participant of a
+    1:1 conversation authorized the app from stored/resolved public keys (sync
+    calls use stored keys only; JS/.NET `*Async` calls including
+    `prepareMarkConversationReadAsync` and native bindings call
+    `resolve_public_keys`), throwing clear errors for missing keys, neither
+    participant listing the app, both participants listing it (requiring an
+    explicit `sender_id` override), non-participant or app-owner `sender_id`,
+    groups, and self-DMs.
+  - **1:1 participant check on both paths:** all sends and read receipts reject
+    a resolved `sender_id` that is not one of the two participants of a 1:1
+    conversation ID (checked against the acted-for account in connected-app
+    mode).
+  - **Ready-to-POST `request_body` & `rest_conversation_id`:** added to
+    `SendPayload`, `PreparedConversationChange`, `PreparedGroupMetadataChange`,
+    and `PreparedAction` across every binding (`requestBody` /
+    `restConversationId` in JS/Java, `RequestBody` / `RestConversationID` in
+    Go, `RequestBody` / `RestConversationId` in .NET). Always emits exact
+    `snake_case` JSON matching the X API endpoint, includes
+    `connected_app_conversation_keys` on non-self 1:1 key changes when present,
+    and never includes the secret `conversation_key`.
+  - **Consistent skipping of invalid connected apps:** broken or invalid
+    connected-app entries are skipped identically on passed-in, stored, and
+    hook paths and reported in `PreparedConversationChange.skipped_connected_apps`
+    (`SkippedConnectedApp`: `client_app_id`, `reason`).
+  - **App-signed read receipts:** `prepare_mark_conversation_read` in
+    connected-app mode omits all four outer signature fields (`signature`,
+    `public_key_version`, `signature_version`, `signing_public_key`) and places
+    the signature in `third_party_app_signature` (`ThirdPartyAppSignature`:
+    `signature`, `public_key_version`, `signature_version`,
+    `client_application_id`, `owner_user_id`, without `signing_public_key`),
+    matching encrypted messages.
+  - **Strict connected-app action guard:** in connected-app mode, actions not
+    supported on behalf of another user (`prepare_message_delete`, conversation
+    key-change prepares, and all group/settings prepares) fail with an explicit
+    error instead of falling back to the app owner.
+  - **Join-request invite token:** `GroupJoinRequestParams` accepts an optional
+    `token` (`Token` in Go/.NET) which is included in `request_body` when set
+    so the join-request body can be posted as is.
+  - **Cleaner JS/TS types:** `PublicKeyRecord` and `ConnectedApp` split into
+    one interface per casing (`PublicKeyRecordSnake | PublicKeyRecordCamel`,
+    `ConnectedAppSnake | ConnectedAppCamel`) with plain developer-focused
+    comments.
 - Conversation key fetch and sender-only send-problem recovery across Rust,
   JS/WASM (browser and server), Python, Go, JVM, .NET, and Ruby:
   - `set_resolve_conversation_keys` (`createChat({ resolveConversationKeys })`

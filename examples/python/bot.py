@@ -174,7 +174,7 @@ class ChatBot:
         except ValueError:
             logger.warning("no_conversation_key conv=%s", conversation_id)
             return
-        self.api.send_message(reply_conv_id, body)
+        self.api.send_message(body["rest_conversation_id"], body["request_body"])
         logger.info("reply_sent conv=%s len=%d", reply_conv_id, len(reply))
 
     def run(self, conversation_id: str, poll_interval: float = 3.0) -> None:

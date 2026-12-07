@@ -259,20 +259,13 @@ public sealed class XChatClient
     // -- Sending ------------------------------------------------------------
 
     /// <summary>
-    /// POST an encrypted message produced by <see cref="ChatCore.EncryptReply"/>.
-    /// Only the send fields go out; <c>EventB64</c> stays local.
+    /// POST an encrypted message's <c>RequestBody</c> verbatim; <c>EventB64</c> stays local.
     /// </summary>
     public async Task SendMessageAsync(string conversationId, SendBody body)
     {
-        var payload = new Dictionary<string, string>
-        {
-            ["message_id"] = body.MessageId,
-            ["encoded_message_create_event"] = body.EncodedMessageCreateEvent,
-            ["encoded_message_event_signature"] = body.EncodedMessageEventSignature,
-            ["xdk_version"] = body.XdkVersion,
-        };
         var resp = await _http.PostAsJsonAsync(
-            $"{_baseUrl}/2/chat/conversations/{Uri.EscapeDataString(conversationId.Replace(':', '-'))}/messages", payload);
+            $"{_baseUrl}/2/chat/conversations/{Uri.EscapeDataString(conversationId.Replace(':', '-'))}/messages",
+            body.RequestBody);
         resp.EnsureSuccessStatusCode();
     }
 

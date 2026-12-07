@@ -441,7 +441,10 @@ impl EncryptReactionParams {
 }
 
 impl EncryptReactionParams {
-    pub(crate) fn to_core(&self) -> chat_xdk_core::EncryptReactionParams {
+    pub(crate) fn to_core(
+        &self,
+        _py: Python<'_>,
+    ) -> PyResult<chat_xdk_core::EncryptReactionParams> {
         let mut params = chat_xdk_core::EncryptReactionParams::new(
             self.target_event.clone().unwrap_or_default(),
             self.emoji.as_str(),
@@ -453,7 +456,7 @@ impl EncryptReactionParams {
         params.conversation_key = self.conversation_key.clone();
         params.conversation_key_version = self.conversation_key_version.clone();
         params.target_attachment_id = self.target_attachment_id.clone();
-        params
+        Ok(params)
     }
 }
 
@@ -1315,11 +1318,13 @@ impl GroupInviteDisableParams {
 
 /// Parameters for ``Chat.prepare_group_join_request``.
 ///
-/// ``requesting_user_id`` defaults to the sender. An invite token is not signed.
+/// ``requesting_user_id`` defaults to the sender. Pass ``token`` so
+/// ``request_body`` is ready to POST as is; the token is not signed.
 #[pyclass(get_all, set_all)]
 pub struct GroupJoinRequestParams {
     pub(crate) conversation_id: String,
     pub(crate) requesting_user_id: Option<String>,
+    pub(crate) token: Option<String>,
     pub(crate) sender_id: Option<String>,
     pub(crate) signing_key_version: Option<String>,
 }
@@ -1327,16 +1332,18 @@ pub struct GroupJoinRequestParams {
 #[pymethods]
 impl GroupJoinRequestParams {
     #[new]
-    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, sender_id=None, signing_key_version=None))]
+    #[pyo3(signature = (conversation_id, *, requesting_user_id=None, token=None, sender_id=None, signing_key_version=None))]
     pub(crate) fn new(
         conversation_id: String,
         requesting_user_id: Option<String>,
+        token: Option<String>,
         sender_id: Option<String>,
         signing_key_version: Option<String>,
     ) -> Self {
         Self {
             conversation_id,
             requesting_user_id,
+            token,
             sender_id,
             signing_key_version,
         }
@@ -1347,6 +1354,7 @@ impl GroupJoinRequestParams {
     pub(crate) fn to_core(&self) -> chat_xdk_core::GroupJoinRequestParams {
         let mut params = chat_xdk_core::GroupJoinRequestParams::new(self.conversation_id.as_str());
         params.requesting_user_id = self.requesting_user_id.clone();
+        params.token = self.token.clone();
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
         params
@@ -1611,21 +1619,29 @@ impl ConversationArchiveParams {
 /// Parameters for ``Chat.set_identity``.
 #[pyclass(get_all, set_all)]
 pub struct SetIdentityParams {
-    /// Your user ID: the sender of everything this chat signs.
+    /// Your user ID (or the app owner's user ID in connected-app mode).
     pub(crate) user_id: String,
     /// The ``public_key_version`` the X API returned when your keys were
     /// registered.
     pub(crate) signing_key_version: String,
+    /// Client application ID. When set, turns on connected-app mode for 1:1
+    /// sends and read receipts.
+    pub(crate) client_app_id: Option<String>,
 }
 
 #[pymethods]
 impl SetIdentityParams {
     #[new]
-    #[pyo3(signature = (user_id, signing_key_version))]
-    pub(crate) fn new(user_id: String, signing_key_version: String) -> Self {
+    #[pyo3(signature = (user_id, signing_key_version, *, client_app_id=None))]
+    pub(crate) fn new(
+        user_id: String,
+        signing_key_version: String,
+        client_app_id: Option<String>,
+    ) -> Self {
         Self {
             user_id,
             signing_key_version,
+            client_app_id,
         }
     }
 }
@@ -1696,7 +1712,10 @@ impl MarkConversationReadParams {
 }
 
 impl MarkConversationReadParams {
-    pub(crate) fn to_core(&self) -> chat_xdk_core::MarkConversationReadParams {
+    pub(crate) fn to_core(
+        &self,
+        _py: Python<'_>,
+    ) -> PyResult<chat_xdk_core::MarkConversationReadParams> {
         let mut params = chat_xdk_core::MarkConversationReadParams::new(
             self.conversation_id.as_str(),
             self.seen_until_sequence_id.as_str(),
@@ -1704,7 +1723,7 @@ impl MarkConversationReadParams {
         params.seen_at_msec = self.seen_at_msec;
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
-        params
+        Ok(params)
     }
 }
 

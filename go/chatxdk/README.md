@@ -169,8 +169,13 @@ With a hook set:
   `MissingSigningKeys`.
 - `PrepareConversationKeyChange`, `PrepareGroupCreate`,
   `PrepareGroupMembersChange` and `PrepareGroupMembersRemove`, when
-  `PublicKeys` is nil, call the hook for the members with no stored key and
-  encrypt the new key to the stored keys. The members are the users in
+  `PublicKeys` is nil, call the hook for the members with no stored key
+  (connected apps on those records are handled automatically — post
+  `RequestBody` using `RestConversationID` in the URL path, and set
+  `ClientAppID` once on `SetIdentityParams` to enable connected-app mode for
+  1:1 sends and read receipts; see
+  [Connected apps](../../docs/API.md#connected-apps)). The
+  members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and
   `NewMemberIDs` for a member add, in `RemainingMemberIDs` for a removal, and
   in `MemberIDs` for a key change; a key change of a one-to-one needs only

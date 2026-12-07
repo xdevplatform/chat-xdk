@@ -102,7 +102,7 @@ public class MultiUserTests
             Assert.Empty(page.Errors);
             // The reply takes the conversation's key from the chat's key cache.
             var body = chat.EncryptReply(conversationId, "hi");
-            Assert.False(string.IsNullOrEmpty(body.EncodedMessageCreateEvent));
+            Assert.False(string.IsNullOrEmpty(body.RequestBody.GetProperty("encoded_message_create_event").GetString()));
         }
         // The chat holds no key for a conversation it has not read.
         var noKey = Assert.Throws<ChatXdkException>(() => chat.EncryptReply("g902", "hi"));

@@ -201,6 +201,9 @@ public final class Chat implements AutoCloseable {
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("user_id", parameters.userId);
         n.put("signing_key_version", parameters.signingKeyVersion);
+        if (parameters.clientAppId != null && !parameters.clientAppId.isEmpty()) {
+            n.put("client_app_id", parameters.clientAppId);
+        }
         try (Memory j = FfiStrings.utf8(n.toString())) {
             FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_set_identity(handle, j));
         } finally {
@@ -1139,9 +1142,28 @@ public final class Chat implements AutoCloseable {
      * so no conversation key is involved. The SDK generates the action's
      * message id; read it back from the entry.
      */
+    private void resolvePublicKeysForSend(String conversationId, String targetEvent, String senderId)
+            throws Exception {
+        if (publicKeyResolver == null) {
+            return;
+        }
+        ObjectNode n = ChatJson.MAPPER.createObjectNode();
+        if (conversationId != null && !conversationId.isEmpty()) {
+            n.put("conversation_id", conversationId);
+        }
+        if (targetEvent != null && !targetEvent.isEmpty()) {
+            n.put("target_event", targetEvent);
+        }
+        if (senderId != null && !senderId.isEmpty()) {
+            n.put("sender_id", senderId);
+        }
+        resolvePublicKeysFor("send", null, ChatJson.MAPPER.writeValueAsString(n));
+    }
+
     public PreparedAction prepareMarkConversationRead(MarkConversationReadParams parameters)
             throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         try (Memory j = FfiStrings.utf8(buildPrepareMarkConversationReadJson(parameters))) {
             String resultJson = FfiStrings.consume(
                     ChatNative.INSTANCE.chat_xdk_prepare_mark_conversation_read(handle, j));
@@ -1377,14 +1399,12 @@ public final class Chat implements AutoCloseable {
 
     /**
      * Encrypt a message for the X API.
-     * POST the returned {@link SendPayload} fields to
-     * {@code POST /2/chat/conversations/{id}/messages}. A v1 message with files takes an id
-     * derived from its files, so building it again gives the same id; other messages take a random
-     * id. Encrypt each file afterwards with {@link #encryptFile} or {@link #fileEncryptor} and the
-     * payload's {@link SendPayload#eventB64}.
+     * POST the returned {@link SendPayload#requestBody} to
+     * {@code POST /2/chat/conversations/{restConversationId}/messages}.
      */
     public SendPayload encryptMessage(EncryptMessageParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
@@ -1393,12 +1413,11 @@ public final class Chat implements AutoCloseable {
     }
 
     /**
-     * Encrypt a forward of an existing message for the X API: a new message carrying the
-     * original's full text and entities, an optional comment, and the original's attachments
-     * uploaded again to this conversation. Its id and files work as for {@link #encryptMessage}.
+     * Encrypt a forward of an existing message for the X API.
      */
     public SendPayload encryptForward(EncryptForwardParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
@@ -1408,11 +1427,10 @@ public final class Chat implements AutoCloseable {
 
     /**
      * Encrypt a reply message for the X API.
-     * Like {@link #encryptMessage} but includes a reply-to preview; the reply's id and files work
-     * the same way.
      */
     public SendPayload encryptReply(EncryptReplyParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
@@ -1423,6 +1441,7 @@ public final class Chat implements AutoCloseable {
     /** Encrypt a reaction-add for the X API. */
     public SendPayload encryptAddReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, parameters.targetEvent, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
@@ -1437,6 +1456,7 @@ public final class Chat implements AutoCloseable {
     /** Encrypt a reaction-remove for the X API. */
     public SendPayload encryptRemoveReaction(EncryptReactionParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, parameters.targetEvent, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
@@ -1451,6 +1471,7 @@ public final class Chat implements AutoCloseable {
     /** Encrypt a message edit for the X API. */
     public SendPayload encryptEdit(EncryptEditParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, parameters.targetEvent, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             if (parameters.conversationId != null && !parameters.conversationId.isEmpty()) {
@@ -2142,6 +2163,9 @@ public final class Chat implements AutoCloseable {
         n.put("conversation_id", p.conversationId);
         if (p.requestingUserId != null) {
             n.put("requesting_user_id", p.requestingUserId);
+        }
+        if (p.token != null) {
+            n.put("token", p.token);
         }
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         return ChatJson.MAPPER.writeValueAsString(n);

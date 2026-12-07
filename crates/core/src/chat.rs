@@ -245,6 +245,22 @@ impl Chat {
     pub fn missing_public_keys_for(&self, call: crate::KeyChangeCall<'_>) -> Vec<String> {
         self.inner.missing_public_keys_for(call)
     }
+    /// The users whose public keys a connected-app send or read receipt would
+    /// be missing; see [`crate::ChatCore::missing_public_keys_for_send`].
+    pub fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        self.inner
+            .missing_public_keys_for_send(conversation_id, target_event, sender_id)
+    }
+    /// The connected-app client application ID configured via
+    /// [`Self::set_identity`]; see [`crate::ChatCore::client_app_id`].
+    pub fn client_app_id(&self) -> Option<String> {
+        self.inner.client_app_id()
+    }
     /// Set the hook that fetches users' public keys, or remove it; see
     /// [`crate::ChatCore::set_resolve_public_keys`].
     pub fn set_resolve_public_keys(&self, hook: Option<crate::ResolvePublicKeys>) {
@@ -1822,6 +1838,7 @@ mod tests {
                 "conv-1",
                 "2",
                 &ckey,
+                &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
             )

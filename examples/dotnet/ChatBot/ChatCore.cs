@@ -261,13 +261,7 @@ public sealed class ChatCore : IDisposable
                 QuickReply = quickReply,
                 TtlMsec = ttlMsec,
             });
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     /// <summary>
@@ -310,12 +304,7 @@ public sealed class ChatCore : IDisposable
                 QuickReply = quickReply,
                 TtlMsec = ttlMsec,
             });
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     /// <summary>
@@ -341,12 +330,7 @@ public sealed class ChatCore : IDisposable
             ConversationKey = conversationKey,
             ConversationKeyVersion = conversationKeyVersion,
         });
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     /// <summary>
@@ -393,13 +377,7 @@ public sealed class ChatCore : IDisposable
             ConversationKey = conversationKey,
             ConversationKeyVersion = conversationKeyVersion,
         });
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     /// <summary>Encrypt + sign a reaction add/remove targeting a raw event
@@ -423,13 +401,7 @@ public sealed class ChatCore : IDisposable
             TargetAttachmentId = targetAttachmentId,
         };
         var payload = add ? _chat.EncryptAddReaction(parameters) : _chat.EncryptRemoveReaction(parameters);
-        // The SDK generates the message id and returns it in the payload.
-        return new SendBody(
-            payload.MessageId,
-            payload.EncodedMessageCreateEvent,
-            payload.EncodedMessageEventSignature,
-            payload.XdkVersion,
-            payload.EventB64);
+        return SendBody.From(payload);
     }
 
     // -- Group management -----------------------------------------------------
@@ -602,16 +574,18 @@ public sealed class ChatCore : IDisposable
 }
 
 /// <summary>
-/// Fields the X API expects for an encrypted message send, plus the message's
-/// <c>EventB64</c>, which stays local: the message as recipients receive it, to
-/// encrypt the message's files from with <see cref="ChatCore.EncryptMedia"/>.
+/// Ready-to-POST encrypted message body plus local metadata (<c>EventB64</c>
+/// stays local to encrypt the message's files from with <see cref="ChatCore.EncryptMedia"/>).
 /// </summary>
 public sealed record SendBody(
+    JsonElement RequestBody,
+    string RestConversationId,
     string MessageId,
-    string EncodedMessageCreateEvent,
-    string EncodedMessageEventSignature,
-    string XdkVersion,
-    string EventB64);
+    string EventB64)
+{
+    public static SendBody From(SendPayload payload) =>
+        new(payload.RequestBody, payload.RestConversationId, payload.MessageId, payload.EventB64);
+}
 
 /// <summary>Pull the plain text out of a decrypted Message event, or null.</summary>
 public static class EventHelpers
@@ -627,36 +601,14 @@ public static class EventHelpers
     }
 
     /// <summary>
-    /// Map a prepared conversation change into the X API request shape
-    /// (snake_case field names, ready to serialize as the JSON body).
-    ///
-    /// Works for 1:1 key changes (one signature) and group create / member add
-    /// (two signatures). The participant keys and action signatures already
-    /// have the request's shape.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a prepared change.
     /// </summary>
     public static Dictionary<string, object?> PrepToRequest(PreparedConversationChange prep) =>
-        new()
-        {
-            ["conversation_key_version"] = prep.ConversationKeyVersion,
-            ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            ["action_signatures"] = prep.ActionSignatures,
-        };
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 
     /// <summary>
-    /// Map a rotating member removal into the members/remove request.
-    /// Both signatures go in <c>action_signatures</c>. The new key version and
-    /// the participant keys for the members who stay go in <c>group_key_rotation_data</c>.
+    /// Return the SDK's ready-to-POST snake_case JSON request body for a rotating member removal.
     /// </summary>
-    public static Dictionary<string, object?> RemovalToRequest(
-        IReadOnlyList<string> userIds, PreparedConversationChange prep) =>
-        new()
-        {
-            ["user_ids"] = userIds,
-            ["action_signatures"] = prep.ActionSignatures,
-            ["group_key_rotation_data"] = new Dictionary<string, object?>
-            {
-                ["conversation_key_version"] = prep.ConversationKeyVersion,
-                ["conversation_participant_keys"] = prep.ConversationParticipantKeys,
-            },
-        };
+    public static Dictionary<string, object?> RemovalToRequest(PreparedConversationChange prep) =>
+        JsonSerializer.Deserialize<Dictionary<string, object?>>(prep.RequestBody.GetRawText())!;
 }

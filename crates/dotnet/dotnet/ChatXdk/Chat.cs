@@ -285,6 +285,7 @@ namespace ChatXdk
             {
                 ["user_id"] = parameters.UserId,
                 ["signing_key_version"] = parameters.SigningKeyVersion,
+                ["client_app_id"] = parameters.ClientAppId,
             });
             var jsonBytes = Utf8Z(json);
             fixed (byte* jsonPtr = jsonBytes)
@@ -2026,6 +2027,7 @@ namespace ChatXdk
             {
                 ["conversation_id"] = p.ConversationId,
                 ["requesting_user_id"] = p.RequestingUserId,
+                ["token"] = p.Token,
             }, p.SenderId, p.SigningKeyVersion);
         }
 

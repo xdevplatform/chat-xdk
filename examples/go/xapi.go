@@ -321,9 +321,8 @@ func (c *XChatClient) DownloadMedia(conversationID, mediaHashKey string) ([]byte
 
 // -- Sending -------------------------------------------------------------------
 
-// SendMessage posts an encrypted message produced by ChatCore.EncryptReply.
-// Only the send fields go out; EventB64 stays local.
+// SendMessage posts an encrypted message's RequestBody verbatim; EventB64 stays local.
 func (c *XChatClient) SendMessage(conversationID string, body *SendBody) error {
 	path := fmt.Sprintf("/2/chat/conversations/%s/messages", url.PathEscape(apiConvID(conversationID)))
-	return c.do(http.MethodPost, path, body, nil)
+	return c.do(http.MethodPost, path, body.RequestBody, nil)
 }
