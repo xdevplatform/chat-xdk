@@ -2422,7 +2422,7 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
             Some("7100")
         );
         assert!(res.events.iter().any(|ev| matches!(
-            ev,
+            &ev.event,
             Event::Message(m) if m.verified && m.text() == Some("hello from app")
         )));
     }

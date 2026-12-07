@@ -9,6 +9,13 @@ pub(super) type BuiltParticipantKeys = (
     Vec<SkippedConnectedApp>,
 );
 
+struct ResolvedKeyChange<'a> {
+    sender_id: String,
+    conversation_id: String,
+    public_keys: std::borrow::Cow<'a, [PublicKeyInput]>,
+    connected_app: Option<super::encrypt::ResolvedConnectedApp>,
+}
+
 impl ChatCore {
     // Conversation Keys
 
@@ -338,9 +345,12 @@ impl ChatCore {
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
 
-        let (sender_id, conversation_id, public_keys, connected_app) = if let Some(client_app_id) =
-            self.client_app_id()
-        {
+        let ResolvedKeyChange {
+            sender_id,
+            conversation_id,
+            public_keys,
+            connected_app,
+        } = if let Some(client_app_id) = self.client_app_id() {
             self.resolve_connected_app_key_change(params, client_app_id)?
         } else {
             let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
@@ -359,7 +369,12 @@ impl ChatCore {
                 Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
                 None => Self::derive_one_to_one_conversation_id(&public_keys)?,
             };
-            (sender_id, conversation_id, public_keys, None)
+            ResolvedKeyChange {
+                sender_id,
+                conversation_id,
+                public_keys,
+                connected_app: None,
+            }
         };
 
         let include_connected_apps = is_non_self_one_to_one(&conversation_id);
@@ -418,15 +433,7 @@ impl ChatCore {
         &self,
         params: &'a ConversationKeyChangeParams,
         client_app_id: String,
-    ) -> Result<
-        (
-            String,
-            String,
-            std::borrow::Cow<'a, [PublicKeyInput]>,
-            Option<super::encrypt::ResolvedConnectedApp>,
-        ),
-        SdkError,
-    > {
+    ) -> Result<ResolvedKeyChange<'a>, SdkError> {
         let owner_id = self
             .owner_user_id
             .read()
@@ -680,15 +687,15 @@ impl ChatCore {
         };
 
         let conversation_id = format!("{p1}:{p2}");
-        Ok((
+        Ok(ResolvedKeyChange {
             sender_id,
             conversation_id,
             public_keys,
-            Some(super::encrypt::ResolvedConnectedApp {
+            connected_app: Some(super::encrypt::ResolvedConnectedApp {
                 client_app_id,
                 owner_id,
             }),
-        ))
+        })
     }
 
     /// Sign the change to the conversation key `ckey` at
