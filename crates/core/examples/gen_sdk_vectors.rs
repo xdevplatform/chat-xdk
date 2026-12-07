@@ -91,6 +91,11 @@ const CKEY_MEDIA_HASH_KEY: &str = "fixture-conversation-key-media";
 const UNENCRYPTED_MESSAGE_ID: &str = "plain-msg-1";
 const UNENCRYPTED_TEXT: &str = "fixture unencrypted message";
 const UNENCRYPTED_MEDIA_HASH_KEY: &str = "fixture-plain-media";
+const UNENCRYPTED_OTHER_CONVERSATION_ID: &str = "1111:3333";
+const UNENCRYPTED_OTHER_MESSAGE_ID: &str = "plain-msg-2";
+const UNENCRYPTED_OTHER_TEXT: &str = "fixture unencrypted other conversation";
+const UNSIGNED_READ_RECEIPT_MESSAGE_ID: &str = "read-msg-1";
+const UNSIGNED_READ_RECEIPT_SEEN_UNTIL_ID: &str = "42";
 
 // A known signature over a v10 message payload that signs
 // contents_encryption_version 1; it must not verify once that is "null".
@@ -494,6 +499,21 @@ fn main() {
         &[FixtureAttachment::Media(UNENCRYPTED_MEDIA_HASH_KEY)],
     )
     .expect("frame unencrypted message");
+    let event_unencrypted_other_conversation_b64 = internals::frame_unencrypted_message_event(
+        EVENT_SENDER_ID,
+        UNENCRYPTED_OTHER_CONVERSATION_ID,
+        UNENCRYPTED_OTHER_MESSAGE_ID,
+        UNENCRYPTED_OTHER_TEXT,
+        &[],
+    )
+    .expect("frame unencrypted message in other conversation");
+    let event_unsigned_read_receipt_b64 = internals::frame_unsigned_read_receipt(
+        UNSIGNED_READ_RECEIPT_MESSAGE_ID,
+        EVENT_SENDER_ID,
+        UNENCRYPTED_OTHER_CONVERSATION_ID,
+        UNSIGNED_READ_RECEIPT_SEEN_UNTIL_ID,
+    )
+    .expect("frame unsigned read receipt");
 
     // The replier holds the quoted message's conversation key only in its
     // key cache, so the reply carries the derived message key and embeds
@@ -673,6 +693,11 @@ fn main() {
         "media_conversation_key_encrypted_b64": B64.encode(&media_conversation_key_encrypted),
         "media_conversation_key_plaintext_b64": B64.encode(&media_conversation_key_plaintext),
         "event_unencrypted_b64": event_unencrypted_b64,
+        "event_unencrypted_text": UNENCRYPTED_TEXT,
+        "event_unencrypted_other_conversation_id": UNENCRYPTED_OTHER_CONVERSATION_ID,
+        "event_unencrypted_other_conversation_b64": event_unencrypted_other_conversation_b64,
+        "event_unencrypted_other_conversation_text": UNENCRYPTED_OTHER_TEXT,
+        "event_unsigned_read_receipt_b64": event_unsigned_read_receipt_b64,
         "media_unencrypted_hash_key": UNENCRYPTED_MEDIA_HASH_KEY,
     });
     for vectors in [message_key_vectors, media_vectors] {

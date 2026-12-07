@@ -684,6 +684,80 @@ class TestPythonSdkVectors(unittest.TestCase):
         self.assertEqual(event["rate_limit_tier"], "Premium")
         self.assertEqual(event["sender_id"], v["event_sender_id"])
 
+    def test_unencrypted_messages_default_policy_and_downgrade_protection(self):
+        from chat_xdk import (
+            Chat,
+            DecryptEventParams,
+            DecryptEventsParams,
+            ImportKeysParams,
+            VerificationError,
+        )
+
+        v = _load_vectors()
+        signing_keys = [_event_signing_key(v)]
+
+        # Fresh chat: unencrypted message in unknown conversation decodes by default.
+        fresh = Chat()
+        plain = fresh.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+        self.assertEqual(plain["type"], "Message")
+        self.assertEqual(plain["content"]["text"], v["event_unencrypted_text"])
+        self.assertIsNone(plain.get("conversation_key_version"))
+        self.assertFalse(plain["verified"])
+
+        # Non-message signed event without signature is still rejected by default.
+        with self.assertRaises(VerificationError):
+            fresh.decrypt_event(DecryptEventParams(v["event_unsigned_read_receipt_b64"], {}))
+
+        # Supplying a conversation key rejects the unencrypted message.
+        conv_keys = {v["event_conversation_key_version"]: base64.b64decode(v["conversation_key_b64"])}
+        with self.assertRaises(VerificationError) as ctx:
+            fresh.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], conv_keys))
+        self.assertIn("known to be encrypted", str(ctx.exception))
+
+        # Mixed batch rejects unencrypted for the encrypted conversation in either
+        # order, while allowing an unencrypted message for another conversation.
+        for key_change_first in (True, False):
+            mixed = Chat()
+            mixed.import_keys(
+                ImportKeysParams(
+                    base64.b64decode(v["private_keys_concat_b64"]),
+                    signing_key_version=v["event_recipient_key_version"],
+                )
+            )
+            if key_change_first:
+                events = [
+                    v["event_key_change_b64"],
+                    v["event_unencrypted_b64"],
+                    v["event_unencrypted_other_conversation_b64"],
+                ]
+                plain_idx = "1"
+            else:
+                events = [
+                    v["event_unencrypted_b64"],
+                    v["event_key_change_b64"],
+                    v["event_unencrypted_other_conversation_b64"],
+                ]
+                plain_idx = "0"
+            batch = mixed.decrypt_events(DecryptEventsParams(events, signing_keys=signing_keys))
+            self.assertEqual(list(batch["errors"].keys()), [plain_idx])
+            self.assertIn("known to be encrypted", batch["errors"][plain_idx])
+            other_msgs = [e["event"] for e in batch["events"] if e["event"]["type"] == "Message"]
+            self.assertEqual(len(other_msgs), 1)
+            self.assertEqual(other_msgs[0]["conversation_id"], v["event_unencrypted_other_conversation_id"])
+            self.assertEqual(other_msgs[0]["content"]["text"], v["event_unencrypted_other_conversation_text"])
+            self.assertIsNone(other_msgs[0].get("conversation_key_version"))
+            self.assertFalse(other_msgs[0]["verified"])
+
+            # High-water mark now rejects single-event unencrypted messages too.
+            with self.assertRaises(VerificationError) as ctx:
+                mixed.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+            self.assertIn("known to be encrypted", str(ctx.exception))
+
+            mixed.set_reject_unverified(False)
+            allowed = mixed.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+            self.assertEqual(allowed["content"]["text"], v["event_unencrypted_text"])
+            self.assertFalse(allowed["verified"])
+
     def test_encrypt_reply_derives_preview_from_raw_event(self):
         from chat_xdk import Chat, EncryptReplyParams, ImportKeysParams, SetIdentityParams
 

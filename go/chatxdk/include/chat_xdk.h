@@ -226,9 +226,16 @@ struct FfiResult chat_xdk_has_identity_key(const struct ChatHandle *handle);
 /**
  * Enable (non-zero) or disable (0) rejection of unverified events.
  *
- * When enabled — the default — `chat_xdk_decrypt_event` returns an error for
- * any signed event whose signature cannot be verified (invalid, missing, or
- * no matching signing key) instead of returning it with `verified: false`.
+ * When enabled — the default — `chat_xdk_decrypt_event` and
+ * `chat_xdk_decrypt_events` reject any signed event whose signature cannot
+ * be verified (invalid, missing, or no matching signing key). Unencrypted
+ * messages (no `conversation_key_version`) are returned with
+ * `verified: false` only when the conversation is not known to be encrypted
+ * (no verified key history, no cached key, no conversation key supplied for
+ * that conversation in the call, and no key change or encrypted message for
+ * that conversation in the batch); otherwise they are rejected to prevent
+ * downgrade attacks. When disabled, unverified events are returned with
+ * `verified: false`.
  */
 struct FfiResult chat_xdk_set_reject_unverified(const struct ChatHandle *handle, int32_t reject);
 
@@ -628,7 +635,10 @@ struct FfiResult chat_xdk_decrypt_events(const struct ChatHandle *handle, const 
  * `chat_xdk_decrypt_events`). With no signing keys passed or stored, signed
  * events fail decryption under the default reject-unverified policy
  * (disable it via `chat_xdk_set_reject_unverified` to have them returned
- * with `verified: false` instead). A member removal's title and
+ * with `verified: false` instead). Unencrypted messages (no
+ * `conversation_key_version`) are returned with `verified: false` only when
+ * the conversation is not known to be encrypted; otherwise they fail with a
+ * `verification` error. A member removal's title and
  * description, re-encrypted under the new key, aren't changes: they fail
  * with an `invalid_input` error under either policy.
  *

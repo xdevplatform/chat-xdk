@@ -243,19 +243,226 @@ fn reject_unverified_rejects_keychange_without_matching_signing_key() {
     );
 }
 
+fn build_unencrypted_message_in(conversation_id: Option<&str>, text: &str) -> String {
+    let mce = ThriftMCE::new(
+        Some(build_plaintext_content(text)),
+        None::<String>,
+        Some(true),
+        None::<i64>,
+        None::<i64>,
+        None::<bool>,
+        None::<crate::thrift::event::EventQueuePriority>,
+        None::<Vec<crate::thrift::event::AdditionalAction>>,
+        None,
+        None,
+        None,
+        None,
+    );
+    let event = ThriftMessageEvent::new(
+        Some("seq-1".to_string()),
+        Some("msg-plain-1".to_string()),
+        Some("910003".to_string()),
+        conversation_id.map(str::to_string),
+        None::<String>,
+        Some("1700000000000".to_string()),
+        Some(ThriftDetail::MessageCreateEvent(mce)),
+        None::<crate::thrift::event::MessageEventRelaySource>,
+        None::<crate::thrift::event::MessageEventSignature>,
+        None::<String>,
+        None::<bool>,
+        None,
+    );
+    base64_encode(&serialize_thrift(&event).expect("serialize MessageEvent"))
+}
+
 #[test]
-fn reject_unverified_rejects_unencrypted_message_by_default() {
-    // An unencrypted message (no conversation_key_version) carries no
-    // signature, so under the default reject_unverified it is rejected.
+fn reject_unverified_allows_unencrypted_message_only_when_conversation_not_known_encrypted() {
+    // Fresh chat: no high-water mark, no cached key, no supplied key → returned
+    // with plaintext, verified = false, conversation_key_version = None.
+    let core = ChatCore::new();
+    let reg = core.generate_keypairs().unwrap();
+    let signing_keys = [signing_key_entry_for(&reg, "910003")];
+
+    let plain_a = build_unencrypted_message_in(Some("100:200"), "hello plain");
+    let plain_a_reversed = build_unencrypted_message_in(Some("200-100"), "hello reversed");
+    let plain_b = build_unencrypted_message_in(Some("100:300"), "hello other conv");
+    let plain_no_conv = build_unencrypted_message_in(None, "hello missing conv");
+
+    match core
+        .decrypt_event_with(&plain_a, &Default::default(), &[])
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert_eq!(msg.text(), Some("hello plain"));
+            assert!(msg.conversation_key_version.is_none());
+            assert!(!msg.verified);
+        }
+        other => panic!("Expected Event::Message, got {:?}", other),
+    }
+
+    // Missing conversation_id cannot be checked against downgrade state → rejected.
+    let err = core
+        .decrypt_event_with(&plain_no_conv, &Default::default(), &[])
+        .expect_err("unencrypted message without conversation_id must be rejected");
+    assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
+    assert!(
+        err.to_string().contains("no conversation_id"),
+        "unexpected error: {err}"
+    );
+
+    // 1) Supplied conversation key rejects unencrypted message in this call.
+    let ckey = core.generate_conversation_key().unwrap();
+    let conv_keys = HashMap::from([("1".to_string(), ckey)]);
+    let err = core
+        .decrypt_event_with(&plain_a, &conv_keys, &[])
+        .expect_err("supplied conversation key must reject unencrypted message");
+    assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
+    assert!(
+        err.to_string().contains("100:200") && err.to_string().contains("known to be encrypted"),
+        "unexpected error: {err}"
+    );
+
+    // 2) Verified high-water mark rejects unencrypted message even with
+    //    cache_keys = false and empty conversation_keys, including alternate
+    //    spellings of the same 1:1 conversation id.
+    let kc_a = super::decrypt_events::build_freshness_keychange(&core, "100:200", "500", false);
+    let kc_event = core
+        .decrypt_event_with(&kc_a, &Default::default(), &signing_keys)
+        .unwrap();
+    assert!(matches!(kc_event, Event::KeyChange(kc) if kc.verified));
+
+    for ev in [&plain_a, &plain_a_reversed] {
+        let err = core
+            .decrypt_event_with(ev, &Default::default(), &[])
+            .expect_err("high-water mark must reject unencrypted message");
+        assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
+        assert!(
+            err.to_string().contains("100:200")
+                && err.to_string().contains("known to be encrypted"),
+            "unexpected error: {err}"
+        );
+    }
+
+    // A different conversation (100:300) is still unaffected.
+    match core
+        .decrypt_event_with(&plain_b, &Default::default(), &[])
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert_eq!(msg.text(), Some("hello other conv"));
+            assert!(msg.conversation_key_version.is_none());
+            assert!(!msg.verified);
+        }
+        other => panic!("Expected Event::Message for other conv, got {:?}", other),
+    }
+
+    // 3) Cached key (without a verified high-water mark, e.g. from prepare_*
+    //    with cache_keys = true) also rejects unencrypted messages for that
+    //    conversation, while other conversations remain unaffected.
+    let prepared_core = ChatCore::new();
+    let preg = prepared_core.generate_keypairs().unwrap();
+    prepared_core
+        .set_identity(&crate::SetIdentityParams::new("100", "1"))
+        .unwrap();
+    prepared_core.set_cache_keys(true);
+    let _ = prepared_core
+        .prepare_conversation_key_change_with_version(
+            &crate::ConversationKeyChangeParams::new(vec![
+                PublicKeyInput::new("100", &preg.public_key.public_key, "1"),
+                PublicKeyInput::new("200", &preg.public_key.public_key, "1"),
+            ]),
+            "1000",
+        )
+        .unwrap();
+
+    let err = prepared_core
+        .decrypt_event_with(&plain_a, &Default::default(), &[])
+        .expect_err("cached prepared key must reject unencrypted message");
+    assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
+    assert!(
+        err.to_string().contains("100:200") && err.to_string().contains("known to be encrypted"),
+        "unexpected error: {err}"
+    );
+    assert!(prepared_core
+        .decrypt_event_with(&plain_b, &Default::default(), &[])
+        .is_ok());
+
+    // 4) reject_unverified = false remains permissive for every case.
+    core.set_reject_unverified(false);
+    for ev in [&plain_a, &plain_a_reversed, &plain_no_conv] {
+        match core.decrypt_event_with(ev, &conv_keys, &[]).unwrap() {
+            Event::Message(msg) => {
+                assert!(msg.conversation_key_version.is_none());
+                assert!(!msg.verified);
+            }
+            other => panic!("Expected Event::Message in permissive mode, got {:?}", other),
+        }
+    }
+}
+
+#[test]
+fn reject_unverified_still_rejects_unsigned_non_message_signed_events() {
+    // Nothing outside unencrypted messages loosens: unsigned read receipts,
+    // marked-unread, deletes, group changes, and settings changes still fail.
     let core = ChatCore::new();
     core.generate_keypairs().unwrap();
 
-    let content = build_plaintext_content("plaintext");
-    let event_b64 = build_test_message_event(&content, None);
+    let cases: [(&str, ThriftDetail); 6] = [
+        (
+            "ReadReceipt",
+            ThriftDetail::MarkConversationReadEvent(ThriftMCRE::new(
+                Some("seq-1".to_string()),
+                Some(1700000000000),
+                None,
+            )),
+        ),
+        (
+            "MarkedUnread",
+            ThriftDetail::MarkConversationUnreadEvent(ThriftMCUE::new(Some("seq-1".to_string()))),
+        ),
+        (
+            "MessageDelete",
+            ThriftDetail::MessageDeleteEvent(ThriftMDE::new(
+                Some(vec!["seq-1".to_string()]),
+                Some(DeleteMessageAction::DELETE_FOR_ALL),
+                None,
+            )),
+        ),
+        (
+            "ConversationDelete",
+            ThriftDetail::ConversationDeleteEvent(ThriftConvDel::new(
+                Some("conv-1".to_string()),
+                None::<ClearConversationOptions>,
+            )),
+        ),
+        (
+            "GroupChange",
+            ThriftDetail::GroupChangeEvent(ThriftGCE::new(
+                Some(crate::thrift::event::GroupChange::GroupMemberRemove(
+                    GroupMemberRemoveChange::new(Some(vec!["u2".to_string()]), None),
+                )),
+                None,
+            )),
+        ),
+        (
+            "SettingsChange",
+            ThriftDetail::ConversationMetadataChangeEvent(ThriftCMCE::new(Some(
+                ConversationMetadataChange::MuteConversation(MuteConversation::new(Some(vec![
+                    "conv-1".to_string(),
+                ]))),
+            ))),
+        ),
+    ];
 
-    let result = core.decrypt_event_with(&event_b64, &Default::default(), &[]);
-    assert!(
-        result.is_err(),
-        "unencrypted message must be rejected under default reject_unverified"
-    );
+    for (label, detail) in cases {
+        let event_b64 = build_test_event(detail);
+        let Err(err) = core.decrypt_event_with(&event_b64, &Default::default(), &[]) else {
+            panic!("unsigned {label} must be rejected by default");
+        };
+        assert_eq!(err.kind(), crate::error::ErrorKind::Verification, "{label}");
+        assert!(
+            err.to_string().contains("carries no signature"),
+            "{label}: unexpected error: {err}"
+        );
+    }
 }

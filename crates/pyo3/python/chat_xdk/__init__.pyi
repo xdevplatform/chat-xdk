@@ -1055,7 +1055,13 @@ class Chat:
 
     # Config
     def update_config(self, config_json: str) -> None: ...
-    def set_reject_unverified(self, reject: bool) -> None: ...
+    def set_reject_unverified(self, reject: bool) -> None:
+        """Enable (default) or disable rejection of unverified events.
+
+        When enabled, signed events whose signature cannot be verified are
+        rejected, and unencrypted messages are returned with ``verified: False``
+        only when the conversation is not known to be encrypted; otherwise they
+        are rejected to prevent downgrade attacks."""
 
     # Session state
     def set_identity(self, params: SetIdentityParams) -> None: ...

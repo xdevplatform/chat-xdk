@@ -134,9 +134,15 @@ func (c *Chat) HasIdentityKey() bool {
 }
 
 // SetRejectUnverified enables or disables rejection of unverified events.
-// When enabled — the default — DecryptEvent returns an error for any signed
-// event whose signature cannot be verified (invalid, missing, or no matching
-// signing key) instead of returning it with Verified=false.
+// When enabled — the default — DecryptEvent and DecryptEvents reject any
+// signed event whose signature cannot be verified (invalid, missing, or no
+// matching signing key). Unencrypted messages (nil ConversationKeyVersion) are
+// returned with Verified=false only when the conversation is not known to be
+// encrypted (no verified key history, no cached key, no conversation key
+// supplied for that conversation in the call, and no key change or encrypted
+// message for that conversation in the batch); otherwise they are rejected to
+// prevent downgrade attacks. When disabled, unverified events are returned
+// with Verified=false.
 func (c *Chat) SetRejectUnverified(reject bool) {
 	defer runtime.KeepAlive(c)
 	_ = ffiSetRejectUnverified(c.h, reject)
@@ -1209,7 +1215,10 @@ func (c *Chat) PrepareMarkConversationRead(params MarkConversationReadParams) (*
 // AddSigningKeys and AddPublicKeys; the SDK picks the sender's key for the
 // version the event carries. With no signing keys passed or stored, every
 // signed event fails under the default reject-unverified policy; only after
-// SetRejectUnverified(false) are such events returned with Verified=false. A
+// SetRejectUnverified(false) are such events returned with Verified=false.
+// Unencrypted messages (nil ConversationKeyVersion) are returned with
+// Verified=false only when the conversation is not known to be encrypted;
+// otherwise they fail with an ErrorKindVerification error. A
 // member removal's title and description, re-encrypted under the new key,
 // aren't changes: they fail with an ErrorKindInvalidInput error under either
 // policy.

@@ -2047,7 +2047,28 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 { "1": b"\x01\x02...", "2": b"\x03\x04..." }
 ```
 
-**Unencrypted events**: Events without a `conversationKeyVersion` carry no verifiable signature, so under the default reject-unverified policy they are **rejected** (`decryptEvent` throws; `decryptEvents` records them in `errors`). After `setRejectUnverified(false)` they are returned with `conversationKeyVersion: null` and `verified: false`.
+#### Verification policy
+
+`setRejectUnverified(true)` (the default) rejects every signed event whose signature cannot be verified — including encrypted messages, key changes, read receipts, marked-unread markers, deletes, group changes, and settings changes.
+
+| Event | Default (`setRejectUnverified(true)`) | Permissive (`setRejectUnverified(false)`) |
+|---|---|---|
+| Encrypted message (`conversationKeyVersion` set) | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| KeyChange, ReadReceipt, MarkedUnread, MessageDeleted, ConversationDeleted, GroupChange, SettingsChange | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| Unencrypted message (`conversationKeyVersion` absent) — conversation not known to be encrypted | Returned with `conversationKeyVersion: null`, `verified: false` | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Unencrypted message (`conversationKeyVersion` absent) — conversation known to be encrypted | **Rejected** (`verification` error, downgrade protection) | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Typing, Failure, MemberDeleted | Always returned (unsigned by protocol) | Always returned |
+
+"Rejected" means `decryptEvent` throws/returns a `verification` error and `decryptEvents` records the event in `errors`.
+
+**Unencrypted events and downgrade protection**: An unencrypted message (no `conversationKeyVersion`) is readable under the default policy with `conversationKeyVersion: null` and `verified: false` only while the chat has no record that the conversation is encrypted:
+
+- No verified conversation key has been seen for that conversation on this `Chat` instance.
+- No key is cached for that conversation on this `Chat` instance.
+- For `decryptEvent`, no `conversationKeys` were supplied in the call.
+- For `decryptEvents`, the batch contains no `KeyChange` or encrypted message for that conversation.
+
+Because batches may arrive in any order (newest-first pagination, or key changes prepended vs. appended), `decryptEvents` checks the entire batch before decrypting: if a batch contains any `KeyChange` or encrypted message for a conversation (or the `Chat` already knows that conversation is encrypted), every unencrypted message for that conversation in the batch is rejected regardless of position, while unencrypted messages for other conversations in the same batch still succeed with `verified: false`. Unencrypted messages carry no sender authentication; check `verified` (and `conversationKeyVersion`) before treating a message as authenticated. Call `setRejectUnverified(false)` only if you explicitly want to bypass these checks.
 
 ### Message Encryption
 
@@ -3581,7 +3602,7 @@ absent-on-a-preview) as an untrusted preview — render the claim only from the
 validated original. The validation contract is specified in
 [CRYPTO.md — Reply preview validation](CRYPTO.md#reply-preview-validation).
 
-**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption. Because there is no signature to verify, the default reject-unverified policy **rejects** these messages (`decryptEvent` throws; `decryptEvents` records them in `errors`); they are returned only after `setRejectUnverified(false)`, with `verified: false`. When returned, the `content` is parsed identically to encrypted messages.
+**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption and carries no sender signature. Under the default reject-unverified policy, it is returned with `verified: false` only when the conversation is not known to be encrypted; once the conversation is known to be encrypted (a key has been verified, cached, supplied in the call, or a key change or encrypted message for the same conversation appears in the batch), unencrypted messages for it are **rejected** as a downgrade unless `setRejectUnverified(false)` is set (see [Verification policy](#verification-policy)). When returned, the `content` is parsed identically to encrypted messages.
 
 ### MessageContent
 

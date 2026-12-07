@@ -2,6 +2,7 @@
 
 use super::*;
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// The conversation keys a batch's key changes carry, each under the
 /// conversation of its key change, so two conversations' keys at one key
@@ -717,6 +718,15 @@ impl ChatCore {
     /// after the enforcement cut-over whose signature does not verify has
     /// its key dropped, and every message under that key then fails.
     ///
+    /// Under the default `reject_unverified` policy, unencrypted messages
+    /// (`conversation_key_version: None`) are returned with `verified: false`
+    /// only for conversations not known to be encrypted. If the chat already
+    /// holds a high-water mark or cached key for a conversation, or the batch
+    /// contains any key change or encrypted message for that conversation (at
+    /// any index, independent of batch order), every unencrypted message for
+    /// that conversation in the batch is rejected in `errors`. Unencrypted
+    /// messages for other conversations in the same batch are unaffected.
+    ///
     /// # Returns
     /// A `DecryptEventsResult` containing:
     /// * `events` - The events that decrypted, of every event type
@@ -827,6 +837,7 @@ impl ChatCore {
         let conversation_keys = keys.into_result(latest_version, latest_versions);
         let lost = lost_key_versions(&unverified_key_changes, &undecryptable_key_changes);
         let missing_signing_keys = self.missing_signing_keys(events, &signing_keys);
+        let batch_encrypted = batch_encrypted_conversations(events);
 
         let mut decrypted = Vec::new();
         let mut errors = HashMap::new();
@@ -841,12 +852,20 @@ impl ChatCore {
                 }
             };
 
-            let keys = event_keys(
-                &conversation_keys,
-                conversation_of(&parsed).as_deref(),
-                &lost,
-            );
-            match self.decrypt_event_prefiltered(&parsed, &keys, &signing_keys) {
+            let conv_id = conversation_of(&parsed);
+            let keys = event_keys(&conversation_keys, conv_id.as_deref(), &lost);
+            let conversation_known_encrypted = conv_id
+                .as_deref()
+                .filter(|c| !c.is_empty())
+                .is_some_and(|c| {
+                    batch_encrypted.contains(c) || self.is_known_encrypted_conversation(c)
+                });
+            match self.decrypt_event_prefiltered(
+                &parsed,
+                &keys,
+                &signing_keys,
+                conversation_known_encrypted,
+            ) {
                 Ok(event) => {
                     decrypted.push(DecryptedEvent {
                         event,
@@ -1040,7 +1059,11 @@ impl ChatCore {
     /// [`Self::decrypt_events`] applies. Under the default reject-unverified
     /// policy, no matching key makes every signed event fail; only after
     /// [`Self::set_reject_unverified`]`(false)` are such events returned with
-    /// `verified: false`.
+    /// `verified: false`. Unencrypted messages (no `conversation_key_version`)
+    /// are returned with `conversation_key_version: None` and `verified: false`
+    /// only when the conversation is not known to be encrypted (no high-water
+    /// mark, no cached key, and no `conversation_keys` supplied in this call);
+    /// otherwise they fail with a [`crate::error::ErrorKind::Verification`] error.
     ///
     /// A member removal re-encrypts the group's title and description under
     /// the new key and marks them as key-rotation re-encryptions. They aren't
@@ -1073,7 +1096,17 @@ impl ChatCore {
         // set_signing_keys, conversation keys from the opt-in key cache.
         let signing_keys = self.checked_signing_keys(signing_keys);
         let parsed = Self::parse_event_b64(event_b64)?;
-        self.decrypt_event_prefiltered(&parsed, conversation_keys, &signing_keys)
+        let conversation_known_encrypted = !conversation_keys.is_empty()
+            || conversation_of(&parsed)
+                .as_deref()
+                .filter(|c| !c.is_empty())
+                .is_some_and(|c| self.is_known_encrypted_conversation(c));
+        self.decrypt_event_prefiltered(
+            &parsed,
+            conversation_keys,
+            &signing_keys,
+            conversation_known_encrypted,
+        )
     }
 
     /// [`Self::decrypt_event`] body for an already-parsed event and signing
@@ -1082,11 +1115,17 @@ impl ChatCore {
     /// validation verifies raw events from other senders against the rest.
     /// The batch path does the binding verification once per batch instead
     /// of once per event.
+    ///
+    /// `conversation_known_encrypted` reports whether this instance or the
+    /// current call/batch knows the event's conversation to be encrypted, so
+    /// unencrypted messages for that conversation are rejected under
+    /// `reject_unverified`.
     pub(super) fn decrypt_event_prefiltered(
         &self,
         parsed: &MessageEvent,
         conversation_keys: &HashMap<String, XChatConversationKey>,
         signing_keys: &CheckedSigningKeys,
+        conversation_known_encrypted: bool,
     ) -> Result<Event, SdkError> {
         let meta = EventMeta {
             sequence_id: parsed.sequence_id.clone(),
@@ -1297,16 +1336,40 @@ impl ChatCore {
 
                 // Verify before decrypt so that an invalid signature never
                 // results in plaintext being returned (when reject_unverified).
-                // Unencrypted messages carry no signature, so they are treated
-                // as unverifiable and rejected under reject_unverified too.
-                let check = if is_unencrypted {
-                    SignatureCheck::Unsigned
+                // Unencrypted messages carry no signature: under the default
+                // reject_unverified policy they are allowed only when the
+                // conversation is not known to be encrypted (downgrade
+                // protection).
+                let verified = if is_unencrypted {
+                    if self
+                        .reject_unverified
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        match conversation_of(parsed).filter(|c| !c.is_empty()) {
+                            None => {
+                                return Err(SdkError::Crypto(CryptoError::VerificationFailed(
+                                    "Unencrypted message rejected: the event carries no \
+                                     conversation_id"
+                                        .to_string(),
+                                )));
+                            }
+                            Some(conv_id) if conversation_known_encrypted => {
+                                return Err(SdkError::Crypto(CryptoError::VerificationFailed(
+                                    format!(
+                                        "Unencrypted message rejected: conversation '{conv_id}' \
+                                         is known to be encrypted"
+                                    ),
+                                )));
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    false
                 } else {
-                    self.check_sender_signature(parsed, detail, signing_keys, None)
+                    let check = self.check_sender_signature(parsed, detail, signing_keys, None);
+                    self.reject_if_unverified(&check, parsed, "Message")?;
+                    check.is_verified()
                 };
-                let verified = check.is_verified();
-
-                self.reject_if_unverified(&check, parsed, "Message")?;
 
                 let plaintext = if is_unencrypted {
                     contents.clone()
@@ -1483,6 +1546,33 @@ impl ChatCore {
             },
         }
     }
+}
+
+/// Canonical ids of conversations that the batch itself establishes as
+/// encrypted: every conversation with a `ConversationKeyChangeEvent` or an
+/// encrypted `MessageCreateEvent` anywhere in `events`. Evaluating across the
+/// whole batch before decrypting keeps downgrade protection independent of
+/// event ordering (pagination order, key changes prepended vs appended).
+fn batch_encrypted_conversations(events: &[&str]) -> HashSet<String> {
+    let mut encrypted = HashSet::new();
+    for event_b64 in events {
+        let Ok(parsed) = ChatCore::parse_event_b64(event_b64) else {
+            continue;
+        };
+        let is_encrypted_signal = match parsed.detail.as_ref() {
+            Some(MessageEventDetail::ConversationKeyChangeEvent(_)) => true,
+            Some(MessageEventDetail::MessageCreateEvent(mce)) => {
+                mce.contents.is_some() && mce.conversation_key_version.is_some()
+            }
+            _ => false,
+        };
+        if is_encrypted_signal {
+            if let Some(conv_id) = conversation_of(&parsed).filter(|c| !c.is_empty()) {
+                encrypted.insert(conv_id.into_owned());
+            }
+        }
+    }
+    encrypted
 }
 
 /// Whether decrypt checks the signature of an event with this detail. A

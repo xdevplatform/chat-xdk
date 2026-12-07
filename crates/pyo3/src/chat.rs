@@ -112,9 +112,16 @@ impl Chat {
         self.inner.has_identity_key()
     }
 
-    /// When enabled — the default — `decrypt_event` raises for any signed
-    /// event whose signature cannot be verified (invalid, missing, or no
-    /// matching signing key) instead of returning it with `verified: false`.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event whose signature cannot be verified (invalid,
+    /// missing, or no matching signing key). Unencrypted messages (no
+    /// ``conversation_key_version``) are returned with ``verified: False``
+    /// only when the conversation is not known to be encrypted (no verified
+    /// key history, no cached key, no conversation key supplied for that
+    /// conversation in the call, and no key change or encrypted message for
+    /// that conversation in the batch); otherwise they are rejected to prevent
+    /// downgrade attacks. When disabled, unverified events are returned with
+    /// ``verified: False``.
     pub(crate) fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }
@@ -666,7 +673,10 @@ impl Chat {
     ///         the version the event carries. Under the default
     ///         reject-unverified policy no usable signing key makes every
     ///         signed event raise; only after ``set_reject_unverified(False)``
-    ///         are such events returned with ``verified: False``.
+    ///         are such events returned with ``verified: False``. Unencrypted
+    ///         messages (``conversation_key_version: None``) are returned with
+    ///         ``verified: False`` only when the conversation is not known to
+    ///         be encrypted; otherwise they raise ``VerificationError``.
     ///
     /// Returns:
     ///     A dictionary representing the decrypted event.

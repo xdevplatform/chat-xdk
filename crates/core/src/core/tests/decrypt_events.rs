@@ -375,7 +375,7 @@ fn decrypt_events_opt_out_preserves_unsigned_keychange_adoption() {
 
 /// Build a v7-signed CKCE for `conv_id` at `version`, optionally corrupting
 /// the signature so it fails verification.
-fn build_freshness_keychange(
+pub(super) fn build_freshness_keychange(
     core: &ChatCore,
     conv_id: &str,
     version: &str,
@@ -541,4 +541,168 @@ fn freshness_high_water_is_per_conversation() {
         result.conversation_keys.latest_version.as_deref(),
         Some("100")
     );
+}
+
+#[test]
+fn decrypt_events_unencrypted_messages_and_downgrade_protection() {
+    let build_plain = |conv_id: &str, text: &str| -> String {
+        let mce = ThriftMCE::new(
+            Some(build_plaintext_content(text)),
+            None::<String>,
+            Some(true),
+            None::<i64>,
+            None::<i64>,
+            None::<bool>,
+            None::<crate::thrift::event::EventQueuePriority>,
+            None::<Vec<crate::thrift::event::AdditionalAction>>,
+            None,
+            None,
+            None,
+            None,
+        );
+        let event = ThriftMessageEvent::new(
+            Some("seq-plain".to_string()),
+            Some("msg-plain".to_string()),
+            Some("910003".to_string()),
+            Some(conv_id.to_string()),
+            None::<String>,
+            Some("1700000000000".to_string()),
+            Some(ThriftDetail::MessageCreateEvent(mce)),
+            None::<crate::thrift::event::MessageEventRelaySource>,
+            None::<crate::thrift::event::MessageEventSignature>,
+            None::<String>,
+            None::<bool>,
+            None,
+        );
+        base64_encode(&serialize_thrift(&event).unwrap())
+    };
+
+    let build_encrypted = |core: &ChatCore, ckey: &XChatConversationKey, conv_id: &str| -> String {
+        let payload = core
+            .encrypt_message(
+                &crate::EncryptMessageParams::new(conv_id, "encrypted body")
+                    .with_identity("910003", "61")
+                    .with_conversation_key(ckey.to_bytes(), "1001"),
+            )
+            .unwrap();
+        wrap_signed_payload(&payload, &payload.message_id, "910003", conv_id)
+    };
+
+    let plain_a = build_plain("100:200", "plain A");
+    let plain_a_hyphen = build_plain("200-100", "plain A hyphen");
+    let plain_b = build_plain("100:300", "plain B");
+
+    // 1. Fresh chat: unencrypted message in an unknown conversation succeeds.
+    {
+        let core = ChatCore::new();
+        core.generate_keypairs().unwrap();
+        let result = core.decrypt_events_with(&[&plain_a], &[]);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.events.len(), 1);
+        match &result.events[0].event {
+            Event::Message(m) => {
+                assert_eq!(m.text(), Some("plain A"));
+                assert!(m.conversation_key_version.is_none());
+                assert!(!m.verified);
+            }
+            other => panic!("expected Message, got {other:?}"),
+        }
+    }
+
+    // 2. Batch mixing a KeyChange and an unencrypted message for the same
+    //    conversation rejects the unencrypted message in EITHER order, while
+    //    allowing an unencrypted message for a different conversation in the
+    //    same batch.
+    for key_change_first in [true, false] {
+        let core = ChatCore::new();
+        let reg = core.generate_keypairs().unwrap();
+        let signing_keys = [signing_key_entry_for(&reg, "910003")];
+        let kc_a = build_freshness_keychange(&core, "100:200", "1001", false);
+
+        let (events, plain_a_idx): (Vec<&str>, usize) = if key_change_first {
+            (vec![&kc_a, &plain_a, &plain_b], 1)
+        } else {
+            (vec![&plain_a, &kc_a, &plain_b], 0)
+        };
+        let result = core.decrypt_events_with(&events, &signing_keys);
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "order={key_change_first}, errors={:?}",
+            result.errors
+        );
+        assert!(
+            result.errors[&plain_a_idx].contains("known to be encrypted"),
+            "unexpected error: {}",
+            result.errors[&plain_a_idx]
+        );
+        // KeyChange(A) and plain(B) both succeeded.
+        assert_eq!(result.events.len(), 2);
+        let msg_b = result
+            .events
+            .iter()
+            .find_map(|e| match &e.event {
+                Event::Message(m) => Some(m),
+                _ => None,
+            })
+            .expect("plain_b must succeed");
+        assert_eq!(msg_b.text(), Some("plain B"));
+        assert!(msg_b.conversation_key_version.is_none());
+        assert!(!msg_b.verified);
+
+        // Once 100:200 is known encrypted on this Chat, a subsequent batch
+        // containing only an unencrypted message for 100:200 (even in hyphen
+        // form) is also rejected.
+        let later = core.decrypt_events_with(&[&plain_a_hyphen], &[]);
+        assert!(later.events.is_empty());
+        assert!(
+            later.errors[&0].contains("known to be encrypted"),
+            "unexpected error: {:?}",
+            later.errors
+        );
+    }
+
+    // 3. Batch mixing an encrypted message (without a KeyChange) and an
+    //    unencrypted message for the same conversation rejects the unencrypted
+    //    message in EITHER order.
+    for encrypted_first in [true, false] {
+        let core = ChatCore::new();
+        let reg = core.generate_keypairs().unwrap();
+        let signing_keys = [signing_key_entry_for(&reg, "910003")];
+        let ckey = core.generate_conversation_key().unwrap();
+        let enc_a = build_encrypted(&core, &ckey, "100:200");
+
+        let (events, plain_a_idx): (Vec<&str>, usize) = if encrypted_first {
+            (vec![&enc_a, &plain_a, &plain_b], 1)
+        } else {
+            (vec![&plain_a, &enc_a, &plain_b], 0)
+        };
+        let result = core.decrypt_events_with(&events, &signing_keys);
+        assert!(
+            result.errors[&plain_a_idx].contains("known to be encrypted"),
+            "order={encrypted_first}, errors={:?}",
+            result.errors
+        );
+        // plain_b in another conversation still succeeds.
+        assert_eq!(result.events.len(), 1);
+        match &result.events[0].event {
+            Event::Message(m) => {
+                assert_eq!(m.text(), Some("plain B"));
+                assert!(!m.verified);
+            }
+            other => panic!("expected plain B, got {other:?}"),
+        }
+    }
+
+    // 4. reject_unverified = false leaves mixed batches permissive (unchanged).
+    {
+        let core = ChatCore::new();
+        let reg = core.generate_keypairs().unwrap();
+        core.set_reject_unverified(false);
+        let signing_keys = [signing_key_entry_for(&reg, "910003")];
+        let kc_a = build_freshness_keychange(&core, "100:200", "1001", false);
+        let result = core.decrypt_events_with(&[&kc_a, &plain_a], &signing_keys);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.events.len(), 2);
+    }
 }

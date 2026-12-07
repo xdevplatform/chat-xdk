@@ -1893,6 +1893,90 @@ class ChatTest {
         }
     }
 
+    @Test
+    void vectorsUnencryptedMessagesDefaultPolicyAndDowngradeProtection() throws Exception {
+        JsonNode v = loadVectors();
+        List<SigningKeyEntry> signingKeys = eventSigningKeys(v);
+
+        try (Chat fresh = new Chat()) {
+            JsonNode plain = fresh.decryptEvent(
+                    new DecryptEventParams(v.get("event_unencrypted_b64").asText(), mapOf()));
+            assertEquals("Message", plain.path("type").asText());
+            assertEquals(v.get("event_unencrypted_text").asText(), plain.path("content").path("text").asText());
+            assertTrue(plain.path("conversation_key_version").isMissingNode()
+                    || plain.path("conversation_key_version").isNull());
+            assertFalse(plain.path("verified").asBoolean());
+
+            ChatXdkException receiptEx = assertThrows(
+                    ChatXdkException.class,
+                    () -> fresh.decryptEvent(new DecryptEventParams(
+                            v.get("event_unsigned_read_receipt_b64").asText(), mapOf())));
+            assertEquals(ChatXdkException.Kind.VERIFICATION, receiptEx.getKind());
+
+            ChatXdkException suppliedEx = assertThrows(
+                    ChatXdkException.class,
+                    () -> fresh.decryptEvent(new DecryptEventParams(
+                            v.get("event_unencrypted_b64").asText(), conversationKeys(v))));
+            assertEquals(ChatXdkException.Kind.VERIFICATION, suppliedEx.getKind());
+            assertTrue(suppliedEx.getMessage().contains("known to be encrypted"), suppliedEx.getMessage());
+        }
+
+        for (boolean keyChangeFirst : new boolean[] { true, false }) {
+            try (Chat mixed = new Chat()) {
+                mixed.importKeys(new ImportKeysParams(
+                        b64(v, "private_keys_concat_b64"),
+                        v.get("event_recipient_key_version").asText()));
+                List<String> events = keyChangeFirst
+                        ? listOf(
+                                v.get("event_key_change_b64").asText(),
+                                v.get("event_unencrypted_b64").asText(),
+                                v.get("event_unencrypted_other_conversation_b64").asText())
+                        : listOf(
+                                v.get("event_unencrypted_b64").asText(),
+                                v.get("event_key_change_b64").asText(),
+                                v.get("event_unencrypted_other_conversation_b64").asText());
+                String plainIdx = keyChangeFirst ? "1" : "0";
+
+                DecryptEventsParams params = new DecryptEventsParams(events);
+                params.signingKeys = signingKeys;
+                DecryptEventsResult batch = mixed.decryptEvents(params);
+                assertEquals(1, batch.errors.size(), batch.errors.toString());
+                assertTrue(batch.errors.containsKey(plainIdx), batch.errors.toString());
+                assertTrue(batch.errors.get(plainIdx).contains("known to be encrypted"), batch.errors.get(plainIdx));
+
+                JsonNode otherMsg = null;
+                for (DecryptedEvent item : batch.events) {
+                    if ("Message".equals(item.event.path("type").asText())) {
+                        otherMsg = item.event;
+                    }
+                }
+                assertNotNull(otherMsg);
+                assertEquals(
+                        v.get("event_unencrypted_other_conversation_id").asText(),
+                        otherMsg.path("conversation_id").asText());
+                assertEquals(
+                        v.get("event_unencrypted_other_conversation_text").asText(),
+                        otherMsg.path("content").path("text").asText());
+                assertTrue(otherMsg.path("conversation_key_version").isMissingNode()
+                        || otherMsg.path("conversation_key_version").isNull());
+                assertFalse(otherMsg.path("verified").asBoolean());
+
+                ChatXdkException hwEx = assertThrows(
+                        ChatXdkException.class,
+                        () -> mixed.decryptEvent(new DecryptEventParams(
+                                v.get("event_unencrypted_b64").asText(), mapOf())));
+                assertEquals(ChatXdkException.Kind.VERIFICATION, hwEx.getKind());
+                assertTrue(hwEx.getMessage().contains("known to be encrypted"), hwEx.getMessage());
+
+                mixed.setRejectUnverified(false);
+                JsonNode allowed = mixed.decryptEvent(
+                        new DecryptEventParams(v.get("event_unencrypted_b64").asText(), mapOf()));
+                assertEquals(v.get("event_unencrypted_text").asText(), allowed.path("content").path("text").asText());
+                assertFalse(allowed.path("verified").asBoolean());
+            }
+        }
+    }
+
     // Session identity: setIdentity supplies senderId and signingKeyVersion;
     // an encrypt with only the conversation key explicit signs with the
     // session values, and without any identity the call fails loudly.

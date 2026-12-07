@@ -138,8 +138,9 @@ impl std::fmt::Debug for CachedConversationKey {
 impl ChatCore {
     /// Create a new `ChatCore` with no keys loaded.
     ///
-    /// `reject_unverified` defaults to `true` — unverified events are
-    /// rejected.  Call `set_reject_unverified(false)` to opt out.
+    /// `reject_unverified` defaults to `true` — signed events that cannot be
+    /// verified, and unencrypted messages in conversations known to be
+    /// encrypted, are rejected. Call `set_reject_unverified(false)` to opt out.
     pub fn new() -> Self {
         Self {
             keypair_manager: KeypairManager::new(),
@@ -159,13 +160,19 @@ impl ChatCore {
         }
     }
 
-    /// When enabled — the default — `decrypt_event` returns an error for any
-    /// signed event type that cannot be positively verified: an invalid
-    /// signature, a missing signature, no matching signing key (including an
-    /// empty signing-key list), or an unencrypted message (which carries no
-    /// verifiable signature). When disabled, such events are returned with
-    /// `verified: false` instead. Event types that never carry a signature
-    /// (typing, failure, member-account-delete) are unaffected either way.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event type whose signature cannot be positively
+    /// verified (invalid, missing, or no matching signing key). Unencrypted
+    /// messages (no `conversation_key_version`) carry no signature and are
+    /// returned with `conversation_key_version: None` and `verified: false`
+    /// only when the conversation is not known to be encrypted (no verified
+    /// key high-water mark, no cached key, no conversation key supplied for
+    /// that conversation in the call, and no key change or encrypted message
+    /// for that conversation in the batch); otherwise they are rejected to
+    /// prevent downgrade attacks. When disabled, every event is returned, with
+    /// `verified: false` when it does not verify. Event types that never carry
+    /// a signature (typing, failure, member-account-delete) are unaffected
+    /// either way.
     pub fn set_reject_unverified(&self, reject: bool) {
         self.reject_unverified
             .store(reject, std::sync::atomic::Ordering::Relaxed);

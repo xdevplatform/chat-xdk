@@ -210,4 +210,27 @@ impl ChatCore {
             })
             .unwrap_or_default()
     }
+
+    /// Whether this instance already knows `conversation_id` to be encrypted:
+    /// either a verified conversation-key high-water mark or a cached key is
+    /// stored for it.
+    pub(super) fn is_known_encrypted_conversation(&self, conversation_id: &str) -> bool {
+        let canonical = canonical_event_conversation_id(conversation_id);
+        let has_high_water = self
+            .conversation_key_high_water
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(canonical.as_ref());
+        if has_high_water {
+            return true;
+        }
+        if !self.cache_keys.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.conversation_key_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(canonical.as_ref())
+            .is_some_and(|versions| !versions.is_empty())
+    }
 }

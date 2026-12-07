@@ -221,18 +221,92 @@ class ChatTest < Minitest::Test
       assert_equal v["event_message_text"], single.dig("content", "text")
       assert_equal true, single["verified"]
 
-      # Unencrypted event rejected by default, allowed when reject_unverified is false.
-      assert_raises(ChatXdk::VerificationError) do
+      # Unencrypted event for an already-encrypted conversation is rejected by
+      # default (downgrade protection), and allowed when reject_unverified is false.
+      err = assert_raises(ChatXdk::VerificationError) do
         chat.decrypt_event(
           ChatXdk::DecryptEventParams.new(event_b64: v["event_unencrypted_b64"], conversation_keys: {})
         )
       end
+      assert_includes err.message, "known to be encrypted"
+
+      # An unencrypted message in a different conversation still succeeds by default.
+      other_plain = chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: v["event_unencrypted_other_conversation_b64"],
+          conversation_keys: {}
+        )
+      )
+      assert_equal "Message", other_plain["type"]
+      assert_equal v["event_unencrypted_other_conversation_text"], other_plain.dig("content", "text")
+      assert_nil other_plain["conversation_key_version"]
+      assert_equal false, other_plain["verified"]
+
       chat.set_reject_unverified(false)
       unenc = chat.decrypt_event(
         ChatXdk::DecryptEventParams.new(event_b64: v["event_unencrypted_b64"], conversation_keys: {})
       )
+      assert_equal v["event_unencrypted_text"], unenc.dig("content", "text")
       assert_equal false, unenc["verified"]
       chat.set_reject_unverified(true)
+
+      # Fresh chat allows unencrypted messages by default, still rejects unsigned
+      # non-message signed events, and rejects mixed encrypted+unencrypted batches
+      # for the same conversation in either order.
+      ChatXdk::Chat.open do |fresh|
+        plain = fresh.decrypt_event(
+          ChatXdk::DecryptEventParams.new(event_b64: v["event_unencrypted_b64"], conversation_keys: {})
+        )
+        assert_equal "Message", plain["type"]
+        assert_equal v["event_unencrypted_text"], plain.dig("content", "text")
+        assert_nil plain["conversation_key_version"]
+        assert_equal false, plain["verified"]
+
+        assert_raises(ChatXdk::VerificationError) do
+          fresh.decrypt_event(
+            ChatXdk::DecryptEventParams.new(
+              event_b64: v["event_unsigned_read_receipt_b64"],
+              conversation_keys: {}
+            )
+          )
+        end
+
+        supplied_err = assert_raises(ChatXdk::VerificationError) do
+          fresh.decrypt_event(
+            ChatXdk::DecryptEventParams.new(
+              event_b64: v["event_unencrypted_b64"],
+              conversation_keys: conversation_keys_map(v)
+            )
+          )
+        end
+        assert_includes supplied_err.message, "known to be encrypted"
+      end
+
+      [true, false].each do |key_change_first|
+        ChatXdk::Chat.open do |mixed|
+          mixed.import_keys(
+            ChatXdk::ImportKeysParams.new(
+              keys: v_bytes("private_keys_concat_b64"),
+              signing_key_version: v["event_recipient_key_version"]
+            )
+          )
+          events = if key_change_first
+                     [v["event_key_change_b64"], v["event_unencrypted_b64"], v["event_unencrypted_other_conversation_b64"]]
+                   else
+                     [v["event_unencrypted_b64"], v["event_key_change_b64"], v["event_unencrypted_other_conversation_b64"]]
+                   end
+          plain_idx = key_change_first ? "1" : "0"
+          mixed_batch = mixed.decrypt_events(
+            ChatXdk::DecryptEventsParams.new(events: events, signing_keys: event_signing_keys(v))
+          )
+          assert_equal [plain_idx], mixed_batch.errors.keys
+          assert_includes mixed_batch.errors[plain_idx], "known to be encrypted"
+          msgs = mixed_batch.events.map(&:event).select { |e| e["type"] == "Message" }
+          assert_equal 1, msgs.length
+          assert_equal v["event_unencrypted_other_conversation_text"], msgs[0].dig("content", "text")
+          assert_equal false, msgs[0]["verified"]
+        end
+      end
 
       # Garbage event fails with ParseError.
       assert_raises(ChatXdk::ParseError) do

@@ -166,9 +166,14 @@ public final class Chat implements AutoCloseable {
     }
 
     /**
-     * When {@code reject} is true — the default — {@link #decryptEvent} throws
-     * {@link ChatXdkException} for any signed event whose signature cannot be verified
-     * (invalid, missing, or no matching signing key) instead of returning it with
+     * When {@code reject} is true — the default — {@link #decryptEvent} and
+     * {@link #decryptEvents} reject any signed event whose signature cannot be verified
+     * (invalid, missing, or no matching signing key). Unencrypted messages (null
+     * {@code conversation_key_version}) are returned with {@code verified: false} only when
+     * the conversation is not known to be encrypted (no verified key history, no cached key,
+     * no conversation key supplied for that conversation in the call, and no key change or
+     * encrypted message for that conversation in the batch); otherwise they are rejected to
+     * prevent downgrade attacks. When false, unverified events are returned with
      * {@code verified: false}.
      *
      * @param reject whether to reject events with unverifiable signatures.
@@ -860,7 +865,10 @@ public final class Chat implements AutoCloseable {
      * <p>Under the default reject-unverified policy, a signed event with no usable signing key
      * (passed or stored via {@link #setSigningKeys} and {@link #addSigningKeys}) throws; only
      * after {@link #setRejectUnverified}(false) are such events returned with
-     * {@code verified: false}.
+     * {@code verified: false}. Unencrypted messages (null {@code conversation_key_version})
+     * are returned with {@code verified: false} only when the conversation is not known to
+     * be encrypted; otherwise they throw a {@link ChatXdkException} of kind
+     * {@code VERIFICATION}.
      * A member removal's title and description, re-encrypted under the new key, aren't changes:
      * they throw a {@link ChatXdkException} of kind {@code INVALID_INPUT} under either policy.
      *

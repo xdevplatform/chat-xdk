@@ -103,6 +103,11 @@ namespace ChatXdk.Tests
             [JsonPropertyName("media_conversation_key_encrypted_b64")] public string MediaConversationKeyEncryptedB64 { get; init; } = "";
             [JsonPropertyName("media_conversation_key_plaintext_b64")] public string MediaConversationKeyPlaintextB64 { get; init; } = "";
             [JsonPropertyName("event_unencrypted_b64")] public string EventUnencryptedB64 { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_text")] public string EventUnencryptedText { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_other_conversation_id")] public string EventUnencryptedOtherConversationId { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_other_conversation_b64")] public string EventUnencryptedOtherConversationB64 { get; init; } = "";
+            [JsonPropertyName("event_unencrypted_other_conversation_text")] public string EventUnencryptedOtherConversationText { get; init; } = "";
+            [JsonPropertyName("event_unsigned_read_receipt_b64")] public string EventUnsignedReadReceiptB64 { get; init; } = "";
             [JsonPropertyName("media_unencrypted_hash_key")] public string MediaUnencryptedHashKey { get; init; } = "";
             [JsonPropertyName("payload_message_v10_cev1")] public string PayloadMessageV10Cev1 { get; init; } = "";
             [JsonPropertyName("payload_message_v10")] public string PayloadMessageV10 { get; init; } = "";
@@ -2373,6 +2378,72 @@ namespace ChatXdk.Tests
             Assert.Equal("RateLimitUpsell", e.GetProperty("failure").GetString());
             Assert.Equal("Premium", e.GetProperty("rate_limit_tier").GetString());
             Assert.Equal(v.EventSenderId, e.GetProperty("sender_id").GetString());
+        }
+
+        [Fact]
+        public void Vectors_UnencryptedMessages_DefaultPolicyAndDowngradeProtection()
+        {
+            var v = LoadVectors();
+            var signingKeys = EventSigningKeys(v);
+
+            // Fresh chat: unencrypted message in unknown conversation decodes by default.
+            using (var fresh = new Chat())
+            {
+                var plain = fresh.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, new Dictionary<string, byte[]>()));
+                Assert.Equal("Message", plain.GetProperty("type").GetString());
+                Assert.Equal(v.EventUnencryptedText, plain.GetProperty("content").GetProperty("text").GetString());
+                Assert.True(!plain.TryGetProperty("conversation_key_version", out var kv) || kv.ValueKind == JsonValueKind.Null);
+                Assert.False(plain.GetProperty("verified").GetBoolean());
+
+                // Non-message signed event without a signature is still rejected by default.
+                var receiptEx = Assert.Throws<ChatXdkException>(
+                    () => fresh.DecryptEvent(new DecryptEventParams(v.EventUnsignedReadReceiptB64, new Dictionary<string, byte[]>())));
+                Assert.Equal(ChatXdkErrorKind.Verification, receiptEx.Kind);
+
+                // Supplying conversation keys rejects the unencrypted message.
+                var suppliedEx = Assert.Throws<ChatXdkException>(
+                    () => fresh.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, ConversationKeys(v))));
+                Assert.Equal(ChatXdkErrorKind.Verification, suppliedEx.Kind);
+                Assert.Contains("known to be encrypted", suppliedEx.Message);
+            }
+
+            // Mixed batch rejects the unencrypted message for the encrypted conversation
+            // in either order, while allowing an unencrypted message for another conversation.
+            foreach (var keyChangeFirst in new[] { true, false })
+            {
+                using var mixed = new Chat();
+                mixed.ImportKeys(new ImportKeysParams(Convert.FromBase64String(v.PrivateKeysConcatB64))
+                {
+                    SigningKeyVersion = v.EventRecipientKeyVersion,
+                });
+                var events = keyChangeFirst
+                    ? new[] { v.EventKeyChangeB64, v.EventUnencryptedB64, v.EventUnencryptedOtherConversationB64 }
+                    : new[] { v.EventUnencryptedB64, v.EventKeyChangeB64, v.EventUnencryptedOtherConversationB64 };
+                var plainIdx = keyChangeFirst ? "1" : "0";
+
+                var batch = mixed.DecryptEvents(new DecryptEventsParams(events) { SigningKeys = signingKeys });
+                Assert.Single(batch.Errors);
+                Assert.True(batch.Errors.ContainsKey(plainIdx));
+                Assert.Contains("known to be encrypted", batch.Errors[plainIdx]);
+
+                var otherMsg = batch.Events
+                    .Select(item => item.Event)
+                    .Single(ev => ev.GetProperty("type").GetString() == "Message");
+                Assert.Equal(v.EventUnencryptedOtherConversationId, otherMsg.GetProperty("conversation_id").GetString());
+                Assert.Equal(v.EventUnencryptedOtherConversationText, otherMsg.GetProperty("content").GetProperty("text").GetString());
+                Assert.True(!otherMsg.TryGetProperty("conversation_key_version", out var kv) || kv.ValueKind == JsonValueKind.Null);
+                Assert.False(otherMsg.GetProperty("verified").GetBoolean());
+
+                var hwEx = Assert.Throws<ChatXdkException>(
+                    () => mixed.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, new Dictionary<string, byte[]>())));
+                Assert.Equal(ChatXdkErrorKind.Verification, hwEx.Kind);
+                Assert.Contains("known to be encrypted", hwEx.Message);
+
+                mixed.SetRejectUnverified(false);
+                var allowed = mixed.DecryptEvent(new DecryptEventParams(v.EventUnencryptedB64, new Dictionary<string, byte[]>()));
+                Assert.Equal(v.EventUnencryptedText, allowed.GetProperty("content").GetProperty("text").GetString());
+                Assert.False(allowed.GetProperty("verified").GetBoolean());
+            }
         }
 
         // Session identity: SetIdentity supplies sender_id and signing_key_version;

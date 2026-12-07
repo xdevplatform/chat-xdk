@@ -716,10 +716,10 @@ Developer                          SDK
     │  Step 4: Unencrypted messages (conversation_key_version is None)
     │  chat.decrypt_event(params)   // event_b64, keys, signing_keys
     │──────────────────────────────▶│  1. Detect: conversation_key_version is None
-    │                               │  2. No signature → rejected under reject_unverified
-    │  Event::Message               │     (default); returned verified=false only when
-    │  (verified=false)             │     reject_unverified is disabled
-    │◀──────────────────────────────│
+    │                               │  2. If conversation is known encrypted → rejected
+    │  Event::Message               │     under reject_unverified (downgrade protection);
+    │  (verified=false)             │     otherwise returned with key_version=None,
+    │◀──────────────────────────────│     verified=false
     ▼                               ▼
 ```
 

@@ -324,9 +324,16 @@ impl Chat {
         }
     }
 
-    /// When enabled — the default — `decryptEvent` throws for any signed
-    /// event whose signature cannot be verified (invalid, missing, or no
-    /// matching signing key) instead of returning it with `verified: false`.
+    /// When enabled — the default — `decryptEvent` and `decryptEvents` reject
+    /// any signed event whose signature cannot be verified (invalid, missing,
+    /// or no matching signing key). Unencrypted messages (no
+    /// `conversationKeyVersion`) are returned with `verified: false` only when
+    /// the conversation is not known to be encrypted (no verified key history,
+    /// no cached key, no conversation key supplied for that conversation in
+    /// the call, and no key change or encrypted message for that conversation
+    /// in the batch); otherwise they are rejected to prevent downgrade
+    /// attacks. When disabled, unverified events are returned with
+    /// `verified: false`.
     #[wasm_bindgen(js_name = setRejectUnverified)]
     pub fn set_reject_unverified(&mut self, reject: bool) {
         self.inner.set_reject_unverified(reject);
@@ -848,7 +855,10 @@ impl Chat {
     /// stored via `setSigningKeys`. Under the default reject-unverified
     /// policy no signing keys from either source makes every signed event
     /// throw; only after `setRejectUnverified(false)` are such events
-    /// returned with `verified: false`. A member removal's title and
+    /// returned with `verified: false`. Unencrypted messages (no
+    /// `conversationKeyVersion`) are returned with `verified: false` only when
+    /// the conversation is not known to be encrypted; otherwise they throw a
+    /// `ChatXdkError` of kind `'verification'`. A member removal's title and
     /// description, re-encrypted under the new key, aren't changes: they
     /// throw an invalid-input error under either policy.
     ///

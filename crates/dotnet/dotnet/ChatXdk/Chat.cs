@@ -253,9 +253,14 @@ namespace ChatXdk
 
         /// <summary>
         /// When <paramref name="reject"/> is true — the default — <see cref="DecryptEvent"/>
-        /// throws <see cref="ChatXdkException"/> for any signed event whose signature cannot
-        /// be verified (invalid, missing, or no matching signing key) instead of returning
-        /// it with <c>verified: false</c>.
+        /// and <see cref="DecryptEvents"/> reject any signed event whose signature cannot
+        /// be verified (invalid, missing, or no matching signing key). Unencrypted messages
+        /// (null <c>conversation_key_version</c>) are returned with <c>verified: false</c>
+        /// only when the conversation is not known to be encrypted (no verified key history,
+        /// no cached key, no conversation key supplied for that conversation in the call,
+        /// and no key change or encrypted message for that conversation in the batch);
+        /// otherwise they are rejected to prevent downgrade attacks. When false, unverified
+        /// events are returned with <c>verified: false</c>.
         /// </summary>
         public void SetRejectUnverified(bool reject)
         {
@@ -942,7 +947,10 @@ namespace ChatXdk
         /// key (passed or stored via <see cref="SetSigningKeys"/>, <see cref="AddSigningKeys"/>
         /// and <see cref="AddPublicKeys"/>) throws; only after
         /// <see cref="SetRejectUnverified"/>(false) are such events returned with
-        /// <c>verified: false</c>. A member removal's title and description, re-encrypted under
+        /// <c>verified: false</c>. Unencrypted messages (null <c>conversation_key_version</c>)
+        /// are returned with <c>verified: false</c> only when the conversation is not known
+        /// to be encrypted; otherwise they throw a <see cref="ChatXdkException"/> of kind
+        /// <see cref="ChatXdkErrorKind.Verification"/>. A member removal's title and description, re-encrypted under
         /// the new key, aren't changes: they throw a <see cref="ChatXdkException"/> of kind
         /// <see cref="ChatXdkErrorKind.InvalidInput"/> under either policy.
         /// A key change that verifies is recorded as <see cref="DecryptEvents"/> records it:

@@ -104,7 +104,14 @@ module ChatXdk
       with_handle { |h| Native.consume_bool(Native.chat_xdk_has_identity_key(h)) }
     end
 
-    # Enable (default) or disable rejection of unverified events in {#decrypt_event}.
+    # Enable (default) or disable rejection of unverified events in {#decrypt_event}
+    # and {#decrypt_events}. When enabled, signed events whose signature cannot be
+    # verified are rejected; unencrypted messages (nil conversation_key_version) are
+    # returned with verified: false only when the conversation is not known to be
+    # encrypted (no verified key history, no cached key, no conversation key supplied
+    # for that conversation in the call, and no key change or encrypted message for
+    # that conversation in the batch), and are otherwise rejected to prevent downgrade
+    # attacks.
     #
     # @param reject [Boolean]
     def set_reject_unverified(reject)

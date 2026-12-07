@@ -17,8 +17,9 @@ use crate::protocol::safe_reader::BoundedProtocol;
 use crate::protocol::serialization::{base64_decode, base64_encode};
 use crate::signatures::ActionSignature;
 use crate::thrift::event::{
-    ConversationKeyChangeEvent, ConversationParticipantKey, FailureType, MessageCreateEvent,
-    MessageEvent, MessageEventDetail, MessageEventSignature, MessageFailureEvent, RateLimitTier,
+    ConversationKeyChangeEvent, ConversationParticipantKey, FailureType, MarkConversationReadEvent,
+    MessageCreateEvent, MessageEvent, MessageEventDetail, MessageEventSignature,
+    MessageFailureEvent, RateLimitTier,
 };
 use crate::thrift::product::{
     MediaAttachment, MessageAttachment, UrlAttachment, UrlAttachmentImage,
@@ -322,6 +323,28 @@ pub fn frame_failure_event(
         sender_id,
         conversation_id,
         MessageEventDetail::MessageFailureEvent(failure),
+        None,
+    )
+}
+
+/// Frame an unsigned `MarkConversationReadEvent` in the backend `MessageEvent`
+/// envelope (base64). The output is fully deterministic.
+pub fn frame_unsigned_read_receipt(
+    message_id: &str,
+    sender_id: &str,
+    conversation_id: &str,
+    seen_until_sequence_id: &str,
+) -> Result<String, SdkError> {
+    let read = MarkConversationReadEvent::new(
+        Some(seen_until_sequence_id.to_string()),
+        None::<i64>,
+        None,
+    );
+    frame_event(
+        message_id,
+        sender_id,
+        conversation_id,
+        MessageEventDetail::MarkConversationReadEvent(read),
         None,
     )
 }
