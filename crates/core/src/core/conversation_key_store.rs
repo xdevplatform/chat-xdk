@@ -98,6 +98,7 @@ struct VerifiedConversationKey {
     version_num: u64,
     key: XChatConversationKey,
     sequence_id: Option<i64>,
+    created_at_msec: Option<i64>,
     signature_version: i32,
     send_eligible: bool,
 }
@@ -146,7 +147,13 @@ impl ChatCore {
         sender_id: Option<&str>,
     ) -> String {
         let trimmed = conversation_id.trim();
-        let sender = self.resolve_sender_id(sender_id).ok();
+        let sender = if self.client_app_id().is_some() {
+            // In connected-app mode, the session identity is the app owner,
+            // never a participant to pair with a bare recipient id.
+            sender_id.filter(|v| !v.is_empty()).map(str::to_string)
+        } else {
+            self.resolve_sender_id(sender_id).ok()
+        };
         if let Some(sender) = sender {
             crate::pipeline::canonical_conversation_id(trimmed, &sender).into_owned()
         } else {
@@ -179,6 +186,12 @@ impl ChatCore {
         let verified = self.verify_conversation_key_records(records, true)?;
         self.set_cache_keys(true);
         for rec in verified {
+            self.record_encryption_start_event(
+                &rec.canonical_conv_id,
+                rec.sequence_id,
+                rec.created_at_msec,
+                Some(&rec.version),
+            );
             if rec.send_eligible {
                 self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
                 self.record_verified_ckce_floor(
@@ -343,6 +356,10 @@ impl ChatCore {
                 .sequence_id
                 .as_deref()
                 .and_then(|s| s.parse::<i64>().ok());
+            let created_at_msec = parsed
+                .created_at_msec
+                .as_deref()
+                .and_then(|s| s.parse::<i64>().ok());
 
             let Some(sig_version) = signature_version(&parsed).filter(|&v| v >= 1) else {
                 return Err(SdkError::Crypto(CryptoError::VerificationFailed(format!(
@@ -362,6 +379,7 @@ impl ChatCore {
                                 version_num: ver_num,
                                 key: ckey,
                                 sequence_id: seq,
+                                created_at_msec,
                                 signature_version: sig_version,
                                 send_eligible: true,
                             },
@@ -446,6 +464,7 @@ impl ChatCore {
                         version_num: ver_num,
                         key: ckey,
                         sequence_id: seq,
+                        created_at_msec,
                         signature_version: sig_version,
                         send_eligible: false,
                     },
@@ -708,6 +727,17 @@ impl ChatCore {
         conversation_id: &str,
         sender_id: Option<&str>,
     ) -> Option<String> {
+        if self.client_app_id().is_some() {
+            // Connected-app mode only supports non-self 1:1 conversations;
+            // skip lookup recording and fetches for groups, self-DMs, or bare ids.
+            let (a, b) = super::public_keys::resolve_one_to_one_pair(
+                conversation_id.trim(),
+                sender_id.filter(|v| !v.is_empty()),
+            )?;
+            if a == b {
+                return None;
+            }
+        }
         let canonical = self.canonicalize_conversation_id_for_lookup(conversation_id, sender_id);
         if canonical.is_empty() || self.newest_cached_key(&canonical).is_some() {
             return None;
@@ -785,6 +815,21 @@ impl ChatCore {
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
+                if self.client_app_id().is_some() {
+                    let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(
+                        trimmed,
+                        params.sender_id.as_deref().filter(|v| !v.is_empty()),
+                    ) else {
+                        return Err(SdkError::InvalidInput(format!(
+                            "recover_send in connected-app mode requires a non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got '{trimmed}'"
+                        )));
+                    };
+                    if a == b {
+                        return Err(SdkError::InvalidInput(format!(
+                            "recover_send in connected-app mode does not support self-DM conversation '{trimmed}'"
+                        )));
+                    }
+                }
                 let canonical = self
                     .canonicalize_conversation_id_for_lookup(trimmed, params.sender_id.as_deref());
                 self.clear_conversation_key_lookup(&canonical, None);
@@ -796,6 +841,7 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
+                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
                 let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
                 let canonical =
                     crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
@@ -839,6 +885,21 @@ impl ChatCore {
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
+                if self.client_app_id().is_some() {
+                    let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(
+                        trimmed,
+                        params.sender_id.as_deref().filter(|v| !v.is_empty()),
+                    ) else {
+                        return Err(SdkError::InvalidInput(format!(
+                            "recover_send in connected-app mode requires a non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got '{trimmed}'"
+                        )));
+                    };
+                    if a == b {
+                        return Err(SdkError::InvalidInput(format!(
+                            "recover_send in connected-app mode does not support self-DM conversation '{trimmed}'"
+                        )));
+                    }
+                }
                 let canonical = self
                     .canonicalize_conversation_id_for_lookup(trimmed, params.sender_id.as_deref());
                 self.clear_conversation_key_lookup(&canonical, None);
@@ -913,6 +974,12 @@ impl ChatCore {
 
                 self.set_cache_keys(true);
                 for rec in verified {
+                    self.record_encryption_start_event(
+                        &rec.canonical_conv_id,
+                        rec.sequence_id,
+                        rec.created_at_msec,
+                        Some(&rec.version),
+                    );
                     self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
                     self.record_verified_ckce_floor(
                         &rec.canonical_conv_id,
@@ -935,6 +1002,7 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
+                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
                 let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;

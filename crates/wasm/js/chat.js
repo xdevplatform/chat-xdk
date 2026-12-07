@@ -600,35 +600,62 @@ export class ChatWithJuicebox {
     this.#inner.addConversationKeys(records);
   }
 
-  /** `encryptMessage`, fetching the conversation's latest key through the hook on a cold cache. */
+  async #resolvePublicKeysForSend(params) {
+    const resolvePublicKeys = this.#resolvePublicKeys;
+    if (!resolvePublicKeys) return;
+    const missing = this.#inner.missingPublicKeysFor("send", {
+      conversationId: params?.conversationId ?? undefined,
+      targetEvent: params?.targetEvent ?? undefined,
+      senderId: params?.senderId ?? undefined,
+    });
+    if (missing.length > 0) this.#inner.addPublicKeys(await resolvePublicKeys(missing));
+  }
+
+  /** `encryptMessage`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptMessageAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.senderId,
+      );
     }
     return this.encryptMessage(params);
   }
 
-  /** `encryptForward`, fetching the conversation's latest key through the hook on a cold cache. */
+  /** `encryptForward`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptForwardAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.senderId,
+      );
     }
     return this.encryptForward(params);
   }
 
-  /** `encryptReply`, fetching the conversation's latest key through the hook on a cold cache. */
+  /** `encryptReply`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptReplyAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
-      await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
+      await this.#ensureConversationKey(
+        params?.conversationId ?? "",
+        params?.senderId,
+      );
     }
     return this.encryptReply(params);
   }
 
-  /** `encryptAddReaction`, fetching the conversation's latest key through the hook on a cold cache. */
+  /** `encryptAddReaction`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptAddReactionAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }
@@ -636,11 +663,15 @@ export class ChatWithJuicebox {
     return this.encryptAddReaction(params);
   }
 
-  /** `encryptRemoveReaction`, fetching the conversation's latest key through the hook on a cold cache. */
+  /** `encryptRemoveReaction`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptRemoveReactionAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }
@@ -648,16 +679,26 @@ export class ChatWithJuicebox {
     return this.encryptRemoveReaction(params);
   }
 
-  /** `encryptEdit`, fetching the conversation's latest key through the hook on a cold cache. */
+  /** `encryptEdit`, fetching missing participant public keys (in connected-app mode) and conversation keys through the hooks. */
   async encryptEditAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       if (params?.conversationId) {
-        await this.#ensureConversationKey(params.conversationId, params?.senderId);
+        await this.#ensureConversationKey(
+          params.conversationId,
+          params?.senderId,
+        );
       } else if (params?.targetEvent) {
         await this.#ensureConversationKeyForEvent(params.targetEvent);
       }
     }
     return this.encryptEdit(params);
+  }
+
+  /** `prepareMarkConversationRead`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareMarkConversationReadAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareMarkConversationRead(params);
   }
 
   /** `encryptFile`, fetching the message's conversation key through the hook on a cold cache. */

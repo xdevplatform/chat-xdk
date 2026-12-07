@@ -523,3 +523,317 @@ func TestPrepareCallsReturnTheErrorOfTheHook(t *testing.T) {
 		t.Fatalf("expected the hook's error, got %v", err)
 	}
 }
+
+func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
+	admin := newSessionParty(t, "5001")
+	member := newSignerParty(t, "5002")
+	appOwner := newSignerParty(t, "9001")
+
+	// Unmarshal the API response shape including connected_apps.
+	body, err := json.Marshal(map[string]any{
+		"data": []map[string]any{{
+			"public_key_version":            signerKeyVersion,
+			"public_key":                    member.signingKey.IdentityPublicKey,
+			"signing_public_key":            member.signingKey.PublicKey,
+			"identity_public_key_signature": member.signingKey.IdentityPublicKeySignature,
+			"connected_apps": []map[string]any{{
+				"client_app_id":                 "app-1",
+				"owner_id":                      appOwner.userID,
+				"public_key":                    appOwner.signingKey.IdentityPublicKey,
+				"public_key_version":            signerKeyVersion,
+				"signing_public_key":            appOwner.signingKey.PublicKey,
+				"identity_public_key_signature": appOwner.signingKey.IdentityPublicKeySignature,
+			}},
+			"connected_apps_version":           "3",
+			"connected_apps_binding_signature": "apps-sig",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	var resp struct {
+		Data []PublicKeyRecord `json:"data"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if len(resp.Data) != 1 || len(resp.Data[0].ConnectedApps) != 1 {
+		t.Fatalf("expected connected_apps on unmarshaled PublicKeyRecord, got %+v", resp.Data)
+	}
+
+	if err := admin.chat.AddPublicKeys(map[string][]PublicKeyRecord{
+		admin.userID:  {publicKeyRecordOf(admin)},
+		member.userID: resp.Data,
+	}); err != nil {
+		t.Fatalf("AddPublicKeys failed: %v", err)
+	}
+
+	// Group create omits ConnectedAppConversationKeys (1:1 only).
+	created, err := admin.chat.PrepareGroupCreate(groupOfTwo())
+	if err != nil {
+		t.Fatalf("PrepareGroupCreate failed: %v", err)
+	}
+	if len(created.ConnectedAppConversationKeys) != 0 {
+		t.Fatalf("expected group create to omit ConnectedAppConversationKeys, got %+v", created.ConnectedAppConversationKeys)
+	}
+
+	// Slim PublicKeyInput (ConnectedApps == nil) in a 1:1 enriches from stored connected_apps.
+	rotated, err := admin.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey},
+	})
+	if err != nil {
+		t.Fatalf("PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(rotated.ConnectedAppConversationKeys) != 1 || rotated.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected slim PublicKeyInput to enrich connected apps, got %+v", rotated.ConnectedAppConversationKeys)
+	}
+	ckey, err := appOwner.chat.DecryptConversationKey(rotated.ConnectedAppConversationKeys[0].EncryptedConversationKey)
+	if err != nil {
+		t.Fatalf("app owner DecryptConversationKey failed: %v", err)
+	}
+	if !bytes.Equal(ckey, rotated.ConversationKey) {
+		t.Fatalf("app owner decrypted key mismatch")
+	}
+
+	// Explicit empty ConnectedApps slice overrides stored connected_apps.
+	memberOptedOut := member.publicKey
+	memberOptedOut.ConnectedApps = []ConnectedApp{}
+	optedOut, err := admin.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberOptedOut},
+	})
+	if err != nil {
+		t.Fatalf("opt-out PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(optedOut.ConnectedAppConversationKeys) != 0 {
+		t.Fatalf("expected explicit empty ConnectedApps to opt out, got %+v", optedOut.ConnectedAppConversationKeys)
+	}
+
+	// Explicit PublicKeyInput with ConnectedApps works without a store.
+	fresh := newSessionParty(t, "5001")
+	memberWithApps := member.publicKey
+	memberWithApps.ConnectedApps = resp.Data[0].ConnectedApps
+	direct, err := fresh.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberWithApps},
+	})
+	if err != nil {
+		t.Fatalf("explicit PrepareConversationKeyChange failed: %v", err)
+	}
+	if len(direct.ConnectedAppConversationKeys) != 1 || direct.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected explicit ConnectedApps to encrypt, got %+v", direct.ConnectedAppConversationKeys)
+	}
+
+	if rotated.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected RestConversationID %q", rotated.RestConversationID)
+	}
+	var kcBody map[string]any
+	if err := json.Unmarshal(rotated.RequestBody, &kcBody); err != nil {
+		t.Fatalf("unmarshal key change RequestBody: %v", err)
+	}
+	if _, hasSecret := kcBody["conversation_key"]; hasSecret {
+		t.Fatalf("RequestBody must not contain conversation_key")
+	}
+	if _, hasApps := kcBody["connected_app_conversation_keys"]; !hasApps {
+		t.Fatalf("expected connected_app_conversation_keys in RequestBody: %v", kcBody)
+	}
+
+	// Broken connected-app entry is skipped and reported in SkippedConnectedApps.
+	badApp := resp.Data[0].ConnectedApps[0]
+	badApp.IdentityPublicKeySignature = "AAAA"
+	memberWithBadApp := member.publicKey
+	memberWithBadApp.ConnectedApps = []ConnectedApp{badApp}
+	skippedRes, err := fresh.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, memberWithBadApp},
+	})
+	if err != nil {
+		t.Fatalf("expected broken app to be skipped, got error: %v", err)
+	}
+	if len(skippedRes.ConnectedAppConversationKeys) != 0 || len(skippedRes.SkippedConnectedApps) != 1 || skippedRes.SkippedConnectedApps[0].ClientAppID != "app-1" {
+		t.Fatalf("unexpected skipped result: %+v", skippedRes.SkippedConnectedApps)
+	}
+
+	// Connected-app mode via SetIdentity(ClientAppID): missing keys errors, hook resolves.
+	if err := appOwner.chat.SetIdentity(SetIdentityParams{
+		UserID:            appOwner.userID,
+		SigningKeyVersion: signerKeyVersion,
+		ClientAppID:       "app-1",
+	}); err != nil {
+		t.Fatalf("appOwner SetIdentity failed: %v", err)
+	}
+	if _, err := appOwner.chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         rotated.ConversationID,
+		Text:                   "missing keys",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: rotated.ConversationKeyVersion,
+	}); err == nil {
+		t.Fatalf("expected error when participant public keys are missing")
+	}
+
+	appOwner.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		out := map[string][]PublicKeyRecord{}
+		for _, uid := range userIDs {
+			switch uid {
+			case admin.userID:
+				out[uid] = []PublicKeyRecord{publicKeyRecordOf(admin)}
+			case member.userID:
+				out[uid] = resp.Data
+			}
+		}
+		return out, nil
+	})
+	sent, err := appOwner.chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         rotated.ConversationID,
+		Text:                   "hello from connected app",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: rotated.ConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("connected-app EncryptMessage failed: %v", err)
+	}
+	if sent.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected send RestConversationID %q", sent.RestConversationID)
+	}
+	decEv, err := admin.chat.DecryptEvent(DecryptEventParams{
+		EventB64: sent.EventB64,
+		ConversationKeys: map[string][]byte{
+			rotated.ConversationKeyVersion: ckey,
+		},
+	})
+	if err != nil {
+		t.Fatalf("DecryptEvent failed: %v", err)
+	}
+	decMsg := decEv.AsMessage()
+	if decMsg == nil || !decMsg.Verified || decMsg.SenderID == nil || *decMsg.SenderID != member.userID {
+		t.Fatalf("unexpected decrypted connected-app message: %+v", decMsg)
+	}
+	if decMsg.Text() != "hello from connected app" {
+		t.Fatalf("unexpected text %q", decMsg.Text())
+	}
+
+	readAction, err := appOwner.chat.PrepareMarkConversationRead(MarkConversationReadParams{
+		ConversationID:      rotated.ConversationID,
+		SeenUntilSequenceID: "2011626338877079553",
+	})
+	if err != nil {
+		t.Fatalf("connected-app PrepareMarkConversationRead failed: %v", err)
+	}
+	if readAction.RestConversationID != "5001-5002" {
+		t.Fatalf("unexpected read RestConversationID %q", readAction.RestConversationID)
+	}
+	sig := readAction.ActionSignatures[0].MessageEventSignature
+	if sig.ThirdPartyAppSignature == nil || sig.ThirdPartyAppSignature.ClientApplicationID != "app-1" || sig.ThirdPartyAppSignature.OwnerUserID != appOwner.userID || sig.ThirdPartyAppSignature.Signature == "" || sig.ThirdPartyAppSignature.PublicKeyVersion == "" || sig.ThirdPartyAppSignature.SignatureVersion == "" {
+		t.Fatalf("unexpected ThirdPartyAppSignature: %+v", sig.ThirdPartyAppSignature)
+	}
+	if sig.Signature != "" || sig.SignatureVersion != "" || sig.PublicKeyVersion != "" || sig.SigningPublicKey != "" {
+		t.Fatalf("expected empty top-level signature fields in connected-app mode, got %+v", sig)
+	}
+	var readBody struct {
+		ActionSignatures []struct {
+			MessageEventSignature map[string]any `json:"message_event_signature"`
+		} `json:"action_signatures"`
+	}
+	if err := json.Unmarshal(readAction.RequestBody, &readBody); err != nil {
+		t.Fatalf("unmarshal read RequestBody: %v", err)
+	}
+	if len(readBody.ActionSignatures) != 1 || len(readBody.ActionSignatures[0].MessageEventSignature) != 1 {
+		t.Fatalf("expected only third_party_app_signature in RequestBody, got %+v", readBody.ActionSignatures)
+	}
+	tpMap, ok := readBody.ActionSignatures[0].MessageEventSignature["third_party_app_signature"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing third_party_app_signature in RequestBody: %+v", readBody.ActionSignatures[0].MessageEventSignature)
+	}
+	if _, hasKey := tpMap["signing_public_key"]; hasKey {
+		t.Fatalf("signing_public_key must not be sent on third_party_app_signature: %+v", tpMap)
+	}
+
+	// Misuse cases: non-participant, participant who doesn't list app, owner as sender,
+	// group, self-DM, unsupported prepare actions, wrong sender on business path.
+	for _, p := range []EncryptMessageParams{
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: "8888", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: admin.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: appOwner.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: "g123", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+		{ConversationID: "5002:5002", Text: "bad", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
+	} {
+		_, err = appOwner.chat.EncryptMessage(p)
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for %+v, got %v", p, err)
+		}
+	}
+	for _, fn := range []func() error{
+		func() error {
+			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareGroupCreate(groupOfTwo())
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
+			return e
+		},
+		func() error {
+			_, e := appOwner.chat.RecoverSend(RecoverSendParams{
+				ConversationID: rotated.ConversationID,
+				Problem:        SendProblemRecipientKeyChanged,
+			})
+			return e
+		},
+	} {
+		err = fn()
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for unsupported action in connected-app mode, got %v", err)
+		}
+	}
+	// RecoverSend(RecipientKeyChanged) must reject up front without calling the public-key hook.
+	isolated := newSignerParty(t, "9009")
+	if err := isolated.chat.SetIdentity(SetIdentityParams{UserID: isolated.userID, SigningKeyVersion: signerKeyVersion, ClientAppID: "app-1"}); err != nil {
+		t.Fatalf("SetIdentity isolated: %v", err)
+	}
+	hookCalled := false
+	isolated.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
+		hookCalled = true
+		return nil, nil
+	})
+	if _, err := isolated.chat.RecoverSend(RecoverSendParams{
+		ConversationID: rotated.ConversationID,
+		Problem:        SendProblemRecipientKeyChanged,
+	}); err == nil {
+		t.Fatalf("expected RecoverSend(RecipientKeyChanged) to fail in connected-app mode")
+	} else {
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for RecoverSend(RecipientKeyChanged), got %v", err)
+		}
+	}
+	if hookCalled {
+		t.Fatalf("RecoverSend(RecipientKeyChanged) called ResolvePublicKeys before rejecting")
+	}
+	joinReq, err := admin.chat.PrepareGroupJoinRequest(GroupJoinRequestParams{ConversationID: "g123", Token: "AbCdEf1234"})
+	if err != nil {
+		t.Fatalf("PrepareGroupJoinRequest failed: %v", err)
+	}
+	var joinBody map[string]any
+	if err := json.Unmarshal(joinReq.RequestBody, &joinBody); err != nil {
+		t.Fatalf("unmarshal join RequestBody: %v", err)
+	}
+	if joinBody["token"] != "AbCdEf1234" {
+		t.Fatalf("expected token in join RequestBody, got %v", joinBody)
+	}
+	_, err = admin.chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         "5002:5003",
+		Text:                   "not my chat",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: rotated.ConversationKeyVersion,
+	})
+	var chatErr *Error
+	if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+		t.Fatalf("expected invalidInput for non-participant business send, got %v", err)
+	}
+}

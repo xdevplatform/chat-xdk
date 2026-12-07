@@ -44,6 +44,7 @@ fn encrypt_message_signature_verifies_on_decrypt() {
         Some(payload.signature_info.signature_version.clone()),
         None,
         None,
+        None,
     );
     let event = ThriftMessageEvent::new(
         Some("seq-1".to_string()),
@@ -489,6 +490,7 @@ fn url_card_with_banner_round_trips_through_encrypt_decrypt() {
         Some(payload.signature_info.signature_version.clone()),
         None,
         None,
+        None,
     );
     let event = ThriftMessageEvent::new(
         Some("seq-1".to_string()),
@@ -599,6 +601,7 @@ fn decrypt_event_rejects_signature_from_wrong_participant() {
         Some(payload.signature_info.signature_version.clone()),
         None,
         None,
+        None,
     );
     let event = ThriftMessageEvent::new(
         Some("seq-1".to_string()),
@@ -697,6 +700,7 @@ fn encrypt_message_verifies_from_any_conversation_id_form() {
             Some(payload.signature.clone()),
             Some(payload.signature_info.public_key_version.clone()),
             Some(payload.signature_info.signature_version.clone()),
+            None,
             None,
             None,
         );

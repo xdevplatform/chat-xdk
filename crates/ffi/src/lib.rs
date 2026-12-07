@@ -567,9 +567,15 @@ pub extern "C" fn chat_xdk_has_identity_key(handle: *const ChatHandle) -> FfiRes
 
 /// Enable (non-zero) or disable (0) rejection of unverified events.
 ///
-/// When enabled — the default — `chat_xdk_decrypt_event` returns an error for
-/// any signed event whose signature cannot be verified (invalid, missing, or
-/// no matching signing key) instead of returning it with `verified: false`.
+/// When enabled — the default — `chat_xdk_decrypt_event` and
+/// `chat_xdk_decrypt_events` reject any signed event whose signature cannot
+/// be verified (invalid, missing, or no matching signing key). Unencrypted
+/// messages (no `conversation_key_version`) are returned with
+/// `verified: false` when the conversation is not known to be encrypted or
+/// when they predate the conversation's encryption start. Messages sent
+/// unencrypted after a conversation became encrypted are rejected by default;
+/// disable this check with `0` to read them, which turns off signature
+/// verification for all events.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_reject_unverified(
     handle: *const ChatHandle,
@@ -585,9 +591,9 @@ pub extern "C" fn chat_xdk_set_reject_unverified(
 }
 
 /// Set the session identity from a params JSON document:
-/// `{"user_id": "...", "signing_key_version": "..."}`. They become the
-/// defaults wherever a params document omits `sender_id` /
-/// `signing_key_version`.
+/// `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
+/// `client_app_id` is optional; when set, turns on connected-app mode for 1:1
+/// sends and read receipts.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_identity(
     handle: *const ChatHandle,
@@ -602,10 +608,9 @@ pub extern "C" fn chat_xdk_set_identity(
             Ok(p) => p,
             Err(e) => return e,
         };
-        match h
-            .inner
-            .set_identity(&SetIdentityParams::new(p.user_id, p.signing_key_version))
-        {
+        let mut params = SetIdentityParams::new(p.user_id, p.signing_key_version);
+        params.client_app_id = p.client_app_id;
+        match h.inner.set_identity(&params) {
             Ok(()) => ok_void(),
             Err(e) => err_from(e),
         }

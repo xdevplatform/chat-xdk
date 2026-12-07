@@ -337,4 +337,216 @@ class PublicKeyTest < Minitest::Test
       joiner.close
     end
   end
+
+  def test_connected_apps_are_kept_and_encrypted_on_conversation_key_change
+    admin = Party.new("5001", set_identity: true)
+    member = Party.new("5002")
+    app_owner = Party.new("9001")
+    fresh = Party.new("5001", set_identity: true)
+    begin
+      app = ChatXdk::ConnectedApp.new(
+        client_app_id: "app-1",
+        owner_id: app_owner.user_id,
+        public_key: app_owner.signing_key.identity_public_key,
+        public_key_version: KEY_VERSION,
+        signing_public_key: app_owner.signing_key.public_key,
+        identity_public_key_signature: app_owner.signing_key.identity_public_key_signature
+      )
+      member_record = ChatXdk::PublicKeyRecord.new(
+        public_key_version: member.signing_key.public_key_version,
+        public_key: member.signing_key.identity_public_key,
+        signing_public_key: member.signing_key.public_key,
+        identity_public_key_signature: member.signing_key.identity_public_key_signature,
+        connected_apps: [app],
+        connected_apps_version: "3",
+        connected_apps_binding_signature: "apps-sig"
+      )
+      admin.chat.add_public_keys(admin.user_id => [admin.record], member.user_id => [member_record])
+
+      created = admin.chat.prepare_group_create(
+        ChatXdk::GroupCreateParams.new(conversation_id: GROUP, member_ids: %w[5001 5002], admin_ids: ["5001"])
+      )
+      assert_empty created.connected_app_conversation_keys
+
+      rotated = admin.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])
+      )
+      assert_equal ["9001"], rotated.connected_app_conversation_keys.map(&:user_id)
+      ckey = app_owner.chat.decrypt_conversation_key(
+        rotated.connected_app_conversation_keys.first.encrypted_conversation_key
+      )
+      assert_equal rotated.conversation_key, ckey
+
+      member_opted_out = ChatXdk::PublicKeyInput.new(
+        user_id: member.public_key.user_id,
+        identity_public_key: member.public_key.identity_public_key,
+        public_key_version: member.public_key.public_key_version,
+        connected_apps: []
+      )
+      opted_out = admin.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_opted_out])
+      )
+      assert_empty opted_out.connected_app_conversation_keys
+
+      member_with_apps = ChatXdk::PublicKeyInput.new(
+        user_id: member.public_key.user_id,
+        identity_public_key: member.public_key.identity_public_key,
+        public_key_version: member.public_key.public_key_version,
+        connected_apps: [app]
+      )
+      direct = fresh.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_with_apps])
+      )
+      assert_equal ["9001"], direct.connected_app_conversation_keys.map(&:user_id)
+
+      assert_equal "5001-5002", rotated.rest_conversation_id
+      refute rotated.request_body.key?("conversation_key")
+      assert_equal "9001", rotated.request_body.dig("connected_app_conversation_keys", 0, "user_id")
+
+      bad_app = ChatXdk::ConnectedApp.new(
+        client_app_id: "app-1",
+        owner_id: app_owner.user_id,
+        public_key: app_owner.signing_key.identity_public_key,
+        public_key_version: KEY_VERSION,
+        signing_public_key: app_owner.signing_key.public_key,
+        identity_public_key_signature: "AAAA"
+      )
+      member_with_bad_app = ChatXdk::PublicKeyInput.new(
+        user_id: member.public_key.user_id,
+        identity_public_key: member.public_key.identity_public_key,
+        public_key_version: member.public_key.public_key_version,
+        connected_apps: [bad_app]
+      )
+      skipped = fresh.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member_with_bad_app])
+      )
+      assert_empty skipped.connected_app_conversation_keys
+      assert_equal 1, skipped.skipped_connected_apps.length
+      assert_equal "app-1", skipped.skipped_connected_apps.first.client_app_id
+      refute_empty skipped.skipped_connected_apps.first.reason
+
+      app_owner.chat.set_identity(
+        ChatXdk::SetIdentityParams.new(
+          user_id: app_owner.user_id,
+          signing_key_version: KEY_VERSION,
+          client_app_id: "app-1"
+        )
+      )
+      missing_err = assert_raises(ChatXdk::InvalidInputError) do
+        app_owner.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: rotated.conversation_id,
+            text: "missing keys",
+            conversation_key: ckey,
+            conversation_key_version: rotated.conversation_key_version
+          )
+        )
+      end
+      assert_equal :invalid_input, missing_err.kind
+
+      directory = { admin.user_id => [admin.record], member.user_id => [member_record] }
+      app_owner.chat.set_resolve_public_keys do |ids|
+        ids.each_with_object({}) { |id, out| out[id] = directory[id] if directory.key?(id) }
+      end
+      sent = app_owner.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(
+          conversation_id: rotated.conversation_id,
+          text: "hello from connected app",
+          conversation_key: ckey,
+          conversation_key_version: rotated.conversation_key_version
+        )
+      )
+      assert_equal "5001-5002", sent.rest_conversation_id
+      assert_equal sent.message_id, sent.request_body["message_id"]
+      decrypted = admin.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: sent.event_b64,
+          conversation_keys: { rotated.conversation_key_version => ckey }
+        )
+      )
+      assert_equal true, decrypted["verified"]
+      assert_equal member.user_id, decrypted["sender_id"]
+      assert_equal "hello from connected app", decrypted.dig("content", "text")
+
+      read_action = app_owner.chat.prepare_mark_conversation_read(
+        ChatXdk::MarkConversationReadParams.new(
+          conversation_id: rotated.conversation_id,
+          seen_until_sequence_id: "2011626338877079553"
+        )
+      )
+      assert_equal "5001-5002", read_action.rest_conversation_id
+      assert_equal 1, read_action.request_body["action_signatures"].length
+      sig = read_action.action_signatures.first.message_event_signature
+      refute_nil sig.third_party_app_signature
+      assert_equal "app-1", sig.third_party_app_signature.client_application_id
+      assert_equal app_owner.user_id, sig.third_party_app_signature.owner_user_id
+      refute_empty sig.third_party_app_signature.signature
+      refute_empty sig.third_party_app_signature.signature_version
+      refute_empty sig.third_party_app_signature.public_key_version
+      assert_empty sig.signature
+      assert_empty sig.signature_version
+      assert_empty sig.public_key_version
+      assert_empty sig.signing_public_key
+      assert_equal ["third_party_app_signature"], sig.to_h.keys
+      body_sig = read_action.request_body["action_signatures"].first["message_event_signature"]
+      assert_equal ["third_party_app_signature"], body_sig.keys
+      refute body_sig["third_party_app_signature"].key?("signing_public_key")
+
+      unauth_err = assert_raises(ChatXdk::InvalidInputError) do
+        app_owner.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: rotated.conversation_id,
+            text: "bad",
+            sender_id: admin.user_id,
+            conversation_key: ckey,
+            conversation_key_version: rotated.conversation_key_version
+          )
+        )
+      end
+      assert_equal :invalid_input, unauth_err.kind
+
+      group_err = assert_raises(ChatXdk::InvalidInputError) do
+        app_owner.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: GROUP,
+            text: "bad",
+            conversation_key: ckey,
+            conversation_key_version: rotated.conversation_key_version
+          )
+        )
+      end
+      assert_equal :invalid_input, group_err.kind
+
+      [
+        -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)) },
+        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(public_keys: [admin.public_key, member.public_key])) },
+        -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)) }
+      ].each do |call|
+        err = assert_raises(ChatXdk::InvalidInputError, &call)
+        assert_equal :invalid_input, err.kind
+      end
+
+      join_action = admin.chat.prepare_group_join_request(
+        ChatXdk::GroupJoinRequestParams.new(conversation_id: GROUP, token: "AbCdEf1234")
+      )
+      assert_equal "AbCdEf1234", join_action.request_body["token"]
+
+      wrong_business = assert_raises(ChatXdk::InvalidInputError) do
+        admin.chat.encrypt_message(
+          ChatXdk::EncryptMessageParams.new(
+            conversation_id: "5002:5003",
+            text: "not my chat",
+            conversation_key: ckey,
+            conversation_key_version: rotated.conversation_key_version
+          )
+        )
+      end
+      assert_equal :invalid_input, wrong_business.kind
+    ensure
+      admin.close
+      member.close
+      app_owner.close
+      fresh.close
+    end
+  end
 end

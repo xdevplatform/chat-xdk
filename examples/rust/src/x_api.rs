@@ -422,7 +422,7 @@ mod http_impl {
             Ok((items, key_events, next))
         }
 
-        /// Only the send fields go out; `event_b64` stays local.
+        /// POSTs `body.request_body` verbatim; `event_b64` stays local.
         fn send_message(
             &self,
             conversation_id: &str,
@@ -434,7 +434,7 @@ mod http_impl {
             );
             ureq::post(&format!("{}{}", self.base_url, path))
                 .set("Authorization", &self.auth())
-                .send_json(serde_json::to_value(body).map_err(|e| e.to_string())?)
+                .send_json(body.request_body.clone())
                 .map_err(|e| e.to_string())?;
             Ok(())
         }

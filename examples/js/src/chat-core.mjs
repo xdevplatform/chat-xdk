@@ -88,14 +88,18 @@ export class ChatCore {
    * Set the session identity once; every encrypt/prepare call afterwards
    * resolves its sender id and signing-key version from it.
    */
-  setIdentity(userId) {
+  setIdentity(userId, { clientAppId } = {}) {
     if (!this.signingKeyVersion) {
       throw new Error(
         "signing key version unknown: pass loadKeys the public_key_version " +
           "the X API returned when the keys were registered",
       );
     }
-    this.#chat.setIdentity({ userId: userId, signingKeyVersion: this.signingKeyVersion });
+    this.#chat.setIdentity({
+      userId,
+      signingKeyVersion: this.signingKeyVersion,
+      ...(clientAppId ? { clientAppId } : {}),
+    });
   }
 
   /**
@@ -256,9 +260,9 @@ export class ChatCore {
    * attachment of `replyToEvent`, such as one photo of an album: its
    * `attachmentId`, which the preview quotes alone.
    *
-   * The result also carries `event_b64`, the outgoing message as an event:
-   * it is not sent, but `encryptMedia` takes it to encrypt the message's
-   * files.
+   * Returns `{ requestBody, restConversationId, eventB64 }`: post
+   * `requestBody` verbatim to `/2/chat/conversations/{restConversationId}/messages`
+   * and pass `eventB64` to `encryptMedia` when attaching files.
    */
   encryptReply({
     conversationId,
@@ -271,6 +275,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
+    senderId,
   }) {
     const params = {
       conversationId,
@@ -281,24 +286,22 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
+      senderId,
     };
     const payload =
       replyToEvent || replyToAttachmentId
         ? this.#chat.encryptReply({ ...params, replyToEvent, replyToAttachmentId })
         : this.#chat.encryptMessage(params);
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
   /**
-   * Async version of `encryptReply`: awaits `resolveConversationKeys` on a
-   * cold cache before encrypting when no explicit conversation key is passed.
+   * Async version of `encryptReply`: fetches missing participant public keys
+   * (in connected-app mode) and conversation keys through the hooks.
    */
   async encryptReplyAsync({
     conversationId,
@@ -312,6 +315,7 @@ export class ChatCore {
     attachments,
     quickReply,
     ttlMsec,
+    senderId,
   }) {
     const params = {
       conversationId,
@@ -322,6 +326,7 @@ export class ChatCore {
       attachments,
       quickReply,
       ttlMsec,
+      senderId,
     };
     const payload =
       replyToEvent || replyToSequenceId || replyToAttachmentId
@@ -333,17 +338,15 @@ export class ChatCore {
           })
         : await this.#chat.encryptMessageAsync(params);
     return {
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
   /**
-   * Async version of `encryptForward`: awaits `resolveConversationKeys` on a
-   * cold cache before encrypting when no explicit conversation key is passed.
+   * Async version of `encryptForward`: fetches missing participant public keys
+   * (in connected-app mode) and conversation keys through the hooks.
    */
   async encryptForwardAsync({
     conversationId,
@@ -354,6 +357,7 @@ export class ChatCore {
     attachments,
     conversationKey,
     conversationKeyVersion,
+    senderId,
   }) {
     const payload = await this.#chat.encryptForwardAsync({
       conversationId,
@@ -364,13 +368,12 @@ export class ChatCore {
       attachments,
       conversationKey,
       conversationKeyVersion,
+      senderId,
     });
     return {
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -424,12 +427,9 @@ export class ChatCore {
       conversationKeyVersion,
     });
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -439,21 +439,17 @@ export class ChatCore {
    * derived from it. `targetAttachmentId` reacts to one attachment of
    * `targetEvent`, such as one photo of an album: its `attachmentId`, which
    * the SDK checks against the decrypted event. Remove the reaction with the
-   * same `targetAttachmentId`. The result also carries `event_b64`, the
-   * reaction as an event.
+   * same `targetAttachmentId`.
    */
-  encryptReaction({ add, targetEvent, targetAttachmentId, emoji, conversationKey, conversationKeyVersion }) {
-    const params = { emoji, targetEvent, targetAttachmentId, conversationKey, conversationKeyVersion };
+  encryptReaction({ add, targetEvent, targetAttachmentId, emoji, conversationKey, conversationKeyVersion, senderId }) {
+    const params = { emoji, targetEvent, targetAttachmentId, conversationKey, conversationKeyVersion, senderId };
     const payload = add
       ? this.#chat.encryptAddReaction(params)
       : this.#chat.encryptRemoveReaction(params);
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
-      event_b64: payload.eventB64,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
   }
 
@@ -462,21 +458,46 @@ export class ChatCore {
    * the message being edited; the conversation id and target sequence id are
    * derived from it.
    */
-  encryptEdit({ targetEvent, updatedText, entities, conversationKey, conversationKeyVersion }) {
+  encryptEdit({ targetEvent, updatedText, entities, conversationKey, conversationKeyVersion, senderId }) {
     const payload = this.#chat.encryptEdit({
       targetEvent,
       updatedText,
       entities,
       conversationKey,
       conversationKeyVersion,
+      senderId,
     });
     return {
-      // The SDK generates the message id and returns it in the payload.
-      message_id: payload.messageId,
-      encoded_message_create_event: payload.encodedMessageCreateEvent,
-      encoded_message_event_signature: payload.encodedMessageEventSignature,
-      xdk_version: payload.xdkVersion,
+      requestBody: payload.requestBody,
+      restConversationId: payload.restConversationId,
+      eventB64: payload.eventB64,
     };
+  }
+
+  /**
+   * Sign a read receipt. In connected-app mode, uses stored participant public
+   * keys to infer which account to mark read as.
+   */
+  prepareMarkConversationRead({ conversationId, seenUntilSequenceId, seenAtMsec, senderId }) {
+    return this.#chat.prepareMarkConversationRead({
+      conversationId,
+      seenUntilSequenceId,
+      seenAtMsec,
+      senderId,
+    });
+  }
+
+  /**
+   * Async version of `prepareMarkConversationRead`: fetches missing
+   * participant public keys via the hook in connected-app mode.
+   */
+  prepareMarkConversationReadAsync({ conversationId, seenUntilSequenceId, seenAtMsec, senderId }) {
+    return this.#chat.prepareMarkConversationReadAsync({
+      conversationId,
+      seenUntilSequenceId,
+      seenAtMsec,
+      senderId,
+    });
   }
 
   /**
@@ -572,7 +593,7 @@ export class ChatCore {
   /**
    * Encrypt a media file of an outgoing message with the incremental API.
    *
-   * `eventB64` is the `event_b64` that `encryptReply` returned for the
+   * `eventB64` is the `eventB64` that `encryptReply` returned for the
    * message, `conversationKey` and `conversationKeyVersion` the key the
    * message was encrypted under, and `mediaHashKey` the hash key the file's
    * upload started with, as listed in the message's attachments; the SDK
@@ -663,34 +684,18 @@ export function messageText(event) {
 }
 
 /**
- * Map a prepared conversation change into the X API request shape.
- *
- * Works for 1:1 key changes (one signature) and group create / member add
- * (two signatures). The participant keys and action signatures already have
- * the request's shape.
+ * Return the SDK's ready-to-POST snake_case JSON request body for a prepared
+ * conversation change (includes `connected_app_conversation_keys` when present
+ * and never includes the secret `conversationKey`).
  */
 export function prepToRequest(prep) {
-  return {
-    conversationKeyVersion: prep.conversationKeyVersion,
-    conversationParticipantKeys: prep.conversationParticipantKeys,
-    actionSignatures: prep.actionSignatures,
-  };
+  return prep.requestBody;
 }
 
 /**
- * Map a rotating member removal into the members/remove request.
- *
- * Both signatures go in `actionSignatures`. The new key version and the
- * participant keys for the members who stay go in `groupKeyRotationData`
- * (`group_key_rotation_data` on the wire).
+ * Return the SDK's ready-to-POST snake_case JSON request body for a rotating
+ * member removal.
  */
-export function removalToRequest(userIds, prep) {
-  return {
-    userIds,
-    actionSignatures: prep.actionSignatures,
-    groupKeyRotationData: {
-      conversationKeyVersion: prep.conversationKeyVersion,
-      conversationParticipantKeys: prep.conversationParticipantKeys,
-    },
-  };
+export function removalToRequest(prep) {
+  return prep.requestBody;
 }

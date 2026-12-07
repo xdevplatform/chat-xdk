@@ -134,9 +134,14 @@ func (c *Chat) HasIdentityKey() bool {
 }
 
 // SetRejectUnverified enables or disables rejection of unverified events.
-// When enabled — the default — DecryptEvent returns an error for any signed
-// event whose signature cannot be verified (invalid, missing, or no matching
-// signing key) instead of returning it with Verified=false.
+// When enabled — the default — DecryptEvent and DecryptEvents reject any
+// signed event whose signature cannot be verified (invalid, missing, or no
+// matching signing key). Unencrypted messages (nil ConversationKeyVersion) are
+// returned with Verified=false when the conversation is not known to be
+// encrypted or when they predate when the conversation became encrypted.
+// Messages sent unencrypted after a conversation became encrypted are rejected
+// by default; call SetRejectUnverified(false) to read them, which turns off
+// signature verification for all events.
 func (c *Chat) SetRejectUnverified(reject bool) {
 	defer runtime.KeepAlive(c)
 	_ = ffiSetRejectUnverified(c.h, reject)
@@ -1184,8 +1189,23 @@ func (c *Chat) PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction
 // A read receipt is a signed plaintext event, not an encrypted message, so
 // no conversation key is involved. The SDK generates the action's message
 // id; read it back from the entry.
+func (c *Chat) resolvePublicKeysForSend(conversationID, targetEvent, senderID string) error {
+	return c.resolvePublicKeysFor("send", struct {
+		ConversationID string `json:"conversation_id,omitempty"`
+		TargetEvent    string `json:"target_event,omitempty"`
+		SenderID       string `json:"sender_id,omitempty"`
+	}{
+		ConversationID: conversationID,
+		TargetEvent:    targetEvent,
+		SenderID:       senderID,
+	}, false)
+}
+
 func (c *Chat) PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	j, err := json.Marshal(params)
 	if err != nil {
 		return nil, err
@@ -1209,7 +1229,13 @@ func (c *Chat) PrepareMarkConversationRead(params MarkConversationReadParams) (*
 // AddSigningKeys and AddPublicKeys; the SDK picks the sender's key for the
 // version the event carries. With no signing keys passed or stored, every
 // signed event fails under the default reject-unverified policy; only after
-// SetRejectUnverified(false) are such events returned with Verified=false. A
+// SetRejectUnverified(false) are such events returned with Verified=false.
+// Unencrypted messages (nil ConversationKeyVersion) are returned with
+// Verified=false when the conversation is not known to be encrypted or when
+// they predate when the conversation became encrypted; messages sent
+// unencrypted after a conversation became encrypted fail with an
+// ErrorKindVerification error (call SetRejectUnverified(false) to read them,
+// which turns off signature verification for all events). A
 // member removal's title and description, re-encrypted under the new key,
 // aren't changes: they fail with an ErrorKindInvalidInput error under either
 // policy.
@@ -1243,6 +1269,9 @@ func (c *Chat) DecryptEvent(params DecryptEventParams) (*Event, error) {
 // with EncryptFile or FileEncryptor and the payload's EventB64.
 func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1269,6 +1298,9 @@ func (c *Chat) EncryptMessage(params EncryptMessageParams) (*SendPayload, error)
 // conversation. Its id and files work as in EncryptMessage.
 func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1293,6 +1325,9 @@ func (c *Chat) EncryptForward(params EncryptForwardParams) (*SendPayload, error)
 // files work as in EncryptMessage.
 func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1316,6 +1351,9 @@ func (c *Chat) EncryptReply(params EncryptReplyParams) (*SendPayload, error) {
 // EncryptAddReaction encrypts a reaction-add for the X API.
 func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, params.TargetEvent, params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
 			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
@@ -1345,6 +1383,9 @@ func (c *Chat) EncryptAddReaction(params EncryptReactionParams) (*SendPayload, e
 // EncryptRemoveReaction encrypts a reaction-remove for the X API.
 func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, params.TargetEvent, params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
 			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
@@ -1374,6 +1415,9 @@ func (c *Chat) EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload
 // EncryptEdit encrypts a message edit for the X API.
 func (c *Chat) EncryptEdit(params EncryptEditParams) (*SendPayload, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, params.TargetEvent, params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if params.ConversationID != "" {
 			if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {

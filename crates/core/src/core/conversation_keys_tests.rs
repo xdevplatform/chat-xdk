@@ -94,6 +94,7 @@ fn encoded_key_change_event(
                 ),
                 for_key_rotation: None,
                 ratchet_tree_change: None,
+                third_party_app_keys: None,
             },
         )),
         message_event_signature: Some(MessageEventSignature {
@@ -203,6 +204,7 @@ fn pre_v6_key_record(
                 conversation_participant_keys: Some(carried_pks),
                 for_key_rotation: None,
                 ratchet_tree_change: None,
+                third_party_app_keys: None,
             },
         )),
         message_event_signature: Some(sig),

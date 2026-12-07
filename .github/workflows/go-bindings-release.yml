@@ -19,8 +19,27 @@ permissions:
   contents: write
 
 jobs:
+  check-changelog:
+    name: Check CHANGELOG.md
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+      - name: Verify CHANGELOG.md entry for tagged version
+        run: |
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          if [[ "$TAG" =~ ^go/(chatxdk/)?v(.+)$ ]]; then
+            VERSION="${BASH_REMATCH[2]}"
+          else
+            echo "::error::Cannot extract release version from tag '$TAG' (expected go/vX.Y.Z or go/chatxdk/vX.Y.Z)"
+            exit 1
+          fi
+          ./scripts/check-changelog.sh "$VERSION"
+
   build:
     name: ${{ matrix.lib_subdir }}
+    needs: check-changelog
     runs-on: ${{ matrix.runs_on }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -108,7 +127,7 @@ jobs:
 
   package-and-release:
     name: Publish GitHub Release
-    needs: build
+    needs: [check-changelog, build]
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform artifacts

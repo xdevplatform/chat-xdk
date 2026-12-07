@@ -32,7 +32,7 @@ use chat_xdk_core::{
     ResolveConversationKeys, ResolvePublicKeys, SendProblem, SendRecovery,
 };
 use chat_xdk_core::{ConversationKeyRecord, ImportKeysParams, SetIdentityParams};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Optional extras for [`ChatCore::encrypt_reply`].
 #[derive(Debug, Clone, Default)]
@@ -98,20 +98,27 @@ impl ForwardOptions {
     }
 }
 
-/// Fields the X API expects for an encrypted message send, plus the
-/// message's `event_b64`, which stays local.
-#[derive(Debug, Clone, serde::Serialize)]
+/// Ready-to-POST encrypted message body plus local metadata (`event_b64`,
+/// `rest_conversation_id`, `message_id`).
+#[derive(Debug, Clone)]
 pub struct SendBody {
+    pub request_body: Value,
+    pub rest_conversation_id: String,
     pub message_id: String,
-    pub encoded_message_create_event: String,
-    pub encoded_message_event_signature: String,
-    pub xdk_version: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_token: Option<String>,
     /// The message as recipients receive it; encrypt the message's files
     /// from it with [`ChatCore::encrypt_media`].
-    #[serde(skip)]
     pub event_b64: String,
+}
+
+impl From<chat_xdk_core::SendPayload> for SendBody {
+    fn from(payload: chat_xdk_core::SendPayload) -> Self {
+        Self {
+            request_body: payload.request_body,
+            rest_conversation_id: payload.rest_conversation_id,
+            message_id: payload.message_id,
+            event_b64: payload.event_b64,
+        }
+    }
 }
 
 /// Wraps a single unlocked `chat_xdk_core::ChatCore` for one bot identity.
@@ -409,15 +416,7 @@ impl ChatCore {
                 params.ttl_msec = options.ttl_msec;
                 self.inner.encrypt_reply(&params)?
             };
-        Ok(SendBody {
-            // The SDK generates the message id and returns it in the payload.
-            message_id: payload.message_id,
-            encoded_message_create_event: payload.encoded_message_create_event,
-            encoded_message_event_signature: payload.encoded_message_event_signature,
-            xdk_version: payload.xdk_version,
-            conversation_token: None,
-            event_b64: payload.event_b64,
-        })
+        Ok(SendBody::from(payload))
     }
 
     /// Encrypt + sign a forward of an existing message to `conversation_id`,
@@ -441,15 +440,7 @@ impl ChatCore {
         params.entities = options.entities;
         params.attachments = options.attachments;
         let payload = self.inner.encrypt_forward(&params)?;
-        Ok(SendBody {
-            // The SDK generates the message id and returns it in the payload.
-            message_id: payload.message_id,
-            encoded_message_create_event: payload.encoded_message_create_event,
-            encoded_message_event_signature: payload.encoded_message_event_signature,
-            xdk_version: payload.xdk_version,
-            conversation_token: None,
-            event_b64: payload.event_b64,
-        })
+        Ok(SendBody::from(payload))
     }
 
     /// Encrypt + sign a reaction add/remove targeting a raw event: the SDK
@@ -497,15 +488,7 @@ impl ChatCore {
         } else {
             self.inner.encrypt_remove_reaction(params)?
         };
-        Ok(SendBody {
-            // The SDK generates the message id and returns it in the payload.
-            message_id: payload.message_id,
-            encoded_message_create_event: payload.encoded_message_create_event,
-            encoded_message_event_signature: payload.encoded_message_event_signature,
-            xdk_version: payload.xdk_version,
-            conversation_token: None,
-            event_b64: payload.event_b64,
-        })
+        Ok(SendBody::from(payload))
     }
 
     // -- Group management -----------------------------------------------------
@@ -724,30 +707,15 @@ pub fn message_text(event: &Event) -> Option<&str> {
     }
 }
 
-/// Map a prepared conversation change into the X API request shape.
-///
-/// Works for 1:1 key changes (one signature) and group create / member add
-/// (two signatures). The participant keys and action signatures already have
-/// the request's shape.
+/// Return the SDK's ready-to-POST snake_case JSON request body for a prepared
+/// conversation change (includes `connected_app_conversation_keys` when present
+/// and never includes the secret `conversation_key`).
 pub fn prep_to_request(prep: &PreparedConversationChange) -> Value {
-    json!({
-        "conversation_key_version": prep.conversation_key_version,
-        "conversation_participant_keys": prep.conversation_participant_keys,
-        "action_signatures": prep.action_signatures,
-    })
+    prep.request_body.clone()
 }
 
-/// Map a rotating member removal into the members/remove request.
-///
-/// Both signatures go in `action_signatures`. The new key version and the
-/// participant keys for the members who stay go in `group_key_rotation_data`.
-pub fn removal_to_request(user_ids: &[String], prep: &PreparedConversationChange) -> Value {
-    json!({
-        "user_ids": user_ids,
-        "action_signatures": prep.action_signatures,
-        "group_key_rotation_data": {
-            "conversation_key_version": prep.conversation_key_version,
-            "conversation_participant_keys": prep.conversation_participant_keys,
-        },
-    })
+/// Return the SDK's ready-to-POST snake_case JSON request body for a rotating
+/// member removal.
+pub fn removal_to_request(prep: &PreparedConversationChange) -> Value {
+    prep.request_body.clone()
 }

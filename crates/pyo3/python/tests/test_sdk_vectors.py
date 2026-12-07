@@ -684,6 +684,103 @@ class TestPythonSdkVectors(unittest.TestCase):
         self.assertEqual(event["rate_limit_tier"], "Premium")
         self.assertEqual(event["sender_id"], v["event_sender_id"])
 
+    def test_unencrypted_messages_default_policy_and_downgrade_protection(self):
+        from chat_xdk import (
+            Chat,
+            DecryptEventParams,
+            DecryptEventsParams,
+            ImportKeysParams,
+            VerificationError,
+        )
+
+        v = _load_vectors()
+        signing_keys = _fixture_signing_keys(v)
+
+        # Fresh chat: unencrypted message in unknown conversation decodes by default.
+        fresh = Chat()
+        plain = fresh.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+        self.assertEqual(plain["type"], "Message")
+        self.assertEqual(plain["content"]["text"], v["event_unencrypted_text"])
+        self.assertIsNone(plain.get("conversation_key_version"))
+        self.assertFalse(plain["verified"])
+
+        # Non-message signed event without signature is still rejected by default.
+        with self.assertRaises(VerificationError):
+            fresh.decrypt_event(DecryptEventParams(v["event_unsigned_read_receipt_b64"], {}))
+
+        # Non-timestamp supplied key fails closed; ms-timestamp supplied key
+        # allows strictly earlier messages and rejects messages at/after it.
+        conv_keys = {v["event_conversation_key_version"]: base64.b64decode(v["conversation_key_b64"])}
+        for ev in (v["event_unencrypted_before_encryption_b64"], v["event_unencrypted_b64"]):
+            with self.assertRaises(VerificationError) as ctx:
+                fresh.decrypt_event(DecryptEventParams(ev, conv_keys))
+            self.assertIn("known to be encrypted", str(ctx.exception))
+
+        ts_keys = {"1700000000000": base64.b64decode(v["conversation_key_b64"])}
+        before_ts = fresh.decrypt_event(DecryptEventParams(v["event_unencrypted_before_encryption_b64"], ts_keys))
+        self.assertEqual(before_ts["content"]["text"], v["event_unencrypted_before_encryption_text"])
+        self.assertIsNone(before_ts.get("conversation_key_version"))
+        self.assertFalse(before_ts["verified"])
+        with self.assertRaises(VerificationError) as ctx:
+            fresh.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], ts_keys))
+        self.assertIn("known to be encrypted", str(ctx.exception))
+
+        # Mixed-history batch: pre-encryption succeeds, KeyChange + encrypted
+        # verify, at/after-start unencrypted is rejected, and another
+        # conversation's unencrypted message succeeds — independent of order.
+        for newest_first in (False, True):
+            mixed = Chat()
+            mixed.import_keys(
+                ImportKeysParams(
+                    base64.b64decode(v["private_keys_concat_b64"]),
+                    signing_key_version=v["event_recipient_key_version"],
+                )
+            )
+            events = [
+                v["event_unencrypted_before_encryption_b64"],
+                v["event_key_change_b64"],
+                v["event_message_b64"],
+                v["event_unencrypted_b64"],
+                v["event_unencrypted_other_conversation_b64"],
+            ]
+            if newest_first:
+                events.reverse()
+            plain_idx = "1" if newest_first else "3"
+            batch = mixed.decrypt_events(DecryptEventsParams(events, signing_keys=signing_keys))
+            self.assertEqual(list(batch["errors"].keys()), [plain_idx])
+            self.assertIn("known to be encrypted", batch["errors"][plain_idx])
+
+            msgs = sorted(
+                (
+                    e["event"]["content"]["text"],
+                    e["event"]["verified"],
+                    e["event"].get("conversation_key_version") is not None,
+                )
+                for e in batch["events"]
+                if e["event"]["type"] == "Message"
+            )
+            expected = sorted(
+                [
+                    (v["event_message_text"], True, True),
+                    (v["event_unencrypted_before_encryption_text"], False, False),
+                    (v["event_unencrypted_other_conversation_text"], False, False),
+                ]
+            )
+            self.assertEqual(msgs, expected)
+
+            # Follow-up single-event decrypt: pre-encryption succeeds, post-encryption fails.
+            prior = mixed.decrypt_event(DecryptEventParams(v["event_unencrypted_before_encryption_b64"], {}))
+            self.assertEqual(prior["content"]["text"], v["event_unencrypted_before_encryption_text"])
+            self.assertFalse(prior["verified"])
+            with self.assertRaises(VerificationError) as ctx:
+                mixed.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+            self.assertIn("known to be encrypted", str(ctx.exception))
+
+            mixed.set_reject_unverified(False)
+            allowed = mixed.decrypt_event(DecryptEventParams(v["event_unencrypted_b64"], {}))
+            self.assertEqual(allowed["content"]["text"], v["event_unencrypted_text"])
+            self.assertFalse(allowed["verified"])
+
     def test_encrypt_reply_derives_preview_from_raw_event(self):
         from chat_xdk import Chat, EncryptReplyParams, ImportKeysParams, SetIdentityParams
 

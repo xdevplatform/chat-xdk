@@ -132,6 +132,7 @@ fn generated_keys_decrypt_their_participant_entry_before_the_version_is_known() 
         )]),
         None,
         None,
+        None,
     );
     let event_b64 = build_test_event(ThriftDetail::ConversationKeyChangeEvent(kce));
     let result = core.extract_conversation_keys(&[&event_b64]);

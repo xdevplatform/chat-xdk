@@ -77,6 +77,8 @@ jobs:
         run: ./scripts/version.sh bump "${{ inputs.bump }}"
       - id: v
         run: echo "version=$(./scripts/version.sh get)" >> "$GITHUB_OUTPUT"
+      - name: Verify CHANGELOG.md entry for release version
+        run: ./scripts/check-changelog.sh "${{ steps.v.outputs.version }}"
       - name: Summary
         run: ./scripts/version.sh list >> "$GITHUB_STEP_SUMMARY"
       # js-server publishes from the tag an earlier release pushed, so it has
@@ -450,7 +452,7 @@ jobs:
     name: Release Go module
     needs: [prepare, go-prebuilt, tag]
     # `tag` is skipped on dry runs, so success is only required on real ones.
-    if: ${{ !cancelled() && needs.go-prebuilt.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["go","all"]'), inputs.binding) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.go-prebuilt.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["go","all"]'), inputs.binding) }}
     runs-on: ubuntu-latest
     steps:
       # Real release: the module ships as the go/chatxdk/vX.Y.Z tag pushed by
@@ -571,7 +573,7 @@ jobs:
     name: Publish .NET (NuGet)
     needs: [prepare, dotnet-build, tag]
     # `tag` is skipped on dry runs, so success is only required on real ones.
-    if: ${{ !cancelled() && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["dotnet","all"]'), inputs.binding) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["dotnet","all"]'), inputs.binding) }}
     runs-on: ubuntu-latest
     steps:
       # Real run packs at the release tag; a dry-run packs at the triggering
@@ -640,7 +642,7 @@ jobs:
     name: Publish Java (Maven Central)
     needs: [prepare, dotnet-build, tag]
     # `tag` is skipped on dry runs, so success is only required on real ones.
-    if: ${{ !cancelled() && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["java","all"]'), inputs.binding) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["java","all"]'), inputs.binding) }}
     runs-on: ubuntu-latest
     steps:
       # Real run builds at the release tag; a dry-run builds at the triggering
@@ -733,7 +735,7 @@ jobs:
     name: Publish Ruby (RubyGems)
     needs: [prepare, dotnet-build, tag]
     # `tag` is skipped on dry runs, so success is only required on real ones.
-    if: ${{ !cancelled() && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["ruby","all"]'), inputs.binding) }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["ruby","all"]'), inputs.binding) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

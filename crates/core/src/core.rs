@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 use thrift::protocol::{TBinaryInputProtocol, TSerializable};
 
+pub(crate) use conversation_key_store::rest_conversation_id;
 #[cfg(feature = "bindings")]
 pub use conversation_key_store::SendRecoveryFetchPlan;
 #[cfg(feature = "bindings")]
@@ -78,9 +79,17 @@ pub struct ChatCore {
     /// for each v6+ `signature_version`. Rejects newer-sequence signature
     /// version downgrades while allowing older-sequence historical backfill.
     ckce_verified_floor: std::sync::RwLock<HashMap<String, BTreeMap<i32, i64>>>,
+    /// Per canonical conversation id, the earliest observed encryption boundary
+    /// (sequence id / timestamp / observed key versions), used to allow
+    /// pre-encryption unencrypted history while rejecting post-encryption
+    /// unencrypted downgrades.
+    conversation_encryption_start: std::sync::RwLock<HashMap<String, key_cache::EncryptionStart>>,
     /// User id of this instance's owner, set by [`Self::set_identity`] and
     /// used as the default `sender_id` for signed actions.
     owner_user_id: std::sync::RwLock<Option<String>>,
+    /// Client application id set by [`Self::set_identity`]. When set, turns on
+    /// connected-app mode for 1:1 sends and read receipts.
+    client_app_id: std::sync::RwLock<Option<String>>,
     /// Whether the conversation-key cache is enabled (off by default).
     cache_keys: std::sync::atomic::AtomicBool,
     /// Per-conversation cache of conversation keys, by key version. Keys from
@@ -138,8 +147,10 @@ impl std::fmt::Debug for CachedConversationKey {
 impl ChatCore {
     /// Create a new `ChatCore` with no keys loaded.
     ///
-    /// `reject_unverified` defaults to `true` — unverified events are
-    /// rejected.  Call `set_reject_unverified(false)` to opt out.
+    /// `reject_unverified` defaults to `true` — signed events that cannot be
+    /// verified, and unencrypted messages at or after a conversation's
+    /// encryption start point, are rejected. Call `set_reject_unverified(false)`
+    /// to opt out.
     pub fn new() -> Self {
         Self {
             keypair_manager: KeypairManager::new(),
@@ -147,7 +158,9 @@ impl ChatCore {
             conversation_key_high_water: std::sync::RwLock::new(HashMap::new()),
             key_change_signature_floor: std::sync::RwLock::new(HashMap::new()),
             ckce_verified_floor: std::sync::RwLock::new(HashMap::new()),
+            conversation_encryption_start: std::sync::RwLock::new(HashMap::new()),
             owner_user_id: std::sync::RwLock::new(None),
+            client_app_id: std::sync::RwLock::new(None),
             cache_keys: std::sync::atomic::AtomicBool::new(false),
             conversation_key_cache: std::sync::RwLock::new(HashMap::new()),
             signing_key_cache: std::sync::RwLock::new(Vec::new()),
@@ -159,13 +172,19 @@ impl ChatCore {
         }
     }
 
-    /// When enabled — the default — `decrypt_event` returns an error for any
-    /// signed event type that cannot be positively verified: an invalid
-    /// signature, a missing signature, no matching signing key (including an
-    /// empty signing-key list), or an unencrypted message (which carries no
-    /// verifiable signature). When disabled, such events are returned with
-    /// `verified: false` instead. Event types that never carry a signature
-    /// (typing, failure, member-account-delete) are unaffected either way.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event type whose signature cannot be positively
+    /// verified (invalid, missing, or no matching signing key). Unencrypted
+    /// messages (no `conversation_key_version`) carry no signature and are
+    /// returned with `conversation_key_version: None` and `verified: false`
+    /// when the conversation is not known to be encrypted, or when the message
+    /// is strictly ordered before the conversation's encryption start point
+    /// (pre-encryption history); unencrypted messages at or after the
+    /// encryption start point — or whose order cannot be established against
+    /// it — are rejected to prevent downgrade attacks. When disabled, every
+    /// event is returned, with `verified: false` when it does not verify.
+    /// Event types that never carry a signature (typing, failure,
+    /// member-account-delete) are unaffected either way.
     pub fn set_reject_unverified(&self, reject: bool) {
         self.reject_unverified
             .store(reject, std::sync::atomic::Ordering::Relaxed);
@@ -259,12 +278,46 @@ impl ChatCore {
     pub fn set_identity(&self, params: &SetIdentityParams) -> Result<(), SdkError> {
         crate::pipeline::validate_user_id("user_id", &params.user_id)?;
         crate::pipeline::validate_key_version("signing_key_version", &params.signing_key_version)?;
+        let client_app_id = match params.client_app_id.as_deref() {
+            Some("") | None => None,
+            Some(id) if id.trim().is_empty() => {
+                return Err(SdkError::InvalidInput(
+                    "client_app_id must not be blank".into(),
+                ));
+            }
+            Some(id) => Some(id.to_string()),
+        };
         *self
             .owner_user_id
             .write()
             .unwrap_or_else(|e| e.into_inner()) = Some(params.user_id.clone());
+        *self
+            .client_app_id
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = client_app_id;
         self.keypair_manager
             .set_key_version(params.signing_key_version.clone());
+        Ok(())
+    }
+
+    /// The connected-app client application ID configured via
+    /// [`Self::set_identity`], or `None` when not in connected-app mode.
+    pub fn client_app_id(&self) -> Option<String> {
+        self.client_app_id
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Reject actions that connected-app sessions do not support so a session
+    /// with `client_app_id` never falls back to signing directly as the app owner.
+    pub(super) fn reject_if_connected_app_mode(&self, action: &str) -> Result<(), SdkError> {
+        if self.client_app_id().is_some() {
+            return Err(SdkError::InvalidInput(format!(
+                "{action} is not supported in connected-app mode: \
+                 use a separate Chat session without client_app_id for direct actions"
+            )));
+        }
         Ok(())
     }
 
@@ -772,25 +825,69 @@ fn now_msec() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+/// The third-party app signature on `sig_data`, when the event carries no
+/// direct sender signature of its own.
+pub(crate) fn active_third_party_app_signature(
+    sig_data: &crate::thrift::event::MessageEventSignature,
+) -> Option<&crate::thrift::event::ThirdPartyAppSignature> {
+    if sig_data.signature.as_deref().is_some_and(|s| !s.is_empty()) {
+        return None;
+    }
+    sig_data.third_party_app_signature.as_ref()
+}
+
+/// Split a one-to-one conversation id (`userA:userB` or `userA-userB`) into its
+/// two sorted numeric participant user ids, or `None` for groups and other ids.
+pub(crate) fn one_to_one_participants(id: &str) -> Option<(String, String)> {
+    let (a, b) = id.split_once([':', '-'])?;
+    if a.is_empty()
+        || b.is_empty()
+        || !a.bytes().all(|byte| byte.is_ascii_digit())
+        || !b.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    if (a.len(), a) <= (b.len(), b) {
+        Some((a.to_string(), b.to_string()))
+    } else {
+        Some((b.to_string(), a.to_string()))
+    }
+}
+
+/// Reject sends and read receipts whose resolved `sender_id` is not one of the
+/// two participants of a one-to-one conversation id.
+pub(crate) fn check_one_to_one_participant(
+    canonical_conversation_id: &str,
+    sender_id: &str,
+) -> Result<(), SdkError> {
+    if let Some((a, b)) = one_to_one_participants(canonical_conversation_id) {
+        if sender_id != a && sender_id != b {
+            return Err(SdkError::InvalidInput(format!(
+                "sender_id '{sender_id}' is not a participant of 1:1 conversation '{a}:{b}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The signature version an event's signature carries; `None` when it
 /// carries none or one that is not an integer.
 pub(crate) fn signature_version(event: &MessageEvent) -> Option<i32> {
-    event
-        .message_event_signature
-        .as_ref()?
-        .signature_version
-        .as_deref()?
-        .parse::<i32>()
-        .ok()
+    let sig_data = event.message_event_signature.as_ref()?;
+    let version = match active_third_party_app_signature(sig_data) {
+        Some(app_sig) => app_sig.signature_version.as_deref()?,
+        None => sig_data.signature_version.as_deref()?,
+    };
+    version.parse::<i32>().ok()
 }
 
-/// The version of its sender's signing key that an event's signature names.
+/// The version of the signing key that an event's signature names.
 pub(crate) fn signature_key_version(event: &MessageEvent) -> Option<&str> {
-    event
-        .message_event_signature
-        .as_ref()?
-        .public_key_version
-        .as_deref()
+    let sig_data = event.message_event_signature.as_ref()?;
+    match active_third_party_app_signature(sig_data) {
+        Some(app_sig) => app_sig.public_key_version.as_deref(),
+        None => sig_data.public_key_version.as_deref(),
+    }
 }
 
 /// What checking an event's signature found.
@@ -845,8 +942,18 @@ pub(crate) fn event_signature<'a>(
     let Some(sig_data) = &event.message_event_signature else {
         return Err(SignatureCheck::Unsigned);
     };
-    let Some(signature_b64) = &sig_data.signature else {
-        return Err(SignatureCheck::Unsigned);
+
+    let app_sig = active_third_party_app_signature(sig_data);
+    let signature_b64 = match app_sig {
+        Some(app_sig) => app_sig
+            .signature
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or(SignatureCheck::Unsigned)?,
+        None => sig_data
+            .signature
+            .as_deref()
+            .ok_or(SignatureCheck::Unsigned)?,
     };
 
     let Some(sig_version) = signature_version(event) else {
@@ -869,12 +976,42 @@ pub(crate) fn event_signature<'a>(
         )));
     }
 
+    if let Some(app_sig) = app_sig {
+        let owner_id = app_sig.owner_user_id.as_deref().unwrap_or("");
+        let key_version = app_sig.public_key_version.as_deref().unwrap_or("");
+        let client_app_id = app_sig
+            .client_application_id
+            .as_deref()
+            .filter(|s| !s.is_empty());
+        if owner_id.is_empty() || key_version.is_empty() {
+            return Err(SignatureCheck::Mismatch(
+                "third-party app signature is missing owner_user_id or public_key_version"
+                    .to_string(),
+            ));
+        }
+        return signing_keys
+            .iter()
+            .flat_map(|entry| entry.connected_apps.iter().flatten())
+            .find(|app| {
+                !app.signing_public_key.is_empty()
+                    && app.owner_id == owner_id
+                    && app.public_key_version == key_version
+                    && client_app_id.is_none_or(|cid| app.client_app_id == cid)
+            })
+            .map(|app| EventSignature {
+                signature_b64,
+                key_version,
+                signing_key_b64: app.signing_public_key.as_str(),
+            })
+            .ok_or(SignatureCheck::MissingSigningKey);
+    }
+
     let key_version = sig_data.public_key_version.as_deref().unwrap_or("");
     signing_keys
         .iter()
         .find(|e| e.public_key_version == key_version)
         .map(|e| EventSignature {
-            signature_b64: signature_b64.as_str(),
+            signature_b64,
             key_version,
             signing_key_b64: e.public_key.as_str(),
         })

@@ -185,10 +185,13 @@ impl Chat {
         }
     }
 
-    /// When enabled — the default — `decrypt_event` returns an error for any
-    /// signed event whose signature cannot be verified (invalid, missing, or
-    /// no matching signing key) instead of returning it with
-    /// `verified: false`.
+    /// When enabled — the default — `decrypt_event` and `decrypt_events`
+    /// reject any signed event whose signature cannot be verified (invalid,
+    /// missing, or no matching signing key). Unencrypted messages are returned
+    /// with `verified: false` when the conversation is not known to be
+    /// encrypted or the message precedes the conversation's encryption start
+    /// point; unencrypted messages at or after that point are rejected as a
+    /// downgrade. See [`crate::ChatCore::set_reject_unverified`].
     pub fn set_reject_unverified(&self, reject: bool) {
         self.inner.set_reject_unverified(reject);
     }
@@ -241,6 +244,22 @@ impl Chat {
     /// [`crate::ChatCore::missing_public_keys_for`].
     pub fn missing_public_keys_for(&self, call: crate::KeyChangeCall<'_>) -> Vec<String> {
         self.inner.missing_public_keys_for(call)
+    }
+    /// The users whose public keys a connected-app send or read receipt would
+    /// be missing; see [`crate::ChatCore::missing_public_keys_for_send`].
+    pub fn missing_public_keys_for_send(
+        &self,
+        conversation_id: Option<&str>,
+        target_event: Option<&str>,
+        sender_id: Option<&str>,
+    ) -> Vec<String> {
+        self.inner
+            .missing_public_keys_for_send(conversation_id, target_event, sender_id)
+    }
+    /// The connected-app client application ID configured via
+    /// [`Self::set_identity`]; see [`crate::ChatCore::client_app_id`].
+    pub fn client_app_id(&self) -> Option<String> {
+        self.inner.client_app_id()
     }
     /// Set the hook that fetches users' public keys, or remove it; see
     /// [`crate::ChatCore::set_resolve_public_keys`].
@@ -1819,6 +1838,7 @@ mod tests {
                 "conv-1",
                 "2",
                 &ckey,
+                &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
             )

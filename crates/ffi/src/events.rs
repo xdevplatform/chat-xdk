@@ -113,6 +113,12 @@ pub(crate) fn json_prepared_change_value(
         "conversation_participant_keys".into(),
         serde_json::to_value(&res.conversation_participant_keys)?,
     );
+    if !res.connected_app_conversation_keys.is_empty() {
+        out.insert(
+            "connected_app_conversation_keys".into(),
+            serde_json::to_value(&res.connected_app_conversation_keys)?,
+        );
+    }
     out.insert(
         "action_signatures".into(),
         serde_json::to_value(&res.action_signatures)?,
@@ -124,6 +130,17 @@ pub(crate) fn json_prepared_change_value(
         if let Some(value) = value {
             out.insert(name.into(), serde_json::Value::String(value.clone()));
         }
+    }
+    out.insert(
+        "rest_conversation_id".into(),
+        serde_json::Value::String(res.rest_conversation_id.clone()),
+    );
+    out.insert("request_body".into(), res.request_body.clone());
+    if !res.skipped_connected_apps.is_empty() {
+        out.insert(
+            "skipped_connected_apps".into(),
+            serde_json::to_value(&res.skipped_connected_apps)?,
+        );
     }
     Ok(serde_json::Value::Object(out))
 }
@@ -251,38 +268,7 @@ pub extern "C" fn chat_xdk_decrypt_events(
 pub(crate) fn json_prepared_change(
     res: &chat_xdk_core::PreparedConversationChange,
 ) -> Result<String, serde_json::Error> {
-    let mut out = serde_json::Map::new();
-    out.insert(
-        "conversation_id".into(),
-        serde_json::Value::String(res.conversation_id.clone()),
-    );
-    if let Some(ref ck) = res.conversation_key {
-        out.insert(
-            "conversation_key".into(),
-            serde_json::Value::String(BASE64.encode(ck.encoded())),
-        );
-    }
-    out.insert(
-        "conversation_key_version".into(),
-        serde_json::Value::String(res.conversation_key_version.clone()),
-    );
-    out.insert(
-        "conversation_participant_keys".into(),
-        serde_json::to_value(&res.conversation_participant_keys)?,
-    );
-    out.insert(
-        "action_signatures".into(),
-        serde_json::to_value(&res.action_signatures)?,
-    );
-    for (name, value) in [
-        ("encrypted_title", &res.encrypted_title),
-        ("encrypted_description", &res.encrypted_description),
-    ] {
-        if let Some(value) = value {
-            out.insert(name.into(), serde_json::Value::String(value.clone()));
-        }
-    }
-    serde_json::to_string(&serde_json::Value::Object(out))
+    serde_json::to_string(&json_prepared_change_value(res)?)
 }
 
 /// Decrypt a webhook event.
@@ -295,7 +281,13 @@ pub(crate) fn json_prepared_change(
 /// `chat_xdk_decrypt_events`). With no signing keys passed or stored, signed
 /// events fail decryption under the default reject-unverified policy
 /// (disable it via `chat_xdk_set_reject_unverified` to have them returned
-/// with `verified: false` instead). A member removal's title and
+/// with `verified: false` instead). Unencrypted messages (no
+/// `conversation_key_version`) are returned with `verified: false` when the
+/// conversation is not known to be encrypted or when they predate when the
+/// conversation became encrypted; messages sent unencrypted after a
+/// conversation became encrypted fail with a `verification` error (disable
+/// rejection via `chat_xdk_set_reject_unverified` to read them, which turns
+/// off signature verification for all events). A member removal's title and
 /// description, re-encrypted under the new key, aren't changes: they fail
 /// with an `invalid_input` error under either policy.
 ///

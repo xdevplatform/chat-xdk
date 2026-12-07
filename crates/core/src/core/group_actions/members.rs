@@ -81,21 +81,42 @@ impl ChatCore {
                     .into(),
             ));
         }
-        let (ckey, participant_keys) = self.build_participant_keys(&public_keys)?;
+        let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
+            self.build_participant_keys(&public_keys, false)?;
         let mut action_signatures = vec![sign_member_remove(
             &ctx,
             &params.user_ids,
             Some(conversation_key_version),
         )?];
-        for (field, value) in [
-            (GroupMetadata::Title, &params.title),
-            (GroupMetadata::Description, &params.description),
-        ] {
-            if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
-                let (_, signature) =
-                    sign_metadata(&ctx, field, value, &ckey, conversation_key_version, true)?;
-                action_signatures.push(signature);
-            }
+        let mut encrypted_title: Option<String> = None;
+        let mut encrypted_description: Option<String> = None;
+        if let Some(value) = params.title.as_deref().filter(|value| !value.is_empty()) {
+            let (encrypted, signature) = sign_metadata(
+                &ctx,
+                GroupMetadata::Title,
+                value,
+                &ckey,
+                conversation_key_version,
+                true,
+            )?;
+            encrypted_title = Some(encrypted);
+            action_signatures.push(signature);
+        }
+        if let Some(value) = params
+            .description
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            let (encrypted, signature) = sign_metadata(
+                &ctx,
+                GroupMetadata::Description,
+                value,
+                &ckey,
+                conversation_key_version,
+                true,
+            )?;
+            encrypted_description = Some(encrypted);
+            action_signatures.push(signature);
         }
         action_signatures.push(self.sign_key_change(
             &ctx.signing_key_version,
@@ -104,18 +125,48 @@ impl ChatCore {
             conversation_key_version,
             &ckey,
             &participant_keys,
+            &connected_app_conversation_keys,
             ctx.send_version,
         )?);
 
         self.cache_prepared_key(&ctx.conversation_id, conversation_key_version, &ckey);
+        let rest_conversation_id =
+            crate::core::conversation_key_store::rest_conversation_id(&ctx.conversation_id);
+        let mut rotation_data = serde_json::Map::new();
+        rotation_data.insert(
+            "conversation_key_version".into(),
+            serde_json::json!(conversation_key_version),
+        );
+        rotation_data.insert(
+            "conversation_participant_keys".into(),
+            serde_json::json!(&participant_keys),
+        );
+        if let Some(ref title) = encrypted_title {
+            rotation_data.insert("encrypted_title".into(), serde_json::json!(title));
+        }
+        if let Some(ref description) = encrypted_description {
+            rotation_data.insert(
+                "encrypted_description".into(),
+                serde_json::json!(description),
+            );
+        }
+        let request_body = serde_json::json!({
+            "user_ids": &params.user_ids,
+            "action_signatures": &action_signatures,
+            "group_key_rotation_data": serde_json::Value::Object(rotation_data),
+        });
         Ok(PreparedConversationChange {
             conversation_id: ctx.conversation_id,
             conversation_key: Some(ckey),
             conversation_key_version: conversation_key_version.to_string(),
             conversation_participant_keys: participant_keys,
+            connected_app_conversation_keys,
             action_signatures,
-            encrypted_title: None,
-            encrypted_description: None,
+            encrypted_title,
+            encrypted_description,
+            rest_conversation_id,
+            request_body,
+            skipped_connected_apps,
         })
     }
 
@@ -164,8 +215,16 @@ impl ChatCore {
                 clear_conversation_options: None,
             }),
         )?);
+        let rest_conversation_id =
+            crate::core::conversation_key_store::rest_conversation_id(&ctx.conversation_id);
+        let request_body = serde_json::json!({
+            "user_ids": &self_ids,
+            "action_signatures": &signatures,
+        });
         Ok(PreparedAction {
             action_signatures: signatures,
+            rest_conversation_id,
+            request_body,
         })
     }
 

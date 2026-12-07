@@ -116,7 +116,33 @@ class GroupText(TypedDict, total=False):
     raw: str
 
 
-class SigningKeyEntry(TypedDict):
+class ConnectedApp(TypedDict, total=False):
+    """One connected-app entry from ``GET /2/users/:id/public_keys``
+    (``connected_apps``)."""
+
+    client_app_id: Union[str, int]
+    owner_id: Union[str, int]
+    public_key: str
+    public_key_version: Union[str, int]
+    signing_public_key: str
+    identity_public_key_signature: str
+
+class SkippedConnectedApp(TypedDict):
+    """A connected-app entry skipped when preparing conversation keys."""
+
+    client_app_id: str
+    reason: str
+
+class ThirdPartyAppSignature(TypedDict, total=False):
+    """Connected-app signature included on a signed action in connected-app mode."""
+
+    signature: str
+    public_key_version: str
+    signature_version: str
+    client_application_id: str
+    owner_user_id: str
+
+class SigningKeyEntry(TypedDict, total=False):
     """A participant's signing key, as ``GET /2/users/:id/public_keys``
     returns it, for verifying the events they sign."""
 
@@ -125,13 +151,17 @@ class SigningKeyEntry(TypedDict):
     public_key: str
     identity_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: str
+    connected_apps_binding_signature: str
 
-class PublicKeyInput(TypedDict):
+class PublicKeyInput(TypedDict, total=False):
     """A participant's identity key, to encrypt a new conversation key to."""
 
     user_id: str
     identity_public_key: str
     public_key_version: str
+    connected_apps: list[ConnectedApp]
 
 class PublicKeyRecord(TypedDict, total=False):
     """One of a user's public keys, as ``GET /2/users/:id/public_keys``
@@ -139,14 +169,17 @@ class PublicKeyRecord(TypedDict, total=False):
     ``set_resolve_public_keys`` returns, by user id.
 
     ``public_key`` is the identity key and ``signing_public_key`` the signing
-    key at ``public_key_version``. A record may hold other keys, such as
-    ``juicebox_config``; they are ignored. A record without a key version,
-    an identity key or a signing key is left out."""
+    key at ``public_key_version``. ``connected_apps`` metadata is preserved;
+    any other keys, such as ``juicebox_config``, are ignored. A record without
+    a key version, an identity key or a signing key is left out."""
 
     public_key_version: Union[str, int]
     public_key: str
     signing_public_key: str
     identity_public_key_signature: str
+    connected_apps: list[ConnectedApp]
+    connected_apps_version: Union[str, int]
+    connected_apps_binding_signature: str
 
 # The hook ``Chat.set_resolve_public_keys`` takes: called with user ids, it
 # returns each user's public-key records by user id, leaving out a user it has
@@ -333,13 +366,14 @@ class RecoverSendParams:
         signing_key_version: Optional[str] = None,
     ) -> None: ...
 
-class MessageEventSignature(TypedDict):
+class MessageEventSignature(TypedDict, total=False):
     """The signature of an action, as requests carry it."""
 
     signature: str
     signature_version: str
     public_key_version: str
     signing_public_key: str
+    third_party_app_signature: ThirdPartyAppSignature
 
 class ActionSignature(TypedDict):
     """A signed action, ready to send in a request's ``action_signatures``."""
@@ -352,6 +386,8 @@ class PreparedAction(TypedDict):
     """The signed actions of a ``prepare_*`` call that changes no key."""
 
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 class PreparedGroupMetadataChange(TypedDict):
     """A group title or description encrypted under the conversation key,
@@ -360,6 +396,8 @@ class PreparedGroupMetadataChange(TypedDict):
     encrypted_value: str
     conversation_key_version: str
     action_signatures: list[ActionSignature]
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 class ConversationParticipantKey(TypedDict):
     """A new conversation key encrypted to one participant's identity key."""
@@ -370,17 +408,19 @@ class ConversationParticipantKey(TypedDict):
 
 class PreparedConversationChange(TypedDict, total=False):
     """A new conversation key, encrypted to every participant, with the
-    signed actions that carry it. ``encrypted_title`` and
-    ``encrypted_description`` are set for a title and description the
-    params set."""
+    signed actions that carry it."""
 
     conversation_id: str
     conversation_key: bytes
     conversation_key_version: str
     conversation_participant_keys: list[ConversationParticipantKey]
+    connected_app_conversation_keys: list[ConversationParticipantKey]
     action_signatures: list[ActionSignature]
     encrypted_title: str
     encrypted_description: str
+    rest_conversation_id: str
+    request_body: dict[str, Any]
+    skipped_connected_apps: list[SkippedConnectedApp]
 
 class PublicKeys:
     identity: str
@@ -411,6 +451,8 @@ class SendPayload:
     conversation_key_version: str
     should_notify: bool
     xdk_version: str
+    rest_conversation_id: str
+    request_body: dict[str, Any]
 
 # ---------------------------------------------------------------------------
 # Params
@@ -843,6 +885,7 @@ class GroupInviteDisableParams:
 class GroupJoinRequestParams:
     conversation_id: str
     requesting_user_id: Optional[str]
+    token: Optional[str]
     sender_id: Optional[str]
     signing_key_version: Optional[str]
     def __init__(
@@ -850,6 +893,7 @@ class GroupJoinRequestParams:
         conversation_id: str,
         *,
         requesting_user_id: Optional[str] = None,
+        token: Optional[str] = None,
         sender_id: Optional[str] = None,
         signing_key_version: Optional[str] = None,
     ) -> None: ...
@@ -941,7 +985,14 @@ class MessageDeleteParams:
 class SetIdentityParams:
     user_id: str
     signing_key_version: str
-    def __init__(self, user_id: str, signing_key_version: str) -> None: ...
+    client_app_id: Optional[str]
+    def __init__(
+        self,
+        user_id: str,
+        signing_key_version: str,
+        *,
+        client_app_id: Optional[str] = None,
+    ) -> None: ...
 
 class ImportKeysParams:
     keys: bytes
@@ -1055,7 +1106,16 @@ class Chat:
 
     # Config
     def update_config(self, config_json: str) -> None: ...
-    def set_reject_unverified(self, reject: bool) -> None: ...
+    def set_reject_unverified(self, reject: bool) -> None:
+        """Enable (default) or disable rejection of unverified events.
+
+        When enabled, signed events whose signature cannot be verified are
+        rejected, and unencrypted messages are returned with ``verified: False``
+        when the conversation is not known to be encrypted or when they predate
+        when the conversation became encrypted. Messages sent unencrypted after
+        a conversation became encrypted are rejected by default; call
+        ``set_reject_unverified(False)`` to read them, which turns off signature
+        verification for all events."""
 
     # Session state
     def set_identity(self, params: SetIdentityParams) -> None: ...

@@ -436,14 +436,14 @@ class E2ELiveTest {
                 core.prepareGroupCreate(myKeys, groupId, List.of(myId), List.of(myId), "chat-xdk e2e");
         List<String> members = List.of(myId);
         try {
-            api.createConversation(groupCreateBody(groupId, members, myId, prep));
+            api.createConversation(ChatCore.prepToRequest(prep));
         } catch (Exception ex) {
             // Some deployments reject single-member groups; fall back to creating
             // with both participants (skipping the member-add below).
             prep = core.prepareGroupCreate(
                     bothKeys, groupId, List.of(myId, partnerId), List.of(myId), "chat-xdk e2e");
             members = List.of(myId, partnerId);
-            api.createConversation(groupCreateBody(groupId, members, myId, prep));
+            api.createConversation(ChatCore.prepToRequest(prep));
         }
         String kv = prep.conversationKeyVersion;
         byte[] key = prep.conversationKey;
@@ -462,31 +462,15 @@ class E2ELiveTest {
         if (!members.contains(partnerId)) {
             PreparedConversationChange mPrep = core.prepareGroupMembersChange(
                     bothKeys, groupId, List.of(partnerId), members, List.of(myId));
-            ObjectNode body = ChatCore.prepToRequest(mPrep);
-            body.putArray("user_ids").add(partnerId);
-            api.addGroupMembers(groupId, body);
+            api.addGroupMembers(groupId, ChatCore.prepToRequest(mPrep));
             System.out.println("group member add: " + partnerId
                     + " added (key rotated to " + mPrep.conversationKeyVersion + ")");
         }
 
         PreparedConversationChange rPrep =
                 core.prepareGroupMembersRemove(myKeys, groupId, List.of(partnerId));
-        api.removeGroupMembers(groupId, ChatCore.removalToRequest(List.of(partnerId), rPrep));
+        api.removeGroupMembers(groupId, ChatCore.removalToRequest(rPrep));
         System.out.println("group member remove: " + partnerId
                 + " removed (key rotated to " + rPrep.conversationKeyVersion + ")");
-    }
-
-    private static ObjectNode groupCreateBody(
-            String groupId,
-            List<String> members,
-            String adminId,
-            PreparedConversationChange prep) {
-        ObjectNode body = ChatCore.prepToRequest(prep);
-        body.put("conversation_id", groupId);
-        var groupMembers = body.putArray("group_members");
-        members.forEach(groupMembers::add);
-        body.putArray("group_admins").add(adminId);
-        body.put("group_name", prep.encryptedTitle);
-        return body;
     }
 }

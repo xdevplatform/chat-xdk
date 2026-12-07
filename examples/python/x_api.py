@@ -275,19 +275,12 @@ class XChatClient:
 
     # -- Sending ------------------------------------------------------------
 
-    SEND_FIELDS = (
-        "message_id",
-        "encoded_message_create_event",
-        "encoded_message_event_signature",
-        "xdk_version",
-    )
+    def send_message(self, conversation_id: str, body: dict[str, Any]) -> Any:
+        """POST an encrypted message's ``request_body`` produced by ``ChatCore``.
 
-    def send_message(self, conversation_id: str, body: dict[str, str]) -> Any:
-        """POST an encrypted message produced by ``ChatCore.encrypt_reply``.
-
-        Only the send fields go out; ``event_b64`` stays local. For a 1:1
-        conversation, ``conversation_id`` is the recipient's user ID; the
-        server constructs the canonical conversation ID.
+        For a 1:1 conversation, ``conversation_id`` is the REST id (``A-B``)
+        or the recipient's user ID.
         """
-        request = SendMessageRequest.model_validate({k: body[k] for k in self.SEND_FIELDS})
+        payload = body["request_body"] if "request_body" in body else body
+        request = SendMessageRequest.model_validate(payload)
         return self.client.chat.send_message(conversation_id.replace(":", "-"), request)

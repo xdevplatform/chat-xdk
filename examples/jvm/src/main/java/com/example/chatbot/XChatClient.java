@@ -319,16 +319,10 @@ public final class XChatClient {
     // -- Sending --------------------------------------------------------------
 
     /**
-     * POST an encrypted message produced by {@link ChatCore#encryptReply}.
-     * Only the send fields go out; {@code eventB64} stays local.
+     * POST an encrypted message's {@code requestBody} verbatim; {@code eventB64} stays local.
      */
     public void sendMessage(String conversationId, ChatCore.SendBody body) throws Exception {
-        var payload = mapper.createObjectNode();
-        payload.put("message_id", body.messageId());
-        payload.put("encoded_message_create_event", body.encodedMessageCreateEvent());
-        payload.put("encoded_message_event_signature", body.encodedMessageEventSignature());
-        payload.put("xdk_version", body.xdkVersion());
-        post("/2/chat/conversations/" + enc(conversationId.replace(":", "-")) + "/messages", payload);
+        post("/2/chat/conversations/" + enc(conversationId.replace(":", "-")) + "/messages", body.requestBody());
     }
 
     private static String enc(String s) {

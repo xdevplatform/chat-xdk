@@ -370,7 +370,7 @@ func groupsFlow(t *testing.T, api *XChatClient, core *ChatCore, myID, partnerID 
 		t.Fatalf("PrepareGroupCreate: %v", err)
 	}
 	members := []string{myID}
-	if _, err := api.CreateConversation(groupBody(groupID, members, myID, prep)); err != nil {
+	if _, err := api.CreateConversation(PrepToRequest(prep)); err != nil {
 		// Some deployments reject single-member groups; fall back to creating
 		// with both participants (skipping the member-add below).
 		prep, err = core.PrepareGroupCreate(nil, groupID, []string{myID, partnerID}, []string{myID}, "chat-xdk e2e")
@@ -378,7 +378,7 @@ func groupsFlow(t *testing.T, api *XChatClient, core *ChatCore, myID, partnerID 
 			t.Fatalf("PrepareGroupCreate (fallback): %v", err)
 		}
 		members = []string{myID, partnerID}
-		if _, err := api.CreateConversation(groupBody(groupID, members, myID, prep)); err != nil {
+		if _, err := api.CreateConversation(PrepToRequest(prep)); err != nil {
 			t.Fatalf("CreateConversation: %v", err)
 		}
 	}
@@ -416,9 +416,7 @@ func groupsFlow(t *testing.T, api *XChatClient, core *ChatCore, myID, partnerID 
 		if err != nil {
 			t.Fatalf("PrepareGroupMembersChange: %v", err)
 		}
-		mBody := PrepToRequest(mPrep)
-		mBody["user_ids"] = []string{partnerID}
-		if _, err := api.AddGroupMembers(groupID, mBody); err != nil {
+		if _, err := api.AddGroupMembers(groupID, PrepToRequest(mPrep)); err != nil {
 			t.Fatalf("AddGroupMembers: %v", err)
 		}
 		t.Logf("group member add: %s added (key rotated to %s)", partnerID, mPrep.ConversationKeyVersion)
@@ -428,22 +426,10 @@ func groupsFlow(t *testing.T, api *XChatClient, core *ChatCore, myID, partnerID 
 	if err != nil {
 		t.Fatalf("PrepareGroupMembersRemove: %v", err)
 	}
-	if _, err := api.RemoveGroupMembers(groupID, RemovalToRequest([]string{partnerID}, rPrep)); err != nil {
+	if _, err := api.RemoveGroupMembers(groupID, RemovalToRequest(rPrep)); err != nil {
 		t.Fatalf("RemoveGroupMembers: %v", err)
 	}
 	t.Logf("group member remove: %s removed (key rotated to %s)", partnerID, rPrep.ConversationKeyVersion)
-}
-
-// groupBody assembles the group-create request: roster fields, the
-// two-signature key change from PrepareGroupCreate, and the title it
-// encrypted.
-func groupBody(groupID string, members []string, adminID string, prep *chatxdk.PreparedConversationChange) map[string]any {
-	body := PrepToRequest(prep)
-	body["conversation_id"] = groupID
-	body["group_members"] = members
-	body["group_admins"] = []string{adminID}
-	body["group_name"] = prep.EncryptedTitle
-	return body
 }
 
 // awaitDecrypted polls the conversation until the event for messageID lands,

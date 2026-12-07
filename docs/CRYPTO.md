@@ -1111,6 +1111,49 @@ key map is empty. Its guardrails:
   as it is for keys the caller passes. The hook runs in the host language:
   the core calls no code but its own, and only asks which users' keys are
   missing and takes the records back.
+- **Connected apps (`connected_apps`).** A user's `PublicKeyRecord` from
+  `GET /2/users/{id}/public_keys` may carry `connected_apps` (third-party apps
+  authorized to act for that user), along with list-level
+  `connected_apps_version` and `connected_apps_binding_signature`. Each app
+  entry carries its owner's `public_key`, `signing_public_key`, and
+  `identity_public_key_signature`; the SDK verifies that per-app binding via
+  `verify_key_binding` before encrypting a conversation-key copy to the app
+  owner (in non-self 1:1 `ConversationKeyChangeEvent` Thrift field 6, returned
+  as `connected_app_conversation_keys` — skipped for groups, self-DMs, and
+  owners who are already participants, deduplicated by `owner_id` keeping the
+  highest `public_key_version`) or trusting the app owner's
+  `signing_public_key` when verifying a `ThirdPartyAppSignature` on decrypt.
+  Broken or invalid connected-app entries are skipped identically on both
+  passed-in and stored/hook paths and reported in `skipped_connected_apps`
+  instead of aborting the 1:1 key change.
+  Connected-app mode is enabled once via `set_identity` with `client_app_id`.
+  App-signed events are valid only in **non-self 1:1** conversations (groups,
+  self-DMs, and unencrypted messages are rejected). In connected-app mode, this
+  SDK signs 1:1 encrypted messages (`MessageCreateEvent`) and 1:1 read receipts
+  (`MarkConversationReadEvent`) and rejects other `prepare_*` actions so the
+  session never falls back to signing directly as the app owner. On each 1:1
+  send or read receipt, the SDK loads both participants' public keys and infers
+  the event's `sender_id` from the participant whose verified `connected_apps`
+  authorizes `client_app_id` for the session's `owner_id` (requiring an
+  explicit `sender_id` only if both participants authorize it, and rejecting
+  groups, self-DMs, non-participants, and the app owner). On both encrypted
+  messages (Thrift `MessageEventSignature` field 6) and prepared read receipts
+  (`PreparedAction`, JSON `action_signatures[].message_event_signature`), all
+  four outer signature fields (`signature`, `public_key_version`,
+  `signature_version`, `signing_public_key`) are omitted and
+  `third_party_app_signature` (`ThirdPartyAppSignature`) carries the app
+  owner's base64 ECDSA-P1363 `signature` over the canonical payload (with
+  `sender_id` set to the acted-for participant), `public_key_version`,
+  `signature_version` (`>= 1`), and optional `client_application_id` and
+  `owner_user_id` (without `signing_public_key`). A `ThirdPartyAppSignature`
+  only verifies when no outer direct `signature` is present and against a bound
+  connected app listed on the event's `sender_id` matching `owner_user_id`,
+  `public_key_version`, and (when present) `client_application_id`; an
+  embedded `signing_public_key` inside the event is never trusted, and an
+  unrelated `SigningKeyEntry` for the app owner does not authorize signing as
+  the sender. List-level `connected_apps_version` and
+  `connected_apps_binding_signature` are preserved on stored records without
+  client-side verification (validated by X).
 - A process with several signed-in users keeps one chat per user and may
   put one cache of fetched public-key records behind the hook of all of them
   ([API.md](API.md#many-users-many-conversations)). The records are public,
@@ -1119,6 +1162,27 @@ key map is empty. Its guardrails:
   each chat what a wrong answer from the X API would. Nothing else is
   shared: each chat keeps its own private keys, conversation keys, stored
   public keys and verified key versions.
+
+### Unencrypted Messages & Downgrade Protection
+
+Conversations may hold mixed history: unencrypted `MessageCreateEvent`s (`conversation_key_version` absent, unsigned) from before encryption was enabled, followed by `ConversationKeyChangeEvent`s and encrypted `MessageCreateEvent`s. Under the default `reject_unverified = true`, every signed event type keeps strict signature enforcement, while an unencrypted `MessageCreateEvent` is allowed (`verified: false`, `conversation_key_version: None`) only when the conversation is not known to be encrypted or when the message is strictly ordered before the conversation's encryption start point.
+
+#### Determining the encryption start point
+
+For each canonical conversation id (`A:B` for 1:1 conversations regardless of order or hyphenation; `g…` for groups), the SDK tracks an encryption start point (`EncryptionStart`) that only tightens (moves earlier) as older encrypted history is observed:
+
+1. **Observed encrypted events** — any `ConversationKeyChangeEvent` or encrypted `MessageCreateEvent` in the current `decrypt_events` batch (scanned across the whole batch before decrypting so results are independent of event order), plus verified key changes, verified encrypted messages, and `add_conversation_keys` / `recover_send` records previously seen on the `Chat` instance:
+   - **Primary signal (`sequence_id`)**: When an observed encrypted event carries a numeric `sequence_id` (64-bit Snowflake in production, monotonic integer in tests), the SDK records the minimum `sequence_id` (`earliest_event_seq`). An unencrypted message passes only if it carries a numeric `sequence_id < earliest_event_seq`. Missing or non-numeric `sequence_id` fails closed.
+   - **Secondary signal (`created_at_msec`)**: If an observed encrypted event lacks a numeric `sequence_id` but carries a numeric `created_at_msec`, the SDK records the minimum `created_at_msec` (`earliest_ts_only_event_ts`). An unencrypted message passes only if it carries a numeric `created_at_msec < earliest_ts_only_event_ts`.
+   - If an observed encrypted event carries neither `sequence_id` nor `created_at_msec`, it falls back to the key-only rule below (using its `conversation_key_version`, or failing closed if none).
+2. **Key-only sources** — conversation keys with no accompanying observed event for that key version (caller-supplied `conversation_keys` in `decrypt_event`, cached prepared keys from `prepare_*`, or a high-water entry without an event):
+   - X Chat clients mint `conversation_key_version` from `now_millis()` (13-digit Unix epoch milliseconds, `1_000_000_000_000..=9_999_999_999_999`). When a key-only version is in this range, the SDK records the earliest such version (`earliest_key_only_ts`) and allows an unencrypted message only if its `created_at_msec < earliest_key_only_ts`.
+   - Any key-only version outside that range (non-numeric, small sequential/synthetic versions such as `"1"` or `"1001"`, or Snowflake-sized numbers) has no reliable creation timestamp, so the SDK fails closed and rejects unencrypted messages for that conversation.
+   - A key version already anchored by an observed encrypted event is not treated as a key-only source when re-supplied to `decrypt_event`, so observed `sequence_id` ordering takes precedence and is immune to client clock skew on `conversation_key_version`.
+3. **Missing `conversation_id`**: An unencrypted message carrying no `conversation_id` cannot be checked against per-conversation encryption state and is rejected under `reject_unverified = true`.
+4. **Post-encryption unencrypted messages**: Any unencrypted message at or after the start point — including one sent legitimately if a conversation was downgraded to unencrypted after encryption began — is rejected under the default policy with a `Verification` error. Disabling `set_reject_unverified(false)` bypasses these checks (and all other signature checks).
+
+**Security note**: Both `sequence_id` and `created_at_msec` are unsigned backend metadata, so this ordering boundary defends against honest-relay downgrade scenarios and accidental unencrypted fallback after encryption starts, rather than a malicious server forging old `sequence_id`/`created_at_msec` values on injected plaintext (the same boundary model as `ckce_verified_floor`). Callers displaying unencrypted messages should always surface `verified: false` / unencrypted status clearly.
 
 ### Known Limitations
 

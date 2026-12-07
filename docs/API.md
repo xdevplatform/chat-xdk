@@ -152,12 +152,20 @@ user id. After registering the keys from `generate_keypairs`, call
 `set_identity` stores the **session identity**.
 Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
-from it. An explicit per-call value always overrides, and an omitted value and
-its explicit equivalent produce byte-identical signed output for the same
-logical inputs. Calling a signing method with neither a per-call value nor a
-session identity is an error. After `set_identity`, the bindings read the
-feature switches again for the sender's bucket, the last four digits of the
-user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
+from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
+`ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
+the entire `Chat` session: on 1:1 sends and read receipts, the SDK infers which
+participant authorized that app and signs on their behalf, and rejects actions
+not supported in connected-app mode (message deletes, key-change prepares, and
+group/settings actions). Because connected-app mode applies to the whole
+session, an app owner that also sends its own direct DMs or runs group actions
+should use a separate `Chat` instance without `client_app_id` (see
+[Connected apps](#connected-apps)). On both paths, sending or marking read in a
+1:1 conversation checks that the resolved event sender is one of the two
+participants in the conversation ID. Calling a signing method with neither a
+per-call value nor a session identity is an error. After `set_identity`, the
+bindings read the feature switches again for the sender's bucket, the last four
+digits of the user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
 
 `decrypt_events`
 reports the version to encrypt with per conversation, in `latest_versions`:
@@ -468,10 +476,14 @@ events. Group ids (`g…`) and non-numeric ids pass through unchanged.
 // JS
 interface PreparedConversationChange {
   conversationId: string;           // derived (one-to-one) or the id you passed
-  conversationKey: Uint8Array;      // raw 32-byte key — store locally
-  conversationKeyVersion: string;   // timestamp-based version
-  conversationParticipantKeys: ConversationParticipantKey[];  // ready to POST
-  actionSignatures: ActionSignature[];                      // ready to POST
+  conversationKey: Uint8Array;      // secret key bytes — excluded from JSON.stringify and requestBody
+  conversationKeyVersion: string;   // version string
+  conversationParticipantKeys: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];  // non-self 1:1s only
+  actionSignatures: ActionSignature[];
+  restConversationId: string;       // dash-form ID for the X API URL path (A-B or g...)
+  requestBody: Record<string, unknown>; // ready-to-POST snake_case JSON body (includes connected_app_conversation_keys when present, never conversation_key)
+  skippedConnectedApps?: SkippedConnectedApp[]; // any invalid connected-app entries skipped
 }
 ```
 
@@ -479,35 +491,32 @@ interface PreparedConversationChange {
 # Python
 {
     "conversation_id": "17380288:1491585161162473473",
-    "conversation_key": b"...",              # raw 32 bytes
-    "conversation_key_version": "171000...", # timestamp string
+    "conversation_key": b"...",
+    "conversation_key_version": "171000...",
     "conversation_participant_keys": [ {"user_id": "111", "encrypted_conversation_key": "...", "public_key_version": "1"} ],
+    "connected_app_conversation_keys": [ {"user_id": "900", "encrypted_conversation_key": "...", "public_key_version": "7"} ],  # present in non-self 1:1s when a participant has connected apps
     "action_signatures": [ {"message_id": "...", "message_event_signature": {"signature": "...", ...}, ...} ],
+    "rest_conversation_id": "17380288-1491585161162473473",
+    "request_body": { "conversation_key_version": "...", "conversation_participant_keys": [...], "action_signatures": [...] },
+    # optional: "skipped_connected_apps": [ {"client_app_id": "app-1", "reason": "..."} ]
 }
 ```
 
 **Example — one-to-one creation / key rotation:**
 
 ```typescript
-// 1. App fetches public keys (self + recipient) from X API
-//    (GET /2/users/{id}/public_keys for each user)
-const publicKeys: PublicKeyInput[] = await fetchPublicKeys([myId, recipientId]);
-
-// 2. SDK generates, encrypts, and signs the change (id derived for a 1:1;
-//    the sender identity resolves from setIdentity — set senderId /
-//    signingKeyVersion on the params to override)
-const result = chat.prepareConversationKeyChange({ publicKeys });
-
-// 3. App POSTs to X API (request bodies take snake_case keys; URL paths take
-//    the conversation id in its hyphen form)
-await api.post(`/2/chat/conversations/${result.conversationId.replaceAll(":", "-")}/keys`, {
-  conversation_key_version: result.conversationKeyVersion,
-  conversation_participant_keys: result.conversationParticipantKeys,
-  action_signatures: result.actionSignatures,
+// 1. Prepare the key change (with a resolvePublicKeys hook set, publicKeys is fetched for you)
+const result = await chat.prepareConversationKeyChangeAsync({
+  conversationId: `${myId}:${recipientId}`,
 });
 
-// 4. App stores the conversation key locally
-cache.set(result.conversationId, result.conversationKey, result.conversationKeyVersion);
+// 2. Log any skipped broken connected-app entries (never blocks the 1:1)
+if (result.skippedConnectedApps?.length) {
+  console.warn("Skipped invalid connected apps:", result.skippedConnectedApps);
+}
+
+// 3. POST requestBody directly using restConversationId in the URL
+await api.post(`/2/chat/conversations/${result.restConversationId}/keys`, result.requestBody);
 ```
 
 For a group key rotation, set `conversationId` to the existing group's id,
@@ -902,7 +911,9 @@ GroupChangeEvent.GroupInviteDisable,{message_id},{sender_id},{conversation_id},{
 #### prepare_group_join_request
 
 Sign a request to join a group. `requesting_user_id` defaults to the sender.
-An invite token the request also carries is not part of the signature.
+Pass optional `token` (`Token` in Go and .NET) to include the invite token in
+`request_body` so the body can be posted directly as is; the invite token is
+not part of the signature.
 Returns one `PreparedAction` signature, over:
 
 ```text
@@ -1668,7 +1679,9 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     uses supplied `public_keys`) for all participants, prepares and caches a
     rotated conversation key change, and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
-    `key_change` to publish before retrying.
+    `key_change` to publish before retrying. Not supported in connected-app
+    mode: fails up front with `InvalidInput` without fetching keys or mutating
+    cache state.
 
 ```typescript
 const chat = await createChat({
@@ -1976,6 +1989,38 @@ if (eventJson.GetProperty("type").GetString() == "Message")
 
 #### Shared types
 
+**ConnectedApp** — one entry of a user's `connected_apps` array returned by
+`GET /2/users/{id}/public_keys`. Pass the X API response to the SDK as usual
+(`resolvePublicKeys`, `addPublicKeys`, `SigningKeyEntry`, or `PublicKeyInput`;
+JS accepts `ConnectedAppSnake | ConnectedAppCamel`). The SDK preserves each
+user's connected apps and verifies their keys and signatures for you.
+
+When you prepare a **non-self 1:1** key change
+(`prepare_conversation_key_change`), the SDK includes any eligible connected
+apps in `PreparedConversationChange.request_body` (and also exposes them on
+`connected_app_conversation_keys`). Any broken or invalid connected-app entry
+is skipped consistently on every path (passed-in, stored, or fetched via a
+hook) and reported in `skipped_connected_apps` (`{ clientAppId, reason }`)
+rather than failing the 1:1 key change. Group conversations
+(`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, and group `prepare_conversation_key_change`)
+and self-DMs (`user:user`) never include connected apps. When a
+`PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
+SDK uses any connected apps already stored for that user; passing an explicit
+empty list (`[]`) opts out. On decrypt, messages and read receipts sent by a
+connected app are verified automatically. See [Connected apps](#connected-apps)
+for an end-to-end walkthrough, and [`docs/CRYPTO.md`](CRYPTO.md) for wire
+details:
+```typescript
+// JS — one interface per casing so raw API responses pass straight in
+type ConnectedApp = ConnectedAppSnake | ConnectedAppCamel;
+
+interface SkippedConnectedApp {
+  clientAppId: string;
+  reason: string;
+}
+```
+
 **SigningKeyEntry** — used by both methods. Every field maps directly to one
 entry of the X API public keys response, so you can pass the API data through
 unchanged:
@@ -1987,6 +2032,9 @@ interface SigningKeyEntry {
   publicKey: string;                  // base64 signing public key ("signing_public_key")
   identityPublicKey: string;          // base64 identity public key ("public_key")
   identityPublicKeySignature: string; // base64 raw r||s binding signature ("identity_public_key_signature")
+  connectedApps?: ConnectedApp[] | null;         // optional; API spelling `connected_apps` also accepted
+  connectedAppsVersion?: string | null;          // optional; API spelling `connected_apps_version` also accepted
+  connectedAppsBindingSignature?: string | null; // optional; API spelling `connected_apps_binding_signature` also accepted
 }
 ```
 ```python
@@ -1997,19 +2045,23 @@ interface SigningKeyEntry {
   "public_key": "BASE64...",                    # signing public key
   "identity_public_key": "BASE64...",
   "identity_public_key_signature": "BASE64...",
+  # optional: "connected_apps": [...], "connected_apps_version": "...",
+  #           "connected_apps_binding_signature": "..."
 }
 ```
 
 The SDK verifies each entry's identity binding (`identityPublicKeySignature`)
-before trusting it for signature verification, so all fields are required.
-In Rust, `SigningKeyEntry::new` takes them in the order above.
+before trusting it for signature verification, so all five core fields are
+required. In Rust, `SigningKeyEntry::new` takes them in the order above, with
+`.with_connected_apps(...)` for connected apps.
 
 **PublicKeyRecord** — one element of the `data` array that
 `GET /2/users/{id}/public_keys` returns. `add_public_keys` takes each user's
 records by user id, and a public-keys hook returns them the same way, so the
-API's response passes through unchanged. The SDK reads four fields, under
-the API's snake_case names or their camelCase forms, takes the version as a
-string or a number, and ignores every other field:
+API's response passes through unchanged. The SDK reads the key fields and
+optional `connected_apps` metadata under the API's snake_case names or their
+camelCase forms, takes versions/ids as strings or numbers, and ignores every
+other field:
 ```typescript
 // JS
 interface PublicKeyRecord {
@@ -2017,6 +2069,9 @@ interface PublicKeyRecord {
   public_key?: string | null;                     // base64 identity public key
   signing_public_key?: string | null;             // base64 signing public key
   identity_public_key_signature?: string | null;  // base64 binding signature
+  connected_apps?: ConnectedApp[] | null;         // connected third-party apps
+  connected_apps_version?: string | number | null;
+  connected_apps_binding_signature?: string | null;
   [field: string]: any;                           // camelCase forms and other fields
 }
 type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
@@ -2025,13 +2080,14 @@ type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<Publi
 ```python
 # Python: records by user id
 {"123": [{"public_key_version": "1", "public_key": "BASE64...",
-          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64..."}]}
+          "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64...",
+          "connected_apps": [...]}]}
 ```
-Rust, Go, .NET and the JVM have a `PublicKeyRecord` type with those four
-fields (`PublicKeyRecord::new` in Rust takes them in the order above); in
-Go, .NET and on the JVM it unmarshals from the API's JSON. One record
-becomes one stored signing-key entry: the SDK checks its identity binding
-before it verifies with it or encrypts to it.
+Rust, Go, .NET, JVM, and Ruby have a `PublicKeyRecord` type with these fields
+(`PublicKeyRecord::new` in Rust takes the four core fields in the order above,
+with `.with_connected_apps(...)`); in Go, .NET, and on the JVM it unmarshals
+from the API's JSON. One record becomes one stored entry (with its `connected_apps` preserved): the
+SDK verifies each user's and connected app's keys for you.
 
 **MissingSigningKey** — an entry of a batch result's `missing_signing_keys`:
 the `user_id` of an event's sender and the `public_key_version` its
@@ -2047,7 +2103,21 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 { "1": b"\x01\x02...", "2": b"\x03\x04..." }
 ```
 
-**Unencrypted events**: Events without a `conversationKeyVersion` carry no verifiable signature, so under the default reject-unverified policy they are **rejected** (`decryptEvent` throws; `decryptEvents` records them in `errors`). After `setRejectUnverified(false)` they are returned with `conversationKeyVersion: null` and `verified: false`.
+#### Verification policy
+
+`setRejectUnverified(true)` (the default) rejects every signed event whose signature cannot be verified — including encrypted messages, key changes, read receipts, marked-unread markers, deletes, group changes, and settings changes.
+
+| Event | Default (`setRejectUnverified(true)`) | Permissive (`setRejectUnverified(false)`) |
+|---|---|---|
+| Encrypted message (`conversationKeyVersion` set) | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| KeyChange, ReadReceipt, MarkedUnread, MessageDeleted, ConversationDeleted, GroupChange, SettingsChange | Verified → `verified: true`; missing/unverifiable/invalid signature → **rejected** | Always returned (`verified: true` only when signature verifies) |
+| Unencrypted message (`conversationKeyVersion` absent) — unencrypted conversation or before encryption started | Returned with `conversationKeyVersion: null`, `verified: false` | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Unencrypted message (`conversationKeyVersion` absent) — at or after encryption started | **Rejected** (`verification` error, downgrade protection) | Returned with `conversationKeyVersion: null`, `verified: false` |
+| Typing, Failure, MemberDeleted | Always returned (unsigned by protocol) | Always returned |
+
+"Rejected" means `decryptEvent` throws/returns a `verification` error and `decryptEvents` records the event in `errors`.
+
+**Unencrypted messages and mixed history**: An unencrypted message (no `conversationKeyVersion`) is readable by default with `conversationKeyVersion: null` and `verified: false` when the conversation is not known to be encrypted, or when the message predates when the conversation became encrypted (so older unencrypted history in a conversation that later became encrypted stays readable, including when mixed into the same `decryptEvents` batch in any order). Messages sent unencrypted after a conversation became encrypted are rejected by default; call `setRejectUnverified(false)` to read them, which turns off signature verification for all events. Unencrypted messages carry no sender authentication; check `verified` (and `conversationKeyVersion`) before treating a message as authenticated. See [CRYPTO.md — Unencrypted Messages & Downgrade Protection](CRYPTO.md#unencrypted-messages--downgrade-protection) for the ordering rules.
 
 ### Message Encryption
 
@@ -2060,19 +2130,19 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 | 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
 | 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
 | 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params: MessageDeleteParams) → PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
-| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params: MarkConversationReadParams) → PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
+| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params)` / `prepareMarkConversationReadAsync(params)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` / `PrepareMarkConversationReadAsync(…)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
 
 Required fields of `EncryptMessageParams` (all bindings, names per language
 idiom): `conversation_id` and `text`. Everything else is an optional override:
 
 - `sender_id` / `signing_key_version` — resolve from the session identity
-  (`set_identity`) when omitted.
+  (`set_identity`) when omitted, or inferred automatically in connected-app
+  mode (pass `sender_id` in connected-app mode only when both participants of a
+  1:1 authorize the same app). On both paths, `sender_id` must be one of the
+  two participants of any 1:1 conversation ID.
 - `conversation_key` / `conversation_key_version` — resolve from the opt-in
   key cache (`set_cache_keys`) when omitted. The pair travels together: set
-  both or neither. When set, `conversation_key` is the **raw 32-byte key**
-  (`Uint8Array` in JS, `bytes` in Python, `[]byte` in Go, `byte[]` in
-  JVM/.NET) from `prepare_conversation_key_change()` /
-  `decrypt_conversation_key()`.
+  both or neither.
 - `entities`, `attachments`, `quick_reply`, `ctas`, `should_notify` (defaults to true), `ttl_msec`.
 
 An omitted value and its explicit equivalent produce byte-identical signed
@@ -2372,7 +2442,38 @@ a `PreparedAction` shaped as for deletes, whose entry's
 signature covers the read point and its time, so a recipient's
 `decrypt_event` returns a signed receipt as a `ReadReceipt` event with
 `verified` set, `seen_until_sequence_id`, and `seen_at_msec`. The identity overrides
-and the canonical one-to-one id work as for deletes.
+and the canonical one-to-one id work as for deletes. Post `readAction.requestBody`
+directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`.
+
+**Sending as a connected app** — pass `clientAppId` (`client_app_id` in
+Rust/Python/Ruby, `ClientAppID` in Go, `ClientAppId` in .NET) once in
+`setIdentity`. On every 1:1 send or read receipt, the SDK automatically infers
+which participant authorized your app and signs on their behalf — no per-call
+connected-app argument is needed. See [Connected apps](#connected-apps) for the
+full end-to-end walkthrough.
+
+```typescript
+// JS: configure once, then send without repeating connected-app details
+appChat.setIdentity({ userId: appOwnerId, signingKeyVersion, clientAppId });
+
+const payload = await appChat.encryptMessageAsync({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  text: "Your order has shipped!",
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${payload.restConversationId}/messages`,
+  payload.requestBody,
+);
+
+const readAction = await appChat.prepareMarkConversationReadAsync({
+  conversationId: `${customerUserId}:${businessUserId}`,
+  seenUntilSequenceId: lastSequenceId,
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
+```
 
 **Action signatures.** Every prepare method returns its signed actions in
 the shape a request's `action_signatures` carries them, so they serialize
@@ -2530,6 +2631,197 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
     Text = "look at this",
 });
 ```
+
+### Connected apps
+
+A connected app lets a business manage its 1:1 X Chat conversations (such as
+customer support) through a third-party platform without sharing the business's
+private keys. Once the business authorizes the app via OAuth with DM access, X
+automatically includes the app in `GET /2/users/{id}/public_keys`. Pass that
+response straight to the SDK as usual — the SDK verifies the app's keys and
+signatures for you.
+
+Only **non-self 1:1** encrypted conversations support connected apps; group
+conversations, self-DMs, and unencrypted messages never do. In connected-app
+mode, this SDK supports signing 1:1 encrypted messages (messages, replies,
+forwards, reactions, and edits) and 1:1 read receipts, and rejects other
+`prepare_*` actions so a connected-app session never falls back to signing as
+the app owner.
+
+#### 1. Set up the connected app's session once
+
+Use a dedicated `Chat` session with the **app owner's** own keys and pass
+`clientAppId` to `setIdentity` to turn on connected-app mode (no business
+private keys are ever loaded or shared). Connected-app mode applies to the
+whole `Chat` session, so if the app owner also sends its own direct DMs or
+runs group/key-change actions, use a separate `Chat` instance without
+`clientAppId`:
+
+```typescript
+import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
+
+async function fetchPublicKeys(userIds: string[]): Promise<PublicKeyRecords> {
+  const records: PublicKeyRecords = {};
+  for (const userId of userIds) {
+    const res = await xApi.get(`/2/users/${userId}/public_keys`);
+    if (res.data?.length) records[userId] = res.data;
+  }
+  return records;
+}
+
+const appChat = await createChat({ resolvePublicKeys: fetchPublicKeys });
+appChat.importKeys({ keys: appOwnerKeyBytes, signingKeyVersion: appOwnerKeyVersion });
+appChat.setIdentity({
+  userId: appOwnerId,
+  signingKeyVersion: appOwnerKeyVersion,
+  clientAppId,
+});
+```
+
+**Choosing how to supply public keys:**
+- **`resolvePublicKeys` hook (recommended for servers)** — fetches each
+  participant's public keys on demand and caches them across conversations.
+  Pairs with the `*Async` calls in JS and .NET (and runs automatically on all
+  calls in Rust, Python, Go, JVM, and Ruby).
+- **`addPublicKeys` up front** — preload the participants' records yourself
+  when you already fetched them (e.g. from your own cache) or want synchronous
+  calls (`encryptMessage`, `prepareMarkConversationRead`) to never do I/O.
+
+#### 2. Starting or rotating a 1:1 conversation (any client)
+
+When a customer or the business starts a 1:1 conversation (or rotates its key)
+with `prepareConversationKeyChangeAsync`, post `prep.requestBody` straight to
+`POST /2/chat/conversations/${prep.restConversationId}/keys`. `requestBody` is
+already in the X API's `snake_case` shape, automatically includes connected-app
+entries when any participant has them, and never contains the secret
+conversation key:
+
+```typescript
+const prep = await customerChat.prepareConversationKeyChangeAsync({
+  conversationId: `${customerId}:${businessId}`,
+});
+
+// Broken connected-app entries never block a 1:1 — log or alert if any were skipped.
+if (prep.skippedConnectedApps?.length) {
+  console.warn("Skipped invalid connected apps:", prep.skippedConnectedApps);
+}
+
+await xApi.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
+```
+
+**`requestBody` vs individual fields:**
+- **Prefer `requestBody` + `restConversationId`** when calling the X API
+  directly — you cannot forget `connected_app_conversation_keys`, accidentally
+  include the secret `conversationKey`, or mismatch `snake_case` field names.
+- **Individual fields** (`conversationKeyVersion`,
+  `conversationParticipantKeys`, `connectedAppConversationKeys`,
+  `actionSignatures`) remain available if your HTTP client (such as a typed
+  wrapper) takes camelCase arguments.
+- **Handling `skippedConnectedApps`:** if a participant's public-keys record
+  contains a broken connected-app entry, the SDK skips only that entry so the
+  1:1 conversation still works, and lists `{ clientAppId, reason }` in
+  `prep.skippedConnectedApps` so you can log or alert on it.
+
+(Group prepares and self-DMs omit connected apps automatically.)
+
+#### 3. Read the business's 1:1 messages in the connected app
+
+Call `GET /2/chat/conversations/{id}/events` with the business's OAuth token
+and pass the returned events (including `meta.conversation_key_events`) straight
+into `decryptEventsAsync` on `appChat`. The connected app decrypts the
+conversation with its own identity — no special parameters are needed:
+
+```typescript
+const page = await xApiAsBusiness.get(
+  `/2/chat/conversations/${customerId}-${businessId}/events`,
+);
+const events = [
+  ...(page.meta?.conversation_key_events ?? []),
+  ...(page.data ?? []).map((e) => e.encoded_event),
+];
+
+const { events: decrypted } = await appChat.decryptEventsAsync({ events });
+for (const ev of decrypted) {
+  if (ev.type === "message") {
+    console.log(ev.senderId, ev.content?.text);
+  }
+}
+```
+
+#### 4. Send a message or read receipt as the business
+
+Because `clientAppId` was set in `setIdentity`, just call `encryptMessageAsync`
+(or `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`,
+`encryptRemoveReactionAsync`, `encryptEditAsync`) or
+`prepareMarkConversationReadAsync` with the 1:1 conversation ID. The SDK checks
+both participants' public keys, infers which participant authorized your app,
+and signs on their behalf. Post `requestBody` directly with the business's
+OAuth token:
+
+```typescript
+const conversationId = `${customerId}:${businessId}`;
+
+// Reply to the customer — the SDK infers businessId automatically
+const payload = await appChat.encryptMessageAsync({
+  conversationId,
+  text: "Your order has shipped!",
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${payload.restConversationId}/messages`,
+  payload.requestBody,
+);
+
+// Mark the conversation read on behalf of the business
+const readAction = await appChat.prepareMarkConversationReadAsync({
+  conversationId,
+  seenUntilSequenceId: lastSequenceId,
+});
+await xApiAsBusiness.post(
+  `/2/chat/conversations/${readAction.restConversationId}/read`,
+  readAction.requestBody,
+);
+```
+
+**Sync vs async in connected-app mode:**
+- **Async (`encrypt*Async`, `prepareMarkConversationReadAsync` in JS and .NET):**
+  automatically calls your `resolvePublicKeys` hook if either participant's
+  public keys aren't loaded yet.
+- **Sync (`encrypt*`, `prepareMarkConversationRead` in JS and .NET):** uses only
+  public keys already stored via `addPublicKeys` (or earlier `decryptEvents*`
+  calls) and throws a clear error if either participant's keys are missing. In
+  Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
+  `resolve_public_keys` hook directly when one is set.
+
+**When to pass `senderId`:**
+- Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
+  whose `connected_apps` lists your `clientAppId`.
+- Pass `senderId: businessId` only if **both** participants in a 1:1 happen to
+  authorize the same connected app (otherwise the SDK throws and asks you to
+  choose). Any explicit `senderId` must still be a participant of the 1:1,
+  must authorize your `clientAppId`, and cannot be the app owner. In
+  connected-app mode, the SDK never falls back to sending as the app owner,
+  rejects groups and self-DMs, and rejects unsupported actions
+  (`prepareMessageDelete`, conversation key-change prepares,
+  `recoverSend` with `recipientKeyChanged`, and all
+  group/settings prepares). Use a separate `Chat` instance without
+  `clientAppId` for the app owner's own DMs and actions.
+
+#### 5. Recipients decrypt and verify with no extra code
+
+On the customer's (or business's) side, call `decryptEventsAsync` or
+`decryptEvent` as usual. As long as the SDK has the business's public-keys
+record (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK
+verifies the connected app's signature automatically:
+
+```typescript
+const event = customerChat.decryptEvent({ eventB64 });
+// event.type === "message"
+// event.verified === true
+// event.senderId === businessId
+// event.content?.text === "Your order has shipped!"
+```
+
+For protocol and wire details, see [`docs/CRYPTO.md`](CRYPTO.md).
 
 ### Files (Media)
 
@@ -3581,7 +3873,7 @@ absent-on-a-preview) as an untrusted preview — render the claim only from the
 validated original. The validation contract is specified in
 [CRYPTO.md — Reply preview validation](CRYPTO.md#reply-preview-validation).
 
-**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption. Because there is no signature to verify, the default reject-unverified policy **rejects** these messages (`decryptEvent` throws; `decryptEvents` records them in `errors`); they are returned only after `setRejectUnverified(false)`, with `verified: false`. When returned, the `content` is parsed identically to encrypted messages.
+**Unencrypted messages**: When `conversationKeyVersion` is `null`, the message was delivered without encryption and carries no sender signature. Under the default reject-unverified policy, it is returned with `verified: false` when the conversation is not known to be encrypted or when it predates when the conversation became encrypted. Messages sent unencrypted after a conversation became encrypted are rejected by default; call `setRejectUnverified(false)` to read them, which turns off signature verification for all events (see [Verification policy](#verification-policy)). When returned, the `content` is parsed identically to encrypted messages.
 
 ### MessageContent
 
@@ -3625,12 +3917,13 @@ named fields: give a `match` a wildcard arm and end a variant's pattern in
 
 ### SendPayload
 
-Returned by `encrypt_message()` and all `encrypt_*()` methods. The fields the
-send request takes carry its names: send `message_id`,
-`encoded_message_create_event`, `encoded_message_event_signature` and
-`xdk_version` as they are (JS returns them camelCased, as `messageId`,
-`encodedMessageCreateEvent`, `encodedMessageEventSignature` and
-`xdkVersion`).
+Returned by `encrypt_message()` and all `encrypt_*()` methods. Prefer posting
+`request_body` directly to
+`POST /2/chat/conversations/{rest_conversation_id}/messages` (`requestBody` and
+`restConversationId` in JS/Java, `RequestBody` and `RestConversationID` in Go,
+`RequestBody` and `RestConversationId` in .NET). The individual fields
+(`message_id`, `encoded_message_create_event`,
+`encoded_message_event_signature`, `xdk_version`) remain available as well.
 
 The SDK generates the `message_id` (a UUID) and embeds it in the signed
 event: derived from its files for a v1 message with files (see
@@ -3983,6 +4276,7 @@ interface KeyChangeEvent {
   conversationKeyVersion: string;
   verified: boolean;
   conversationParticipantKeys: ConversationParticipantKey[];
+  connectedAppConversationKeys?: ConversationParticipantKey[];
 }
 
 // The same type a prepared change carries in conversationParticipantKeys.

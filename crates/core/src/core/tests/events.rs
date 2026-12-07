@@ -37,19 +37,21 @@ fn decrypt_event_unencrypted_mce_with_none_key_returns_message() {
 }
 
 #[test]
-fn decrypt_event_unencrypted_mce_with_key_still_works() {
-    // Even if the caller passes a conversation key, the SDK should
-    // recognise the MCE is unencrypted and skip decryption.
+fn decrypt_event_unencrypted_mce_with_key_still_works_when_permissive() {
+    // When reject_unverified is disabled, even if the caller passes a
+    // conversation key, the SDK recognises the MCE is unencrypted and skips
+    // decryption.
     let core = ChatCore::new();
     core.generate_keypairs().unwrap();
     core.set_reject_unverified(false);
 
+    let ckey = core.generate_conversation_key().unwrap();
+    let conv_keys = HashMap::from([("1".to_string(), ckey)]);
     let content = build_plaintext_content("Plaintext with key present");
     let event_b64 = build_test_message_event(&content, None);
 
-    // Unencrypted MCE — key map is unused, any map works
     let event = core
-        .decrypt_event_with(&event_b64, &Default::default(), &[])
+        .decrypt_event_with(&event_b64, &conv_keys, &[])
         .unwrap();
 
     match event {
@@ -63,19 +65,37 @@ fn decrypt_event_unencrypted_mce_with_key_still_works() {
 }
 
 #[test]
-fn decrypt_event_unencrypted_mce_reject_unverified_errors() {
-    // Unencrypted MCEs carry no signature, so under reject_unverified
-    // (the default) they are unverifiable and must be rejected.
+fn decrypt_event_unencrypted_mce_default_policy_allows_unknown_and_rejects_known_encrypted() {
+    // Under default reject_unverified = true, an unencrypted MCE is returned
+    // with verified = false when the conversation is not known to be encrypted.
     let core = ChatCore::new();
     core.generate_keypairs().unwrap();
 
-    let content = build_plaintext_content("No sig");
+    let content = build_plaintext_content("Plaintext by default");
     let event_b64 = build_test_message_event(&content, None);
 
-    let result = core.decrypt_event_with(&event_b64, &Default::default(), &[]);
+    match core
+        .decrypt_event_with(&event_b64, &Default::default(), &[])
+        .unwrap()
+    {
+        Event::Message(msg) => {
+            assert_eq!(msg.text(), Some("Plaintext by default"));
+            assert!(msg.conversation_key_version.is_none());
+            assert!(!msg.verified);
+        }
+        other => panic!("Expected Event::Message, got {:?}", other),
+    }
+
+    // Supplying a conversation key for the call rejects the unencrypted MCE.
+    let ckey = core.generate_conversation_key().unwrap();
+    let conv_keys = HashMap::from([("1".to_string(), ckey)]);
+    let err = core
+        .decrypt_event_with(&event_b64, &conv_keys, &[])
+        .expect_err("unencrypted message must be rejected when conversation keys are supplied");
+    assert_eq!(err.kind(), crate::error::ErrorKind::Verification);
     assert!(
-        result.is_err(),
-        "unencrypted message must be rejected under reject_unverified"
+        err.to_string().contains("known to be encrypted"),
+        "unexpected error: {err}"
     );
 }
 
