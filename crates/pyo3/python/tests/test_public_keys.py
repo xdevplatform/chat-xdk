@@ -582,9 +582,32 @@ class TestPreparePublicKeys(_PublicKeysTest):
             lambda: app_owner.chat.prepare_conversation_archive(
                 chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
             ),
+            lambda: app_owner.chat.recover_send(
+                chat_xdk.RecoverSendParams(
+                    rotated["conversation_id"],
+                    chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
+                )
+            ),
         ]:
             with self.assertRaises(chat_xdk.InvalidInputError):
                 unsupported()
+
+        # recover_send(RECIPIENT_KEY_CHANGED) rejects up front with no hook calls or cache mutation.
+        isolated = _Party("9009")
+        isolated.chat.set_identity(
+            chat_xdk.SetIdentityParams(isolated.user_id, KEY_VERSION, client_app_id="app-1")
+        )
+        pk_hook_calls: list[list[str]] = []
+        isolated.chat.set_resolve_public_keys(lambda ids: (pk_hook_calls.append(list(ids)), {})[1])
+        isolated.chat.set_cache_keys(False)
+        with self.assertRaises(chat_xdk.InvalidInputError):
+            isolated.chat.recover_send(
+                chat_xdk.RecoverSendParams(
+                    rotated["conversation_id"],
+                    chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
+                )
+            )
+        self.assertEqual(pk_hook_calls, [])
 
         join_req = admin.chat.prepare_group_join_request(
             chat_xdk.GroupJoinRequestParams(GROUP, token="AbCdEf1234")

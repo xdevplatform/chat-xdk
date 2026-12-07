@@ -10,7 +10,7 @@ use crate::params::{
     GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
     GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
     GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams,
-    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, RecoverSendParams, ScreenCaptureParams,
 };
 use std::sync::{Arc, Mutex};
 
@@ -2295,4 +2295,175 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
         .unwrap();
     assert_eq!(sc.request_body["blocking"], true);
     assert!(sc.request_body["blocking_action_signatures"].is_array());
+}
+
+#[test]
+fn connected_app_recover_send_recipient_key_changed_rejects_up_front_without_side_effects() {
+    let business = with_identity("5001");
+    let customer = with_identity("5002");
+    let app_owner = Party::new("9001");
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    // Register both hooks, then explicitly disable the key cache so we can
+    // prove recover_send does not flip set_cache_keys(true) or invoke hooks.
+    let pk_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let pk_calls_hook = Arc::clone(&pk_calls);
+    let bus_rec = record(&business);
+    let cust_rec = record(&customer);
+    app_owner
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            pk_calls_hook.lock().unwrap().push(ids.to_vec());
+            HashMap::from([
+                ("5001".to_string(), vec![bus_rec.clone()]),
+                ("5002".to_string(), vec![cust_rec.clone()]),
+            ])
+        })));
+    let ck_calls = Arc::new(Mutex::new(Vec::<(String, Vec<String>)>::new()));
+    let ck_calls_hook = Arc::clone(&ck_calls);
+    app_owner
+        .core
+        .set_resolve_conversation_keys(Some(Arc::new(move |conv_id, versions| {
+            ck_calls_hook
+                .lock()
+                .unwrap()
+                .push((conv_id.to_string(), versions.to_vec()));
+            Vec::new()
+        })));
+    app_owner.core.set_cache_keys(false);
+
+    // Record a negative-lookup cooldown for 5001 and 5002 so we can verify
+    // recover_send(RecipientKeyChanged) does NOT clear public_key_lookups.
+    let initial_missing =
+        app_owner
+            .core
+            .missing_public_keys_for_send(Some("5001:5002"), None, None);
+    assert_eq!(
+        initial_missing,
+        vec!["5001".to_string(), "5002".to_string()]
+    );
+    assert!(app_owner
+        .core
+        .missing_public_keys_for_send(Some("5001:5002"), None, None)
+        .is_empty());
+
+    let params = RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged);
+
+    // 1. recover_send fails up front without calling hooks or mutating cache/cooldowns.
+    let err = app_owner
+        .core
+        .recover_send(&params)
+        .expect_err("recover_send(RecipientKeyChanged) must fail in connected-app mode");
+    assert!(
+        matches!(err, SdkError::InvalidInput(_))
+            && err
+                .to_string()
+                .contains("not supported in connected-app mode"),
+        "unexpected error: {err:?}"
+    );
+    assert!(
+        pk_calls.lock().unwrap().is_empty(),
+        "public-key hook must not be called"
+    );
+    assert!(
+        ck_calls.lock().unwrap().is_empty(),
+        "conversation-key hook must not be called"
+    );
+    assert!(
+        !app_owner
+            .core
+            .cache_keys
+            .load(std::sync::atomic::Ordering::Relaxed),
+        "key cache must remain disabled"
+    );
+    assert!(
+        app_owner
+            .core
+            .missing_public_keys_for_send(Some("5001:5002"), None, None)
+            .is_empty(),
+        "negative-lookup cooldown must not be cleared"
+    );
+
+    // 2. Passing explicit public_keys still fails up front without storing them.
+    let mut with_explicit_pks =
+        RecoverSendParams::new("5001:5002", SendProblem::RecipientKeyChanged);
+    with_explicit_pks.public_keys = Some(records(&[&business, &customer]));
+    let err = app_owner
+        .core
+        .recover_send(&with_explicit_pks)
+        .expect_err("recover_send with explicit public_keys must fail in connected-app mode");
+    assert!(matches!(err, SdkError::InvalidInput(_)));
+    assert!(!app_owner
+        .core
+        .cache_keys
+        .load(std::sync::atomic::Ordering::Relaxed));
+    // Neither 5001 nor 5002 was added to the public-key store.
+    assert_eq!(
+        app_owner
+            .core
+            .stored_public_keys(&["5001".to_string(), "5002".to_string()])
+            .0
+            .len(),
+        0
+    );
+
+    // 3. send_recovery_fetch_plan (used by JS/.NET/Go/JVM/Ruby) also rejects up front.
+    #[cfg(feature = "bindings")]
+    {
+        let plan_err = app_owner.core.send_recovery_fetch_plan(&params).expect_err(
+            "send_recovery_fetch_plan(RecipientKeyChanged) must fail in connected-app mode",
+        );
+        assert!(
+            matches!(plan_err, SdkError::InvalidInput(_))
+                && plan_err
+                    .to_string()
+                    .contains("not supported in connected-app mode"),
+            "unexpected plan error: {plan_err:?}"
+        );
+        assert!(
+            app_owner
+                .core
+                .missing_public_keys_for_send(Some("5001:5002"), None, None)
+                .is_empty(),
+            "send_recovery_fetch_plan must not clear negative-lookup cooldown"
+        );
+    }
+
+    // 4. ConversationKeyOutOfDate rejects groups, self-DMs, and bare ids up front
+    //    with zero hook calls and no cache mutation.
+    for bad_conv in ["g999", "5001:5001", "5002"] {
+        assert_eq!(app_owner.core.needs_conversation_key(bad_conv, None), None);
+        let out_of_date = RecoverSendParams::new(bad_conv, SendProblem::ConversationKeyOutOfDate);
+        let err = app_owner
+            .core
+            .recover_send(&out_of_date)
+            .expect_err("ConversationKeyOutOfDate on non-1:1 must fail in connected-app mode");
+        assert!(
+            matches!(err, SdkError::InvalidInput(_)),
+            "{bad_conv}: {err:?}"
+        );
+        #[cfg(feature = "bindings")]
+        {
+            let plan_err = app_owner
+                .core
+                .send_recovery_fetch_plan(&out_of_date)
+                .expect_err("plan for ConversationKeyOutOfDate on non-1:1 must fail");
+            assert!(
+                matches!(plan_err, SdkError::InvalidInput(_)),
+                "{bad_conv}: {plan_err:?}"
+            );
+        }
+    }
+    assert!(pk_calls.lock().unwrap().is_empty());
+    assert!(ck_calls.lock().unwrap().is_empty());
+    assert!(!app_owner
+        .core
+        .cache_keys
+        .load(std::sync::atomic::Ordering::Relaxed));
 }

@@ -619,6 +619,60 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
   }
 
+  // recoverSend(recipientKeyChanged) and recoverSendAsync reject up front in
+  // connected-app mode without calling hooks, storing passed keys, or enabling
+  // the key cache.
+  const pkHookCalls = [];
+  const ckHookCalls = [];
+  const isolatedApp = await party(newChat, "9009");
+  isolatedApp.chat.setIdentity({
+    userId: isolatedApp.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  isolatedApp.chat.setResolvePublicKeys(async (ids) => {
+    pkHookCalls.push(ids);
+    return { [admin.userId]: [record(admin)], [member.userId]: [memberWithApp] };
+  });
+  isolatedApp.chat.setResolveConversationKeys(async (convId, versions) => {
+    ckHookCalls.push([convId, versions]);
+    return [];
+  });
+  isolatedApp.chat.setCacheKeys(false);
+
+  assert.throws(
+    () =>
+      isolatedApp.chat.recoverSend({
+        conversationId: rotated.conversationId,
+        problem: "recipientKeyChanged",
+        publicKeys: { [admin.userId]: [record(admin)], [member.userId]: [memberWithApp] },
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  await assert.rejects(
+    () =>
+      isolatedApp.chat.recoverSendAsync({
+        conversationId: rotated.conversationId,
+        problem: "recipientKeyChanged",
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  assert.deepEqual(pkHookCalls, []);
+  assert.deepEqual(ckHookCalls, []);
+  // Neither explicit publicKeys nor cache state were mutated: sync encrypt still
+  // fails for missing participant public keys.
+  assert.throws(
+    () =>
+      isolatedApp.chat.encryptMessage({
+        conversationId: rotated.conversationId,
+        text: "no stored keys",
+        conversationKey: ckey,
+        conversationKeyVersion: rotated.conversationKeyVersion,
+      }),
+    { name: "ChatXdkError", kind: "invalidInput" },
+  );
+  free(isolatedApp);
+
   // Group join request with optional invite token puts token in requestBody.
   const joinReq = admin.chat.prepareGroupJoinRequest({
     conversationId: GROUP,

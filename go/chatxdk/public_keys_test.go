@@ -777,12 +777,43 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
 			return e
 		},
+		func() error {
+			_, e := appOwner.chat.RecoverSend(RecoverSendParams{
+				ConversationID: rotated.ConversationID,
+				Problem:        SendProblemRecipientKeyChanged,
+			})
+			return e
+		},
 	} {
 		err = fn()
 		var chatErr *Error
 		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
 			t.Fatalf("expected invalidInput for unsupported action in connected-app mode, got %v", err)
 		}
+	}
+	// RecoverSend(RecipientKeyChanged) must reject up front without calling the public-key hook.
+	isolated := newSignerParty(t, "9009")
+	if err := isolated.chat.SetIdentity(SetIdentityParams{UserID: isolated.userID, SigningKeyVersion: signerKeyVersion, ClientAppID: "app-1"}); err != nil {
+		t.Fatalf("SetIdentity isolated: %v", err)
+	}
+	hookCalled := false
+	isolated.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
+		hookCalled = true
+		return nil, nil
+	})
+	if _, err := isolated.chat.RecoverSend(RecoverSendParams{
+		ConversationID: rotated.ConversationID,
+		Problem:        SendProblemRecipientKeyChanged,
+	}); err == nil {
+		t.Fatalf("expected RecoverSend(RecipientKeyChanged) to fail in connected-app mode")
+	} else {
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
+			t.Fatalf("expected invalidInput for RecoverSend(RecipientKeyChanged), got %v", err)
+		}
+	}
+	if hookCalled {
+		t.Fatalf("RecoverSend(RecipientKeyChanged) called ResolvePublicKeys before rejecting")
 	}
 	joinReq, err := admin.chat.PrepareGroupJoinRequest(GroupJoinRequestParams{ConversationID: "g123", Token: "AbCdEf1234"})
 	if err != nil {

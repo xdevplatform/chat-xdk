@@ -1679,7 +1679,9 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     uses supplied `public_keys`) for all participants, prepares and caches a
     rotated conversation key change, and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
-    `key_change` to publish before retrying.
+    `key_change` to publish before retrying. Not supported in connected-app
+    mode: fails up front with `InvalidInput` without fetching keys or mutating
+    cache state.
 
 ```typescript
 const chat = await createChat({
@@ -2785,7 +2787,8 @@ await xApiAsBusiness.post(
   must authorize your `clientAppId`, and cannot be the app owner. In
   connected-app mode, the SDK never falls back to sending as the app owner,
   rejects groups and self-DMs, and rejects unsupported actions
-  (`prepareMessageDelete`, conversation key-change prepares, and all
+  (`prepareMessageDelete`, conversation key-change prepares,
+  `recoverSend` with `recipientKeyChanged`, and all
   group/settings prepares). Use a separate `Chat` instance without
   `clientAppId` for the app owner's own DMs and actions.
 

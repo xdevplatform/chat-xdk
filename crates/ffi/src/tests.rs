@@ -1604,6 +1604,30 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         ))["kind"],
         "invalid_input"
     );
+    let recover_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "problem": "recipient_key_changed",
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_recover_send(app_owner, recover_params.as_ptr()))["kind"],
+        "invalid_input"
+    );
+    let recover_plan = c(&serde_json::json!({
+        "kind": "for_recovery",
+        "params": {
+            "conversation_id": rotated["conversation_id"],
+            "problem": "recipient_key_changed",
+        },
+    })
+    .to_string());
+    assert_eq!(
+        error(chat_xdk_conversation_key_fetch_plan(
+            app_owner,
+            recover_plan.as_ptr(),
+        ))["kind"],
+        "invalid_input"
+    );
 
     // 8. prepare_group_join_request with token includes token in request_body.
     let join_params = c(&serde_json::json!({
