@@ -1657,7 +1657,10 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         app_owner,
         recover_one_to_one_plan.as_ptr(),
     ));
-    assert_eq!(plan_doc["fetch_public_keys"], serde_json::json!(["5001", "5002"]));
+    assert_eq!(
+        plan_doc["fetch_public_keys"],
+        serde_json::json!(["5001", "5002"])
+    );
 
     // 8. prepare_group_join_request with token includes token in request_body.
     let join_params = c(&serde_json::json!({

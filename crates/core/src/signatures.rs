@@ -517,8 +517,8 @@ pub(crate) fn sign_event_as_connected_app(
     };
     let payload = crate::core::build_event_signature_payload(&event, &detail, plaintext_ckey_b64)
         .ok_or_else(|| {
-            SdkError::InvalidInput("Signature payload contains comma-separated component".into())
-        })?;
+        SdkError::InvalidInput("Signature payload contains comma-separated component".into())
+    })?;
     Ok(ActionSignature {
         message_id: message_id.to_string(),
         encoded_message_event_detail: base64_encode(&crate::pipeline::serialize_thrift(&detail)?),

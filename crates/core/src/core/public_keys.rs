@@ -490,7 +490,11 @@ impl ChatCore {
         params: &ConversationKeyChangeParams,
     ) -> Vec<String> {
         let explicit_sender = params.sender_id.as_deref().filter(|s| !s.is_empty());
-        if let Some(conv_id) = params.conversation_id.as_deref().filter(|id| !id.is_empty()) {
+        if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
             return match resolve_one_to_one_pair(conv_id, explicit_sender) {
                 Some((p1, p2)) if p1 != p2 => vec![p1, p2],
                 _ => Vec::new(),

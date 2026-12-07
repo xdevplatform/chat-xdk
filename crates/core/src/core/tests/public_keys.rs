@@ -2377,7 +2377,10 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
         .as_ref()
         .expect("third_party_app_signature populated");
     assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
-    assert_eq!(tp.owner_user_id.as_deref(), Some(app_owner.user_id.as_str()));
+    assert_eq!(
+        tp.owner_user_id.as_deref(),
+        Some(app_owner.user_id.as_str())
+    );
     assert_eq!(tp.public_key_version, SIGNING_KEY_VERSION);
     assert!(!tp.signature.is_empty());
     let body_sig = prep.request_body["action_signatures"][0]["message_event_signature"]
@@ -2414,7 +2417,10 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
             "unverified key changes: {:?}",
             res.unverified_key_changes
         );
-        assert_eq!(res.conversation_keys.latest_version.as_deref(), Some("7100"));
+        assert_eq!(
+            res.conversation_keys.latest_version.as_deref(),
+            Some("7100")
+        );
         assert!(res.events.iter().any(|ev| matches!(
             ev,
             Event::Message(m) if m.verified && m.text() == Some("hello from app")

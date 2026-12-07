@@ -652,11 +652,13 @@ class PublicKeyTest {
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
                             new MessageDeleteParams(rotated.conversationId, listOf("10"), true))).getKind());
+            ConversationKeyChangeParams groupKc = new ConversationKeyChangeParams(
+                    listOf(admin.publicKey, member.publicKey));
+            groupKc.conversationId = GROUP;
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
-                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(
-                            new ConversationKeyChangeParams(listOf(admin.publicKey, member.publicKey))
-                                    .withConversationId(GROUP))).getKind());
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(groupKc))
+                            .getKind());
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationArchive(

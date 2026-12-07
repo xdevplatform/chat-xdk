@@ -338,30 +338,29 @@ impl ChatCore {
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
 
-        let (sender_id, conversation_id, public_keys, connected_app) =
-            if let Some(client_app_id) = self.client_app_id() {
-                self.resolve_connected_app_key_change(params, client_app_id)?
-            } else {
-                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-                let public_keys =
-                    self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
-                // An empty id means "derive": FFI layers cannot express Option and
-                // send "" for "not set".
-                let conversation_id = match params
-                    .conversation_id
-                    .as_deref()
-                    .filter(|id| !id.is_empty())
-                {
-                    // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
-                    // bare recipient id) so the signature covers the id the backend
-                    // fans out.
-                    Some(id) => {
-                        crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned()
-                    }
-                    None => Self::derive_one_to_one_conversation_id(&public_keys)?,
-                };
-                (sender_id, conversation_id, public_keys, None)
+        let (sender_id, conversation_id, public_keys, connected_app) = if let Some(client_app_id) =
+            self.client_app_id()
+        {
+            self.resolve_connected_app_key_change(params, client_app_id)?
+        } else {
+            let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+            let public_keys =
+                self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
+            // An empty id means "derive": FFI layers cannot express Option and
+            // send "" for "not set".
+            let conversation_id = match params
+                .conversation_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+            {
+                // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
+                // bare recipient id) so the signature covers the id the backend
+                // fans out.
+                Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
+                None => Self::derive_one_to_one_conversation_id(&public_keys)?,
             };
+            (sender_id, conversation_id, public_keys, None)
+        };
 
         let include_connected_apps = is_non_self_one_to_one(&conversation_id);
         let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
@@ -454,7 +453,8 @@ impl ChatCore {
             .as_deref()
             .filter(|id| !id.is_empty())
         {
-            let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(conv_id, explicit_sender)
+            let Some((a, b)) =
+                super::public_keys::resolve_one_to_one_pair(conv_id, explicit_sender)
             else {
                 let is_digits = !conv_id.is_empty() && conv_id.bytes().all(|b| b.is_ascii_digit());
                 if is_digits {
@@ -565,8 +565,10 @@ impl ChatCore {
                     let is_newer = match best_by_user.get(pk.user_id.as_str()) {
                         None => true,
                         Some(current) => {
-                            compare_key_versions(&pk.public_key_version, &current.public_key_version)
-                                == std::cmp::Ordering::Greater
+                            compare_key_versions(
+                                &pk.public_key_version,
+                                &current.public_key_version,
+                            ) == std::cmp::Ordering::Greater
                         }
                     };
                     if is_newer {
@@ -626,7 +628,8 @@ impl ChatCore {
                 } else {
                     let mut matches: Vec<&str> = Vec::new();
                     for participant in [p1.as_str(), p2.as_str()] {
-                        if participant != owner_id && authorizes_in_passed(participant) == Some(true)
+                        if participant != owner_id
+                            && authorizes_in_passed(participant) == Some(true)
                         {
                             matches.push(participant);
                         }

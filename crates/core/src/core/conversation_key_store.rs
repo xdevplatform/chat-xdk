@@ -845,9 +845,8 @@ impl ChatCore {
                     self.connected_app_recovery_one_to_one(trimmed, params)?
                 } else {
                     let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-                    let canonical =
-                        crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
-                            .into_owned();
+                    let canonical = crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                        .into_owned();
                     let participants =
                         self.recovery_participants(&canonical, &sender_id, params)?;
                     (canonical, participants)
@@ -1087,9 +1086,8 @@ impl ChatCore {
                     (explicit_sender, canonical, participants)
                 } else {
                     let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-                    let canonical =
-                        crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
-                            .into_owned();
+                    let canonical = crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                        .into_owned();
                     let participants =
                         self.recovery_participants(&canonical, &sender_id, params)?;
                     (Some(sender_id), canonical, participants)
@@ -1136,8 +1134,8 @@ impl ChatCore {
                     )));
                 }
 
-                let mut kc_params = ConversationKeyChangeParams::new(stored)
-                    .with_conversation_id(canonical);
+                let mut kc_params =
+                    ConversationKeyChangeParams::new(stored).with_conversation_id(canonical);
                 if let Some(sender_id) = sender_id_opt {
                     kc_params = kc_params.with_identity(sender_id, signing_key_version);
                 } else {
