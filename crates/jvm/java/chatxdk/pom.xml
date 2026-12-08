@@ -6,7 +6,7 @@
 
   <groupId>com.x</groupId>
   <artifactId>chatxdk</artifactId>
-  <version>0.8.0</version>
+  <version>0.8.1</version>
   <name>chat-xdk JVM bindings</name>
   <description>X Chat SDK - encryption for X Direct Messages (JVM bindings, JNA → chat_xdk_ffi)</description>
   <url>https://github.com/xdevplatform/chat-xdk</url>
@@ -167,6 +167,64 @@
               <autoPublish>true</autoPublish>
               <waitUntil>published</waitUntil>
             </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!-- Stages a standard signed Maven repository layout to a file:// directory
+         via `-DaltDeploymentRepository=stage::file://...` without uploading to
+         Sonatype Central. -->
+    <profile>
+      <id>stage-maven-repo</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.10.1</version>
+            <configuration>
+              <doclint>none</doclint>
+            </configuration>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.7</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-deploy-plugin</artifactId>
+            <version>3.1.2</version>
           </plugin>
         </plugins>
       </build>

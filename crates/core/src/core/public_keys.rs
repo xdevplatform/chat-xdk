@@ -139,10 +139,20 @@ impl ChatCore {
     /// not returned again for [`PUBLIC_KEYS_RETRY_MS`] while the store still
     /// has no key for that user.
     pub fn missing_public_keys_for(&self, call: KeyChangeCall<'_>) -> Vec<String> {
-        if self.client_app_id().is_some() || !call.public_keys().is_empty() {
+        if !call.public_keys().is_empty() {
             return Vec::new();
         }
-        let members = self.key_change_members(call);
+        let members = if self.client_app_id().is_some() {
+            let KeyChangeCall::ConversationKeyChange(params) = call else {
+                return Vec::new();
+            };
+            self.connected_app_key_change_users(params)
+        } else {
+            self.key_change_members(call)
+        };
+        if members.is_empty() {
+            return Vec::new();
+        }
         let (_, without) = self.stored_public_keys(&members);
         self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)))
     }
@@ -254,136 +264,13 @@ impl ChatCore {
         self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)))
     }
 
-    /// Resolve which participant a connected-app send or read receipt acts on
-    /// behalf of using stored public keys (and the synchronous
-    /// `resolve_public_keys` hook when set).
-    pub(super) fn resolve_connected_app_sender_from_store(
-        &self,
-        p1: &str,
-        p2: &str,
-        client_app_id: &str,
-        owner_id: &str,
-        explicit_sender: Option<&str>,
-    ) -> Result<String, SdkError> {
-        let needed: Vec<String> = match explicit_sender {
-            Some(s) => vec![s.to_string()],
-            None => vec![p1.to_string(), p2.to_string()],
-        };
-        if let Some(resolve) = self.public_keys_hook() {
-            let (_, without) = self.stored_public_keys(&needed);
-            let missing = self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)));
-            if !missing.is_empty() {
-                self.add_public_keys(&resolve(&missing));
-            }
-        }
-        let stored = self
-            .signing_key_cache
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-
-        let latest_bound_entry = |user_id: &str| -> Option<&SigningKeyEntry> {
-            stored
-                .iter()
-                .filter(|entry| {
-                    entry.user_id == user_id
-                        && self
-                            .verify_key_binding(
-                                &entry.identity_public_key,
-                                &entry.public_key,
-                                &entry.identity_public_key_signature,
-                            )
-                            .unwrap_or(false)
-                })
-                .max_by(|a, b| compare_key_versions(&a.public_key_version, &b.public_key_version))
-        };
-
-        let mut missing_users = Vec::new();
-        for uid in &needed {
-            if latest_bound_entry(uid).is_none() {
-                missing_users.push(uid.as_str());
-            }
-        }
-        if !missing_users.is_empty() {
-            return Err(SdkError::InvalidInput(format!(
-                "Missing public keys for participant(s) {} in connected-app mode: \
-                 load participants' public keys via add_public_keys or use an async call with \
-                 resolve_public_keys",
-                missing_users.join(", ")
-            )));
-        }
-
-        let authorizes_app = |user_id: &str| -> bool {
-            let Some(entry) = latest_bound_entry(user_id) else {
-                return false;
-            };
-            entry.connected_apps.iter().flatten().any(|app| {
-                app.client_app_id == client_app_id
-                    && app.owner_id == owner_id
-                    && crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)
-                        .is_ok()
-                    && crate::pipeline::validate_key_version(
-                        "connected_apps public_key_version",
-                        &app.public_key_version,
-                    )
-                    .is_ok()
-                    && self.connected_app_binding_valid(app)
-            })
-        };
-
-        if let Some(sender) = explicit_sender {
-            if !authorizes_app(sender) {
-                return Err(SdkError::InvalidInput(format!(
-                    "sender_id '{sender}' does not list connected app '{client_app_id}' \
-                     with a valid key binding for owner '{owner_id}'"
-                )));
-            }
-            return Ok(sender.to_string());
-        }
-
-        let mut matches: Vec<&str> = Vec::new();
-        for participant in [p1, p2] {
-            if participant != owner_id && authorizes_app(participant) {
-                matches.push(participant);
-            }
-        }
-        match matches.as_slice() {
-            [only] => Ok((*only).to_string()),
-            [] => Err(SdkError::InvalidInput(format!(
-                "Neither participant in conversation '{p1}:{p2}' authorizes connected app \
-                 '{client_app_id}' for owner '{owner_id}'"
-            ))),
-            [first, second] => Err(SdkError::InvalidInput(format!(
-                "Both participants ('{first}' and '{second}') authorize connected app \
-                 '{client_app_id}': pass sender_id to choose which account to send as"
-            ))),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Whether a connected app's signing key vouches for its identity key.
-    pub(super) fn connected_app_binding_valid(&self, app: &ConnectedApp) -> bool {
-        !app.owner_id.is_empty()
-            && !app.public_key.is_empty()
-            && !app.public_key_version.is_empty()
-            && !app.signing_public_key.is_empty()
-            && !app.identity_public_key_signature.is_empty()
-            && self
-                .verify_key_binding(
-                    &app.public_key,
-                    &app.signing_public_key,
-                    &app.identity_public_key_signature,
-                )
-                .unwrap_or(false)
-    }
-
     /// Fill in `connected_apps` on slim [`PublicKeyInput`] entries that omit
     /// them (`None`), using bound stored entries for those users when present.
     ///
     /// Entries that explicitly carry `connected_apps: Some(_)` are left as
     /// passed so callers retain full control when they pass connected apps
     /// directly.
-    fn enrich_public_keys_with_stored_connected_apps<'a>(
+    pub(super) fn enrich_public_keys_with_stored_connected_apps<'a>(
         &self,
         passed: &'a [PublicKeyInput],
     ) -> Cow<'a, [PublicKeyInput]> {
@@ -476,6 +363,9 @@ impl ChatCore {
     /// its id, in any form the call accepts; none for a group's id, no id,
     /// or an id that needs a sender this instance cannot resolve.
     fn one_to_one_users(&self, params: &ConversationKeyChangeParams) -> Vec<String> {
+        if self.client_app_id().is_some() {
+            return self.connected_app_key_change_users(params);
+        }
         let Some(conversation_id) = params
             .conversation_id
             .as_deref()
@@ -544,7 +434,7 @@ impl ChatCore {
     /// needed (`None` for any key): the users of the needs no lookup is
     /// remembered for, once each, in order. Each of those needs is then
     /// remembered for [`PUBLIC_KEYS_RETRY_MS`].
-    fn users_to_look_up(
+    pub(super) fn users_to_look_up(
         &self,
         needs: impl IntoIterator<Item = (String, Option<String>)>,
     ) -> Vec<String> {

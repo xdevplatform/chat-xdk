@@ -15,8 +15,10 @@ first run); conversation state is in memory.
 | [`multi_user.py`](multi_user.py) | Many signed-in users in one process: one chat per user, one shared public-key lookup. |
 | [`run.py`](run.py) | Entrypoint: config, key load/generate, run. |
 | [`register.py`](register.py) | One-time public-key registration (`python register.py --confirm`). |
+| [`unlock_export_decrypt.py`](unlock_export_decrypt.py) | Server-side key custody: unlock with the PIN, export the key blob, re-import it in a worker and decrypt. |
 | [`tests/test_chat_core.py`](tests/test_chat_core.py) | Offline test driving the real binding (no mocks). |
 | [`tests/test_multi_user.py`](tests/test_multi_user.py) | Offline test of the multi-user helpers, on the real binding. |
+| [`tests/test_unlock_export_decrypt.py`](tests/test_unlock_export_decrypt.py) | Offline test of the key-custody example, on the real binding. |
 
 ## Prerequisites
 
@@ -51,6 +53,36 @@ hook (`ChatCore.fetch_public_keys_with`) that reads
 the hook for the signing keys the page needs and does not hold, those of a
 member who changed a group's key and sent no message included. It stores what
 arrives, and the result's `missing_signing_keys` lists what did not.
+
+## Server-side key custody (unlock, export, re-import, decrypt)
+
+Archiving, compliance and other business tools approved to hold a business
+account's keys unlock them once with the account's X Chat PIN, store the
+exported key blob, and decrypt with it from then on.
+[`unlock_export_decrypt.py`](unlock_export_decrypt.py) shows each step:
+
+```bash
+# Offline, synthetic keys: export, re-import, unwrap a conversation key, decrypt.
+python unlock_export_decrypt.py --self-test
+
+# Local key-export utility, run by the account owner on their own machine.
+# Prompts for the PIN and writes only the key blob (mode 0600), so the PIN
+# never reaches your service.
+CHAT_JUICEBOX_CONFIG_JSON='<juicebox_config from GET /2/users/{id}/public_keys>' \
+  python unlock_export_decrypt.py export --out keys.blob
+
+# Worker side: import the blob and decrypt an event (or a probe message).
+CHAT_USER_ID=<user id> CHAT_SIGNING_KEY_VERSION=<public_key_version> \
+CHAT_EVENT_B64=... CHAT_CONVERSATION_KEY_B64=... CHAT_CONVERSATION_KEY_VERSION=... \
+  python unlock_export_decrypt.py decrypt --keys keys.blob
+```
+
+Store one blob per account, keyed by user ID and `public_key_version`, in a
+KMS, HSM or secrets manager, and never store or log the PIN or the blob. Unlock
+once per account, not per request, and never retry a wrong PIN automatically:
+the number of guesses is small and can't be reset. If an account's
+`public_key_version` changes, its stored blob no longer works and the account
+has to be connected again.
 
 ## Many signed-in users in one process
 

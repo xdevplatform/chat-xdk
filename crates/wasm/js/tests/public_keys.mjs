@@ -593,6 +593,17 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       { name: "ChatXdkError", kind: "invalidInput" },
     );
   }
+  // Connected app can start/rotate a non-self 1:1 conversation key change.
+  const appKc = appOwner.chat.prepareConversationKeyChange({
+    publicKeys: [admin.publicKey, member.publicKey],
+  });
+  assert.equal(appKc.conversationId, "5001:5002");
+  assert.equal(appKc.conversationParticipantKeys.length, 2);
+  assert.equal(appKc.connectedAppConversationKeys.length, 1);
+  assert.deepEqual(
+    Object.keys(appKc.requestBody.action_signatures[0].message_event_signature),
+    ["third_party_app_signature"],
+  );
   for (const fn of [
     () =>
       appOwner.chat.prepareMessageDelete({
@@ -602,7 +613,13 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       }),
     () =>
       appOwner.chat.prepareConversationKeyChange({
+        conversationId: GROUP,
         publicKeys: [admin.publicKey, member.publicKey],
+      }),
+    () =>
+      appOwner.chat.prepareConversationKeyChange({
+        conversationId: `${member.userId}:${member.userId}`,
+        publicKeys: [member.publicKey],
       }),
     () =>
       appOwner.chat.prepareGroupCreate({
@@ -619,9 +636,8 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
   }
 
-  // recoverSend(recipientKeyChanged) and recoverSendAsync reject up front in
-  // connected-app mode without calling hooks, storing passed keys, or enabling
-  // the key cache.
+  // recoverSend(recipientKeyChanged) works for non-self 1:1 in connected-app mode
+  // and rejects groups/self-DMs up front without calling hooks or flipping cache.
   const pkHookCalls = [];
   const ckHookCalls = [];
   const isolatedApp = await party(newChat, "9009");
@@ -640,27 +656,27 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   });
   isolatedApp.chat.setCacheKeys(false);
 
-  assert.throws(
-    () =>
-      isolatedApp.chat.recoverSend({
-        conversationId: rotated.conversationId,
-        problem: "recipientKeyChanged",
-        publicKeys: { [admin.userId]: [record(admin)], [member.userId]: [memberRecord] },
-      }),
-    { name: "ChatXdkError", kind: "invalidInput" },
-  );
-  await assert.rejects(
-    () =>
-      isolatedApp.chat.recoverSendAsync({
-        conversationId: rotated.conversationId,
-        problem: "recipientKeyChanged",
-      }),
-    { name: "ChatXdkError", kind: "invalidInput" },
-  );
+  for (const badConv of [GROUP, `${member.userId}:${member.userId}`, member.userId]) {
+    assert.throws(
+      () =>
+        isolatedApp.chat.recoverSend({
+          conversationId: badConv,
+          problem: "recipientKeyChanged",
+        }),
+      { name: "ChatXdkError", kind: "invalidInput" },
+    );
+    await assert.rejects(
+      () =>
+        isolatedApp.chat.recoverSendAsync({
+          conversationId: badConv,
+          problem: "recipientKeyChanged",
+        }),
+      { name: "ChatXdkError", kind: "invalidInput" },
+    );
+  }
   assert.deepEqual(pkHookCalls, []);
   assert.deepEqual(ckHookCalls, []);
-  // Neither explicit publicKeys nor cache state were mutated: sync encrypt still
-  // fails for missing participant public keys.
+  // Neither explicit publicKeys nor cache state were mutated on rejected calls.
   assert.throws(
     () =>
       isolatedApp.chat.encryptMessage({
@@ -670,6 +686,17 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
         conversationKeyVersion: rotated.conversationKeyVersion,
       }),
     { name: "ChatXdkError", kind: "invalidInput" },
+  );
+
+  // Connected-app 1:1 recoverSendAsync fetches keys and returns an app-signed RotateKey.
+  const appRecov = await appOwner.chat.recoverSendAsync({
+    conversationId: rotated.conversationId,
+    problem: "recipientKeyChanged",
+  });
+  assert.equal(appRecov.action, "rotateKey");
+  assert.deepEqual(
+    Object.keys(appRecov.keyChange.requestBody.action_signatures[0].message_event_signature),
+    ["third_party_app_signature"],
   );
   free(isolatedApp);
 

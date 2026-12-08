@@ -175,7 +175,7 @@ var created = await chat.PrepareGroupCreateAsync(
   Connected apps on those records are handled automatically — post
   `RequestBody` using `RestConversationId` in the URL path, and set
   `ClientAppId` once on `SetIdentityParams` to enable connected-app mode for
-  1:1 sends and read receipts (see
+  1:1 key changes, sends, and read receipts (see
   [Connected apps](../../docs/API.md#connected-apps)).
   A member who still has no stored key fails the call with a `ChatXdkException` of
   kind `InvalidInput` that names the member.

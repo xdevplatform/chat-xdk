@@ -841,11 +841,16 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
-                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
-                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-                let canonical =
-                    crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
-                let participants = self.recovery_participants(&canonical, &sender_id, params)?;
+                let (canonical, participants) = if self.client_app_id().is_some() {
+                    self.connected_app_recovery_one_to_one(trimmed, params)?
+                } else {
+                    let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                    let canonical = crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                        .into_owned();
+                    let participants =
+                        self.recovery_participants(&canonical, &sender_id, params)?;
+                    (canonical, participants)
+                };
                 let fetch_public_keys = if params.public_keys.is_none() {
                     self.clear_public_key_lookups(&participants);
                     participants
@@ -1002,13 +1007,26 @@ impl ChatCore {
                 })
             }
             SendProblem::RecipientKeyChanged => {
-                self.reject_if_connected_app_mode("recover_send(recipient_key_changed)")?;
-                let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                let connected_app_mode = self.client_app_id().is_some();
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
-                let canonical =
-                    crate::pipeline::canonical_conversation_id(trimmed, &sender_id).into_owned();
-                let participants = self.recovery_participants(&canonical, &sender_id, params)?;
+                let (sender_id_opt, canonical, participants) = if connected_app_mode {
+                    let (canonical, participants) =
+                        self.connected_app_recovery_one_to_one(trimmed, params)?;
+                    let explicit_sender = params
+                        .sender_id
+                        .as_deref()
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_string);
+                    (explicit_sender, canonical, participants)
+                } else {
+                    let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+                    let canonical = crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
+                        .into_owned();
+                    let participants =
+                        self.recovery_participants(&canonical, &sender_id, params)?;
+                    (Some(sender_id), canonical, participants)
+                };
 
                 if let Some(records) = params.public_keys.as_ref() {
                     if !records.is_empty() {
@@ -1026,16 +1044,22 @@ impl ChatCore {
                 }
 
                 // Sender-only setups may not have fetched the caller's own
-                // public key from the server; fall back to the loaded identity.
+                // public key from the server; fall back to the loaded identity
+                // only outside connected-app mode so the app owner's identity
+                // key is never substituted for a connected user's devices.
                 let (mut stored, mut missing) = self.stored_public_keys(&participants);
-                if missing.iter().any(|id| id == &sender_id) {
-                    if let Ok(own_pks) = self.get_public_keys() {
-                        stored.push(PublicKeyInput::new(
-                            &sender_id,
-                            &own_pks.identity,
-                            &signing_key_version,
-                        ));
-                        missing.retain(|id| id != &sender_id);
+                if !connected_app_mode {
+                    if let Some(ref sender_id) = sender_id_opt {
+                        if missing.iter().any(|id| id == sender_id) {
+                            if let Ok(own_pks) = self.get_public_keys() {
+                                stored.push(PublicKeyInput::new(
+                                    sender_id,
+                                    &own_pks.identity,
+                                    &signing_key_version,
+                                ));
+                                missing.retain(|id| id != sender_id);
+                            }
+                        }
                     }
                 }
                 if !missing.is_empty() {
@@ -1045,18 +1069,29 @@ impl ChatCore {
                     )));
                 }
 
-                let mut kc_params = ConversationKeyChangeParams::new(stored)
-                    .with_conversation_id(canonical)
-                    .with_identity(sender_id, signing_key_version);
+                let mut kc_params =
+                    ConversationKeyChangeParams::new(stored).with_conversation_id(canonical);
+                if let Some(sender_id) = sender_id_opt {
+                    kc_params = kc_params.with_identity(sender_id, signing_key_version);
+                } else {
+                    kc_params.signing_key_version = Some(signing_key_version);
+                }
                 if let Some(ids) = params.member_ids.as_ref() {
                     kc_params = kc_params.with_member_ids(ids.clone());
                 }
 
-                self.set_cache_keys(true);
                 let key_change = self.prepare_conversation_key_change_with_version(
                     &kc_params,
                     conversation_key_version,
                 )?;
+                self.set_cache_keys(true);
+                if let Some(ref ckey) = key_change.conversation_key {
+                    self.cache_prepared_key(
+                        &key_change.conversation_id,
+                        &key_change.conversation_key_version,
+                        ckey,
+                    );
+                }
                 let version = key_change.conversation_key_version.clone();
 
                 Ok(SendRecovery {

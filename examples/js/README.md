@@ -181,10 +181,10 @@ includes `connected_app_conversation_keys` when present and never includes the
 secret `conversationKey`; any broken connected-app entries are skipped into
 `prep.skippedConnectedApps`). Group conversations and self-DMs omit them.
 
-To send as a connected app, pass `clientAppId` once on `setIdentity`. The SDK
+To act as a connected app, pass `clientAppId` once on `setIdentity`. The SDK
 automatically infers which 1:1 participant authorized your app (using the
 `resolvePublicKeys` hook on `*Async` calls, or stored keys on sync calls) and
-signs messages and read receipts on their behalf:
+signs 1:1 key changes, messages, and read receipts on their behalf:
 
 ```js
 appOwnerChat.setIdentity({
@@ -193,20 +193,31 @@ appOwnerChat.setIdentity({
   clientAppId,
 });
 
+const conversationId = `${peerId}:${userId}`;
+
+// Start a new 1:1 conversation (or rotate its key) on behalf of the user
+const prep = await appOwnerChat.prepareConversationKeyChangeAsync({
+  conversationId,
+});
+await xApiAsUser.post(
+  `/2/chat/conversations/${prep.restConversationId}/keys`,
+  prep.requestBody,
+);
+
 const sent = await appOwnerChat.encryptMessageAsync({
-  conversationId: `${customerId}:${businessId}`,
+  conversationId,
   text: "Your order has shipped!",
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${sent.restConversationId}/messages`,
   sent.requestBody,
 );
 
 const readAction = await appOwnerChat.prepareMarkConversationReadAsync({
-  conversationId: `${customerId}:${businessId}`,
+  conversationId,
   seenUntilSequenceId: lastSequenceId,
 });
-await xApiAsBusiness.post(
+await xApiAsUser.post(
   `/2/chat/conversations/${readAction.restConversationId}/read`,
   readAction.requestBody,
 );

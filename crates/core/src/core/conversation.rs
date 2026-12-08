@@ -1,5 +1,6 @@
 //! Conversation keys: decrypting, extracting and preparing key changes.
 
+use super::connected_app::{ResolvedConnectedApp, ResolvedKeyChange};
 use super::*;
 
 pub(super) type BuiltParticipantKeys = (
@@ -331,33 +332,49 @@ impl ChatCore {
         params: &ConversationKeyChangeParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
-        self.reject_if_connected_app_mode("prepare_conversation_key_change")?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
-        let signing_key_version =
-            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         crate::pipeline::validate_key_version(
             "conversation_key_version",
             conversation_key_version,
         )?;
-        let public_keys =
-            self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
-        // An empty id means "derive": FFI layers cannot express Option and
-        // send "" for "not set".
-        let conversation_id = match params
-            .conversation_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-        {
-            // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
-            // bare recipient id) so the signature covers the id the backend
-            // fans out.
-            Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
-            None => Self::derive_one_to_one_conversation_id(&public_keys)?,
+        let signing_key_version =
+            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
+
+        let ResolvedKeyChange {
+            sender_id,
+            conversation_id,
+            public_keys,
+            connected_app,
+        } = if let Some(client_app_id) = self.client_app_id() {
+            self.resolve_connected_app_key_change(params, client_app_id)?
+        } else {
+            let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+            let public_keys =
+                self.key_change_public_keys(KeyChangeCall::ConversationKeyChange(params))?;
+            // An empty id means "derive": FFI layers cannot express Option and
+            // send "" for "not set".
+            let conversation_id = match params
+                .conversation_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+            {
+                // Canonicalize caller-supplied forms (hyphen pair, unsorted pair,
+                // bare recipient id) so the signature covers the id the backend
+                // fans out.
+                Some(id) => crate::pipeline::canonical_conversation_id(id, &sender_id).into_owned(),
+                None => Self::derive_one_to_one_conversation_id(&public_keys)?,
+            };
+            ResolvedKeyChange {
+                sender_id,
+                conversation_id,
+                public_keys,
+                connected_app: None,
+            }
         };
+
         let include_connected_apps = is_non_self_one_to_one(&conversation_id);
         let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, include_connected_apps)?;
-        let signature = self.sign_key_change(
+        let signature = self.sign_key_change_with_connected_app(
             &signing_key_version,
             &sender_id,
             &conversation_id,
@@ -366,6 +383,7 @@ impl ChatCore {
             &participant_keys,
             &connected_app_conversation_keys,
             self.send_version(),
+            connected_app.as_ref(),
         )?;
         self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
         let action_signatures = vec![signature];
@@ -423,6 +441,32 @@ impl ChatCore {
         third_party_app_keys: &[ConversationParticipantKey],
         send_version: crate::pipeline::SendVersion,
     ) -> Result<crate::signatures::ActionSignature, SdkError> {
+        self.sign_key_change_with_connected_app(
+            public_key_version,
+            sender_id,
+            conversation_id,
+            conversation_key_version,
+            ckey,
+            participant_keys,
+            third_party_app_keys,
+            send_version,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sign_key_change_with_connected_app(
+        &self,
+        public_key_version: &str,
+        sender_id: &str,
+        conversation_id: &str,
+        conversation_key_version: &str,
+        ckey: &XChatConversationKey,
+        participant_keys: &[ConversationParticipantKey],
+        third_party_app_keys: &[ConversationParticipantKey],
+        send_version: crate::pipeline::SendVersion,
+        connected_app: Option<&ResolvedConnectedApp>,
+    ) -> Result<crate::signatures::ActionSignature, SdkError> {
         let to_thrift =
             |keys: &[ConversationParticipantKey]| -> Vec<crate::thrift::event::ConversationParticipantKey> {
                 keys.iter()
@@ -449,14 +493,26 @@ impl ChatCore {
             },
         );
         let signature_version = self.key_change_signature_version(conversation_id, send_version);
-        let signature = self.sign_action_event_at(
-            public_key_version,
-            sender_id,
-            conversation_id,
-            signature_version,
-            detail,
-            Some(ckey.encoded()),
-        )?;
+        let signature = match connected_app {
+            Some(app) => self.sign_connected_app_action_event_at(
+                &app.client_app_id,
+                &app.owner_id,
+                public_key_version,
+                sender_id,
+                conversation_id,
+                signature_version,
+                detail,
+                Some(ckey.encoded()),
+            )?,
+            None => self.sign_action_event_at(
+                public_key_version,
+                sender_id,
+                conversation_id,
+                signature_version,
+                detail,
+                Some(ckey.encoded()),
+            )?,
+        };
         self.raise_key_change_signature_floor(conversation_id, signature_version);
         Ok(signature)
     }
