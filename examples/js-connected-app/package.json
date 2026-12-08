@@ -1,0 +1,23 @@
+{
+  "name": "chat-xdk-example-js-connected-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "chat-xdk connected-app example: receive chat.received webhooks, decrypt with the app's key copy, reply as the app",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "cd ../.. && make wasm",
+    "typecheck": "tsc -p .",
+    "test": "node --test",
+    "keys": "node src/app.mjs keys",
+    "subscribe": "node src/app.mjs subscribe",
+    "start": "node src/app.mjs serve",
+    "dry-run": "node src/app.mjs serve --dry-run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.3"
+  }
+}

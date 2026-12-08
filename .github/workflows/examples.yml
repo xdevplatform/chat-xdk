@@ -103,6 +103,9 @@ jobs:
       - name: JS example
         run: cd examples/js && node --test
 
+      - name: JS connected-app example
+        run: cd examples/js-connected-app && node --test
+
       - name: Python example
         run: cd examples/python && PYTHONPATH=../../crates/pyo3/python:. python -m unittest discover -s tests
 

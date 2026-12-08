@@ -228,6 +228,11 @@ walkthrough (including `resolvePublicKeys` vs `addPublicKeys`, sync vs async,
 handling `skippedConnectedApps`, and overriding `senderId` if both participants
 authorize the same app).
 
+For a runnable connected app — app keypair registration, a `chat.received`
+webhook receiver with CRC and signature checks, decrypting with the app's key
+copy, and replying as the app — see
+[`../js-connected-app/`](../js-connected-app).
+
 ## Key generation in the browser
 
 The `wasm32-unknown-unknown` target has no system clock, so the binding reads

@@ -52,6 +52,15 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
 | Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
 
+## Connected apps
+
+[`js-connected-app/`](js-connected-app) is a minimal connected app in
+JavaScript: it registers the app owner's keypair, receives `chat.received`
+webhooks (with the CRC and signature checks), decrypts each message with the
+app's own copy of the conversation key, and replies as the connected app on
+the user's behalf. See [Connected apps](../docs/API.md#connected-apps) for
+the SDK side.
+
 ## How they are structured
 
 Each example separates two layers so the crypto is easy to read and test:
