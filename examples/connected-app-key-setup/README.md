@@ -25,7 +25,9 @@ For each user in your list, with that user's own token, it:
 5. Deletes the local private keys.
 
 Later, the user (or whoever operates the account) enters the PIN in an X app
-to unlock X Chat there.
+to unlock X Chat there. You choose where the PINs come from: a random PIN per
+user, one default PIN for everyone, a PIN you pick for each user, or a PIN
+derived from the user id. See [PINs](#pins).
 
 Juicebox is the default key storage. You can store the keys in your own
 system instead, or as well: see [Key storage connectors](#key-storage-connectors).
@@ -77,17 +79,35 @@ A JSON Lines file (`.jsonl`, one object per line, same field names) works
 too. This file holds live tokens: keep it out of version control and delete
 it when you are done.
 
-### 2. Dry run
+### 2. Choose the PINs
+
+Each account the tool sets up gets a PIN. Pick one source and pass the same
+option to the dry run and the real run:
+
+| Option | Each user's PIN | What you hand over |
+| --- | --- | --- |
+| none | A random 4-digit PIN. | The PINs in `state/pins.csv`. |
+| `--default-pin` | One PIN for everyone, from the `XCHAT_DEFAULT_PIN` environment variable. In a terminal, leave the variable unset and the tool asks for the PIN. | The one PIN. |
+| `--pins-file pins.csv` | The PIN you chose for that user. | The PINs you chose. |
+| `--pin-resolver module:function` | The PIN your function returns for that user. | The PINs you chose. |
+| `--pin-from-user-id` | The last four digits of the user id. | The rule, and `state/pins.csv` for the few users it cannot apply to. |
+
+A random PIN per user is the safest of these. A default PIN is known to
+everyone you give it to, and a PIN derived from a user id is guessable.
+[PINs](#pins) has the rules a PIN must pass, the file formats and what each
+choice costs in security.
+
+### 3. Dry run
 
 ```bash
 python -m xchat_key_setup --users users.csv --dry-run
 ```
 
-A dry run looks up every user and reports what a real run would do. It
-registers nothing, generates no keys and no PINs, and writes no file except
-the report, if you ask for one.
+A dry run checks every PIN, looks up every user and reports what a real run
+would do. It registers nothing, generates no keys and no PINs, and writes no
+file except the report, if you ask for one.
 
-### 3. Real run
+### 4. Real run
 
 ```bash
 python -m xchat_key_setup --users users.csv --confirm --report report.json
@@ -100,27 +120,18 @@ JSON.
 Start with one test account, and unlock X Chat for it in an X app with its
 PIN, before you run a full list.
 
-### 4. Hand over the PINs
+### 5. Hand over the PINs
 
-By default the tool generates a random 4-digit PIN for each user it sets up
-and writes it to `state/pins.csv` (`user_id,pin`, readable by you only).
 Deliver each PIN to the person who will unlock that account, over a channel
-you trust, and then delete the file.
-
-To choose the PINs yourself, pass `--pins-file pins.csv` with the same two
-columns. A PIN must have at least 4 characters and must not be one repeated
-character or a run of consecutive digits. The tool checks each PIN before it
-registers anything for that user.
-
-`--pin-length` changes the length of generated PINs. Before you use longer or
-non-numeric PINs, check that the user can enter one where they will unlock
-X Chat.
+you trust. When the tool chose the PINs (random or from user ids), they are
+in `state/pins.csv` (`user_id,pin,source`, readable by you only): delete the
+file once they are delivered.
 
 The user can change the PIN after unlocking. A wrong PIN uses up one of a
 small, fixed number of guesses that cannot be reset, so make sure each user
 gets the right one.
 
-### 5. Rerun whenever you like
+### 6. Rerun whenever you like
 
 Running the same command again is safe:
 
@@ -144,7 +155,7 @@ Running the same command again is safe:
 
 The exit code is `0` when every user is `set_up`, `already_has_keys` or a
 dry-run status, `1` when any user needs attention, and `2` for a problem with
-the command line or the input files.
+the command line or the input files, a PIN that cannot be used included.
 
 `failed` results name the stage: `lookup`, `prepare` (a connector refused the
 user before anything was changed, for example a missing PIN), `generate`,
@@ -154,6 +165,140 @@ account yet) or `store:<connector>`.
 Pass `--client-app-id <your app id>` to have each result say whether the
 account's public-key record lists your app under `connected_apps`. The log
 warns about accounts that do not.
+
+## PINs
+
+The PIN protects an account's private keys in Juicebox. Someone who can sign
+in as the account, with a stolen session or with an app that holds the
+user's token, can ask Juicebox for those keys, and the PIN is the only thing
+that stops them. They get a small, fixed number of guesses.
+
+### Which PINs are accepted
+
+Every PIN passes the same check, whichever option it came from:
+
+1. It is exactly four digits, `0` to `9`.
+2. It is not one digit repeated, such as `0000`.
+3. It is not a run that goes up or down by one, such as `1234` or `9876`.
+   A run that wraps is fine: `8901` is accepted.
+
+That leaves 9,976 of the 10,000 four-digit PINs.
+
+Rule 1 is what the X apps accept: their passcode screen takes digits only and
+submits at the fourth. Rules 2 and 3, and a minimum of four characters, are
+what the Chat XDK enforces when keys are registered under a PIN
+(`validate_pin_strength` in
+[`crates/core/src/keys/juicebox.rs`](../../crates/core/src/keys/juicebox.rs)).
+The tests compare this tool's check with the SDK's for every four-digit PIN.
+
+The check runs for every user in your list before the first request:
+
+- **A PIN that breaks a rule stops the run.** The tool logs one line for each
+  user affected, with the rule that was broken, and exits with code `2`.
+  Nothing has been changed. Fix the PINs and run again.
+- **A user with no PIN** is named in a warning. The run goes on, because the
+  user may already have keys and need no PIN. If the user does need keys,
+  that user is reported as `failed` at `prepare` with nothing changed.
+
+The connector checks each PIN once more just before it uses it.
+
+`--pin-policy sdk` drops rule 1 and accepts any PIN of four or more
+characters. Use it only for accounts that are never unlocked in an X app, for
+example ones your own service unlocks with the SDK: nobody can type such a
+PIN into an X app.
+
+### A random PIN per user (the default)
+
+The tool generates a random 4-digit PIN for each user it sets up and writes
+it to `state/pins.csv` before using it. A rerun reads the file and keeps the
+PIN it finds there for a user. `--pin-handoff-file` moves that file.
+`--pin-length` changes the number of digits and needs `--pin-policy sdk`.
+
+### One default PIN for everyone
+
+```bash
+export XCHAT_DEFAULT_PIN=<your PIN>
+python -m xchat_key_setup --users users.csv --confirm --default-pin
+```
+
+Or leave `XCHAT_DEFAULT_PIN` unset in a terminal, and the tool asks for the
+PIN twice without showing it. The PIN is never a command-line argument, so it
+stays out of your process list, and the prompt keeps it out of your shell
+history as well.
+
+Everyone who is told the default PIN knows the PIN of every account set up
+with it. Have each user change the PIN after the first unlock.
+
+### A PIN you choose for each user
+
+`--pins-file` reads the PINs from a file. The format follows the extension:
+
+```csv
+user_id,pin
+1234567890,2580
+```
+
+```json
+{"1234567890": "2580"}
+```
+
+- CSV needs a header row with `user_id` and `pin` columns. Other columns are
+  ignored, so your users file can carry the PINs in a `pin` column and be
+  passed to both `--users` and `--pins-file`.
+- `.jsonl` is one object per line with `user_id` and `pin`.
+- `.json` is one object that maps each user id to its PIN.
+
+Write PINs as text. A spreadsheet or a JSON number turns `0042` into `42`,
+which the tool then refuses.
+
+`--pin-resolver module:function` asks your own code instead, for example to
+read the PINs from a secret store:
+
+```python
+# my_company/pins.py
+def pin_for(user_id: str) -> str | None:
+    return secret_store.get(f"xchat-pin/{user_id}")  # None: no PIN for this user
+```
+
+```bash
+python -m xchat_key_setup --users users.csv --confirm --pin-resolver my_company.pins:pin_for
+```
+
+The function is called once per user in a run.
+
+### PINs from user ids
+
+> **A PIN derived from a user id is guessable.** A user id is public, so
+> anyone who knows this rule knows the PIN. Whoever can sign in as the
+> account can then recover its private keys on the first try. Use
+> `--pin-from-user-id` only for accounts where that is acceptable, and have
+> each user change the PIN after the first unlock.
+
+`--pin-from-user-id` gives each user a PIN worked out from the user id alone,
+so the same id always gets the same PIN:
+
+1. The last four digits of the id. An id shorter than four digits is padded
+   on the left with zeros: `42` gives `0042`.
+2. If those four digits are not an accepted PIN, the four digits that end one
+   place earlier, then two places earlier, and so on to the start of the id.
+   `1000006789` ends in the run `6789`, so its PIN is `0678`.
+3. If no four digits in a row are an accepted PIN, as in `1111` or `123`: the
+   SHA-256 hash of `xchat-key-setup:pin:v1:<id>:<n>`, read as a number,
+   modulo 10000, for `n` = 0, 1, 2 and so on until the result is accepted.
+
+Step 1 is enough unless the id ends in one of the 24 four-digit PINs the
+rules refuse, which is 0.24% of all endings. Before the run, the log names
+each user who gets a PIN from step 2 or 3. Every PIN the tool uses is also
+written to `state/pins.csv`, so that is where you find the PIN of those
+users: their `source` column reads `earlier-digits` or `hashed` instead of
+`last-four`.
+
+### From your own code
+
+Each option is a class in [`pins.py`](xchat_key_setup/pins.py): `GeneratedPins`,
+`DefaultPin`, `PinFile`, `PinResolver` and `UserIdPins`. Pass one to
+`JuiceboxConnector`, and call `check_pins(provider, user_ids)` before the run
+to get every unusable or missing PIN at once.
 
 ## Key storage connectors
 
@@ -255,6 +400,11 @@ What a rerun does with a user who was left part way:
 | After registration, before or during storage | Finds its key on the account and goes straight to storage. It does not register again. |
 | The registration's response was lost | Reads the account. If the key is there, continues to storage; if not, sends the same registration again. |
 
+A user who was left part way has its keys stored again on the rerun, under
+the PIN the rerun's PIN option gives. With random PINs that is the PIN
+already in `state/pins.csv`. If you change the PIN option between runs, the
+user gets the PIN of the new option and `state/pins.csv` is updated to match.
+
 A registration is sent at most once per run. Lookups are retried on server
 errors, and a lookup that fails is reported as `failed`: it is never read as
 "this user has no keys".
@@ -288,8 +438,10 @@ a state directory at a time.
   machine and a disk you would trust with these keys. Deleting a file
   overwrites it first, which is best effort on SSDs and copy-on-write
   filesystems.
-- `state/pins.csv` and your users file are secrets. Delete them when you are
-  done.
+- `state/pins.csv`, your PINs file and your users file are secrets. Delete
+  them when you are done.
+- A default PIN and a PIN derived from a user id protect the keys less than a
+  random PIN does: see [PINs](#pins).
 - Tokens are sent only to `https://api.x.com`, only in the `Authorization`
   header, and redirects are not followed.
 - An account that already has keys is never registered again. Registering new

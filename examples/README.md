@@ -59,8 +59,10 @@ command-line tool (Python, Chat XDK 0.8.0 or later) for Enterprise app owners:
 it goes through a list of connected users and, for each account that has no
 X Chat public keys, generates a key pair, registers the public key, and
 stores the private keys in Juicebox under a PIN, or in your own key storage
-through a connector you plug in. It has a dry-run mode, is safe to rerun, and
-never touches an account that already has keys. See its
+through a connector you plug in. The PINs are random, one default for
+everyone, your own choice per user, or derived from the user id. It has a
+dry-run mode, is safe to rerun, and never touches an account that already has
+keys. See its
 [README](connected-app-key-setup/README.md).
 
 ## How they are structured
