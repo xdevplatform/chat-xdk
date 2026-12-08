@@ -11,7 +11,7 @@ import unittest
 
 from chat_xdk import Chat
 
-from xchat_key_setup.pins import PinFile, PinProvider
+from xchat_key_setup.pins import PinFile, PinPolicy, PinProvider
 from xchat_key_setup.runner import Status, _registration_body
 from xchat_key_setup.state import StateError
 from xchat_key_setup.x_api import UserCredential
@@ -185,26 +185,35 @@ class Failures(KeySetupTestCase):
 
         user = self.api.add_user("1001")
 
-        results = self.run_setup([user], connectors=[self.juicebox(ChangingPins())])
+        results = self.run_setup(
+            [user], connectors=[self.juicebox(ChangingPins(), pin_policy=PinPolicy.SDK)]
+        )
 
         self.assertEqual(results["1001"].status, Status.FAILED)
         self.assertIn("rejected the PIN", results["1001"].detail)
         self.assertEqual(self.realm.unlocks, ["1001"])
         self.assertTrue(self.key_file("1001").exists())
 
-    def test_a_missing_or_weak_pin_fails_the_user_before_anything_is_registered(self):
+    def test_a_missing_or_unusable_pin_fails_the_user_before_anything_is_registered(self):
         pins = self.tmp / "chosen.csv"
-        pins.write_text("user_id,pin\n1002,1234\n1003,Xk92mf\n")
-        users = [self.api.add_user(user_id) for user_id in ("1001", "1002", "1003")]
+        pins.write_text("user_id,pin\n1002,1234\n1003,2580\n1004,Xk92mf\n")
+        users = [self.api.add_user(user_id) for user_id in ("1001", "1002", "1003", "1004")]
 
         results = self.run_setup(users, connectors=[self.juicebox(PinFile(pins))])
 
-        self.assertEqual(results["1001"].stage, "prepare")
-        self.assertEqual(results["1002"].stage, "prepare")
         self.assertEqual(results["1003"].status, Status.SET_UP)
         self.assertEqual(self.api.count("POST"), 1)
-        self.assertFalse(self.key_file("1001").exists())
-        self.assertFalse(self.key_file("1002").exists())
+        details = {
+            "1001": "juicebox: no PIN for user 1001 in chosen.csv",
+            "1002": "juicebox: the PIN must not be a sequential run of digits",
+            "1004": "juicebox: the PIN must be exactly 4 digits (0-9), "
+            "which is what the X apps accept",
+        }
+        for user_id, detail in details.items():
+            with self.subTest(user=user_id):
+                self.assertEqual(results[user_id].stage, "prepare")
+                self.assertEqual(results[user_id].detail, detail)
+                self.assertFalse(self.key_file(user_id).exists())
 
     def test_one_users_failure_does_not_stop_the_others(self):
         users = [self.api.add_user(user_id) for user_id in ("1001", "1002", "1003")]
@@ -226,7 +235,7 @@ class Failures(KeySetupTestCase):
             def pin_for(self, user_id):
                 if user_id == "1001":
                     raise RuntimeError("boom")
-                return bytearray(b"Xk92mf")
+                return bytearray(b"2580")
 
         users = [self.api.add_user("1001"), self.api.add_user("1002")]
 

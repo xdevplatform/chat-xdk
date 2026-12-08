@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
 from xchat_key_setup.connectors import JuiceboxConnector, KeyStorageConnector
-from xchat_key_setup.pins import GeneratedPins, PinProvider
+from xchat_key_setup.pins import GeneratedPins, PinPolicy, PinProvider
 from xchat_key_setup.runner import KeySetupRunner, UserResult
 from xchat_key_setup.state import StateStore
 from xchat_key_setup.x_api import UserCredential, XApiClient
@@ -49,9 +49,12 @@ class KeySetupTestCase(unittest.TestCase):
             **kwargs,
         )
 
-    def juicebox(self, pins: Optional[PinProvider] = None) -> JuiceboxConnector:
+    def juicebox(
+        self, pins: Optional[PinProvider] = None, pin_policy: PinPolicy = PinPolicy.X_APP
+    ) -> JuiceboxConnector:
         return JuiceboxConnector(
             pins or GeneratedPins(self.pins_path),
+            pin_policy=pin_policy,
             chat_factory=self.chat_factory,
             min_interval=0,
         )

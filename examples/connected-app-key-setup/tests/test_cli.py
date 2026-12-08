@@ -1,5 +1,5 @@
-"""The command line: modes, exit codes, the report, and that no output ever
-carries a private key, a PIN or a token."""
+"""The command line: modes, PIN sources, exit codes, the report, and that no
+output ever carries a private key, a PIN or a token."""
 
 from __future__ import annotations
 
@@ -17,6 +17,11 @@ from xchat_key_setup import cli
 
 from .fakes import CONSUMER_KEY, CONSUMER_SECRET
 from .support import KeySetupTestCase
+
+
+def pins_by_user(user_id):
+    """A partner's PIN resolver, named on the command line below."""
+    return {"1001": "2580", "1002": "1357"}.get(user_id)
 
 
 class CliTestCase(KeySetupTestCase):
@@ -37,9 +42,11 @@ class CliTestCase(KeySetupTestCase):
         path.write_text("\n".join(lines) + "\n")
         return path
 
-    def run_cli(self, users, *extra, mode="--confirm"):
+    def run_cli(self, users, *extra, mode="--confirm", default_pin=None, typed=None):
         """Run the CLI; return its exit code and everything it wrote to
-        stderr and stdout."""
+        stderr and stdout. ``default_pin`` goes in the environment. ``typed``
+        is what a person answers at the terminal's PIN prompts; without it
+        there is no terminal."""
         argv = [
             "--users",
             str(self.write_users(users)),
@@ -53,14 +60,27 @@ class CliTestCase(KeySetupTestCase):
             *extra,
         ]
         output = io.StringIO()
-        environment = {"X_CONSUMER_KEY": CONSUMER_KEY, "X_CONSUMER_SECRET": CONSUMER_SECRET}
+        environment = {
+            "X_CONSUMER_KEY": CONSUMER_KEY,
+            "X_CONSUMER_SECRET": CONSUMER_SECRET,
+            cli.DEFAULT_PIN_ENV: default_pin or "",
+        }
+        terminal = mock.Mock(isatty=mock.Mock(return_value=typed is not None))
         with (
             contextlib.redirect_stderr(output),
             contextlib.redirect_stdout(output),
             mock.patch.dict(os.environ, environment),
+            mock.patch.object(cli.sys, "stdin", terminal),
+            mock.patch.object(cli.getpass, "getpass", side_effect=list(typed or [])),
         ):
             code = cli.main(argv, chat_factory=self.chat_factory)
         return code, output.getvalue()
+
+    def handoff_rows(self):
+        """The handoff file: user id to (PIN, source)."""
+        rows = [row.split(",") for row in (self.state_dir / "pins.csv").read_text().splitlines()]
+        self.assertEqual(rows[0], ["user_id", "pin", "source"])
+        return {user_id: (pin, source) for user_id, pin, source in rows[1:]}
 
 
 class Modes(CliTestCase):
@@ -112,11 +132,10 @@ class Modes(CliTestCase):
 
         handoff = self.state_dir / "pins.csv"
         self.assertEqual(stat.S_IMODE(handoff.stat().st_mode), 0o600)
-        rows = handoff.read_text().splitlines()
-        self.assertEqual(rows[0], "user_id,pin")
-        self.assertEqual(len(rows), 2)
-        user_id, pin = rows[1].split(",")
-        self.assertEqual(user_id, "1001")
+        rows = self.handoff_rows()
+        self.assertEqual(list(rows), ["1001"])
+        pin, source = rows["1001"]
+        self.assertEqual(source, "random")
         self.assertRegex(pin, r"^\d{4}$")
         self.assertEqual(self.realm.pin("1001"), pin.encode())
         self.assertIn(str(handoff), log)
@@ -186,6 +205,251 @@ class Modes(CliTestCase):
         self.assertEqual(self.api.calls, [])
 
 
+class PinSources(CliTestCase):
+    def test_one_default_pin_for_every_user(self):
+        users = [
+            self.api.add_user("1001"),
+            self.api.add_user("1002"),
+            self.api.add_user("1003", with_keys=True),
+        ]
+
+        code, log = self.run_cli(users, "--default-pin", default_pin="2580")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertEqual(self.realm.pin("1002"), b"2580")
+        self.assertFalse(self.realm.holds("1003"))
+        self.assertIn("one default PIN protects every account this run sets up", log)
+        self.assertNotIn("2580", log)
+        self.assertFalse((self.state_dir / "pins.csv").exists())
+
+    def test_the_default_pin_is_asked_for_twice_at_a_terminal(self):
+        user = self.api.add_user("1001")
+
+        code, log = self.run_cli([user], "--default-pin", typed=["2580", "2580"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertNotIn("2580", log)
+
+    def test_a_default_pin_that_was_not_given_stops_the_run(self):
+        user = self.api.add_user("1001")
+        cases = {
+            "typed two ways": (["2580", "2508"], "the two PINs you typed are not the same"),
+            "nothing typed": (["", ""], "the default PIN is empty"),
+            "no terminal": (None, "--default-pin needs the PIN in the XCHAT_DEFAULT_PIN"),
+        }
+        for name, (typed, message) in cases.items():
+            with self.subTest(name):
+                code, log = self.run_cli([user], "--default-pin", typed=typed)
+
+                self.assertEqual(code, 2)
+                self.assertIn(message, log)
+        self.assertEqual(self.api.calls, [])
+
+    def test_an_unusable_default_pin_stops_the_run_before_any_request(self):
+        user = self.api.add_user("1001")
+        reasons = {
+            "1234": "the PIN must not be a sequential run of digits",
+            "7777": "the PIN must not be a single repeated character",
+            "975": "the PIN must be exactly 4 digits (0-9), which is what the X apps accept",
+            "135790": "the PIN must be exactly 4 digits (0-9), which is what the X apps accept",
+        }
+        for pin, reason in reasons.items():
+            for mode in ("--dry-run", "--confirm"):
+                with self.subTest(pin=pin, mode=mode):
+                    code, log = self.run_cli([user], "--default-pin", mode=mode, default_pin=pin)
+
+                    self.assertEqual(code, 2)
+                    self.assertIn(f"the default PIN cannot be used: {reason}", log)
+        self.assertEqual(self.api.calls, [])
+        self.assertFalse(self.state_dir.exists())
+
+    def test_a_pin_for_each_user_from_a_csv_file(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002")]
+        pins = self.tmp / "chosen.csv"
+        pins.write_text("user_id,pin\n1001,2580\n1002,0042\n")
+
+        code, _ = self.run_cli(users, "--pins-file", str(pins))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertEqual(self.realm.pin("1002"), b"0042")
+        self.assertFalse((self.state_dir / "pins.csv").exists())
+
+    def test_the_users_file_can_carry_the_pins(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002")]
+        users_file = self.tmp / "users-and-pins.csv"
+        users_file.write_text(
+            "user_id,access_token,pin\n"
+            f"1001,{users[0].access_token},2580\n"
+            f"1002,{users[1].access_token},0042\n"
+        )
+
+        with mock.patch.object(self, "write_users", return_value=users_file):
+            code, _ = self.run_cli(users, "--pins-file", str(users_file))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertEqual(self.realm.pin("1002"), b"0042")
+
+    def test_a_pin_for_each_user_from_a_json_map(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002")]
+        pins = self.tmp / "chosen.json"
+        pins.write_text(json.dumps({"1001": "2580", "1002": "0042"}))
+
+        code, _ = self.run_cli(users, "--pins-file", str(pins))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertEqual(self.realm.pin("1002"), b"0042")
+
+    def test_every_unusable_pin_in_a_file_is_reported_before_any_request(self):
+        users = [
+            self.api.add_user("1001"),
+            self.api.add_user("1002"),
+            self.api.add_user("1003"),
+            self.api.add_user("1004", with_keys=True),
+        ]
+        pins = self.tmp / "chosen.csv"
+        pins.write_text("user_id,pin\n1001,2580\n1002,5432\n1003,24680\n1004,7777\n")
+
+        for mode in ("--dry-run", "--confirm"):
+            with self.subTest(mode=mode):
+                code, log = self.run_cli(users, "--pins-file", str(pins), mode=mode)
+
+                self.assertEqual(code, 2)
+                self.assertIn("user 1002: the PIN must not be a sequential run of digits", log)
+                self.assertIn("user 1003: the PIN must be exactly 4 digits (0-9)", log)
+                self.assertIn("user 1004: the PIN must not be a single repeated character", log)
+                self.assertNotIn("user 1001", log)
+                self.assertIn("3 of 4 users have a PIN that cannot be used. Nothing was", log)
+                for pin in ("5432", "24680", "7777"):
+                    self.assertNotIn(pin, log)
+        self.assertEqual(self.api.calls, [])
+        self.assertFalse(self.state_dir.exists())
+
+    def test_a_user_with_no_pin_is_named_first_and_skipped_only_if_it_needs_keys(self):
+        users = [
+            self.api.add_user("1001"),
+            self.api.add_user("1002"),
+            self.api.add_user("1003", with_keys=True),
+        ]
+        pins = self.tmp / "chosen.csv"
+        pins.write_text("user_id,pin\n1001,2580\n")
+
+        code, log = self.run_cli(users, "--pins-file", str(pins))
+
+        self.assertEqual(code, 1)
+        self.assertIn("no PIN for 2 of 3 users", log)
+        self.assertIn(": 1002, 1003", log)
+        self.assertLess(log.index("no PIN for 2 of 3 users"), log.index("user 1001:"))
+        self.assertIn("user 1001: set up", log)
+        self.assertIn("user 1002: failed at prepare: juicebox: no PIN for user 1002", log)
+        self.assertIn("user 1003: already has public keys", log)
+        self.assertEqual(self.api.count("POST"), 1)
+
+    def test_a_pin_for_each_user_from_a_resolver(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002"), self.api.add_user("1003")]
+
+        code, log = self.run_cli(users, "--pin-resolver", "tests.test_cli:pins_by_user")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.realm.pin("1001"), b"2580")
+        self.assertEqual(self.realm.pin("1002"), b"1357")
+        self.assertIn("no PIN for 1 of 3 users", log)
+        self.assertIn("user 1003: failed at prepare", log)
+
+    def test_pins_from_user_ids(self):
+        last_four, earlier, hashed = "1865432109876542580", "1000006789", "1111"
+        users = [
+            self.api.add_user(last_four),
+            self.api.add_user(earlier),
+            self.api.add_user(hashed),
+            self.api.add_user("5001", with_keys=True),
+        ]
+
+        dry_code, dry_log = self.run_cli(users, "--pin-from-user-id", mode="--dry-run")
+
+        self.assertEqual(dry_code, 0)
+        self.assertIn("PINs derived from user ids are guessable", dry_log)
+        self.assertFalse(self.state_dir.exists())
+
+        code, log = self.run_cli(users, "--pin-from-user-id")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.realm.pin(last_four), b"2580")
+        self.assertEqual(self.realm.pin(earlier), b"0678")
+        self.assertEqual(self.realm.pin(hashed), b"9349")
+        self.assertEqual(
+            self.handoff_rows(),
+            {
+                last_four: ("2580", "last-four"),
+                earlier: ("0678", "earlier-digits"),
+                hashed: ("9349", "hashed"),
+            },
+        )
+        self.assertIn("PINs derived from user ids are guessable", log)
+        for user_id in (earlier, hashed):
+            self.assertIn(
+                f"user {user_id}: the last four digits of the id are not a usable PIN", log
+            )
+        self.assertNotIn(f"user {last_four}: the last four digits", log)
+        self.assertIn("the last four digits for 2 users, a fallback for 2", log)
+        self.assertIn(f"the PINs are in {self.state_dir / 'pins.csv'}", log)
+        for pin in ("0678", "9349"):
+            self.assertNotIn(pin, log.replace(earlier, ""))
+
+    def test_only_one_pin_source_can_be_chosen(self):
+        user = self.api.add_user("1001")
+        pins = self.tmp / "chosen.csv"
+        pins.write_text("user_id,pin\n1001,2580\n")
+        pairs = [
+            ["--default-pin", "--pin-from-user-id"],
+            ["--default-pin", "--pins-file", str(pins)],
+            ["--pins-file", str(pins), "--pin-resolver", "tests.test_cli:pins_by_user"],
+            ["--pin-from-user-id", "--pin-resolver", "tests.test_cli:pins_by_user"],
+        ]
+        for pair in pairs:
+            with self.subTest(options=pair[::2]), self.assertRaises(SystemExit) as raised:
+                self.run_cli([user], *pair, default_pin="2580")
+            self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(self.api.calls, [])
+
+    def test_a_pin_source_needs_the_juicebox_connector(self):
+        user = self.api.add_user("1001")
+
+        code, log = self.run_cli(
+            [user], "--connector", f"directory:{self.tmp / 'keys'}", "--pin-from-user-id"
+        )
+
+        self.assertEqual(code, 2)
+        self.assertIn("only the juicebox connector uses PINs", log)
+        self.assertEqual(self.api.calls, [])
+
+    def test_the_sdk_policy_allows_pins_the_x_apps_do_not_take(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002")]
+        pins = self.tmp / "chosen.csv"
+        pins.write_text("user_id,pin\n1001,Xk92mf\n1002,135790\n")
+
+        refused, _ = self.run_cli(users, "--pins-file", str(pins))
+        code, _ = self.run_cli(users, "--pins-file", str(pins), "--pin-policy", "sdk")
+
+        self.assertEqual((refused, code), (2, 0))
+        self.assertEqual(self.realm.pin("1001"), b"Xk92mf")
+        self.assertEqual(self.realm.pin("1002"), b"135790")
+
+    def test_a_random_pin_of_another_length_needs_the_sdk_policy(self):
+        user = self.api.add_user("1001")
+
+        refused, log = self.run_cli([user], "--pin-length", "6")
+        code, _ = self.run_cli([user], "--pin-length", "6", "--pin-policy", "sdk")
+
+        self.assertEqual((refused, code), (2, 0))
+        self.assertIn("--pin-length 6 needs --pin-policy sdk", log)
+        self.assertRegex(self.realm.pin("1001").decode(), r"^\d{6}$")
+
+
 class NoSecretsInOutput(CliTestCase):
     def test_logs_report_and_state_carry_no_private_key_pin_or_token(self):
         users = [
@@ -203,13 +467,10 @@ class NoSecretsInOutput(CliTestCase):
         self.realm.fail_setup.add("1003")
         self.api.fail("POST", "1004", 429)
 
-        code, log = self.run_cli(
-            users, "--pins-file", str(pins_file), "--report", str(report), "--verbose"
-        )
+        options = ["--pins-file", str(pins_file), "--pin-policy", "sdk", "--verbose"]
+        code, log = self.run_cli(users, *options, "--report", str(report))
         self.assertEqual(code, 1)
-        _, rerun_log = self.run_cli(
-            users, "--pins-file", str(pins_file), "--report", str(report), "--verbose"
-        )
+        _, rerun_log = self.run_cli(users, *options, "--report", str(report))
 
         self.assertEqual(
             sorted(self.realm.stored), [f"realm-token-{n}" for n in (1001, 1002, 1003, 1004)]
@@ -227,6 +488,30 @@ class NoSecretsInOutput(CliTestCase):
         for where, text in written.items():
             for secret in secrets:
                 self.assertNotIn(secret, text, f"a secret is in {where}")
+
+    def test_a_default_pin_is_in_no_output(self):
+        users = [self.api.add_user("1001"), self.api.add_user("1002")]
+        pin = "Zq7-default-pin-Wx"
+        report = self.tmp / "report.json"
+        self.realm.fail_setup.add("1002")
+
+        code, log = self.run_cli(
+            users,
+            "--default-pin",
+            "--pin-policy",
+            "sdk",
+            "--verbose",
+            "--report",
+            str(report),
+            default_pin=pin,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.realm.pin("1001"), pin.encode())
+        written = [log, report.read_text()]
+        written += [path.read_text() for path in self.state_dir.glob("*.json")]
+        for text in written:
+            self.assertNotIn(pin, text)
 
     def test_a_token_that_reaches_a_log_line_is_redacted(self):
         user = self.api.add_user("1001")

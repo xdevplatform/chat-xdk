@@ -11,7 +11,19 @@ from .connectors import (
     KeyMaterial,
     KeyStorageConnector,
 )
-from .pins import GeneratedPins, PinError, PinFile, PinProvider
+from .pins import (
+    DefaultPin,
+    GeneratedPins,
+    PinError,
+    PinFile,
+    PinPolicy,
+    PinProvider,
+    PinResolver,
+    UserIdPins,
+    check_pin,
+    check_pins,
+    pin_from_user_id,
+)
 from .runner import KeySetupRunner, Status, UserResult
 from .state import StateStore
 from .users import load_users
@@ -19,6 +31,7 @@ from .x_api import UserCredential, XApiClient
 
 __all__ = [
     "ConnectorError",
+    "DefaultPin",
     "DirectoryConnector",
     "GeneratedPins",
     "JuiceboxConnector",
@@ -27,11 +40,17 @@ __all__ = [
     "KeyStorageConnector",
     "PinError",
     "PinFile",
+    "PinPolicy",
     "PinProvider",
+    "PinResolver",
     "StateStore",
     "Status",
     "UserCredential",
+    "UserIdPins",
     "UserResult",
     "XApiClient",
+    "check_pin",
+    "check_pins",
     "load_users",
+    "pin_from_user_id",
 ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import logging
 import os
 import sys
@@ -14,13 +15,27 @@ import chat_xdk
 from chat_xdk import Chat
 
 from .connectors import ConnectorError, JuiceboxConnector, KeyStorageConnector, load_connector
-from .pins import MIN_PIN_LENGTH, GeneratedPins, PinError, PinFile, PinProvider
+from .pins import (
+    LAST_FOUR,
+    X_APP_PIN_LENGTH,
+    DefaultPin,
+    GeneratedPins,
+    PinError,
+    PinFile,
+    PinPolicy,
+    PinProvider,
+    UserIdPins,
+    check_pins,
+    load_pin_resolver,
+)
 from .runner import NEEDS_ATTENTION, KeySetupRunner, Status, summarize, write_report
 from .state import StateError, StateStore
 from .users import UserFileError, load_users
 from .x_api import DEFAULT_BASE_URL, XApiClient
 
 MIN_SDK_VERSION = (0, 8, 0)
+
+DEFAULT_PIN_ENV = "XCHAT_DEFAULT_PIN"
 
 EXIT_OK = 0
 EXIT_NEEDS_ATTENTION = 1
@@ -96,21 +111,64 @@ def _parser() -> argparse.ArgumentParser:
             "module:Class for your own. Repeat to store in several"
         ),
     )
-    parser.add_argument(
+    pin_options = parser.add_argument_group(
+        "PINs",
+        "Where each user's Juicebox PIN comes from. Choose one source; the default is a "
+        "random PIN per user. Every PIN is checked before anything is changed.",
+    )
+    source = pin_options.add_mutually_exclusive_group()
+    source.add_argument(
+        "--default-pin",
+        action="store_true",
+        help=(
+            f"one PIN for every user, read from the {DEFAULT_PIN_ENV} environment variable, "
+            "or asked for at the terminal when that is not set"
+        ),
+    )
+    source.add_argument(
         "--pins-file",
         type=Path,
-        help="CSV (user_id,pin) of PINs you chose. Default: a random PIN per user",
+        metavar="FILE",
+        help="a PIN you chose for each user: CSV or .jsonl with user_id and pin, or a .json map",
     )
-    parser.add_argument(
+    source.add_argument(
+        "--pin-resolver",
+        metavar="MODULE:FUNCTION",
+        help="a PIN you chose for each user, from your own function(user_id)",
+    )
+    source.add_argument(
+        "--pin-from-user-id",
+        action="store_true",
+        help=(
+            "derive each PIN from the user id: its last four digits, or a fallback when "
+            "those are not a usable PIN. Guessable, because a user id is public"
+        ),
+    )
+    pin_options.add_argument(
+        "--pin-policy",
+        choices=[policy.value for policy in PinPolicy],
+        default=PinPolicy.X_APP.value,
+        help=(
+            "which PINs are accepted: x-app (default) is exactly four digits, the only "
+            "PINs the X apps take; sdk is four or more characters, for accounts that "
+            "are never unlocked in an X app"
+        ),
+    )
+    pin_options.add_argument(
         "--pin-handoff-file",
         type=Path,
-        help="where generated PINs are written (default: <state-dir>/pins.csv)",
+        metavar="FILE",
+        help="where random and derived PINs are written (default: <state-dir>/pins.csv)",
     )
-    parser.add_argument(
+    pin_options.add_argument(
         "--pin-length",
         type=int,
-        default=MIN_PIN_LENGTH,
-        help=f"digits in a generated PIN (default: {MIN_PIN_LENGTH})",
+        metavar="N",
+        default=X_APP_PIN_LENGTH,
+        help=(
+            f"digits in a random PIN (default: {X_APP_PIN_LENGTH}; "
+            "another length needs --pin-policy sdk)"
+        ),
     )
     parser.add_argument(
         "--client-app-id",
@@ -148,24 +206,109 @@ def _sdk_version() -> tuple[int, ...]:
     return tuple(parts)
 
 
-def _pin_provider(args: argparse.Namespace) -> PinProvider:
+def _handoff_path(args: argparse.Namespace) -> Path:
+    return args.pin_handoff_file or args.state_dir / "pins.csv"
+
+
+def _default_pin(policy: PinPolicy) -> DefaultPin:
+    pin = os.environ.get(DEFAULT_PIN_ENV)
+    if not pin:
+        if not sys.stdin.isatty():
+            raise PinError(
+                f"--default-pin needs the PIN in the {DEFAULT_PIN_ENV} environment variable"
+            )
+        pin = getpass.getpass("Default PIN for every user: ")
+        if getpass.getpass("The same PIN again: ") != pin:
+            raise PinError("the two PINs you typed are not the same")
+    return DefaultPin(pin, policy)
+
+
+def _pin_provider(args: argparse.Namespace, policy: PinPolicy) -> PinProvider:
+    if args.default_pin:
+        return _default_pin(policy)
     if args.pins_file:
         return PinFile(args.pins_file)
-    handoff = args.pin_handoff_file or args.state_dir / "pins.csv"
-    return GeneratedPins(handoff, args.pin_length)
+    if args.pin_resolver:
+        return load_pin_resolver(args.pin_resolver)
+    if args.pin_from_user_id:
+        return UserIdPins(_handoff_path(args))
+    if policy is PinPolicy.X_APP and args.pin_length != X_APP_PIN_LENGTH:
+        raise PinError(
+            f"--pin-length {args.pin_length} needs --pin-policy sdk: "
+            f"the X apps accept PINs of exactly {X_APP_PIN_LENGTH} digits"
+        )
+    return GeneratedPins(_handoff_path(args), args.pin_length)
+
+
+def _listed(user_ids: Sequence[str], limit: int = 20) -> str:
+    shown = ", ".join(user_ids[:limit])
+    more = len(user_ids) - limit
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _pins_usable(pins: PinProvider, user_ids: Sequence[str], policy: PinPolicy) -> bool:
+    """Check every user's PIN before the run and log what was found, one
+    line per user with a problem. ``False`` means the run must not start."""
+    found = check_pins(pins, user_ids, policy)
+    for user_id, reason in found.unusable.items():
+        LOG.error("user %s: %s", user_id, reason)
+    if found.unusable:
+        LOG.error(
+            "%d of %d users have a PIN that cannot be used. Nothing was changed: "
+            "fix the PINs and run again.",
+            len(found.unusable),
+            len(user_ids),
+        )
+        return False
+    if found.missing:
+        LOG.warning(
+            "no PIN for %d of %d users; each is skipped if it turns out to need keys: %s",
+            len(found.missing),
+            len(user_ids),
+            _listed(found.missing),
+        )
+    if isinstance(pins, DefaultPin):
+        LOG.warning(
+            "one default PIN protects every account this run sets up: anyone who learns it "
+            "can unlock them all. Have each user change the PIN after the first unlock."
+        )
+    if isinstance(pins, UserIdPins):
+        LOG.warning(
+            "PINs derived from user ids are guessable: a user id is public, so the PIN is "
+            "no secret. Have each user change the PIN after the first unlock."
+        )
+        fallback = [u for u in user_ids if pins.rule_for(u) != LAST_FOUR]
+        for user_id in fallback:
+            LOG.info(
+                "user %s: the last four digits of the id are not a usable PIN; "
+                "a fallback PIN derived from the id is used instead",
+                user_id,
+            )
+        LOG.info(
+            "PINs from user ids: the last four digits for %d users, a fallback for %d",
+            len(user_ids) - len(fallback),
+            len(fallback),
+        )
+    return True
 
 
 def _connectors(
     args: argparse.Namespace, chat_factory: Callable[..., Chat]
 ) -> list[KeyStorageConnector]:
+    policy = PinPolicy(args.pin_policy)
+
     def juicebox() -> JuiceboxConnector:
         return JuiceboxConnector(
-            _pin_provider(args),
+            _pin_provider(args, policy),
+            pin_policy=policy,
             chat_factory=chat_factory,
             min_interval=args.juicebox_min_interval,
         )
 
     specs = args.connector or ["juicebox"]
+    pin_source = args.default_pin or args.pins_file or args.pin_resolver or args.pin_from_user_id
+    if pin_source and "juicebox" not in specs:
+        raise PinError("a PIN source was given, but only the juicebox connector uses PINs")
     connectors = [load_connector(spec, juicebox=juicebox) for spec in specs]
     names = [connector.name for connector in connectors]
     if len(set(names)) != len(names):
@@ -211,6 +354,12 @@ def main(argv: Optional[Sequence[str]] = None, *, chat_factory: Callable[..., Ch
     except (UserFileError, PinError, ConnectorError, OSError, ValueError) as err:
         LOG.error("%s", err)
         return EXIT_USAGE
+    juicebox = next((c for c in connectors if isinstance(c, JuiceboxConnector)), None)
+    pins = juicebox.pins if juicebox else None
+    if juicebox and not _pins_usable(
+        juicebox.pins, [user.user_id for user in users], juicebox.pin_policy
+    ):
+        return EXIT_USAGE
 
     state = StateStore(args.state_dir)
     runner = KeySetupRunner(
@@ -245,14 +394,10 @@ def main(argv: Optional[Sequence[str]] = None, *, chat_factory: Callable[..., Ch
             args.state_dir,
             ", ".join(pending),
         )
-    if (
-        counts.get(Status.SET_UP.value)
-        and not args.pins_file
-        and "juicebox" in (connector.name for connector in connectors)
-    ):
+    if counts.get(Status.SET_UP.value) and isinstance(pins, (GeneratedPins, UserIdPins)):
         LOG.info(
             "the PINs are in %s: deliver each to its user, then delete the file",
-            args.pin_handoff_file or args.state_dir / "pins.csv",
+            _handoff_path(args),
         )
     if args.report:
         try:

@@ -1,5 +1,5 @@
-"""The files the tool reads and writes: the users file, PINs, and the state
-directory."""
+"""The files the tool reads and writes: the users file and the state
+directory. The PIN files are in ``test_pins.py``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from xchat_key_setup.pins import GeneratedPins, PinError, PinFile, check_pin_strength
 from xchat_key_setup.state import StateStore
 from xchat_key_setup.users import UserFileError, load_users
 
@@ -84,53 +83,6 @@ class UsersFile(TempDirTestCase):
             load_users(path)
 
         self.assertIn("line 2", str(raised.exception))
-
-
-class Pins(TempDirTestCase):
-    def test_strength_rules_match_the_sdk(self):
-        for weak in (b"", b"123", b"0000", b"aaaa", b"1234", b"4321", b"34567", b"987654"):
-            with self.subTest(pin=weak), self.assertRaises(PinError):
-                check_pin_strength(weak)
-        for fine in (b"1357", b"1235", b"0001", b"abcd", b"Xk92mf", b"1223"):
-            with self.subTest(pin=fine):
-                check_pin_strength(fine)
-
-    def test_a_generated_pin_is_written_before_it_is_returned_and_stays_the_same(self):
-        path = self.tmp / "handoff" / "pins.csv"
-
-        first = GeneratedPins(path).pin_for("1001")
-        on_file = dict(line.split(",") for line in path.read_text().splitlines()[1:])
-        again = GeneratedPins(path).pin_for("1001")
-
-        self.assertEqual(on_file, {"1001": first.decode()})
-        self.assertEqual(again, first)
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-
-    def test_generated_pins_are_strong_digits_of_the_asked_length(self):
-        pins = GeneratedPins(self.tmp / "pins.csv", length=6)
-
-        for user in range(200):
-            pin = pins.pin_for(str(user))
-            self.assertRegex(pin.decode(), r"^\d{6}$")
-            check_pin_strength(pin)
-
-    def test_a_generated_pin_cannot_be_shorter_than_four(self):
-        with self.assertRaises(PinError):
-            GeneratedPins(self.tmp / "pins.csv", length=3)
-
-    def test_a_pin_file_gives_each_users_pin(self):
-        path = self.write("pins.csv", "user_id,pin\n1001,Xk92mf\n1002,\n")
-        pins = PinFile(path)
-
-        self.assertEqual(pins.pin_for("1001"), bytearray(b"Xk92mf"))
-        for missing in ("1002", "1003"):
-            with self.subTest(user=missing), self.assertRaises(PinError) as raised:
-                pins.pin_for(missing)
-            self.assertNotIn("Xk92mf", str(raised.exception))
-
-    def test_a_pin_file_needs_its_header(self):
-        with self.assertRaises(PinError):
-            PinFile(self.write("pins.csv", "1001,Xk92mf\n"))
 
 
 class State(TempDirTestCase):
