@@ -760,13 +760,32 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 			t.Fatalf("expected invalidInput for %+v, got %v", p, err)
 		}
 	}
+	appKC, err := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey},
+	})
+	if err != nil {
+		t.Fatalf("PrepareConversationKeyChange in connected-app mode failed: %v", err)
+	}
+	if appKC.ConversationID != "5001:5002" || len(appKC.ActionSignatures) != 1 || appKC.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("expected app-signed 1:1 key change, got %+v", appKC)
+	}
+	appRecov, err := appOwner.chat.RecoverSend(RecoverSendParams{
+		ConversationID: rotated.ConversationID,
+		Problem:        SendProblemRecipientKeyChanged,
+	})
+	if err != nil {
+		t.Fatalf("RecoverSend(RecipientKeyChanged) on 1:1 in connected-app mode failed: %v", err)
+	}
+	if appRecov.Action != SendRecoveryActionRotateKey || appRecov.KeyChange == nil || appRecov.KeyChange.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("expected app-signed RotateKey recovery, got %+v", appRecov)
+	}
 	for _, fn := range []func() error{
 		func() error {
 			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
 			return e
 		},
 		func() error {
-			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
+			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{ConversationID: signerGroup, PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
 			return e
 		},
 		func() error {
@@ -779,7 +798,7 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		},
 		func() error {
 			_, e := appOwner.chat.RecoverSend(RecoverSendParams{
-				ConversationID: rotated.ConversationID,
+				ConversationID: signerGroup,
 				Problem:        SendProblemRecipientKeyChanged,
 			})
 			return e
@@ -791,7 +810,7 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 			t.Fatalf("expected invalidInput for unsupported action in connected-app mode, got %v", err)
 		}
 	}
-	// RecoverSend(RecipientKeyChanged) must reject up front without calling the public-key hook.
+	// RecoverSend(RecipientKeyChanged) on groups must reject up front without calling the public-key hook.
 	isolated := newSignerParty(t, "9009")
 	if err := isolated.chat.SetIdentity(SetIdentityParams{UserID: isolated.userID, SigningKeyVersion: signerKeyVersion, ClientAppID: "app-1"}); err != nil {
 		t.Fatalf("SetIdentity isolated: %v", err)
@@ -802,14 +821,14 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		return nil, nil
 	})
 	if _, err := isolated.chat.RecoverSend(RecoverSendParams{
-		ConversationID: rotated.ConversationID,
+		ConversationID: signerGroup,
 		Problem:        SendProblemRecipientKeyChanged,
 	}); err == nil {
-		t.Fatalf("expected RecoverSend(RecipientKeyChanged) to fail in connected-app mode")
+		t.Fatalf("expected RecoverSend(RecipientKeyChanged) on group to fail in connected-app mode")
 	} else {
 		var chatErr *Error
 		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
-			t.Fatalf("expected invalidInput for RecoverSend(RecipientKeyChanged), got %v", err)
+			t.Fatalf("expected invalidInput for RecoverSend(RecipientKeyChanged) on group, got %v", err)
 		}
 	}
 	if hookCalled {

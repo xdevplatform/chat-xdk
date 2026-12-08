@@ -488,6 +488,10 @@ pub(crate) fn sign_event(
 /// Sign `detail` on behalf of `sender_id` using a connected app owner's
 /// signing key, leaving all outer signature fields empty/omitted and placing
 /// the signature exclusively in `third_party_app_signature`.
+///
+/// For key changes at v6+, `plaintext_ckey_b64` is the base64-no-padding
+/// encoding of the new conversation key; `signature_payload` is left empty so
+/// the plaintext key is never retained on the returned signature.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sign_event_as_connected_app(
     signing_key: &XChatPrivateKey,
@@ -499,6 +503,7 @@ pub(crate) fn sign_event_as_connected_app(
     conversation_id: &str,
     signature_version: i32,
     detail: MessageEventDetail,
+    plaintext_ckey_b64: Option<&str>,
 ) -> Result<ActionSignature, SdkError> {
     let event = MessageEvent {
         message_id: Some(message_id.to_string()),
@@ -510,10 +515,10 @@ pub(crate) fn sign_event_as_connected_app(
         }),
         ..Default::default()
     };
-    let payload =
-        crate::core::build_event_signature_payload(&event, &detail, None).ok_or_else(|| {
-            SdkError::InvalidInput("Signature payload contains comma-separated component".into())
-        })?;
+    let payload = crate::core::build_event_signature_payload(&event, &detail, plaintext_ckey_b64)
+        .ok_or_else(|| {
+        SdkError::InvalidInput("Signature payload contains comma-separated component".into())
+    })?;
     Ok(ActionSignature {
         message_id: message_id.to_string(),
         encoded_message_event_detail: base64_encode(&crate::pipeline::serialize_thrift(&detail)?),
@@ -525,7 +530,10 @@ pub(crate) fn sign_event_as_connected_app(
             &payload,
             &signature_version.to_string(),
         )?,
-        signature_payload: String::from_utf8_lossy(&payload).into_owned(),
+        signature_payload: match plaintext_ckey_b64 {
+            Some(_) => String::new(),
+            None => String::from_utf8_lossy(&payload).into_owned(),
+        },
     })
 }
 

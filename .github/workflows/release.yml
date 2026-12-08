@@ -730,8 +730,25 @@ jobs:
           name: maven-repo-${{ needs.prepare.outputs.version }}
           path: maven-repo-${{ needs.prepare.outputs.version }}.tar.gz
           retention-days: 30
-      - name: Publish to Maven Central (Central Portal)
+      - name: Attach Maven repository tarball to GitHub Release
         if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          asset="maven-repo-${VERSION}.tar.gz"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --clobber
+          else
+            gh release create "$tag" "$asset" \
+              --verify-tag \
+              --title "$tag" \
+              --generate-notes
+          fi
+      - name: Publish to Maven Central (Central Portal)
+        if: ${{ !inputs.dry_run && vars.MAVEN_CENTRAL_PUBLISH == 'true' }}
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_TOKEN: ${{ secrets.SONATYPE_TOKEN }}

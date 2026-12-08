@@ -569,12 +569,36 @@ class TestPreparePublicKeys(_PublicKeysTest):
                     )
                 )
 
+        app_kc = app_owner.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
+        )
+        self.assertEqual(app_kc["conversation_id"], "5001:5002")
+        self.assertEqual(len(app_kc["conversation_participant_keys"]), 2)
+        self.assertIn(
+            "third_party_app_signature",
+            app_kc["request_body"]["action_signatures"][0]["message_event_signature"],
+        )
+        app_recov = app_owner.chat.recover_send(
+            chat_xdk.RecoverSendParams(
+                rotated["conversation_id"],
+                chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
+            )
+        )
+        self.assertEqual(app_recov["action"], chat_xdk.SendRecoveryAction.ROTATE_KEY)
+        self.assertIn(
+            "third_party_app_signature",
+            app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
+        )
+
         for unsupported in [
             lambda: app_owner.chat.prepare_message_delete(
                 chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
             ),
             lambda: app_owner.chat.prepare_conversation_key_change(
-                chat_xdk.ConversationKeyChangeParams(public_keys=[admin.public_key, member.public_key])
+                chat_xdk.ConversationKeyChangeParams(
+                    public_keys=[admin.public_key, member.public_key],
+                    conversation_id=GROUP,
+                )
             ),
             lambda: app_owner.chat.prepare_group_create(
                 chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
@@ -584,7 +608,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
             ),
             lambda: app_owner.chat.recover_send(
                 chat_xdk.RecoverSendParams(
-                    rotated["conversation_id"],
+                    GROUP,
                     chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
                 )
             ),
@@ -592,7 +616,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
             with self.assertRaises(chat_xdk.InvalidInputError):
                 unsupported()
 
-        # recover_send(RECIPIENT_KEY_CHANGED) rejects up front with no hook calls or cache mutation.
+        # recover_send(RECIPIENT_KEY_CHANGED) on groups rejects up front with no hook calls or cache mutation.
         isolated = _Party("9009")
         isolated.chat.set_identity(
             chat_xdk.SetIdentityParams(isolated.user_id, KEY_VERSION, client_app_id="app-1")
@@ -603,7 +627,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
         with self.assertRaises(chat_xdk.InvalidInputError):
             isolated.chat.recover_send(
                 chat_xdk.RecoverSendParams(
-                    rotated["conversation_id"],
+                    GROUP,
                     chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
                 )
             )

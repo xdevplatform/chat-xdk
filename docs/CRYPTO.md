@@ -1129,24 +1129,31 @@ key map is empty. Its guardrails:
   Connected-app mode is enabled once via `set_identity` with `client_app_id`.
   App-signed events are valid only in **non-self 1:1** conversations (groups,
   self-DMs, and unencrypted messages are rejected). In connected-app mode, this
-  SDK signs 1:1 encrypted messages (`MessageCreateEvent`) and 1:1 read receipts
-  (`MarkConversationReadEvent`) and rejects other `prepare_*` actions so the
-  session never falls back to signing directly as the app owner. On each 1:1
-  send or read receipt, the SDK loads both participants' public keys and infers
-  the event's `sender_id` from the participant whose verified `connected_apps`
-  authorizes `client_app_id` for the session's `owner_id` (requiring an
-  explicit `sender_id` only if both participants authorize it, and rejecting
-  groups, self-DMs, non-participants, and the app owner). On both encrypted
-  messages (Thrift `MessageEventSignature` field 6) and prepared read receipts
-  (`PreparedAction`, JSON `action_signatures[].message_event_signature`), all
-  four outer signature fields (`signature`, `public_key_version`,
-  `signature_version`, `signing_public_key`) are omitted and
-  `third_party_app_signature` (`ThirdPartyAppSignature`) carries the app
-  owner's base64 ECDSA-P1363 `signature` over the canonical payload (with
-  `sender_id` set to the acted-for participant), `public_key_version`,
-  `signature_version` (`>= 1`), and optional `client_application_id` and
-  `owner_user_id` (without `signing_public_key`). A `ThirdPartyAppSignature`
-  only verifies when no outer direct `signature` is present and against a bound
+  SDK signs non-self 1:1 conversation key changes (`ConversationKeyChangeEvent`,
+  both directly via `prepare_conversation_key_change` and through `recover_send`
+  with `recipient_key_changed`), encrypted messages (`MessageCreateEvent`), and
+  read receipts (`MarkConversationReadEvent`), while rejecting group/self-DM
+  key changes, message deletes, and group/settings prepares so the session
+  never falls back to signing directly as the app owner. On each 1:1 key
+  change, send, or read receipt, the SDK loads both participants' public keys
+  and infers the event's `sender_id` from the participant whose verified
+  `connected_apps` authorizes `client_app_id` for the session's `owner_id`
+  (requiring an explicit `sender_id` only if both participants authorize it,
+  and rejecting groups, self-DMs, non-participants, and the app owner). On
+  encrypted messages (Thrift `MessageEventSignature` field 6) and prepared
+  actions (`PreparedConversationChange` and `PreparedAction`, JSON
+  `action_signatures[].message_event_signature`), all four outer signature
+  fields (`signature`, `public_key_version`, `signature_version`,
+  `signing_public_key`) are omitted and `third_party_app_signature`
+  (`ThirdPartyAppSignature`) carries the app owner's base64 ECDSA-P1363
+  `signature` over the canonical payload (with `sender_id` set to the acted-for
+  user), `public_key_version`, `signature_version` (`>= 1`), and optional
+  `client_application_id` and `owner_user_id` (without `signing_public_key`).
+  For v6+ key changes, `signature_payload` is scrubbed so the plaintext
+  conversation key is never retained on the returned `ActionSignature`, and
+  `recover_send(RecipientKeyChanged)` never substitutes the app owner's local
+  identity keypair for a missing participant. A `ThirdPartyAppSignature` only
+  verifies when no outer direct `signature` is present and against a bound
   connected app listed on the event's `sender_id` matching `owner_user_id`,
   `public_key_version`, and (when present) `client_application_id`; an
   embedded `signing_public_key` inside the event is never trusted, and an
