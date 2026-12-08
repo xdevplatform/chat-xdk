@@ -4,6 +4,11 @@
 use super::connected_app::ResolvedConnectedApp;
 use super::*;
 
+const MESSAGE_DELETE_IN_CONNECTED_APP_MODE: &str =
+    "Message delete is not supported for connected apps: a delete must be signed with the \
+     user's own keys, which a connected app never holds. Hide the delete action in \
+     connected-app mode.";
+
 impl ChatCore {
     // Message Encryption
 
@@ -501,11 +506,19 @@ impl ChatCore {
     /// encoded event detail and its signature, nested as the request nests
     /// it. The SDK generates the action's message id; read it back from the
     /// entry.
+    ///
+    /// Fails with [`SdkError::UnsupportedInConnectedAppMode`] in
+    /// connected-app mode: the X API accepts a delete only when it is signed
+    /// with the user's own keys, which a connected app never holds.
     pub fn prepare_message_delete(
         &self,
         params: &MessageDeleteParams,
     ) -> Result<PreparedAction, SdkError> {
-        self.reject_if_connected_app_mode("prepare_message_delete")?;
+        if self.client_app_id().is_some() {
+            return Err(SdkError::UnsupportedInConnectedAppMode(
+                MESSAGE_DELETE_IN_CONNECTED_APP_MODE.into(),
+            ));
+        }
         if params.sequence_ids.is_empty() {
             return Err(SdkError::InvalidInput(
                 "sequence_ids is empty: pass at least one message to delete".into(),

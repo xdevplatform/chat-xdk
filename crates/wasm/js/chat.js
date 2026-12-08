@@ -40,7 +40,8 @@ function isNodeRuntime() {
 /**
  * The error every SDK call throws. `kind` names the failure the same way in
  * every binding: `invalidInput`, `invalidState`, `parse`, `decryption`,
- * `verification`, `invalidPin`, `juicebox` or `internal`.
+ * `verification`, `invalidPin`, `juicebox`, `internal` or
+ * `unsupportedInConnectedAppMode`.
  * `guessesRemaining` holds the PIN attempts left after an `invalidPin`
  * failure when Juicebox reports them (0: the stored keys are locked), and
  * is null otherwise.

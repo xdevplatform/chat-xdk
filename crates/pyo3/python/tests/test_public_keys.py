@@ -590,21 +590,33 @@ class TestPreparePublicKeys(_PublicKeysTest):
             app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
         )
 
-        for unsupported in [
-            lambda: app_owner.chat.prepare_message_delete(
-                chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
-            ),
-            lambda: app_owner.chat.prepare_conversation_key_change(
-                chat_xdk.ConversationKeyChangeParams(
-                    public_keys=[admin.public_key, member.public_key],
-                    conversation_id=GROUP,
+        for delete_for_all in (True, False):
+            with self.assertRaises(chat_xdk.UnsupportedInConnectedAppModeError) as raised:
+                app_owner.chat.prepare_message_delete(
+                    chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], delete_for_all)
                 )
-            ),
+            self.assertIsInstance(raised.exception, chat_xdk.ChatXdkError)
+            self.assertNotIsInstance(raised.exception, chat_xdk.InvalidInputError)
+            self.assertEqual(raised.exception.kind, "unsupported_in_connected_app_mode")
+            self.assertIn("Message delete is not supported for connected apps", str(raised.exception))
+        for unsupported in [
             lambda: app_owner.chat.prepare_group_create(
                 chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
             ),
             lambda: app_owner.chat.prepare_conversation_archive(
                 chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+            ),
+        ]:
+            with self.assertRaises(chat_xdk.UnsupportedInConnectedAppModeError):
+                unsupported()
+
+        # Key changes and recovery are supported in connected-app mode, so a group target is invalid input.
+        for unsupported in [
+            lambda: app_owner.chat.prepare_conversation_key_change(
+                chat_xdk.ConversationKeyChangeParams(
+                    public_keys=[admin.public_key, member.public_key],
+                    conversation_id=GROUP,
+                )
             ),
             lambda: app_owner.chat.recover_send(
                 chat_xdk.RecoverSendParams(

@@ -1551,7 +1551,8 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         .is_empty());
 
     // 7. Participant sender_id who does not list the app is rejected, and
-    //    unsupported actions in connected-app mode fail with invalid_input.
+    //    unsupported actions in connected-app mode fail with
+    //    unsupported_in_connected_app_mode.
     let unauth_sender = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
         "text": "admin does not list app",
@@ -1571,13 +1572,15 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         "delete_for_all": true,
     })
     .to_string());
-    assert_eq!(
-        error(prepare::chat_xdk_prepare_message_delete(
-            app_owner,
-            del_params.as_ptr(),
-        ))["kind"],
-        "invalid_input"
-    );
+    let del_err = error(prepare::chat_xdk_prepare_message_delete(
+        app_owner,
+        del_params.as_ptr(),
+    ));
+    assert_eq!(del_err["kind"], "unsupported_in_connected_app_mode");
+    assert!(del_err["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Message delete is not supported for connected apps"));
     let app_kc = document(chat_xdk_prepare_conversation_key_change(
         app_owner,
         slim.as_ptr(),
@@ -1604,7 +1607,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
             app_owner,
             create.as_ptr(),
         ))["kind"],
-        "invalid_input"
+        "unsupported_in_connected_app_mode"
     );
     let archive_params = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
@@ -1616,7 +1619,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
             app_owner,
             archive_params.as_ptr(),
         ))["kind"],
-        "invalid_input"
+        "unsupported_in_connected_app_mode"
     );
     let recover_group_params = c(&serde_json::json!({
         "conversation_id": "g999",

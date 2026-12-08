@@ -28,6 +28,10 @@ const (
 	ErrorKindJuicebox ErrorKind = "juicebox"
 	// ErrorKindInternal: a failure inside the SDK.
 	ErrorKindInternal ErrorKind = "internal"
+	// ErrorKindUnsupportedInConnectedAppMode: the action is not available in
+	// connected-app mode, such as PrepareMessageDelete: a delete must be
+	// signed with the user's own keys, which a connected app never holds.
+	ErrorKindUnsupportedInConnectedAppMode ErrorKind = "unsupported_in_connected_app_mode"
 )
 
 // Error is the error the SDK returns. Match it with errors.As:

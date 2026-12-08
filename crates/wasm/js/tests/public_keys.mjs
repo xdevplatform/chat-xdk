@@ -604,23 +604,22 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     Object.keys(appKc.requestBody.action_signatures[0].message_event_signature),
     ["third_party_app_signature"],
   );
+  for (const deleteForAll of [true, false]) {
+    assert.throws(
+      () =>
+        appOwner.chat.prepareMessageDelete({
+          conversationId: rotated.conversationId,
+          sequenceIds: ["10"],
+          deleteForAll,
+        }),
+      {
+        name: "ChatXdkError",
+        kind: "unsupportedInConnectedAppMode",
+        message: /^Message delete is not supported for connected apps/,
+      },
+    );
+  }
   for (const fn of [
-    () =>
-      appOwner.chat.prepareMessageDelete({
-        conversationId: rotated.conversationId,
-        sequenceIds: ["10"],
-        deleteForAll: true,
-      }),
-    () =>
-      appOwner.chat.prepareConversationKeyChange({
-        conversationId: GROUP,
-        publicKeys: [admin.publicKey, member.publicKey],
-      }),
-    () =>
-      appOwner.chat.prepareConversationKeyChange({
-        conversationId: `${member.userId}:${member.userId}`,
-        publicKeys: [member.publicKey],
-      }),
     () =>
       appOwner.chat.prepareGroupCreate({
         conversationId: GROUP,
@@ -631,6 +630,20 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       appOwner.chat.prepareConversationArchive({
         conversationId: rotated.conversationId,
         archived: true,
+      }),
+  ]) {
+    assert.throws(fn, { name: "ChatXdkError", kind: "unsupportedInConnectedAppMode" });
+  }
+  for (const fn of [
+    () =>
+      appOwner.chat.prepareConversationKeyChange({
+        conversationId: GROUP,
+        publicKeys: [admin.publicKey, member.publicKey],
+      }),
+    () =>
+      appOwner.chat.prepareConversationKeyChange({
+        conversationId: `${member.userId}:${member.userId}`,
+        publicKeys: [member.publicKey],
       }),
   ]) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });

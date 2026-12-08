@@ -1162,6 +1162,10 @@ func (c *Chat) PrepareConversationArchive(params ConversationArchiveParams) (*Pr
 // A delete is a signed plaintext event, not an encrypted message, so no
 // conversation key is involved. The SDK generates the action's message id;
 // read it back from the entry.
+//
+// In connected-app mode it returns an *Error of kind
+// ErrorKindUnsupportedInConnectedAppMode: a delete must be signed with the
+// user's own keys, which a connected app never holds.
 func (c *Chat) PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error) {
 	defer runtime.KeepAlive(c)
 	// Sequence ids are a required field; marshal a nil slice as [] rather

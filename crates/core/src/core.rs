@@ -313,7 +313,7 @@ impl ChatCore {
     /// with `client_app_id` never falls back to signing directly as the app owner.
     pub(super) fn reject_if_connected_app_mode(&self, action: &str) -> Result<(), SdkError> {
         if self.client_app_id().is_some() {
-            return Err(SdkError::InvalidInput(format!(
+            return Err(SdkError::UnsupportedInConnectedAppMode(format!(
                 "{action} is not supported in connected-app mode: \
                  use a separate Chat session without client_app_id for direct actions"
             )));

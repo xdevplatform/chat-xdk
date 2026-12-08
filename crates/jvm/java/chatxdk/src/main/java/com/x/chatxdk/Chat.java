@@ -1121,6 +1121,10 @@ public final class Chat implements AutoCloseable {
      * <p>A delete is a signed plaintext event, not an encrypted message, so no
      * conversation key is involved. The SDK generates the action's message id;
      * read it back from the entry.
+     *
+     * <p>In connected-app mode it throws a {@link ChatXdkException} of kind
+     * {@link ChatXdkException.Kind#UNSUPPORTED_IN_CONNECTED_APP_MODE}: a delete
+     * must be signed with the user's own keys, which a connected app never holds.
      */
     public PreparedAction prepareMessageDelete(MessageDeleteParams parameters) throws Exception {
         throwIfDisposed();

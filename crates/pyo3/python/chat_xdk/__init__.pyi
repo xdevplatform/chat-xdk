@@ -14,8 +14,8 @@ def encrypted_file_size(plaintext_size: int) -> int: ...
 class ChatXdkError(ValueError):
     """Raised when the SDK fails. ``kind`` names the failure the same way in
     every binding: ``invalid_input``, ``invalid_state``, ``parse``,
-    ``decryption``, ``verification``, ``invalid_pin``, ``juicebox`` or
-    ``internal``."""
+    ``decryption``, ``verification``, ``invalid_pin``, ``juicebox``,
+    ``internal`` or ``unsupported_in_connected_app_mode``."""
 
     kind: str
     guesses_remaining: Optional[int]
@@ -43,6 +43,11 @@ class InvalidPinError(ChatXdkError):
 
 class JuiceboxError(ChatXdkError):
     """Another Juicebox key-storage failure."""
+
+class UnsupportedInConnectedAppModeError(ChatXdkError):
+    """The action is not available in connected-app mode, such as
+    ``prepare_message_delete``: a delete must be signed with the user's own
+    keys, which a connected app never holds."""
 
 # ---------------------------------------------------------------------------
 # Classes

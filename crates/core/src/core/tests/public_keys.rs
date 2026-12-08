@@ -5,6 +5,7 @@
 use super::key_change_signers::{message_texts, recipient, Group, ENFORCED_SEQUENCE, GROUP};
 use super::*;
 use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
+use crate::error::ErrorKind;
 use crate::params::{
     ConversationArchiveParams, ConversationMuteParams, GroupAdminsAddParams,
     GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
@@ -1870,17 +1871,39 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         );
     }
 
-    // 11. Unsupported actions in connected-app mode throw InvalidInput instead of
-    //     falling back to signing as the app owner.
+    // 11. Unsupported actions in connected-app mode fail with
+    //     UnsupportedInConnectedAppMode instead of falling back to signing as
+    //     the app owner. A delete says why and what the app should do.
+    for delete_for_all in [true, false] {
+        let err = app_owner
+            .core
+            .prepare_message_delete(&MessageDeleteParams::new(
+                &cid,
+                vec!["10".into()],
+                delete_for_all,
+            ))
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::UnsupportedInConnectedAppMode, "{err:?}");
+        let message = err.to_string();
+        assert!(
+            message.starts_with("Message delete is not supported for connected apps")
+                && message.contains("signed with the user's own keys")
+                && message.contains("Hide the delete action"),
+            "delete_for_all={delete_for_all}: got {message}"
+        );
+    }
+    // The check runs before input validation, so an invalid delete gets the
+    // same answer.
+    assert_eq!(
+        app_owner
+            .core
+            .prepare_message_delete(&MessageDeleteParams::new("", vec![], true))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::UnsupportedInConnectedAppMode
+    );
     let ckey_vec = ckey.to_bytes().to_vec();
     let unsupported: Vec<(&str, SdkError)> = vec![
-        (
-            "prepare_message_delete",
-            app_owner
-                .core
-                .prepare_message_delete(&MessageDeleteParams::new(&cid, vec!["10".into()], true))
-                .unwrap_err(),
-        ),
         (
             "prepare_group_create",
             app_owner
@@ -2054,7 +2077,7 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
     ];
     for (name, err) in unsupported {
         assert!(
-            matches!(err, SdkError::InvalidInput(_))
+            matches!(err, SdkError::UnsupportedInConnectedAppMode(_))
                 && err
                     .to_string()
                     .contains("not supported in connected-app mode"),

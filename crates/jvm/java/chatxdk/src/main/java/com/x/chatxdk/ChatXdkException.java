@@ -23,6 +23,11 @@ public class ChatXdkException extends RuntimeException {
         JUICEBOX,
         /** A failure inside the SDK. */
         INTERNAL,
+        /**
+         * The action is not available in connected-app mode, such as a message delete, which must
+         * be signed with the user's own keys.
+         */
+        UNSUPPORTED_IN_CONNECTED_APP_MODE,
     }
 
     private final Kind kind;
@@ -78,6 +83,9 @@ public class ChatXdkException extends RuntimeException {
                     break;
                 case "juicebox":
                     kind = Kind.JUICEBOX;
+                    break;
+                case "unsupported_in_connected_app_mode":
+                    kind = Kind.UNSUPPORTED_IN_CONNECTED_APP_MODE;
                     break;
                 default:
                     kind = Kind.INTERNAL;

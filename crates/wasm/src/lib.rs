@@ -230,6 +230,7 @@ fn kind_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Verification => "verification",
         ErrorKind::InvalidPin => "invalidPin",
         ErrorKind::Juicebox => "juicebox",
+        ErrorKind::UnsupportedInConnectedAppMode => "unsupportedInConnectedAppMode",
         _ => "internal",
     }
 }

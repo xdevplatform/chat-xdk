@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -779,21 +780,33 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if appRecov.Action != SendRecoveryActionRotateKey || appRecov.KeyChange == nil || appRecov.KeyChange.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
 		t.Fatalf("expected app-signed RotateKey recovery, got %+v", appRecov)
 	}
+	for _, deleteForAll := range []bool{true, false} {
+		_, err = appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: deleteForAll})
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindUnsupportedInConnectedAppMode ||
+			!strings.HasPrefix(chatErr.Message, "Message delete is not supported for connected apps") {
+			t.Fatalf("expected unsupported_in_connected_app_mode for PrepareMessageDelete (DeleteForAll=%v), got %v", deleteForAll, err)
+		}
+	}
 	for _, fn := range []func() error{
-		func() error {
-			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
-			return e
-		},
-		func() error {
-			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{ConversationID: signerGroup, PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
-			return e
-		},
 		func() error {
 			_, e := appOwner.chat.PrepareGroupCreate(groupOfTwo())
 			return e
 		},
 		func() error {
 			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
+			return e
+		},
+	} {
+		err = fn()
+		var chatErr *Error
+		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindUnsupportedInConnectedAppMode {
+			t.Fatalf("expected unsupported_in_connected_app_mode for unsupported action in connected-app mode, got %v", err)
+		}
+	}
+	for _, fn := range []func() error{
+		func() error {
+			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{ConversationID: signerGroup, PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
 			return e
 		},
 		func() error {
@@ -807,7 +820,7 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		err = fn()
 		var chatErr *Error
 		if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput {
-			t.Fatalf("expected invalidInput for unsupported action in connected-app mode, got %v", err)
+			t.Fatalf("expected invalidInput for a group target in connected-app mode, got %v", err)
 		}
 	}
 	// RecoverSend(RecipientKeyChanged) on groups must reject up front without calling the public-key hook.

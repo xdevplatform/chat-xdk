@@ -94,6 +94,12 @@ pyo3::create_exception!(
     ChatXdkError,
     "Another Juicebox key-storage failure."
 );
+pyo3::create_exception!(
+    chat_xdk,
+    UnsupportedInConnectedAppModeError,
+    ChatXdkError,
+    "The action is not available in connected-app mode, such as a message delete, which must be signed with the user's own keys."
+);
 
 /// The exception for a failure of `kind`, its `kind` and
 /// `guesses_remaining` attributes set.
@@ -106,6 +112,9 @@ fn typed_err(kind: ErrorKind, message: String, guesses_remaining: Option<u16>) -
         ErrorKind::Verification => VerificationError::new_err(message),
         ErrorKind::InvalidPin => InvalidPinError::new_err(message),
         ErrorKind::Juicebox => JuiceboxError::new_err(message),
+        ErrorKind::UnsupportedInConnectedAppMode => {
+            UnsupportedInConnectedAppModeError::new_err(message)
+        }
         _ => ChatXdkError::new_err(message),
     };
     Python::attach(|py| {
@@ -537,6 +546,10 @@ fn _native(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
     m.add("VerificationError", py.get_type::<VerificationError>())?;
     m.add("InvalidPinError", py.get_type::<InvalidPinError>())?;
     m.add("JuiceboxError", py.get_type::<JuiceboxError>())?;
+    m.add(
+        "UnsupportedInConnectedAppModeError",
+        py.get_type::<UnsupportedInConnectedAppModeError>(),
+    )?;
     m.add_class::<Chat>()?;
     m.add_class::<FileEncryptor>()?;
     m.add_class::<FileDecryptor>()?;

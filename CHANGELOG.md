@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby): a new
+  error kind, `UnsupportedInConnectedAppMode` (`unsupported_in_connected_app_mode`
+  in the C ABI; `UnsupportedInConnectedAppModeError` in Python and Ruby,
+  `unsupportedInConnectedAppMode` in JS, `ErrorKindUnsupportedInConnectedAppMode`
+  in Go, `UnsupportedInConnectedAppMode` / `UNSUPPORTED_IN_CONNECTED_APP_MODE`
+  in .NET and the JVM), replaces `InvalidInput` for actions that connected-app
+  mode does not offer: `prepare_message_delete` and the group and settings
+  prepares. A connected-app session's `prepare_message_delete` now says why:
+  "Message delete is not supported for connected apps: a delete must be signed
+  with the user's own keys, which a connected app never holds. Hide the delete
+  action in connected-app mode." The X API has no app-signed delete, so apps
+  should hide the delete action in connected-app mode. Group and self-DM key
+  changes in connected-app mode still fail with `InvalidInput`. Callers that
+  matched `InvalidInput` (`InvalidInputError` in Python and Ruby) for these
+  actions should match the new kind.
+
 ## [0.8.1] - 2026-12-07
 
 ### Added

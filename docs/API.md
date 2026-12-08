@@ -156,9 +156,10 @@ from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
 `ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
 the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
 and `recover_send` recovery, the SDK infers which participant authorized that
-app and signs on their behalf, and rejects actions not supported in
-connected-app mode (groups, self-DMs, message deletes, group key-change
-prepares, and group/settings actions). Because connected-app mode applies to
+app and signs on their behalf. It rejects actions not supported in
+connected-app mode: message deletes and group/settings actions fail with an
+`UnsupportedInConnectedAppMode` error, and group or self-DM key-change
+prepares with `InvalidInput`. Because connected-app mode applies to
 the whole session, an app owner that also sends its own direct DMs or runs
 group actions should use a separate `Chat` instance without `client_app_id`
 (see [Connected apps](#connected-apps)). On both paths, sending or marking read
@@ -2660,6 +2661,19 @@ edits), and signing 1:1 read receipts, and rejects other `prepare_*` actions
 (groups, self-DMs, message deletes, and settings actions) so a connected-app
 session never falls back to signing as the app owner.
 
+**Message deletes aren't available to connected apps.** The X API accepts a
+delete (`POST /2/chat/conversations/{id}/messages/delete`) only when its
+action signature is made with the user's own keys, and a connected app never
+holds them; there is no app-signed delete. In connected-app mode,
+`prepareMessageDelete` (`prepare_message_delete` in Python, Rust and Ruby,
+`PrepareMessageDelete` in Go and .NET) fails before it reads its params, for
+both `deleteForAll` values, with the `UnsupportedInConnectedAppMode` error kind
+(`unsupportedInConnectedAppMode` in JS, `UnsupportedInConnectedAppModeError` in
+Python and Ruby; see [Errors](#errors)). Hide the delete action in your app's
+UI while it acts as a connected app, rather than offering it and handling the
+error. The user can still delete messages from their own X Chat client. The
+group and settings prepares fail with the same kind.
+
 #### 1. Set up the connected app's session once
 
 Use a dedicated `Chat` session with the **app owner's** own keys and pass
@@ -2823,9 +2837,9 @@ await xApiAsUser.post(
   choose). Any explicit `senderId` must still be a participant of the 1:1,
   must authorize your `clientAppId`, and cannot be the app owner. In
   connected-app mode, the SDK never falls back to sending as the app owner,
-  rejects groups and self-DMs, and rejects unsupported actions
-  (`prepareMessageDelete`, group or self-DM key changes, and all
-  group/settings prepares). Use a separate `Chat` instance without
+  rejects groups and self-DMs (`InvalidInput`), and rejects unsupported
+  actions (`prepareMessageDelete` and all group/settings prepares, with
+  `UnsupportedInConnectedAppMode`). Use a separate `Chat` instance without
   `clientAppId` for the app owner's own DMs and actions.
 
 #### 5. Recipients decrypt and verify with no extra code
@@ -3204,6 +3218,7 @@ reports with the same name in its own idiom:
 | Juicebox rejected the PIN | `InvalidPin` | `InvalidPinError` | `InvalidPinError` (`:invalid_pin`) | `invalidPin` | `ErrorKindInvalidPin` | `InvalidPin` / `INVALID_PIN` | `invalid_pin` |
 | Another Juicebox key-storage failure | `Juicebox` | `JuiceboxError` | `JuiceboxError` (`:juicebox`) | `juicebox` | `ErrorKindJuicebox` | `Juicebox` / `JUICEBOX` | `juicebox` |
 | A failure inside the SDK | `Internal` | `ChatXdkError` | `Error` (`:internal`) | `internal` | `ErrorKindInternal` | `Internal` / `INTERNAL` | `internal` |
+| The action isn't available in connected-app mode, such as a message delete (see [Connected apps](#connected-apps)) | `UnsupportedInConnectedAppMode` | `UnsupportedInConnectedAppModeError` | `UnsupportedInConnectedAppModeError` (`:unsupported_in_connected_app_mode`) | `unsupportedInConnectedAppMode` | `ErrorKindUnsupportedInConnectedAppMode` | `UnsupportedInConnectedAppMode` / `UNSUPPORTED_IN_CONNECTED_APP_MODE` | `unsupported_in_connected_app_mode` |
 
 Rust returns an `SdkError`, whose `kind()` and `guesses_remaining()` report
 the kind and, after a wrong PIN, the attempts left. Python raises the

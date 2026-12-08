@@ -8,7 +8,8 @@ module ChatXdk
   # {#guesses_remaining} when Juicebox reports the attempts left.
   class Error < StandardError
     # What kind of failure this is: one of :invalid_input, :invalid_state,
-    # :parse, :decryption, :verification, :invalid_pin, :juicebox, :internal.
+    # :parse, :decryption, :verification, :invalid_pin, :juicebox, :internal,
+    # :unsupported_in_connected_app_mode.
     #
     # @return [Symbol]
     attr_reader :kind
@@ -67,6 +68,10 @@ module ChatXdk
   # Another Juicebox key-storage failure.
   class JuiceboxError < Error; end
 
+  # The action is not available in connected-app mode, such as a message
+  # delete, which must be signed with the user's own keys.
+  class UnsupportedInConnectedAppModeError < Error; end
+
   class Error
     KIND_MAP = {
       "invalid_input" => [InvalidInputError, :invalid_input],
@@ -76,7 +81,8 @@ module ChatXdk
       "verification" => [VerificationError, :verification],
       "invalid_pin" => [InvalidPinError, :invalid_pin],
       "juicebox" => [JuiceboxError, :juicebox],
-      "internal" => [Error, :internal]
+      "internal" => [Error, :internal],
+      "unsupported_in_connected_app_mode" => [UnsupportedInConnectedAppModeError, :unsupported_in_connected_app_mode]
     }.freeze
     private_constant :KIND_MAP
   end

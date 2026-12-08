@@ -573,6 +573,9 @@ module ChatXdk
     #
     # @param params [MessageDeleteParams]
     # @return [PreparedAction]
+    # @raise [UnsupportedInConnectedAppModeError] in connected-app mode: a
+    #   delete must be signed with the user's own keys, which a connected app
+    #   never holds.
     def prepare_message_delete(params)
       require_params!(params, MessageDeleteParams)
       doc = {

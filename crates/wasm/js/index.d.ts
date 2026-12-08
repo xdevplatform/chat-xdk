@@ -692,7 +692,8 @@ export type ChatXdkErrorKind =
   | 'verification'
   | 'invalidPin'
   | 'juicebox'
-  | 'internal';
+  | 'internal'
+  | 'unsupportedInConnectedAppMode';
 
 /** The error every SDK call throws. */
 export declare class ChatXdkError extends Error {
@@ -2055,6 +2056,10 @@ interface ChatCrypto {
   /**
    * Build the signed action for deleting messages from a conversation: the
    * request's `actionSignatures`, one entry.
+   *
+   * Throws a `ChatXdkError` of kind `unsupportedInConnectedAppMode` in
+   * connected-app mode: a delete must be signed with the user's own keys,
+   * which a connected app never holds, so hide the delete action there.
    */
   prepareMessageDelete(params: MessageDeleteParams): PreparedAction;
 

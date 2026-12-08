@@ -523,14 +523,21 @@ class PublicKeyTest < Minitest::Test
       assert_equal "5001:5002", app_kc.conversation_id
       refute_nil app_kc.action_signatures.first.message_event_signature.third_party_app_signature
 
-      [
-        -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)) },
-        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])) },
-        -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)) }
-      ].each do |call|
-        err = assert_raises(ChatXdk::InvalidInputError, &call)
-        assert_equal :invalid_input, err.kind
+      [true, false].each do |delete_for_all|
+        err = assert_raises(ChatXdk::UnsupportedInConnectedAppModeError) do
+          app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: delete_for_all))
+        end
+        assert_equal :unsupported_in_connected_app_mode, err.kind
+        assert err.message.start_with?("Message delete is not supported for connected apps"), err.message
       end
+      err = assert_raises(ChatXdk::UnsupportedInConnectedAppModeError) do
+        app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true))
+      end
+      assert_equal :unsupported_in_connected_app_mode, err.kind
+      err = assert_raises(ChatXdk::InvalidInputError) do
+        app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key]))
+      end
+      assert_equal :invalid_input, err.kind
 
       join_action = admin.chat.prepare_group_join_request(
         ChatXdk::GroupJoinRequestParams.new(conversation_id: GROUP, token: "AbCdEf1234")

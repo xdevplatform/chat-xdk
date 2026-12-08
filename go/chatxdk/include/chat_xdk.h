@@ -73,7 +73,8 @@ typedef struct FileEncryptorHandle FileEncryptorHandle;
  *             `"guesses_remaining": N` added to an `invalid_pin` error when
  *             Juicebox reports the attempts left. `kind` is one of
  *             `invalid_input`, `invalid_state`, `parse`, `decryption`,
- *             `verification`, `invalid_pin`, `juicebox` and `internal`.
+ *             `verification`, `invalid_pin`, `juicebox`, `internal` and
+ *             `unsupported_in_connected_app_mode`.
  *
  * Both fields must be freed with `chat_xdk_free_string` when non-NULL.
  */

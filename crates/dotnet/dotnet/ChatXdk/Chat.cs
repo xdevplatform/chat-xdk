@@ -1216,6 +1216,9 @@ namespace ChatXdk
         /// A delete is a signed plaintext event, not an encrypted message, so no
         /// conversation key is involved. The SDK generates the action's message
         /// id; read it back from the entry.
+        /// In connected-app mode it throws a <see cref="ChatXdkException"/> of kind
+        /// <see cref="ChatXdkErrorKind.UnsupportedInConnectedAppMode"/>: a delete must be
+        /// signed with the user's own keys, which a connected app never holds.
         /// </summary>
         public PreparedAction PrepareMessageDelete(MessageDeleteParams parameters)
         {
@@ -2182,6 +2185,11 @@ namespace ChatXdk
         Juicebox,
         /// <summary>A failure inside the SDK.</summary>
         Internal,
+        /// <summary>
+        /// The action is not available in connected-app mode, such as a message delete, which must be
+        /// signed with the user's own keys.
+        /// </summary>
+        UnsupportedInConnectedAppMode,
     }
 
     /// <summary>
@@ -2222,6 +2230,7 @@ namespace ChatXdk
                     "verification" => ChatXdkErrorKind.Verification,
                     "invalid_pin" => ChatXdkErrorKind.InvalidPin,
                     "juicebox" => ChatXdkErrorKind.Juicebox,
+                    "unsupported_in_connected_app_mode" => ChatXdkErrorKind.UnsupportedInConnectedAppMode,
                     _ => ChatXdkErrorKind.Internal,
                 };
                 int? guesses = root.TryGetProperty("guesses_remaining", out var g) && g.ValueKind == JsonValueKind.Number

@@ -37,6 +37,12 @@ pub enum SdkError {
     /// it and says what to pass instead.
     #[error("{0}")]
     InvalidInput(String),
+
+    /// The action is not available in connected-app mode (a session whose
+    /// identity has a `client_app_id`). The message names the action and
+    /// says what to do instead.
+    #[error("{0}")]
+    UnsupportedInConnectedAppMode(String),
 }
 
 /// What kind of failure an [`SdkError`] is. Every binding reports the same
@@ -65,12 +71,16 @@ pub enum ErrorKind {
     Juicebox,
     /// A failure inside the SDK, such as a cryptographic primitive failing.
     Internal,
+    /// The action is not available in connected-app mode, such as a message
+    /// delete, which must be signed with the user's own keys.
+    UnsupportedInConnectedAppMode,
 }
 
 impl ErrorKind {
     /// The kind's name as the C ABI and the bindings carry it, in
     /// snake_case: `invalid_input`, `invalid_state`, `parse`, `decryption`,
-    /// `verification`, `invalid_pin`, `juicebox` or `internal`.
+    /// `verification`, `invalid_pin`, `juicebox`, `internal` or
+    /// `unsupported_in_connected_app_mode`.
     pub fn as_str(self) -> &'static str {
         match self {
             ErrorKind::InvalidInput => "invalid_input",
@@ -81,6 +91,7 @@ impl ErrorKind {
             ErrorKind::InvalidPin => "invalid_pin",
             ErrorKind::Juicebox => "juicebox",
             ErrorKind::Internal => "internal",
+            ErrorKind::UnsupportedInConnectedAppMode => "unsupported_in_connected_app_mode",
         }
     }
 }
@@ -97,6 +108,7 @@ impl SdkError {
         match self {
             SdkError::InvalidInput(_) => ErrorKind::InvalidInput,
             SdkError::InvalidState(_) => ErrorKind::InvalidState,
+            SdkError::UnsupportedInConnectedAppMode(_) => ErrorKind::UnsupportedInConnectedAppMode,
             SdkError::Parse(_) | SdkError::Serialization(_) => ErrorKind::Parse,
             SdkError::Crypto(e) => match e {
                 CryptoError::DecryptionFailed(_) => ErrorKind::Decryption,
@@ -432,6 +444,10 @@ mod tests {
         let cases = [
             (SdkError::InvalidInput("x".into()), ErrorKind::InvalidInput),
             (SdkError::InvalidState("x".into()), ErrorKind::InvalidState),
+            (
+                SdkError::UnsupportedInConnectedAppMode("x".into()),
+                ErrorKind::UnsupportedInConnectedAppMode,
+            ),
             (SdkError::Parse("x".into()), ErrorKind::Parse),
             (
                 SerializationError::Base64("x".into()).into(),
@@ -472,6 +488,10 @@ mod tests {
         }
         assert_eq!(ErrorKind::InvalidPin.as_str(), "invalid_pin");
         assert_eq!(ErrorKind::InvalidInput.to_string(), "invalid_input");
+        assert_eq!(
+            ErrorKind::UnsupportedInConnectedAppMode.as_str(),
+            "unsupported_in_connected_app_mode"
+        );
     }
 
     #[test]

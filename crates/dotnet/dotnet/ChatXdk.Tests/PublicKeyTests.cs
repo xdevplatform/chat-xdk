@@ -752,10 +752,13 @@ namespace ChatXdk.Tests
             Assert.Equal("5001:5002", appKc.ConversationId);
             Assert.NotNull(appKc.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
 
-            Assert.Equal(
-                ChatXdkErrorKind.InvalidInput,
-                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareMessageDelete(
-                    new MessageDeleteParams(rotated.ConversationId, new[] { "10" }, true))).Kind);
+            foreach (var deleteForAll in new[] { true, false })
+            {
+                var deleteErr = Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareMessageDelete(
+                    new MessageDeleteParams(rotated.ConversationId, new[] { "10" }, deleteForAll)));
+                Assert.Equal(ChatXdkErrorKind.UnsupportedInConnectedAppMode, deleteErr.Kind);
+                Assert.StartsWith("Message delete is not supported for connected apps", deleteErr.Message);
+            }
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationKeyChange(
@@ -764,7 +767,7 @@ namespace ChatXdk.Tests
                         ConversationId = Group,
                     })).Kind);
             Assert.Equal(
-                ChatXdkErrorKind.InvalidInput,
+                ChatXdkErrorKind.UnsupportedInConnectedAppMode,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationArchive(
                     new ConversationArchiveParams(rotated.ConversationId, true))).Kind);
 

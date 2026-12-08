@@ -648,10 +648,13 @@ class PublicKeyTest {
             assertEquals("5001:5002", appKc.conversationId);
             assertNotNull(appKc.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
 
-            assertEquals(
-                    ChatXdkException.Kind.INVALID_INPUT,
-                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
-                            new MessageDeleteParams(rotated.conversationId, listOf("10"), true))).getKind());
+            for (boolean deleteForAll : new boolean[] {true, false}) {
+                ChatXdkException deleteErr = assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
+                        new MessageDeleteParams(rotated.conversationId, listOf("10"), deleteForAll)));
+                assertEquals(ChatXdkException.Kind.UNSUPPORTED_IN_CONNECTED_APP_MODE, deleteErr.getKind());
+                assertTrue(deleteErr.getMessage().startsWith("Message delete is not supported for connected apps"),
+                        deleteErr.getMessage());
+            }
             ConversationKeyChangeParams groupKc = new ConversationKeyChangeParams(
                     listOf(admin.publicKey, member.publicKey));
             groupKc.conversationId = GROUP;
@@ -660,7 +663,7 @@ class PublicKeyTest {
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(groupKc))
                             .getKind());
             assertEquals(
-                    ChatXdkException.Kind.INVALID_INPUT,
+                    ChatXdkException.Kind.UNSUPPORTED_IN_CONNECTED_APP_MODE,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationArchive(
                             new ConversationArchiveParams(rotated.conversationId, true))).getKind());
 
