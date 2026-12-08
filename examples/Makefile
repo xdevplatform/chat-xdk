@@ -10,9 +10,9 @@ REPO     := $(abspath ..)
 PYO3_PKG := $(REPO)/crates/pyo3/python
 JAVA17   := $(shell /usr/libexec/java_home -v 17+ 2>/dev/null)
 
-.PHONY: test-all test-rust test-go test-js test-python test-dotnet test-jvm test-ruby build-python help
+.PHONY: test-all test-rust test-go test-js test-python test-key-setup test-dotnet test-jvm test-ruby build-python help
 
-test-all: test-rust test-go test-js test-python test-dotnet test-jvm test-ruby ## Run all available example tests
+test-all: test-rust test-go test-js test-python test-key-setup test-dotnet test-jvm test-ruby ## Run all available example tests
 
 test-rust: ## Rust (builds chat-xdk-core from source)
 	@echo "== rust ==" && cd rust && cargo test
@@ -25,6 +25,9 @@ test-js: ## JavaScript / WASM (needs crates/wasm/pkg — build with `cd js && np
 
 test-python: ## Python (needs the chat_xdk extension; run `make build-python` first)
 	@echo "== python ==" && cd python && PYTHONPATH=$(PYO3_PKG):. python3 -m unittest discover -s tests
+
+test-key-setup: ## Connected-app key setup tool (Python; needs the chat_xdk extension, as test-python does)
+	@echo "== connected-app-key-setup ==" && cd connected-app-key-setup && PYTHONPATH=$(PYO3_PKG) python3 -m unittest discover
 
 build-python: ## Build the Python extension into the in-repo package (needs maturin + a venv)
 	cd $(REPO)/crates/pyo3 && python3 -m maturin develop
