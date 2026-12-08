@@ -1883,7 +1883,11 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
                 delete_for_all,
             ))
             .unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::UnsupportedInConnectedAppMode, "{err:?}");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::UnsupportedInConnectedAppMode,
+            "{err:?}"
+        );
         let message = err.to_string();
         assert!(
             message.starts_with("Message delete is not supported for connected apps")
