@@ -602,10 +602,7 @@ func runLiveWorker() {
 			case "create_chat":
 				cid := fmt.Sprintf("c%d", nextID)
 				nextID++
-				chat, err := chatxdk.NewChat("")
-				if err != nil {
-					return nil, err
-				}
+				chat := chatxdk.New()
 				chat.SetRejectUnverified(boolField("reject_unverified", true))
 				chat.SetCacheKeys(true)
 				kv := strField("key_version")
@@ -1025,10 +1022,7 @@ func runLiveWorker() {
 					"errors":                    res.Errors,
 				}, nil
 			case "decrypt_event_strict":
-				fresh, err := chatxdk.NewChat("")
-				if err != nil {
-					return nil, err
-				}
+				fresh := chatxdk.New()
 				defer fresh.Close()
 				fresh.SetRejectUnverified(true)
 				var rawKeys map[string]string
@@ -1041,7 +1035,7 @@ func runLiveWorker() {
 					}
 					ckm[k] = b
 				}
-				_, err = fresh.DecryptEvent(chatxdk.DecryptEventParams{
+				_, err := fresh.DecryptEvent(chatxdk.DecryptEventParams{
 					EventB64:         strField("event_b64"),
 					ConversationKeys: ckm,
 				})

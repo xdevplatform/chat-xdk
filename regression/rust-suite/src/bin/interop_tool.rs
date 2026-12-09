@@ -9,6 +9,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chat_xdk_core::crypto::encryption::{decrypt_message, encrypt_message};
 use chat_xdk_core::crypto::key_factory::KeyFactory;
 use chat_xdk_core::crypto::keys::{KeypairPurpose, XChatConversationKey};
+use chat_xdk_core::error::ErrorKind;
+use chat_xdk_core::utils::encrypted_file_size;
 use chat_xdk_core::{
     AttachmentDescriptor, CallToAction, ChatCore, ConversationArchiveParams,
     ConversationDeleteParams, ConversationKeyChangeParams, ConversationMuteParams,
@@ -21,7 +23,7 @@ use chat_xdk_core::{
     ImportKeysParams, MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
     MessageTtlRemoveParams, PublicKeyRecord, QuickReply, QuickReplyOption,
     QuickReplyOptionsRequest, QuickReplyRequest, ScreenCaptureChange, ScreenCaptureParams,
-    SdkError, SetIdentityParams,
+    SetIdentityParams,
 };
 use chat_xdk_regression_suite::{
     deliver_action_event, deliver_send_event, enable_v0_send, enable_v1_send,
@@ -544,12 +546,12 @@ fn run_live_worker() {
             Err(e) => serde_json::json!({"ok": false, "error": format!("JSON error: {e}")}),
             Ok(req) => {
                 let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
-                let handle = || -> Result<serde_json::Value, String> {
+                let mut handle = || -> Result<serde_json::Value, String> {
                     match op {
                         "create_chat" => {
                             let cid = format!("c{next_id}");
                             next_id += 1;
-                            let chat = ChatCore::new_without_config();
+                            let chat = ChatCore::new();
                             let reject = req
                                 .get("reject_unverified")
                                 .and_then(|v| v.as_bool())
@@ -579,7 +581,7 @@ fn run_live_worker() {
                             if let Some(pks_val) = req.get("public_keys").filter(|v| v.is_object()) {
                                 let roster: HashMap<String, Vec<PublicKeyRecord>> =
                                     serde_json::from_value(pks_val.clone()).map_err(|e| e.to_string())?;
-                                chat.add_public_keys(roster).map_err(|e| e.to_string())?;
+                                chat.add_public_keys(&roster);
                             }
                             chats.insert(cid.clone(), chat);
                             Ok(serde_json::json!({"chat_id": cid, "generated_public_key": gen_pk}))
@@ -594,14 +596,12 @@ fn run_live_worker() {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
                             let roster: HashMap<String, Vec<PublicKeyRecord>> =
                                 serde_json::from_value(req["public_keys"].clone()).map_err(|e| e.to_string())?;
-                            chats.get(cid).ok_or("unknown chat_id")?
-                                .add_public_keys(roster)
-                                .map_err(|e| e.to_string())?;
+                            chats.get(cid).ok_or("unknown chat_id")?.add_public_keys(&roster);
                             Ok(serde_json::json!({}))
                         }
                         "encrypted_file_size" => {
                             let pt = req["plaintext_size"].as_u64().ok_or("missing plaintext_size")?;
-                            let sz = chat_xdk_core::encrypted_file_size(pt).ok_or("overflow")?;
+                            let sz = encrypted_file_size(pt).ok_or("overflow")?;
                             Ok(serde_json::json!({"encrypted_size": sz}))
                         }
                         "prepare_conversation_key_change" => {
@@ -661,7 +661,7 @@ fn run_live_worker() {
                             if let Some(obj) = req.get("conversation_keys").and_then(|v| v.as_object()) {
                                 for (k, v) in obj {
                                     let raw = decode_b64_padded(v.as_str().ok_or("bad key")?)?;
-                                    ckm.insert(k.clone(), XChatConversationKey::from_bytes(raw).map_err(|e| e.to_string())?);
+                                    ckm.insert(k.clone(), XChatConversationKey::from_bytes(raw).ok_or_else(|| "invalid key bytes".to_string())?);
                                 }
                             }
                             let params = DecryptFileParams::new(
@@ -752,11 +752,8 @@ fn run_live_worker() {
                         }
                         "prepare_message_ttl_remove" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = MessageTtlRemoveParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = MessageTtlRemoveParams::new(req["conversation_id"].as_str().unwrap_or(""));
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_message_ttl_remove(&params)
                                 .map_err(|e| e.to_string())?;
@@ -804,11 +801,8 @@ fn run_live_worker() {
                         }
                         "prepare_conversation_delete" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = ConversationDeleteParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = ConversationDeleteParams::new(req["conversation_id"].as_str().unwrap_or(""));
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_conversation_delete(&params)
                                 .map_err(|e| e.to_string())?;
@@ -836,16 +830,15 @@ fn run_live_worker() {
                         }
                         "prepare_group_title_change" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupTitleChangeParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                new_title: req["new_title"].as_str().unwrap_or("").to_string(),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                                conversation_key: opt_str(&req, "conversation_key_b64")
-                                    .map(|b| decode_b64_padded(&b))
-                                    .transpose()?,
-                                conversation_key_version: opt_str(&req, "conversation_key_version"),
-                            };
+                            let mut params = GroupTitleChangeParams::new(
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                req["new_title"].as_str().unwrap_or(""),
+                            );
+                            params.sender_id = opt_str(&req, "sender_id");
+                            params.conversation_key = opt_str(&req, "conversation_key_b64")
+                                .map(|b| decode_b64_padded(&b))
+                                .transpose()?;
+                            params.conversation_key_version = opt_str(&req, "conversation_key_version");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_title_change(&params)
                                 .map_err(|e| e.to_string())?;
@@ -853,16 +846,15 @@ fn run_live_worker() {
                         }
                         "prepare_group_description_change" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupDescriptionChangeParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                new_description: req["new_description"].as_str().unwrap_or("").to_string(),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                                conversation_key: opt_str(&req, "conversation_key_b64")
-                                    .map(|b| decode_b64_padded(&b))
-                                    .transpose()?,
-                                conversation_key_version: opt_str(&req, "conversation_key_version"),
-                            };
+                            let mut params = GroupDescriptionChangeParams::new(
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                req["new_description"].as_str().unwrap_or(""),
+                            );
+                            params.sender_id = opt_str(&req, "sender_id");
+                            params.conversation_key = opt_str(&req, "conversation_key_b64")
+                                .map(|b| decode_b64_padded(&b))
+                                .transpose()?;
+                            params.conversation_key_version = opt_str(&req, "conversation_key_version");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_description_change(&params)
                                 .map_err(|e| e.to_string())?;
@@ -870,12 +862,11 @@ fn run_live_worker() {
                         }
                         "prepare_group_admins_add" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupAdminsAddParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                user_ids: str_list(&req, "user_ids"),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupAdminsAddParams::new(
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                str_list(&req, "user_ids"),
+                            );
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_admins_add(&params)
                                 .map_err(|e| e.to_string())?;
@@ -883,12 +874,11 @@ fn run_live_worker() {
                         }
                         "prepare_group_admins_remove" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupAdminsRemoveParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                user_ids: str_list(&req, "user_ids"),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupAdminsRemoveParams::new(
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                str_list(&req, "user_ids"),
+                            );
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_admins_remove(&params)
                                 .map_err(|e| e.to_string())?;
@@ -896,14 +886,11 @@ fn run_live_worker() {
                         }
                         "prepare_group_invite_enable" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupInviteEnableParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                invite_url: req["invite_url"].as_str().unwrap_or("").to_string(),
-                                expires_at_msec: None,
-                                affiliate_id: None,
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupInviteEnableParams::new(
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                req["invite_url"].as_str().unwrap_or(""),
+                            );
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_invite_enable(&params)
                                 .map_err(|e| e.to_string())?;
@@ -911,12 +898,8 @@ fn run_live_worker() {
                         }
                         "prepare_group_invite_disable" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupInviteDisableParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                disabled_by: None,
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupInviteDisableParams::new(req["conversation_id"].as_str().unwrap_or(""));
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_invite_disable(&params)
                                 .map_err(|e| e.to_string())?;
@@ -924,16 +907,14 @@ fn run_live_worker() {
                         }
                         "prepare_group_members_remove" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupMembersRemoveParams {
-                                public_keys: vec![],
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                user_ids: str_list(&req, "user_ids"),
-                                remaining_member_ids: str_list(&req, "remaining_member_ids"),
-                                title: opt_str(&req, "title"),
-                                description: None,
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupMembersRemoveParams::new(
+                                vec![],
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                str_list(&req, "user_ids"),
+                            );
+                            params.remaining_member_ids = str_list(&req, "remaining_member_ids");
+                            params.title = opt_str(&req, "title");
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_members_remove(&params)
                                 .map_err(|e| e.to_string())?;
@@ -946,21 +927,16 @@ fn run_live_worker() {
                         }
                         "prepare_group_members_change" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupMembersChangeParams {
-                                public_keys: vec![],
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                new_member_ids: str_list(&req, "new_member_ids"),
-                                current_member_ids: str_list(&req, "current_member_ids"),
-                                current_admin_ids: str_list(&req, "current_admin_ids"),
-                                current_pending_member_ids: str_list(&req, "current_pending_member_ids"),
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                                current_title: opt_str(&req, "current_title"),
-                                current_avatar_url: None,
-                                current_description: None,
-                                current_ttl_msec: None,
-                                current_screen_capture_blocking_enabled: None,
-                            };
+                            let mut params = GroupMembersChangeParams::new(
+                                vec![],
+                                req["conversation_id"].as_str().unwrap_or(""),
+                                str_list(&req, "new_member_ids"),
+                                str_list(&req, "current_member_ids"),
+                                str_list(&req, "current_admin_ids"),
+                                str_list(&req, "current_pending_member_ids"),
+                            );
+                            params.current_title = opt_str(&req, "current_title");
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_members_change(&params)
                                 .map_err(|e| e.to_string())?;
@@ -973,13 +949,8 @@ fn run_live_worker() {
                         }
                         "prepare_group_leave" => {
                             let cid = req["chat_id"].as_str().ok_or("missing chat_id")?;
-                            let params = GroupLeaveParams {
-                                conversation_id: req["conversation_id"].as_str().unwrap_or("").to_string(),
-                                promote_admin_id: None,
-                                conversation_key_version: None,
-                                sender_id: opt_str(&req, "sender_id"),
-                                signing_key_version: None,
-                            };
+                            let mut params = GroupLeaveParams::new(req["conversation_id"].as_str().unwrap_or(""));
+                            params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_leave(&params)
                                 .map_err(|e| e.to_string())?;
@@ -1009,13 +980,13 @@ fn run_live_worker() {
                             }))
                         }
                         "decrypt_event_strict" => {
-                            let fresh = ChatCore::new_without_config();
+                            let fresh = ChatCore::new();
                             fresh.set_reject_unverified(true);
                             let mut ckm: HashMap<String, XChatConversationKey> = HashMap::new();
                             if let Some(obj) = req.get("conversation_keys").and_then(|v| v.as_object()) {
                                 for (k, v) in obj {
                                     let raw = decode_b64_padded(v.as_str().ok_or("bad key")?)?;
-                                    ckm.insert(k.clone(), XChatConversationKey::from_bytes(raw).map_err(|e| e.to_string())?);
+                                    ckm.insert(k.clone(), XChatConversationKey::from_bytes(raw).ok_or_else(|| "invalid key bytes".to_string())?);
                                 }
                             }
                             let mut rejected = false;
@@ -1025,9 +996,9 @@ fn run_live_worker() {
                                 ckm,
                             )) {
                                 Ok(_) => {}
-                                Err(SdkError::Verification(msg)) => {
+                                Err(err) if err.kind() == ErrorKind::Verification => {
                                     rejected = true;
-                                    err_msg = Some(msg);
+                                    err_msg = Some(err.to_string());
                                 }
                                 Err(other) => return Err(other.to_string()),
                             }

@@ -431,23 +431,11 @@ async function runLiveWorker(browserMode) {
             conversation_key_version: p.conversationKeyVersion,
           };
         } else if (op === "encrypt_message") {
-          const atts = req.attachments
-            ? req.attachments.map((a) => ({
-                attachmentType: a.attachment_type,
-                mediaHashKey: a.media_hash_key,
-                width: a.width,
-                height: a.height,
-                filesizeBytes: a.filesize_bytes,
-                filename: a.filename,
-                mediaType: a.media_type,
-                plaintextSha256: a.plaintext_sha256,
-              }))
-            : undefined;
           const p = chats.get(req.chat_id).encryptMessage({
             conversationId: req.conversation_id,
             text: req.text,
             ...(req.sender_id ? { senderId: req.sender_id } : {}),
-            ...(atts ? { attachments: atts } : {}),
+            ...(req.attachments ? { attachments: req.attachments } : {}),
             ...(req.conversation_key_b64 ? { conversationKey: b64Decode(req.conversation_key_b64) } : {}),
             ...(req.conversation_key_version ? { conversationKeyVersion: req.conversation_key_version } : {}),
           });
