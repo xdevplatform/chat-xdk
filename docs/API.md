@@ -155,15 +155,16 @@ Every method with optional `sender_id` / `signing_key_version` fields — the
 from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
 `ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
 the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
-and `recover_send` recovery, the SDK infers which participant authorized that
-app and signs on their behalf, and rejects actions not supported in
-connected-app mode (groups, self-DMs, message deletes, group key-change
-prepares, and group/settings actions). Because connected-app mode applies to
-the whole session, an app owner that also sends its own direct DMs or runs
+message deletes, conversation archive/unarchive, conversation delete, message
+TTL, screen capture, mute/unmute, and `recover_send` recovery, the SDK infers
+which participant authorized that app and signs on their behalf, and rejects
+actions not supported in connected-app mode (groups, self-DMs, bare user IDs,
+and group-only prepares `prepare_group_*`). Because connected-app mode applies
+to the whole session, an app owner that also sends its own direct DMs or runs
 group actions should use a separate `Chat` instance without `client_app_id`
-(see [Connected apps](#connected-apps)). On both paths, sending or marking read
-in a 1:1 conversation checks that the resolved event sender is one of the two
-participants in the conversation ID. Calling a signing method with neither a
+(see [Connected apps](#connected-apps)). On both paths, sending or preparing a
+1:1 action checks that the resolved event sender is one of the two participants
+in the conversation ID. Calling a signing method with neither a
 per-call value nor a session identity is an error. After `set_identity`, the
 bindings read the feature switches again for the sender's bucket, the last four
 digits of the user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
@@ -2064,8 +2065,8 @@ rather than failing the 1:1 key change. Group conversations
 and self-DMs (`user:user`) never include connected apps. When a
 `PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
 SDK uses any connected apps already stored for that user; passing an explicit
-empty list (`[]`) opts out. On decrypt, messages and read receipts sent by a
-connected app are verified automatically. See [Connected apps](#connected-apps)
+empty list (`[]`) opts out. On decrypt, key changes, messages, and signed 1:1
+actions sent by a connected app are verified automatically. See [Connected apps](#connected-apps)
 for an end-to-end walkthrough, and [`docs/CRYPTO.md`](CRYPTO.md) for wire
 details:
 ```typescript
@@ -2504,9 +2505,9 @@ directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`.
 
 **Sending as a connected app** — pass `clientAppId` (`client_app_id` in
 Rust/Python/Ruby, `ClientAppID` in Go, `ClientAppId` in .NET) once in
-`setIdentity`. On every non-self 1:1 key change, send, or read receipt, the SDK
-automatically infers which participant authorized your app and signs on their
-behalf — no per-call connected-app argument is needed. See
+`setIdentity`. On every non-self 1:1 key change, send, or signed 1:1 action,
+the SDK automatically infers which participant authorized your app and signs on
+their behalf — no per-call connected-app argument is needed. See
 [Connected apps](#connected-apps) for the full end-to-end walkthrough.
 
 ```typescript
@@ -2711,9 +2712,11 @@ conversations, self-DMs, and unencrypted messages never do. In connected-app
 mode, this SDK supports starting or rotating non-self 1:1 conversation keys
 (`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
 signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
-edits), and signing 1:1 read receipts, and rejects other `prepare_*` actions
-(groups, self-DMs, message deletes, and settings actions) so a connected-app
-session never falls back to signing as the app owner.
+edits), and signing 1:1 actions (read receipts, message deletes, conversation
+archive/unarchive, conversation delete, message TTL, screen capture, and
+mute/unmute), while rejecting groups, self-DMs, bare user IDs, and group-only
+prepares (`prepareGroup*`) so a connected-app session never falls back to
+signing as the app owner.
 
 #### 1. Set up the connected app's session once
 

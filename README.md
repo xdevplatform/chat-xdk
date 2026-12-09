@@ -21,9 +21,9 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 
 Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.0")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.0'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.0</version></dependency>`
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.1")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.1'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.1</version></dependency>`
 
 Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
@@ -51,7 +51,7 @@ Python/Rust, PascalCase in .NET/Go):
    once per instance, where `signingKeyVersion` is the `public_key_version`
    returned when your keys were registered; every signed action defaults its
    sender and signing-key version to these values (passing `clientAppId` turns
-   on connected-app mode for 1:1 key changes, sends, and read receipts — see
+   on connected-app mode for 1:1 key changes, sends, and signed 1:1 actions — see
    [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
