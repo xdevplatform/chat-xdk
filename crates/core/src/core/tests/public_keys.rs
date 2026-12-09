@@ -2110,7 +2110,8 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
                 vec!["5001".into()],
                 vec![],
             )
-            .with_current_title("Team"),
+            .with_current_title("Team")
+            .with_current_description("Desc"),
             "5002",
         )
         .unwrap();
@@ -2119,6 +2120,10 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
     assert_eq!(
         added.request_body["encrypted_title"],
         added.encrypted_title.as_deref().unwrap()
+    );
+    assert_eq!(
+        added.request_body["encrypted_description"],
+        added.encrypted_description.as_deref().unwrap()
     );
 
     // Group members remove.
