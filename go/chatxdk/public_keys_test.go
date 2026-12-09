@@ -745,6 +745,50 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("signing_public_key must not be sent on third_party_app_signature: %+v", tpMap)
 	}
 
+	// Slim PublicKeys (without ConnectedApps) in connected-app mode fetch
+	// missing connected_apps via SetResolvePublicKeys.
+	slimApp := newSignerParty(t, "9001")
+	if err := slimApp.chat.SetIdentity(SetIdentityParams{
+		UserID:            slimApp.userID,
+		SigningKeyVersion: signerKeyVersion,
+		ClientAppID:       "app-1",
+	}); err != nil {
+		t.Fatalf("slimApp SetIdentity failed: %v", err)
+	}
+	slimAppEntry := ConnectedApp{
+		ClientAppID:                "app-1",
+		OwnerID:                    slimApp.userID,
+		PublicKey:                  slimApp.signingKey.IdentityPublicKey,
+		PublicKeyVersion:           signerKeyVersion,
+		SigningPublicKey:           slimApp.signingKey.PublicKey,
+		IdentityPublicKeySignature: slimApp.signingKey.IdentityPublicKeySignature,
+	}
+	var slimHookCalls [][]string
+	slimApp.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
+		slimHookCalls = append(slimHookCalls, append([]string(nil), ids...))
+		memberRec := publicKeyRecordOf(member)
+		memberRec.ConnectedApps = []ConnectedApp{slimAppEntry}
+		return map[string][]PublicKeyRecord{
+			admin.userID:  {publicKeyRecordOf(admin)},
+			member.userID: {memberRec},
+		}, nil
+	})
+	slimKC, err := slimApp.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey},
+	})
+	if err != nil {
+		t.Fatalf("connected-app slim PrepareConversationKeyChange failed: %v", err)
+	}
+	if slimKC.ConversationID != "5001:5002" {
+		t.Fatalf("unexpected slimKC ConversationID %q", slimKC.ConversationID)
+	}
+	if len(slimHookCalls) != 1 || len(slimHookCalls[0]) != 2 {
+		t.Fatalf("expected one hook call for both participants, got %v", slimHookCalls)
+	}
+	if slimKC.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("expected ThirdPartyAppSignature on slimKC")
+	}
+
 	// Misuse cases: non-participant, participant who doesn't list app, owner as sender,
 	// group, self-DM, unsupported prepare actions, wrong sender on business path.
 	for _, p := range []EncryptMessageParams{

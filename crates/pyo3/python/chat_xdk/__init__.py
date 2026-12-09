@@ -1129,11 +1129,12 @@ class Chat(_native.Chat):
         return result
 
     def _fetch_public_keys_for(self, call, params):
-        """With a hook set and no public keys in ``params``, fetch through
-        the hook the public keys of the members the prepare call ``call``
-        encrypts its key to who have none stored, and store them."""
+        """With a hook set, fetch through the hook any public keys the prepare
+        call ``call`` is missing and store them."""
         hook = self._resolve_public_keys
-        if hook is None or getattr(params, "public_keys", None):
+        if hook is None or (
+            call != "conversation_key_change" and getattr(params, "public_keys", None)
+        ):
             return
         missing = self._missing_public_keys_for(call, params)
         if missing:

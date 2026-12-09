@@ -616,6 +616,42 @@ class TestPreparePublicKeys(_PublicKeysTest):
             with self.assertRaises(chat_xdk.InvalidInputError):
                 unsupported()
 
+        # Slim public_keys (without connected_apps) in connected-app mode trigger
+        # resolve_public_keys so non-Rust bindings match Rust's enrichment behavior.
+        slim_app = _Party("9001")
+        slim_app.chat.set_identity(
+            chat_xdk.SetIdentityParams(slim_app.user_id, KEY_VERSION, client_app_id="app-1")
+        )
+        slim_app_entry = {
+            "client_app_id": "app-1",
+            "owner_id": slim_app.user_id,
+            "public_key": slim_app.signing_key["identity_public_key"],
+            "public_key_version": KEY_VERSION,
+            "signing_public_key": slim_app.signing_key["public_key"],
+            "identity_public_key_signature": slim_app.signing_key["identity_public_key_signature"],
+        }
+        slim_hook_calls: list[list[str]] = []
+
+        def resolve_slim(ids):
+            slim_hook_calls.append(list(ids))
+            return {
+                admin.user_id: [_record(admin)],
+                member.user_id: [{**_record(member), "connected_apps": [slim_app_entry]}],
+            }
+
+        slim_app.chat.set_resolve_public_keys(resolve_slim)
+        slim_kc = slim_app.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, member.public_key],
+            )
+        )
+        self.assertEqual(slim_kc["conversation_id"], "5001:5002")
+        self.assertEqual(slim_hook_calls, [["5001", "5002"]])
+        self.assertIn(
+            "third_party_app_signature",
+            slim_kc["request_body"]["action_signatures"][0]["message_event_signature"],
+        )
+
         # recover_send(RECIPIENT_KEY_CHANGED) on groups rejects up front with no hook calls or cache mutation.
         isolated = _Party("9009")
         isolated.chat.set_identity(

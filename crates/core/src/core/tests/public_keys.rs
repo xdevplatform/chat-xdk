@@ -2730,3 +2730,259 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
         .third_party_app_signature
         .is_some());
 }
+
+#[test]
+fn missing_public_keys_for_conversation_key_records_handles_app_signed_ckce() {
+    let user = with_identity("5001");
+    let peer = with_identity("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let user_rec = record(&user).with_connected_apps(vec![app.clone()]);
+    let peer_rec = record(&peer);
+    app_owner.core.add_public_keys(&HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]));
+
+    let prep = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5001:5002"),
+            "7300",
+        )
+        .expect("app prepares 1:1 key change");
+    let ckce_event_b64 = read_receipt_event_b64(
+        &user.user_id,
+        &prep.conversation_id,
+        &prep.action_signatures[0],
+        ENFORCED_SEQUENCE,
+    );
+    let ck_record = ConversationKeyRecord {
+        conversation_id: prep.conversation_id.clone(),
+        key_version: prep.conversation_key_version.clone(),
+        encoded_event: ckce_event_b64,
+    };
+
+    // 1. Peer already holds the sender's key with the valid connected app:
+    //    no missing public keys and no spurious resolve_public_keys call.
+    peer.core.add_public_keys(&HashMap::from([(
+        user.user_id.clone(),
+        vec![user_rec.clone()],
+    )]));
+    let (resolve, calls) = hook(HashMap::from([(
+        user.user_id.clone(),
+        vec![user_rec.clone()],
+    )]));
+    peer.core.set_resolve_public_keys(Some(resolve));
+    assert!(
+        peer.core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record))
+            .is_empty(),
+        "app-signed CKCE with stored connected app key must not look missing"
+    );
+    peer.core
+        .add_conversation_keys(std::slice::from_ref(&ck_record))
+        .expect("peer accepts app-signed CKCE with stored key");
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "resolve_public_keys must not be called when app key is already stored"
+    );
+
+    // 2. Rejected connected-app key binding is not reported as missing.
+    let peer_rejected = with_identity("5002");
+    let mut bad_app = app;
+    bad_app.identity_public_key_signature = "AAAA".to_string();
+    let bad_user_rec = record(&user).with_connected_apps(vec![bad_app]);
+    peer_rejected.core.add_public_keys(&HashMap::from([(
+        user.user_id.clone(),
+        vec![bad_user_rec],
+    )]));
+    assert!(
+        peer_rejected
+            .core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record))
+            .is_empty(),
+        "rejected connected-app key binding must not be refetched"
+    );
+
+    // 3. Fresh peer without sender's keys reports sender as missing and
+    //    add_conversation_keys fetches and verifies via the hook.
+    let peer_fresh = Party::new("5002");
+    peer_fresh
+        .core
+        .import_keys(&ImportKeysParams::new(peer.core.export_keys().unwrap()))
+        .unwrap();
+    peer_fresh
+        .core
+        .set_identity(&SetIdentityParams::new("5002", SIGNING_KEY_VERSION))
+        .unwrap();
+    assert_eq!(
+        peer_fresh
+            .core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record)),
+        vec![user.user_id.clone()]
+    );
+    // Use a separate fresh handle (no cooldown) to verify add_conversation_keys fetches once.
+    let peer_hook = Party::new("5002");
+    peer_hook
+        .core
+        .import_keys(&ImportKeysParams::new(peer.core.export_keys().unwrap()))
+        .unwrap();
+    peer_hook
+        .core
+        .set_identity(&SetIdentityParams::new("5002", SIGNING_KEY_VERSION))
+        .unwrap();
+    let (resolve_fresh, calls_fresh) =
+        hook(HashMap::from([(user.user_id.clone(), vec![user_rec])]));
+    peer_hook.core.set_resolve_public_keys(Some(resolve_fresh));
+    peer_hook
+        .core
+        .add_conversation_keys(&[ck_record])
+        .expect("fresh peer fetches sender keys and verifies app-signed CKCE");
+    assert_eq!(*calls_fresh.lock().unwrap(), vec![vec![user.user_id]]);
+}
+
+#[test]
+fn missing_public_keys_for_connected_app_slim_public_keys() {
+    let user_a = Party::new("5001");
+    let user_b = Party::new("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let slim_a = PublicKeyInput::new(
+        &user_a.user_id,
+        &user_a.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+    let slim_b = PublicKeyInput::new(
+        &user_b.user_id,
+        &user_b.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+
+    let params = ConversationKeyChangeParams::new(vec![slim_a.clone(), slim_b.clone()]);
+    assert_eq!(
+        app_owner
+            .core
+            .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params)),
+        vec![user_a.user_id.clone(), user_b.user_id.clone()]
+    );
+    // Cooldown suppresses immediate repeat lookups.
+    assert!(app_owner
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params))
+        .is_empty());
+
+    // With explicit sender_id on a fresh instance, only that sender is reported.
+    let app_owner_explicit = Party::new("9001");
+    app_owner_explicit
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner_explicit.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    let explicit_params = ConversationKeyChangeParams::new(vec![slim_a.clone(), slim_b.clone()])
+        .with_identity(&user_a.user_id, SIGNING_KEY_VERSION);
+    assert_eq!(
+        app_owner_explicit
+            .core
+            .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&explicit_params)),
+        vec![user_a.user_id.clone()]
+    );
+
+    // Once keys are added (or connected_apps are already on the passed inputs),
+    // missing_public_keys_for returns empty.
+    app_owner_explicit.core.add_public_keys(&HashMap::from([
+        (
+            user_a.user_id.clone(),
+            vec![record(&user_a).with_connected_apps(vec![app.clone()])],
+        ),
+        (user_b.user_id.clone(), vec![record(&user_b)]),
+    ]));
+    assert!(app_owner_explicit
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params))
+        .is_empty());
+
+    let full_a = slim_a.with_connected_apps(vec![app]);
+    let full_b = slim_b.with_connected_apps(vec![]);
+    let full_params = ConversationKeyChangeParams::new(vec![full_a, full_b]);
+    let app_owner_full = Party::new("9001");
+    app_owner_full
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner_full.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    assert!(app_owner_full
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&full_params))
+        .is_empty());
+}
+
+#[test]
+fn connected_app_self_owned_error_guides_normal_session() {
+    let app_owner = Party::new("9001");
+    let peer = Party::new("5002");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    app_owner.core.add_public_keys(&HashMap::from([
+        (
+            app_owner.user_id.clone(),
+            vec![record(&app_owner).with_connected_apps(vec![app])],
+        ),
+        (peer.user_id.clone(), vec![record(&peer)]),
+    ]));
+
+    // 1. Explicit sender_id == owner_id.
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(
+            &MarkConversationReadParams::new("5002:9001", ENFORCED_SEQUENCE)
+                .with_sender_id(&app_owner.user_id),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("app owner"), "{msg}");
+    assert!(msg.contains("without clientAppId"), "{msg}");
+
+    // 2. Omitted sender_id where only the app owner authorizes the app.
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(
+            "5002:9001",
+            ENFORCED_SEQUENCE,
+        ))
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("app owner"), "{msg}");
+    assert!(msg.contains("without clientAppId"), "{msg}");
+}

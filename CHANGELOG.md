@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+  - `add_conversation_keys` and `recover_send` no longer spuriously re-fetch
+    public keys (or ignore rejected connected-app key bindings) for
+    connected-app signed `ConversationKeyChangeEvent` records when the sender's
+    public keys are already stored.
+  - `prepare_conversation_key_change` in connected-app mode now fetches missing
+    `connected_apps` via the `resolve_public_keys` hook across all bindings
+    when callers pass slim `public_keys` entries that omit `connected_apps`.
+  - Connected-app calls that target the app owner account (`sender_id` equal to
+    the app owner, or inferred when only the app owner authorizes the app) now
+    return an `InvalidInput` error message instructing callers to use a normal
+    session without `clientAppId` to act as that user.
+- Docs (`docs/API.md`, `README.md`, `examples/README.md`): documented that
+  media upload and download require the OAuth 2.0 `media.write` scope in
+  addition to the DM scopes (`dm.read`, `dm.write`).
+
 ## [0.8.1] - 2026-12-07
 
 ### Added

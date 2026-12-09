@@ -1383,7 +1383,7 @@ module ChatXdk
 
     def resolve_public_keys_for(call_name, public_keys, params_json)
       resolver = current_resolver
-      return if resolver.nil? || (public_keys && !public_keys.empty?)
+      return if resolver.nil? || (call_name != "conversation_key_change" && public_keys && !public_keys.empty?)
 
       missing = missing_public_keys_for(call_name, params_json)
       return if missing.empty?
