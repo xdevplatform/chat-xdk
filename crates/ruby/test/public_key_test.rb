@@ -560,7 +560,7 @@ class PublicKeyTest < Minitest::Test
         ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])
       )
       assert_equal GROUP, group_kc.conversation_id
-      assert_empty group_kc.connected_app_conversation_keys
+      assert_empty(group_kc.connected_app_conversation_keys || [])
       refute_nil group_kc.action_signatures.first.message_event_signature.third_party_app_signature
 
       group_leave = app_owner.chat.prepare_group_leave(

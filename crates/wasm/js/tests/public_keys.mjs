@@ -649,7 +649,8 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     adminIds: ["5001"],
   });
   assert.equal(groupCreated.conversationId, GROUP);
-  assert.deepEqual(groupCreated.connectedAppConversationKeys, []);
+  assert.deepEqual(groupCreated.connectedAppConversationKeys ?? [], []);
+  assert.equal(groupCreated.requestBody.connected_app_conversation_keys, undefined);
   assert.ok(groupCreated.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
   const groupLeave = await appOwner.chat.prepareGroupLeaveAsync({

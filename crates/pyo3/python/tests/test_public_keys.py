@@ -636,7 +636,8 @@ class TestPreparePublicKeys(_PublicKeysTest):
             chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
         )
         self.assertEqual(group_created["conversation_id"], GROUP)
-        self.assertEqual(group_created["connected_app_conversation_keys"], [])
+        self.assertEqual(group_created.get("connected_app_conversation_keys", []), [])
+        self.assertNotIn("connected_app_conversation_keys", group_created["request_body"])
         self.assertIn(
             "third_party_app_signature",
             group_created["action_signatures"][0]["message_event_signature"],
