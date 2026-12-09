@@ -51,6 +51,7 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ / .NET Framework 4.7.2+ |
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
 | Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
+| PHP | [`php/`](php) | `xdevplatform/chat-xdk` (PHP ext-ffi) | PHP 8.1+ (ext-ffi) |
 
 ## Connected apps
 

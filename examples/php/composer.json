@@ -1,0 +1,23 @@
+{
+    "name": "xdevplatform/chat-xdk-php-example",
+    "description": "Clone-and-run encrypted X Chat echo bot using xdevplatform/chat-xdk",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.1",
+        "ext-ffi": "*",
+        "ext-json": "*",
+        "xdevplatform/chat-xdk": "*"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../crates/php"
+        }
+    ],
+    "autoload": {
+        "psr-4": {
+            "ChatBot\\": "src/"
+        }
+    }
+}
