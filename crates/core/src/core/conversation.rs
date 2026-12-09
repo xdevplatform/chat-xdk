@@ -894,6 +894,12 @@ impl ChatCore {
         if let Some(ref title) = encrypted_title {
             body.insert("encrypted_title".into(), serde_json::json!(title));
         }
+        if let Some(ref description) = encrypted_description {
+            body.insert(
+                "encrypted_description".into(),
+                serde_json::json!(description),
+            );
+        }
         if let Some(avatar_url) = current_avatar_url {
             body.insert("encrypted_avatar_url".into(), serde_json::json!(avatar_url));
         }

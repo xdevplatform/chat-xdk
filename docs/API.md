@@ -613,8 +613,9 @@ move to the key it generates: `current_title` and `current_description` are
 plaintext, and the call encrypts each under the new key, signs the
 ciphertext in the member add, and returns it, base64, as `encrypted_title`
 and `encrypted_description` (`encryptedTitle`, `encryptedDescription` in
-JS), absent when unset. Send `encrypted_title` as the add-members request's
-`encrypted_title`; the description travels in the signed member add. While
+JS), absent when unset. Both are included in `request_body` (as
+`encrypted_title` and `encrypted_description`) when set so the body can be
+POSTed directly. While
 the chat sends v0, an add that carries a description signs at signature
 version 8, the first whose member-add payload covers it, and any other add
 at version 7; while it sends v1, every add signs at version 10.
@@ -629,6 +630,7 @@ prepared = chat.prepare_group_members_change(
 api.post(f"/2/chat/conversations/{conversation_id}/members", {
     "user_ids": ["333"],
     "encrypted_title": prepared["encrypted_title"],
+    "encrypted_description": prepared["encrypted_description"],
     "conversation_key_version": prepared["conversation_key_version"],
     "conversation_participant_keys": prepared["conversation_participant_keys"],
     "action_signatures": prepared["action_signatures"],
