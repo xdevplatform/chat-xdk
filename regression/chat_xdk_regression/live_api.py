@@ -542,7 +542,7 @@ def run_live_suite(
 
     with tempfile.TemporaryDirectory(prefix="chat-xdk-live-workers-") as tmp:
         tmp_path = Path(tmp)
-        drivers, skipped, build_errors = prepare_binding_drivers(repo_root, wanted, tmp_path)
+        drivers, skipped, build_errors = prepare_binding_drivers(repo_root, wanted, tmp_path, for_live=True)
 
         for b, err in build_errors.items():
             findings.append(
@@ -579,7 +579,12 @@ def run_live_suite(
             if drv is None:
                 continue
             is_browser = b == "js_browser"
-            worker_cmd = [*drv.cmd_prefix, "live-worker", "--browser"] if is_browser else [*drv.cmd_prefix, "live-worker"]
+            if b == "rust":
+                worker_cmd = list(drv.cmd_prefix)
+            elif is_browser:
+                worker_cmd = [*drv.cmd_prefix, "live-worker", "--browser"]
+            else:
+                worker_cmd = [*drv.cmd_prefix, "live-worker"]
 
             runner_input: dict[str, Any] = {
                 "binding": b,
@@ -598,7 +603,11 @@ def run_live_suite(
                 "shared_public_keys": shared_pks,
             }
             if is_browser and helper_drv is not None:
-                runner_input["helper_worker_cmd"] = [*helper_drv.cmd_prefix, "live-worker"]
+                runner_input["helper_worker_cmd"] = (
+                    list(helper_drv.cmd_prefix)
+                    if helper_drv.name == "rust"
+                    else [*helper_drv.cmd_prefix, "live-worker"]
+                )
                 runner_input["helper_worker_cwd"] = str(helper_drv.cwd)
                 runner_input["helper_worker_env"] = helper_drv.env
 

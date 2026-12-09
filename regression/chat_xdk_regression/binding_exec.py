@@ -125,10 +125,10 @@ def _find_php_with_ffi() -> list[str] | None:
     return None
 
 
-def _build_rust_interop_binary(repo_root: Path, env: dict[str, str]) -> tuple[Path | None, str]:
+def _build_rust_binary(repo_root: Path, env: dict[str, str], bin_name: str) -> tuple[Path | None, str]:
     manifest = repo_root / "regression" / "rust-suite" / "Cargo.toml"
     proc = subprocess.run(
-        ["cargo", "build", "--manifest-path", str(manifest), "--bin", "interop_tool"],
+        ["cargo", "build", "--manifest-path", str(manifest), "--bin", bin_name],
         cwd=repo_root,
         env=env,
         capture_output=True,
@@ -136,9 +136,9 @@ def _build_rust_interop_binary(repo_root: Path, env: dict[str, str]) -> tuple[Pa
     )
     if proc.returncode != 0:
         return None, (proc.stderr or proc.stdout)[-1500:]
-    bin_path = repo_root / "regression" / "rust-suite" / "target" / "debug" / "interop_tool"
+    bin_path = repo_root / "regression" / "rust-suite" / "target" / "debug" / bin_name
     if not bin_path.is_file():
-        return None, f"interop_tool binary not found at {bin_path}"
+        return None, f"{bin_name} binary not found at {bin_path}"
     return bin_path, ""
 
 
@@ -219,6 +219,7 @@ def prepare_binding_drivers(
     requested: list[str],
     build_dir: Path,
     base_env: dict[str, str] | None = None,
+    for_live: bool = False,
 ) -> tuple[dict[str, PreparedDriver], dict[str, str], dict[str, str]]:
     """Build/prepare parity & live-worker drivers for the requested bindings.
 
@@ -252,7 +253,8 @@ def prepare_binding_drivers(
 
     for b in requested:
         if b == "rust":
-            bin_path, err = _build_rust_interop_binary(repo_root, env)
+            bin_name = "rust_live_worker" if for_live else "interop_tool"
+            bin_path, err = _build_rust_binary(repo_root, env, bin_name)
             if bin_path is None:
                 build_errors[b] = err
             else:

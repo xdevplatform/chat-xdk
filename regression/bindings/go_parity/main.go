@@ -1012,7 +1012,7 @@ func runLiveWorker() {
 				}
 				evs := make([]map[string]any, 0, len(res.Events))
 				for _, item := range res.Events {
-					evs = append(evs, map[string]any{"event": item.Event, "original_b64": item.OriginalB64})
+					evs = append(evs, map[string]any{"event": item.Event.Raw(), "original_b64": item.OriginalB64})
 				}
 				return map[string]any{
 					"events":                    evs,
