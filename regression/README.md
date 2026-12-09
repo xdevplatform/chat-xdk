@@ -63,9 +63,14 @@ accounts in **both direct mode and connected-app mode**:
 Provide credentials via generic environment variables (or a local JSON file via
 `CHAT_XDK_LIVE_CONFIG`, defaulting to `~/.config/chat-xdk-regression/live.json`):
 
-- `CHAT_XDK_LIVE_PEER_TOKEN`, `CHAT_XDK_LIVE_PEER_KEYS_B64`, `CHAT_XDK_LIVE_PEER_KEY_VERSION`
-- `CHAT_XDK_LIVE_GRP_TOKEN`, `CHAT_XDK_LIVE_GRP_KEYS_B64`, `CHAT_XDK_LIVE_GRP_KEY_VERSION`
-- `CHAT_XDK_LIVE_ENR_TOKEN`, `CHAT_XDK_LIVE_ENR_KEYS_B64`, `CHAT_XDK_LIVE_ENR_KEY_VERSION`
+- Pre-registered X Chat keypairs (3 test accounts: `peer`, `grp`, `enr`):
+  `CHAT_XDK_LIVE_{PEER,GRP,ENR}_KEYS_B64` and `CHAT_XDK_LIVE_{PEER,GRP,ENR}_KEY_VERSION`
+- Authentication — either:
+  - Non-expiring bearer tokens: `CHAT_XDK_LIVE_{PEER,GRP,ENR}_TOKEN`, or
+  - OAuth 2.0 refresh tokens (exchanged on each run at `POST /2/oauth2/token`):
+    `CHAT_XDK_LIVE_OAUTH2_CLIENT_ID` (plus optional `CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET`),
+    `CHAT_XDK_LIVE_{PEER,GRP,ENR}_REFRESH_TOKEN`, and in CI `CHAT_XDK_LIVE_SECRET_SYNC_TOKEN`
+    (to persist rotated refresh tokens back to repository secrets under a serialized `concurrency` group).
 - Optional: `CHAT_XDK_LIVE_CLIENT_APP_ID`, `CHAT_XDK_LIVE_APP_ALLOWLISTED`,
   `CHAT_XDK_LIVE_APP_OWNER_JSON`, `CHAT_XDK_LIVE_PROXY`, `CHAT_XDK_API_BASE_URL`,
   `CHAT_XDK_REGRESSION_EXTRA_HEADERS`

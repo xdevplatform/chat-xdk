@@ -313,6 +313,34 @@ def _read_xurl_app_creds(xurl_auth: Path, app_name: str) -> tuple[str, str]:
     return get("client_id"), get("client_secret")
 
 
+def _exchange_refresh_token(
+    opener: urllib.request.OpenerDirector,
+    api_base: str,
+    refresh_token: str,
+    client_id: str,
+    client_secret: str = "",
+) -> tuple[str, str]:
+    """Exchange an OAuth 2.0 refresh token for a fresh (access_token, rotated_refresh_token)."""
+    form = urllib.parse.urlencode(
+        {"grant_type": "refresh_token", "refresh_token": refresh_token, "client_id": client_id}
+    ).encode("utf-8")
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if client_secret:
+        headers["Authorization"] = "Basic " + base64.b64encode(
+            f"{client_id}:{client_secret}".encode("utf-8")
+        ).decode("ascii")
+    req = urllib.request.Request(
+        f"{api_base.rstrip('/')}/2/oauth2/token", data=form, method="POST", headers=headers
+    )
+    with opener.open(req, timeout=20) as resp:
+        tok = json.loads(resp.read().decode("utf-8"))
+    access = str(tok.get("access_token") or "")
+    rotated = str(tok.get("refresh_token") or "")
+    if not access:
+        raise RuntimeError("OAuth 2.0 refresh response did not contain access_token")
+    return access, rotated
+
+
 def _refresh_token(
     opener: urllib.request.OpenerDirector,
     api_base: str,
@@ -329,24 +357,15 @@ def _refresh_token(
     if not cid:
         return token_file.read_text(encoding="utf-8").strip() if token_file.is_file() else ""
     refresh_tok = refresh_file.read_text(encoding="utf-8").strip()
-    form = urllib.parse.urlencode(
-        {"grant_type": "refresh_token", "refresh_token": refresh_tok, "client_id": cid}
-    ).encode("utf-8")
-    headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    if secret:
-        headers["Authorization"] = "Basic " + base64.b64encode(f"{cid}:{secret}".encode()).decode()
-    req = urllib.request.Request(f"{api_base.rstrip('/')}/2/oauth2/token", data=form, method="POST", headers=headers)
-    with opener.open(req, timeout=20) as resp:
-        tok = json.loads(resp.read().decode("utf-8"))
-    for fname, key in ((token_file, "access_token"), (refresh_file, "refresh_token")):
-        val = tok.get(key)
+    access, rotated = _exchange_refresh_token(opener, api_base, refresh_tok, cid, secret)
+    for fname, val in ((token_file, access), (refresh_file, rotated)):
         if val:
             tmp = fname.with_suffix(fname.suffix + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(val + "\n")
             os.replace(tmp, fname)
-    return tok["access_token"]
+    return access
 
 
 def _resolve_user(
@@ -355,12 +374,16 @@ def _resolve_user(
     api_base: str,
     extra_headers: dict[str, str],
     cfg: dict[str, Any],
+    rotated_out: dict[str, str],
 ) -> dict[str, str]:
     """Resolve token, user id, and pre-registered X Chat keys for a role (peer|grp|enr)."""
     prefix = f"CHAT_XDK_LIVE_{role.upper()}"
     env_tok = os.environ.get(f"{prefix}_TOKEN", "").strip()
+    env_refresh = os.environ.get(f"{prefix}_REFRESH_TOKEN", "").strip()
     env_keys = os.environ.get(f"{prefix}_KEYS_B64", "").strip()
     env_ver = os.environ.get(f"{prefix}_KEY_VERSION", "").strip()
+    oauth_cid = os.environ.get("CHAT_XDK_LIVE_OAUTH2_CLIENT_ID", "").strip()
+    oauth_csec = os.environ.get("CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET", "").strip()
 
     users_cfg = cfg.get("users") or {}
     ucfg = users_cfg.get(role) or {}
@@ -381,19 +404,37 @@ def _resolve_user(
 
     tok = env_tok
     handle = ucfg.get("handle", role)
-    if not tok and ucfg.get("handle") and cred_dir != Path():
+    if not tok and env_refresh:
+        if not oauth_cid:
+            raise RuntimeError(
+                f"{prefix}_REFRESH_TOKEN is set without CHAT_XDK_LIVE_OAUTH2_CLIENT_ID"
+            )
+        tok, new_refresh = _exchange_refresh_token(opener, api_base, env_refresh, oauth_cid, oauth_csec)
+        if new_refresh:
+            rotated_out[f"{prefix}_REFRESH_TOKEN"] = new_refresh
+    elif not tok and ucfg.get("handle") and cred_dir != Path():
         tok_path = cred_dir / f"{handle}.token"
         tok = tok_path.read_text(encoding="utf-8").strip() if tok_path.is_file() else ""
 
     if not tok:
-        raise RuntimeError(f"Missing bearer token for live user '{role}' (set {prefix}_TOKEN or CHAT_XDK_LIVE_CONFIG)")
+        raise RuntimeError(
+            f"Missing credentials for live user '{role}' "
+            f"(set {prefix}_TOKEN or {prefix}_REFRESH_TOKEN + CHAT_XDK_LIVE_OAUTH2_CLIENT_ID, or CHAT_XDK_LIVE_CONFIG)"
+        )
 
     st, me = users_me(tok)
-    if st != 200 and not env_tok and ucfg.get("handle") and cred_dir != Path():
+    if st != 200 and env_refresh and oauth_cid and f"{prefix}_REFRESH_TOKEN" not in rotated_out:
+        tok, new_refresh = _exchange_refresh_token(opener, api_base, env_refresh, oauth_cid, oauth_csec)
+        if new_refresh:
+            rotated_out[f"{prefix}_REFRESH_TOKEN"] = new_refresh
+        st, me = users_me(tok)
+    elif st != 200 and not env_tok and not env_refresh and ucfg.get("handle") and cred_dir != Path():
         tok = _refresh_token(opener, api_base, cred_dir, xurl_auth, oauth_app, handle)
         st, me = users_me(tok)
     if st != 200 or not me.get("data", {}).get("id"):
-        raise RuntimeError(f"Failed authenticating live user '{role}' via GET /2/users/me (HTTP {st})")
+        raise RuntimeError(
+            f"Failed authenticating live user '{role}' via GET /2/users/me (HTTP {st}, has_id={bool(me.get('data', {}).get('id'))})"
+        )
 
     if env_keys and env_ver:
         priv_b64, key_ver = env_keys, env_ver
@@ -447,10 +488,11 @@ def run_live_suite(
         return findings, {"status": "config_error"}
 
     opener = _build_opener(cfg.get("proxy", ""))
+    rotated_out: dict[str, str] = {}
 
     try:
         resolved_users = {
-            role: _resolve_user(role, opener, api_base, extra_headers, cfg)
+            role: _resolve_user(role, opener, api_base, extra_headers, cfg, rotated_out)
             for role in ("peer", "grp", "enr")
         }
     except Exception as exc:
@@ -464,6 +506,16 @@ def run_live_suite(
             )
         )
         return findings, {"status": "auth_failed"}
+    finally:
+        # Persist any rotated OAuth 2.0 refresh tokens immediately (chmod 600, never printed)
+        # so CI can sync them back to repository secrets even if a later test case fails.
+        rot_path = os.environ.get("CHAT_XDK_LIVE_ROTATED_REFRESH_OUT", "").strip()
+        if rot_path and rotated_out:
+            p = Path(rot_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(rotated_out, fh)
 
     # Ensure Python extension is built
     py_exe = shutil.which("python3.12") or shutil.which("python3.10") or sys.executable

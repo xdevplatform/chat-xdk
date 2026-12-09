@@ -114,32 +114,59 @@ jobs:
   live-api-regression:
     name: live X API regression
     runs-on: ubuntu-latest
+    # Serialize live runs so OAuth 2.0 refresh-token rotations never race across jobs.
+    concurrency:
+      group: live-api-regression
+      cancel-in-progress: false
 
     steps:
       - name: Check live API secrets
         id: check_secrets
         shell: bash
         env:
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_ID: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_ID }}
           CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
           CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
           CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
           CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
           CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
           CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
+          CHAT_XDK_LIVE_SECRET_SYNC_TOKEN: ${{ secrets.CHAT_XDK_LIVE_SECRET_SYNC_TOKEN }}
         run: |
           set -euo pipefail
           missing=()
           for var in \
-            CHAT_XDK_LIVE_PEER_TOKEN CHAT_XDK_LIVE_PEER_KEYS_B64 CHAT_XDK_LIVE_PEER_KEY_VERSION \
-            CHAT_XDK_LIVE_GRP_TOKEN CHAT_XDK_LIVE_GRP_KEYS_B64 CHAT_XDK_LIVE_GRP_KEY_VERSION \
-            CHAT_XDK_LIVE_ENR_TOKEN CHAT_XDK_LIVE_ENR_KEYS_B64 CHAT_XDK_LIVE_ENR_KEY_VERSION; do
+            CHAT_XDK_LIVE_PEER_KEYS_B64 CHAT_XDK_LIVE_PEER_KEY_VERSION \
+            CHAT_XDK_LIVE_GRP_KEYS_B64 CHAT_XDK_LIVE_GRP_KEY_VERSION \
+            CHAT_XDK_LIVE_ENR_KEYS_B64 CHAT_XDK_LIVE_ENR_KEY_VERSION; do
             if [[ -z "${!var:-}" ]]; then
               missing+=("$var")
             fi
           done
+          has_static=true
+          for var in CHAT_XDK_LIVE_PEER_TOKEN CHAT_XDK_LIVE_GRP_TOKEN CHAT_XDK_LIVE_ENR_TOKEN; do
+            if [[ -z "${!var:-}" ]]; then
+              has_static=false
+            fi
+          done
+          has_refresh=true
+          for var in \
+            CHAT_XDK_LIVE_OAUTH2_CLIENT_ID \
+            CHAT_XDK_LIVE_PEER_REFRESH_TOKEN CHAT_XDK_LIVE_GRP_REFRESH_TOKEN CHAT_XDK_LIVE_ENR_REFRESH_TOKEN \
+            CHAT_XDK_LIVE_SECRET_SYNC_TOKEN; do
+            if [[ -z "${!var:-}" ]]; then
+              has_refresh=false
+            fi
+          done
+          if [[ "$has_static" != "true" && "$has_refresh" != "true" ]]; then
+            missing+=("CHAT_XDK_LIVE_{PEER,GRP,ENR}_TOKEN OR (CHAT_XDK_LIVE_OAUTH2_CLIENT_ID + CHAT_XDK_LIVE_{PEER,GRP,ENR}_REFRESH_TOKEN + CHAT_XDK_LIVE_SECRET_SYNC_TOKEN)")
+          fi
           if (( ${#missing[@]} > 0 )); then
             echo "Skipping live X API regression: missing GitHub Actions secrets (${missing[*]})."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -195,19 +222,48 @@ jobs:
         if: steps.check_secrets.outputs.enabled == 'true'
         working-directory: chat-xdk
         env:
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_ID: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_ID }}
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET }}
           CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
           CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
           CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
           CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
           CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_REFRESH_TOKEN }}
           CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
           CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
           CHAT_XDK_LIVE_CLIENT_APP_ID: ${{ secrets.CHAT_XDK_LIVE_CLIENT_APP_ID }}
           CHAT_XDK_LIVE_APP_ALLOWLISTED: ${{ secrets.CHAT_XDK_LIVE_APP_ALLOWLISTED }}
           CHAT_XDK_LIVE_APP_OWNER_JSON: ${{ secrets.CHAT_XDK_LIVE_APP_OWNER_JSON }}
+          CHAT_XDK_LIVE_ROTATED_REFRESH_OUT: ${{ runner.temp }}/rotated-refresh-tokens.json
         run: |
           set -euo pipefail
           LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
           ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --api-only --live
+
+      - name: Persist rotated OAuth 2.0 refresh tokens
+        if: always() && steps.check_secrets.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_SECRET_SYNC_TOKEN }}
+          ROTATED_FILE: ${{ runner.temp }}/rotated-refresh-tokens.json
+        run: |
+          set -euo pipefail
+          if [[ -n "${GH_TOKEN:-}" && -f "$ROTATED_FILE" ]]; then
+            python3 - <<'PY'
+          import json, os, subprocess
+          data = json.load(open(os.environ["ROTATED_FILE"], encoding="utf-8"))
+          for name, val in data.items():
+              if name.startswith("CHAT_XDK_LIVE_") and name.endswith("_REFRESH_TOKEN") and val:
+                  subprocess.run(
+                      ["gh", "secret", "set", name, "--repo", os.environ["GITHUB_REPOSITORY"]],
+                      input=val,
+                      text=True,
+                      check=True,
+                  )
+          os.remove(os.environ["ROTATED_FILE"])
+          PY
+          fi
