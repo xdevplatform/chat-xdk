@@ -1083,11 +1083,14 @@ impl ChatCore {
                     if let Some(ref sender_id) = sender_id_opt {
                         if missing.iter().any(|id| id == sender_id) {
                             if let Ok(own_pks) = self.get_public_keys() {
-                                stored.push(PublicKeyInput::new(
-                                    sender_id,
-                                    &own_pks.identity,
-                                    &signing_key_version,
-                                ));
+                                stored.push(
+                                    PublicKeyInput::new(
+                                        sender_id,
+                                        &own_pks.identity,
+                                        &signing_key_version,
+                                    )
+                                    .with_connected_apps(vec![]),
+                                );
                                 missing.retain(|id| id != sender_id);
                             }
                         }
