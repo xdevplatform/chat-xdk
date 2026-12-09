@@ -4,8 +4,7 @@
 
 ### Changed
 
-- Docs (`docs/API.md`, `README.md`, `examples/README.md`): updated OAuth 2.0
-  media scope references from deprecated `media.write` to canonical `media`.
+- Docs: updated OAuth 2.0 scope references from `media.write` to `media`.
 
 ### Fixed
 
