@@ -49,3 +49,13 @@ examples/ruby/Gemfile.lock
 regression/rust-suite/target/
 regression/**/__pycache__/
 *.pyc
+
+# PHP (Composer vendor dir and natives downloaded/staged at install or release time)
+crates/php/native/
+crates/php/vendor/
+crates/php/composer.lock
+crates/php/.phpunit.result.cache
+crates/php/LICENSE
+crates/php/THIRD_PARTY_NOTICES.md
+examples/php/vendor/
+examples/php/composer.lock
