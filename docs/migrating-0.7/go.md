@@ -852,12 +852,13 @@ return an error of kind `ErrorKindInvalidInput` naming the value, where
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive. An entity whose offsets are negative,
-  end before they start or run past the end of the text fails, such as
-  `Invalid entity offsets 3..8: end is past the end of the text, which is
-  7 bytes of UTF-8`. A reply preview's entities, which index the quoted
-  message's text, are checked for all but the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`. An entity whose offsets are negative,
+  empty (`start >= end`), split a surrogate pair, or run past the end of the
+  text fails, such as `Invalid entity offsets 3..8: end is past the end of
+  the text, which is 7 UTF-16 code units`. A reply preview's entities, which
+  index the quoted message's text, are checked for sign and order
+  (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `Filename`, a `FilesizeBytes` of 0 or less,
   or a negative `Width` or `Height`, since receiving clients discard such a
@@ -868,15 +869,20 @@ return an error of kind `ErrorKindInvalidInput` naming the value, where
 - A URL card with an empty `URL`, and a post attachment with neither
   `RestID` nor `PostURL`, fail.
 
-A Go string's byte offsets are already UTF-8 offsets:
+Convert Go UTF-8 byte offsets to UTF-16 code units with
+`chatxdk.UTF8ByteOffsetToUTF16`:
 
 ```go
 // 0.7.x
-text := "café @bob"
-start := strings.Index(text, "@bob")
+text := "café 😀 @bob"
+byteStart := strings.Index(text, "@bob")
+start, err := chatxdk.UTF8ByteOffsetToUTF16(text, byteStart)
+must(err)
+end, err := chatxdk.UTF8ByteOffsetToUTF16(text, byteStart+len("@bob"))
+must(err)
 payload, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{
 	ConversationID: conversationID, Text: text,
-	Entities: []chatxdk.EntityTuple{chatxdk.NewEntity(start, start+len("@bob"), "mention")},
+	Entities: []chatxdk.EntityTuple{chatxdk.NewEntity(start, end, "mention")},
 })
 must(err)
 ```

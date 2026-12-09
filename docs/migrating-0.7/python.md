@@ -862,12 +862,13 @@ raise `InvalidInputError` naming the value, where 0.5.x sent it:
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive. An entity whose offsets are negative,
-  end before they start or run past the end of the text fails, such as
-  `Invalid entity offsets 3..8: end is past the end of the text, which is
-  7 bytes of UTF-8`. A reply preview's entities, which index the quoted
-  message's text, are checked for all but the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`. An entity whose offsets are negative,
+  empty (`start >= end`), split a surrogate pair, or run past the end of the
+  text fails, such as `Invalid entity offsets 3..8: end is past the end of
+  the text, which is 7 UTF-16 code units`. A reply preview's entities, which
+  index the quoted message's text, are checked for sign and order
+  (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `filename`, a `filesize_bytes` of 0 or less,
   or a negative `width` or `height`, since receiving clients discard such a
@@ -878,15 +879,18 @@ raise `InvalidInputError` naming the value, where 0.5.x sent it:
 - A URL card with an empty `url`, and a post attachment with neither
   `rest_id` nor `post_url`, fail.
 
-Count an entity's offsets in bytes of UTF-8 when the text holds characters
-outside ASCII:
+Convert Python `str` indices (Unicode code points) to UTF-16 code units with
+`code_point_offset_to_utf16` when the text may hold characters outside the
+BMP (such as emoji):
 
 ```python
 # 0.7.x
-text = "café @bob"
-start = len(text[: text.index("@bob")].encode("utf-8"))
+text = "café 😀 @bob"
+cp = text.index("@bob")
+start = code_point_offset_to_utf16(text, cp)
+end = code_point_offset_to_utf16(text, cp + len("@bob"))
 payload = chat.encrypt_message(
-    EncryptMessageParams(conversation_id, text, entities=[(start, start + len("@bob".encode("utf-8")), "mention")])
+    EncryptMessageParams(conversation_id, text, entities=[(start, end, "mention")])
 )
 ```
 

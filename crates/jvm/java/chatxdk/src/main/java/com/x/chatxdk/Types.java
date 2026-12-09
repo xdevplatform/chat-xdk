@@ -1002,16 +1002,17 @@ public final class Types {
 
     /**
      * Rich-text entity (URL, mention, hashtag, etc.) descriptor.
-     * {@link #start} and {@link #end} count bytes of the text's UTF-8 encoding, not {@code String}
-     * indices ({@code text.substring(0, i).getBytes(StandardCharsets.UTF_8).length} converts index
-     * {@code i}), so {@code 0 <= start <= end <=} the text's UTF-8 length; other offsets fail the
-     * call with a {@link ChatXdkException} of kind {@code INVALID_INPUT}.
+     * {@link #start} and {@link #end} are a non-empty half-open range {@code [start, end)} of
+     * UTF-16 code units in the text — the same indexing Java and Kotlin {@code String} methods
+     * ({@code indexOf}, {@code length()}) use — so {@code 0 <= start < end <= text.length()} and
+     * neither offset may split a UTF-16 surrogate pair; other offsets fail the call with a
+     * {@link ChatXdkException} of kind {@code INVALID_INPUT}.
      */
     public static final class EntityDescriptor {
-        /** UTF-8 byte offset into the text where the entity begins. */
+        /** UTF-16 code-unit offset into the text where the entity begins (inclusive). */
         public final int start;
 
-        /** UTF-8 byte offset into the text where the entity ends (exclusive). */
+        /** UTF-16 code-unit offset into the text where the entity ends (exclusive). */
         public final int end;
 
         /**
@@ -1021,7 +1022,7 @@ public final class Types {
          */
         public final String entityType;
 
-        /** Describe an entity of {@code entityType} spanning bytes {@code start} to {@code end}. */
+        /** Describe an entity of {@code entityType} spanning UTF-16 code units {@code [start, end)}. */
         public EntityDescriptor(int start, int end, String entityType) {
             this.start = start;
             this.end = end;

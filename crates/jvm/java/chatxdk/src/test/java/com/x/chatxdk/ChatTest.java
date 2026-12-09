@@ -490,11 +490,13 @@ class ChatTest {
             banner.height = -1L;
             List<Case> cases = listOf(
                     new Case(listOf(new EntityDescriptor(-1, 4, "mention")), null,
-                            "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0"),
+                            "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0"),
                     new Case(listOf(new EntityDescriptor(5, 3, "mention")), null,
                             "Invalid entity offsets 5..3: end is before start"),
+                    new Case(listOf(new EntityDescriptor(3, 3, "mention")), null,
+                            "Invalid entity offsets 3..3: range is empty (start must be less than end)"),
                     new Case(listOf(new EntityDescriptor(3, 8, "mention")), null,
-                            "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8"),
+                            "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units"),
                     new Case(null, listOf(Types.AttachmentDescriptor.urlCard("", null)),
                             "a URL card's url is empty: pass the link the card shows"),
                     new Case(null, listOf(Types.AttachmentDescriptor.post(null, null)),
@@ -513,12 +515,40 @@ class ChatTest {
                 assertEquals(ChatXdkException.Kind.INVALID_INPUT, e.getKind());
                 assertEquals(c.message(), e.getMessage());
             }
-            // Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-            EncryptMessageParams utf8 = new EncryptMessageParams("conv-1", "é @bob");
-            utf8.conversationKey = ckey;
-            utf8.conversationKeyVersion = "1";
-            utf8.entities = listOf(new EntityDescriptor(3, 7, "mention"));
-            chat.encryptMessage(utf8);
+            // Offsets count UTF-16 code units (matching Java String indices): "é @bob" is 6
+            // units ("@bob" is 2..6), and "😀 @bob" is 7 units ("@bob" is 3..7).
+            EncryptMessageParams bmp = new EncryptMessageParams("conv-1", "é @bob");
+            bmp.conversationKey = ckey;
+            bmp.conversationKeyVersion = "1";
+            bmp.entities = listOf(new EntityDescriptor(2, 6, "mention"));
+            chat.encryptMessage(bmp);
+
+            EncryptMessageParams emoji = new EncryptMessageParams("conv-1", "😀 @bob");
+            emoji.conversationKey = ckey;
+            emoji.conversationKeyVersion = "1";
+            emoji.entities = listOf(new EntityDescriptor(3, 7, "mention"));
+            chat.encryptMessage(emoji);
+
+            EncryptMessageParams split = new EncryptMessageParams("conv-1", "😀 @bob");
+            split.conversationKey = ckey;
+            split.conversationKeyVersion = "1";
+            split.entities = listOf(new EntityDescriptor(0, 1, "mention"));
+            ChatXdkException splitErr = assertThrows(ChatXdkException.class, () -> chat.encryptMessage(split));
+            assertEquals(ChatXdkException.Kind.INVALID_INPUT, splitErr.getKind());
+            assertEquals("Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair", splitErr.getMessage());
+
+            String repro = "こんにちは https://x.com 😀 https://www.amazon.com";
+            int u1 = repro.indexOf("https://x.com");
+            int u2 = repro.indexOf("https://www.amazon.com");
+            assertEquals(6, u1);
+            assertEquals(23, u2);
+            EncryptMessageParams reproParams = new EncryptMessageParams("conv-1", repro);
+            reproParams.conversationKey = ckey;
+            reproParams.conversationKeyVersion = "1";
+            reproParams.entities = listOf(
+                    new EntityDescriptor(u1, u1 + "https://x.com".length(), "url"),
+                    new EntityDescriptor(u2, u2 + "https://www.amazon.com".length(), "url"));
+            chat.encryptMessage(reproParams);
         }
     }
 

@@ -911,12 +911,13 @@ fail with `SdkError::InvalidInput` naming the value, where 0.5.x sent it:
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive. An entity whose offsets are negative,
-  end before they start or run past the end of the text fails, such as
-  `Invalid entity offsets 3..8: end is past the end of the text, which is
-  7 bytes of UTF-8`. A reply preview's entities, which index the quoted
-  message's text, are checked for all but the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`. An entity whose offsets are negative,
+  empty (`start >= end`), split a surrogate pair, or run past the end of the
+  text fails, such as `Invalid entity offsets 3..8: end is past the end of
+  the text, which is 7 UTF-16 code units`. A reply preview's entities, which
+  index the quoted message's text, are checked for sign and order
+  (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `filename`, a `filesize_bytes` of 0 or less,
   or a negative `width` or `height`, since receiving clients discard such a
@@ -927,15 +928,17 @@ fail with `SdkError::InvalidInput` naming the value, where 0.5.x sent it:
 - A URL card with an empty `url`, and a post attachment with neither
   `rest_id` nor `post_url`, fail.
 
-A Rust string's byte offsets are already UTF-8 offsets:
+Convert Rust UTF-8 byte offsets to UTF-16 code units with
+`utils::utf8_byte_offset_to_utf16`:
 
 ```rust
 // 0.7.x
-let text = "café @bob";
-let start = text.find("@bob").ok_or("no mention")?;
-let end = start + "@bob".len();
+let text = "café 😀 @bob";
+let byte_start = text.find("@bob").ok_or("no mention")?;
+let start = utils::utf8_byte_offset_to_utf16(text, byte_start).ok_or("bad offset")?;
+let end = utils::utf8_byte_offset_to_utf16(text, byte_start + "@bob".len()).ok_or("bad offset")?;
 let params = EncryptMessageParams::new(conversation_id, text)
-    .with_entities(vec![EntityDescriptor::new(i32::try_from(start)?, i32::try_from(end)?, "mention")]);
+    .with_entities(vec![EntityDescriptor::new(start, end, "mention")]);
 ```
 
 ### `latest_version` comes from a verified key change

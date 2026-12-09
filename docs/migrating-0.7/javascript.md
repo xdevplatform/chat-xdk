@@ -911,13 +911,13 @@ sent it:
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive, not the UTF-16 units of a JavaScript
-  string. An entity whose offsets are negative, end before they start or
-  run past the end of the text fails, such as `Invalid entity offsets 3..8:
-  end is past the end of the text, which is 7 bytes of UTF-8`. A reply
-  preview's entities, which index the quoted message's text, are checked
-  for all but the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`, matching JavaScript string indices. An
+  entity whose offsets are negative, empty (`start >= end`), split a
+  surrogate pair, or run past the end of the text fails, such as `Invalid
+  entity offsets 3..8: end is past the end of the text, which is 7 UTF-16
+  code units`. A reply preview's entities, which index the quoted message's
+  text, are checked for sign and order (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `filename`, a `filesize_bytes` of 0 or less,
   or a negative `width` or `height`, since receiving clients discard such a
@@ -928,16 +928,15 @@ sent it:
 - A URL card with an empty `url`, and a post attachment with neither
   `rest_id` nor `post_url`, fail.
 
-Count an entity's offsets in bytes of UTF-8 when the text holds characters
-outside ASCII:
+JavaScript string indices (`indexOf`, `.length`) are already UTF-16 code
+units:
 
 ```js
 // 0.7.x
-const utf8Length = (text) => new TextEncoder().encode(text).length;
-const text = "café @bob";
-const start = utf8Length(text.slice(0, text.indexOf("@bob")));
+const text = "café 😀 @bob";
+const start = text.indexOf("@bob");
 const payload = chat.encryptMessage({
-  conversationId, text, entities: [[start, start + utf8Length("@bob"), "mention"]],
+  conversationId, text, entities: [[start, start + "@bob".length, "mention"]],
 });
 ```
 

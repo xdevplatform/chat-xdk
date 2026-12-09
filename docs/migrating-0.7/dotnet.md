@@ -866,13 +866,13 @@ throw a `ChatXdkException` of kind `InvalidInput` naming the value, where
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive, not the UTF-16 units of a .NET string.
-  An entity whose offsets are negative, end before they start or run past
-  the end of the text fails, such as `Invalid entity offsets 3..8: end is
-  past the end of the text, which is 7 bytes of UTF-8`. A reply preview's
-  entities, which index the quoted message's text, are checked for all but
-  the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`, matching .NET `string` indices. An entity
+  whose offsets are negative, empty (`start >= end`), split a surrogate pair,
+  or run past the end of the text fails, such as `Invalid entity offsets
+  3..8: end is past the end of the text, which is 7 UTF-16 code units`. A
+  reply preview's entities, which index the quoted message's text, are
+  checked for sign and order (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `Filename`, a `FilesizeBytes` of 0 or less,
   or a negative `Width` or `Height`, since receiving clients discard such a
@@ -883,14 +883,13 @@ throw a `ChatXdkException` of kind `InvalidInput` naming the value, where
 - A URL card with an empty `Url`, and a post attachment with neither
   `RestId` nor `PostUrl`, fail.
 
-Count an entity's offsets in bytes of UTF-8 when the text holds characters
-outside ASCII:
+.NET `string` indices (`IndexOf`, `Length`) are already UTF-16 code units:
 
 ```csharp
 // 0.7.x
-var text = "café @bob";
-var start = Encoding.UTF8.GetByteCount(text[..text.IndexOf("@bob")]);
-var end = start + Encoding.UTF8.GetByteCount("@bob");
+var text = "café 😀 @bob";
+var start = text.IndexOf("@bob", StringComparison.Ordinal);
+var end = start + "@bob".Length;
 var sent = chat.EncryptMessage(new EncryptMessageParams(conversationId, text)
 {
     Entities = new[] { new EntityDescriptor(start, end, "mention") },
