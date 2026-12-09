@@ -2899,7 +2899,7 @@ so a file encrypted for another message or attachment does not decrypt.
 derived from it, so every file encrypted under it opens with it.
 
 **Sending files.** Uploading and downloading media via `/2/chat/media/*`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). A message with files is built before its files are
 encrypted:
 
@@ -2971,7 +2971,7 @@ and so on (the examples send 3 MB segments), with their count as
 `num_parts`.
 
 **Receiving files.** Downloading media from `/2/chat/media/{conversation_id}/{media_hash_key}`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). Pass the base64 event of the message that carries the
 file and the conversation's key map — the same two values `decrypt_event`
 takes — plus the file's `media_hash_key` from the decrypted message: one of

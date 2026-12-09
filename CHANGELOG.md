@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Docs (`docs/API.md`, `README.md`, `examples/README.md`): updated OAuth 2.0
+  media scope references from deprecated `media.write` to canonical `media`.
+
 ### Fixed
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
