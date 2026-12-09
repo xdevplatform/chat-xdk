@@ -11,10 +11,10 @@ use super::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use super::*;
 use crate::params::{
     ConversationArchiveParams, ConversationDeleteParams, GroupAdminsAddParams,
-    GroupAdminsRemoveParams,
-    GroupAvatarChangeParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
-    GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupTitleChangeParams,
-    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
+    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupTitleChangeParams, MessageTtlChangeParams, MessageTtlRemoveParams,
+    ScreenCaptureParams,
 };
 use crate::signatures::ActionSignature;
 use crate::thrift::event::{

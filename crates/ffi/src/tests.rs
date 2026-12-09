@@ -1669,8 +1669,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     ));
     assert_eq!(mute_action["rest_conversation_id"], "5001-5002");
     assert!(
-        mute_action["action_signatures"][0]["message_event_signature"]
-            ["third_party_app_signature"]
+        mute_action["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
             .is_object()
     );
 
@@ -1683,10 +1682,9 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         app_owner,
         sc_params.as_ptr(),
     ));
-    assert!(
-        sc_action["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
-            .is_object()
-    );
+    assert!(sc_action["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
 
     let archive_params = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
@@ -1722,9 +1720,11 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         conv_del_params.as_ptr(),
     ));
     assert_eq!(direct_conv_del["rest_conversation_id"], "5001-5002");
-    assert!(direct_conv_del["action_signatures"][0]["message_event_signature"]
-        .get("third_party_app_signature")
-        .is_none());
+    assert!(
+        direct_conv_del["action_signatures"][0]["message_event_signature"]
+            .get("third_party_app_signature")
+            .is_none()
+    );
 
     let app_kc = document(chat_xdk_prepare_conversation_key_change(
         app_owner,

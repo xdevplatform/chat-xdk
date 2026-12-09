@@ -83,16 +83,15 @@ use crate::keys::juicebox::{JuiceboxApi, JuiceboxClient, JuiceboxConfig, Registe
 #[cfg(feature = "juicebox")]
 use crate::params::{
     ConversationArchiveParams, ConversationDeleteParams, ConversationKeyChangeParams,
-    ConversationMuteParams,
-    DecryptEventParams, DecryptEventsParams, DecryptFileParams, DecryptFileWithKeyParams,
-    EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams, EncryptForwardParams,
-    EncryptMessageParams, EncryptReactionParams, EncryptReplyParams, FileDecryptorParams,
-    FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
-    GroupCreateParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
-    GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams,
-    GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams,
-    MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
+    ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
+    DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
+    EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,
+    FileDecryptorParams, FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams,
+    GroupAvatarChangeParams, GroupCreateParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams, GroupMembersRemoveParams,
+    GroupTitleChangeParams, ImportKeysParams, MarkConversationReadParams, MessageDeleteParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
 };
 #[cfg(feature = "juicebox")]
 use crate::types::*;

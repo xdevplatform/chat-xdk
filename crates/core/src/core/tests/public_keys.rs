@@ -7,11 +7,11 @@ use super::*;
 use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use crate::params::{
     ConversationArchiveParams, ConversationDeleteParams, ConversationMuteParams,
-    GroupAdminsAddParams,
-    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
-    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
-    GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams,
-    MessageTtlChangeParams, MessageTtlRemoveParams, RecoverSendParams, ScreenCaptureParams,
+    GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
+    GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
+    GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams,
+    GroupTitleChangeParams, MessageTtlChangeParams, MessageTtlRemoveParams, RecoverSendParams,
+    ScreenCaptureParams,
 };
 use std::sync::{Arc, Mutex};
 
@@ -3049,8 +3049,7 @@ fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
         .message_event_signature
         .third_party_app_signature
         .is_none());
-    let direct_event =
-        read_receipt_event_b64("5001", "5001:5002", direct_sig, ENFORCED_SEQUENCE);
+    let direct_event = read_receipt_event_b64("5001", "5001:5002", direct_sig, ENFORCED_SEQUENCE);
     let dec = peer
         .core
         .decrypt_event(&DecryptEventParams::new(direct_event, HashMap::new()))
@@ -3218,10 +3217,22 @@ fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
 
     // 2d. Screen capture (blocking + detection enable/disable)
     for (change, field) in [
-        (ScreenCaptureChange::BlockingEnabled, "blocking_action_signatures"),
-        (ScreenCaptureChange::BlockingDisabled, "blocking_action_signatures"),
-        (ScreenCaptureChange::DetectionEnabled, "detection_action_signatures"),
-        (ScreenCaptureChange::DetectionDisabled, "detection_action_signatures"),
+        (
+            ScreenCaptureChange::BlockingEnabled,
+            "blocking_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::BlockingDisabled,
+            "blocking_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::DetectionEnabled,
+            "detection_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::DetectionDisabled,
+            "detection_action_signatures",
+        ),
     ] {
         let act = app_owner
             .core
@@ -3311,8 +3322,7 @@ fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
     let del_disambig = app_owner
         .core
         .prepare_message_delete(
-            &MessageDeleteParams::new("5001:5002", vec!["10".into()], false)
-                .with_sender_id("5002"),
+            &MessageDeleteParams::new("5001:5002", vec!["10".into()], false).with_sender_id("5002"),
         )
         .expect("MessageDeleteParams::with_sender_id disambiguates");
     assert_app_sig(&del_disambig, "action_signatures");
