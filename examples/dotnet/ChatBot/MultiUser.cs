@@ -77,6 +77,19 @@ public sealed class SharedPublicKeys
     }
 
     /// <summary>
+    /// Evict cached entries for <paramref name="userIds"/> so the next lookup
+    /// fetches fresh records from the X API instead of serving a stale TTL entry.
+    /// </summary>
+    public void Invalidate(IReadOnlyList<string> userIds)
+    {
+        lock (_gate)
+        {
+            foreach (var userId in userIds)
+                _lookups.Remove(userId);
+        }
+    }
+
+    /// <summary>
     /// The lookup of <paramref name="userId"/>: the one the cache holds while
     /// its time is not up, or one that starts here. It completes with the
     /// user's records, or with null when the fetch failed.

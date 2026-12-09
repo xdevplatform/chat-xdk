@@ -2482,6 +2482,209 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
 }
 
 #[test]
+fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps() {
+    // 1. Direct mode: Alice starts a 1:1 while her caller-side TTL cache holds
+    //    Bob's pre-authorization record (same public_key_version, no connected_apps).
+    //    After evicting the TTL cache and calling recover_send(RecipientKeyChanged),
+    //    core re-fetches Bob's updated record, wraps a copy for App B, and lets
+    //    App B decrypt the key and follow-up message.
+    let alice = with_identity("5101");
+    let bob = with_identity("5102");
+    let app_b = with_identity("9102");
+    let app_b_entry = connected_app_for(&app_b, "app-b");
+
+    let alice_rec = record(&alice);
+    let bob_rec_stale = record(&bob);
+    let bob_rec_fresh = record(&bob).with_connected_apps(vec![app_b_entry.clone()]);
+
+    let backend_bob = Arc::new(Mutex::new(bob_rec_stale.clone()));
+    let ttl_cache: Arc<Mutex<HashMap<String, Vec<PublicKeyRecord>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+
+    let backend_for_hook = Arc::clone(&backend_bob);
+    let cache_for_hook = Arc::clone(&ttl_cache);
+    let alice_rec_hook = alice_rec.clone();
+    alice
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            let mut cache = cache_for_hook.lock().unwrap();
+            let mut out = HashMap::new();
+            for id in ids {
+                let recs = cache
+                    .entry(id.clone())
+                    .or_insert_with(|| {
+                        if id == "5101" {
+                            vec![alice_rec_hook.clone()]
+                        } else if id == "5102" {
+                            vec![backend_for_hook.lock().unwrap().clone()]
+                        } else {
+                            vec![]
+                        }
+                    })
+                    .clone();
+                if !recs.is_empty() {
+                    out.insert(id.clone(), recs);
+                }
+            }
+            out
+        })));
+
+    let stale_kc = alice
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5101:5102"),
+            "7400",
+        )
+        .expect("initial direct 1:1 key change succeeds");
+    assert!(stale_kc.connected_app_conversation_keys.is_empty());
+
+    // Bob authorizes App B under the same public_key_version ("1").
+    *backend_bob.lock().unwrap() = bob_rec_fresh.clone();
+
+    // Evict participants from the caller's TTL cache before recover_send.
+    {
+        let mut cache = ttl_cache.lock().unwrap();
+        cache.remove("5101");
+        cache.remove("5102");
+    }
+
+    let recov = alice
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
+            "7401",
+        )
+        .expect(
+            "direct recover_send(RecipientKeyChanged) refreshes connected_apps on same version",
+        );
+    assert_eq!(recov.action, SendRecoveryAction::RotateKey);
+    assert_eq!(recov.conversation_key_version, "7401");
+    let kc = recov.key_change.expect("key_change present");
+    assert_eq!(kc.connected_app_conversation_keys.len(), 1);
+    assert_eq!(kc.connected_app_conversation_keys[0].user_id, app_b.user_id);
+    assert_eq!(
+        kc.request_body["connected_app_conversation_keys"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+
+    // App B decrypts the recovered key change and a message Alice sends under it.
+    let msg = alice
+        .core
+        .encrypt_message(&EncryptMessageParams::new("5101:5102", "hello with app B"))
+        .expect("alice encrypts under recovered key");
+    assert_eq!(msg.conversation_key_version, "7401");
+    let kc_event_b64 = read_receipt_event_b64(
+        &alice.user_id,
+        &kc.conversation_id,
+        &kc.action_signatures[0],
+        "2020000000000000010",
+    );
+    app_b.core.add_public_keys(&HashMap::from([
+        (alice.user_id.clone(), vec![alice_rec.clone()]),
+        (bob.user_id.clone(), vec![bob_rec_fresh.clone()]),
+    ]));
+    let dec = app_b
+        .core
+        .decrypt_events(&DecryptEventsParams::new(vec![kc_event_b64, msg.event_b64]));
+    assert!(dec.errors.is_empty(), "{:?}", dec.errors);
+    assert_eq!(dec.events.len(), 2);
+    match &dec.events[1].event {
+        Event::Message(m) => assert_eq!(m.text(), Some("hello with app B")),
+        other => panic!("expected message, got {other:?}"),
+    }
+
+    // 2. Connected-app mode: App A rotates a 1:1 after Bob authorizes App B.
+    let app_a = Party::new("9101");
+    app_a
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_a.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-a"),
+        )
+        .unwrap();
+    let app_a_entry = connected_app_for(&app_a, "app-a");
+    let alice_with_a = record(&alice).with_connected_apps(vec![app_a_entry]);
+    let app_a_backend_bob = Arc::new(Mutex::new(bob_rec_stale));
+    let app_a_bob_hook = Arc::clone(&app_a_backend_bob);
+    let alice_with_a_hook = alice_with_a.clone();
+    app_a
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            let mut out = HashMap::new();
+            for id in ids {
+                if id == "5101" {
+                    out.insert(id.clone(), vec![alice_with_a_hook.clone()]);
+                } else if id == "5102" {
+                    out.insert(id.clone(), vec![app_a_bob_hook.lock().unwrap().clone()]);
+                }
+            }
+            out
+        })));
+
+    let initial = app_a
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5101:5102"),
+            "7500",
+        )
+        .expect("app A prepares initial 1:1 key change");
+    assert_eq!(initial.connected_app_conversation_keys.len(), 1);
+
+    *app_a_backend_bob.lock().unwrap() = bob_rec_fresh.clone();
+    let app_recov = app_a
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
+            "7501",
+        )
+        .expect(
+            "connected-app recover_send(RecipientKeyChanged) refreshes connected_apps on same version",
+        );
+    assert_eq!(app_recov.action, SendRecoveryAction::RotateKey);
+    let app_kc = app_recov.key_change.expect("key_change present");
+    assert!(app_kc.action_signatures[0]
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
+    assert_eq!(app_kc.connected_app_conversation_keys.len(), 2);
+    let app_owners: Vec<&str> = app_kc
+        .connected_app_conversation_keys
+        .iter()
+        .map(|k| k.user_id.as_str())
+        .collect();
+    assert!(app_owners.contains(&app_a.user_id.as_str()));
+    assert!(app_owners.contains(&app_b.user_id.as_str()));
+
+    // App B decrypts App A's recovered key change and follow-up message.
+    let app_msg = app_a
+        .core
+        .encrypt_message(&EncryptMessageParams::new("5101:5102", "hello from app A"))
+        .expect("app A encrypts under recovered key");
+    let app_kc_b64 = read_receipt_event_b64(
+        &alice.user_id,
+        &app_kc.conversation_id,
+        &app_kc.action_signatures[0],
+        "2020000000000000011",
+    );
+    app_b.core.add_public_keys(&HashMap::from([
+        (alice.user_id.clone(), vec![alice_with_a]),
+        (bob.user_id.clone(), vec![bob_rec_fresh]),
+    ]));
+    let app_b_dec = app_b.core.decrypt_events(&DecryptEventsParams::new(vec![
+        app_kc_b64,
+        app_msg.event_b64,
+    ]));
+    assert!(app_b_dec.errors.is_empty(), "{:?}", app_b_dec.errors);
+    assert_eq!(app_b_dec.events.len(), 2);
+    match &app_b_dec.events[1].event {
+        Event::Message(m) => assert_eq!(m.text(), Some("hello from app A")),
+        other => panic!("expected message, got {other:?}"),
+    }
+}
+
+#[test]
 fn connected_app_recover_send_rejects_non_one_to_one_up_front_without_side_effects() {
     let business = with_identity("5001");
     let customer = with_identity("5002");

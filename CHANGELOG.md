@@ -12,6 +12,11 @@
   native library installer (`vendor/bin/chat-xdk-install-native`), APCu and
   file-backed feature-switch cache, and a runnable key-custody example under
   `examples/php/`. Install with `composer require xdevplatform/chat-xdk`.
+- Examples (`examples/{js,python,rust,go,dotnet,jvm,ruby,php}`): added
+  `SharedPublicKeys.invalidate(userIds)` across all eight language examples and
+  documented evicting participants from any caller-side public-key TTL cache
+  before calling `recover_send` with `RecipientKeyChanged` (including when a
+  participant's `connected_apps` changed on the same `public_key_version`).
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
   - Added `prepare_conversation_delete` (`prepareConversationDelete` /
     `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
