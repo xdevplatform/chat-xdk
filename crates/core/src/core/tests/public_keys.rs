@@ -2482,7 +2482,7 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
 }
 
 #[test]
-fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps_direct_and_connected_app() {
+fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps() {
     // 1. Direct mode: Alice starts a 1:1 while her caller-side TTL cache holds
     //    Bob's pre-authorization record (same public_key_version, no connected_apps).
     //    After evicting the TTL cache and calling recover_send(RecipientKeyChanged),
@@ -2554,7 +2554,9 @@ fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps_dire
             &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
             "7401",
         )
-        .expect("direct recover_send(RecipientKeyChanged) refreshes connected_apps on same version");
+        .expect(
+            "direct recover_send(RecipientKeyChanged) refreshes connected_apps on same version",
+        );
     assert_eq!(recov.action, SendRecoveryAction::RotateKey);
     assert_eq!(recov.conversation_key_version, "7401");
     let kc = recov.key_change.expect("key_change present");
@@ -2637,7 +2639,9 @@ fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps_dire
             &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
             "7501",
         )
-        .expect("connected-app recover_send(RecipientKeyChanged) refreshes connected_apps on same version");
+        .expect(
+            "connected-app recover_send(RecipientKeyChanged) refreshes connected_apps on same version",
+        );
     assert_eq!(app_recov.action, SendRecoveryAction::RotateKey);
     let app_kc = app_recov.key_change.expect("key_change present");
     assert!(app_kc.action_signatures[0]
@@ -2668,9 +2672,10 @@ fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps_dire
         (alice.user_id.clone(), vec![alice_with_a]),
         (bob.user_id.clone(), vec![bob_rec_fresh]),
     ]));
-    let app_b_dec = app_b
-        .core
-        .decrypt_events(&DecryptEventsParams::new(vec![app_kc_b64, app_msg.event_b64]));
+    let app_b_dec = app_b.core.decrypt_events(&DecryptEventsParams::new(vec![
+        app_kc_b64,
+        app_msg.event_b64,
+    ]));
     assert!(app_b_dec.errors.is_empty(), "{:?}", app_b_dec.errors);
     assert_eq!(app_b_dec.events.len(), 2);
     match &app_b_dec.events[1].event {
