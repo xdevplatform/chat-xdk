@@ -934,9 +934,19 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if err := directAlice.chat.SetIdentity(SetIdentityParams{UserID: directAlice.userID, SigningKeyVersion: signerKeyVersion}); err != nil {
 		t.Fatalf("SetIdentity directAlice: %v", err)
 	}
-	directAliceRec := recordOf(directAlice)
-	directAliceRec.ConnectedApps = []ConnectedApp{app}
-	directBobRec := recordOf(directBob)
+	directAliceRec := PublicKeyRecord{
+		PublicKeyVersion:           directAlice.signingKey.PublicKeyVersion,
+		PublicKey:                  directAlice.signingKey.IdentityPublicKey,
+		SigningPublicKey:           directAlice.signingKey.PublicKey,
+		IdentityPublicKeySignature: directAlice.signingKey.IdentityPublicKeySignature,
+		ConnectedApps:              resp.Data[0].ConnectedApps,
+	}
+	directBobRec := PublicKeyRecord{
+		PublicKeyVersion:           directBob.signingKey.PublicKeyVersion,
+		PublicKey:                  directBob.signingKey.IdentityPublicKey,
+		SigningPublicKey:           directBob.signingKey.PublicKey,
+		IdentityPublicKeySignature: directBob.signingKey.IdentityPublicKeySignature,
+	}
 	var directCalls [][]string
 	directAlice.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
 		directCalls = append(directCalls, append([]string(nil), ids...))

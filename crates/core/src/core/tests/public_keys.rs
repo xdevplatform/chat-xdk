@@ -3257,7 +3257,10 @@ fn direct_mode_recover_send_fetches_sender_connected_apps_before_local_fallback(
         .core
         .recover_send_with_version(
             &RecoverSendParams::new("5301:5302", SendProblem::RecipientKeyChanged)
-                .with_public_keys(HashMap::from([(bob.user_id.clone(), vec![bob_rec.clone()])])),
+                .with_public_keys(HashMap::from([(
+                    bob.user_id.clone(),
+                    vec![bob_rec.clone()],
+                )])),
             "7800",
         )
         .expect("recover_send fetches missing sender via hook");
@@ -3289,7 +3292,10 @@ fn direct_mode_recover_send_fetches_sender_connected_apps_before_local_fallback(
         .core
         .recover_send_with_version(
             &RecoverSendParams::new("5301:5302", SendProblem::RecipientKeyChanged)
-                .with_public_keys(HashMap::from([(bob.user_id.clone(), vec![bob_rec.clone()])])),
+                .with_public_keys(HashMap::from([(
+                    bob.user_id.clone(),
+                    vec![bob_rec.clone()],
+                )])),
             "7801",
         )
         .expect("empty hook for sender falls back to local identity");
