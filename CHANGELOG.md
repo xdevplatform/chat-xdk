@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- .NET, JVM and Ruby: the bundled Linux native library
+  (`libchat_xdk_ffi.so`, x86_64 and ARM64) now runs on glibc 2.17 and later,
+  the same floor as the Python manylinux2014 wheels, instead of glibc 2.34.
+  Releases build it with cargo-zigbuild against glibc 2.17; CI checks its
+  glibc symbol versions and loads it on Amazon Linux 2 (glibc 2.26).
+
 ### Fixed
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):

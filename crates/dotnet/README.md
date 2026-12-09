@@ -30,7 +30,7 @@ cd crates/dotnet/dotnet/ChatXdk
 dotnet build -c Release
 ```
 
-The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
+The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`; glibc 2.17 or later), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
 
 ## .NET Framework 4.7.2+ notes
 

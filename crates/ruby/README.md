@@ -23,7 +23,7 @@ Add to your `Gemfile`:
 gem "chat_xdk"
 ```
 
-Published platform gems bundle `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`), and Windows (`x64-mingw-ucrt`).
+Published platform gems bundle `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`; glibc 2.17 or later), and Windows (`x64-mingw-ucrt`).
 
 ## Local development & tests
 
