@@ -190,47 +190,74 @@ def _verify_recipient_keys(
     pks_by_user: dict[str, list[dict[str, Any]]],
     rest_conv_id: str,
     expected_key_version: str | None = None,
+    tries: int = 6,
+    delay_s: float = 0.6,
 ) -> tuple[dict[str, Any], bool, str]:
     """Cold-start a fresh direct-mode recipient Chat and strictly verify every CKCE returned by /keys."""
-    kres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/keys")
-    if _has_api_errors(kres):
-        return kres, False, f"GET /keys failed: {_err_snippet(kres)}"
-    raw_events = [row["encoded_event"] for row in (kres.get("json") or {}).get("data", []) if row.get("encoded_event")]
-    if not raw_events:
-        return kres, False, "GET /keys returned 0 key events"
+    last_kres: dict[str, Any] = {"status": 0, "trace_id": "-"}
+    last_note = "GET /keys did not return expected key"
 
-    fresh = _make_direct_chat(
-        recipient_user_id,
-        recipient_key_version,
-        recipient_private_keys_b64,
-        pks_by_user,
-        api,
-        recipient_token,
-    )
-    dec = fresh.decrypt_events(DecryptEventsParams(raw_events))
-    keys_map = dec.get("conversation_keys", {}).get("keys", {})
-    unv = dec.get("unverified_key_changes", {})
-    undec = dec.get("undecryptable_key_changes", {})
-    errs = dec.get("errors", {})
-    unv_items = list(unv.values()) if isinstance(unv, dict) else list(unv)
-    undec_items = list(undec.values()) if isinstance(undec, dict) else list(undec)
+    for attempt in range(max(1, tries)):
+        kres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/keys")
+        last_kres = kres
+        if _has_api_errors(kres):
+            last_note = f"GET /keys failed: {_err_snippet(kres)}"
+            # Do not burn retries on a hard 4xx/Not Found when no expected version wait is needed.
+            if kres["status"] in (400, 401, 403, 404) or attempt + 1 >= tries:
+                return kres, False, last_note
+            time.sleep(delay_s)
+            continue
 
-    if expected_key_version:
-        dropped_target = any(
-            str(u.get("conversation_key_version", "")) == expected_key_version for u in unv_items if isinstance(u, dict)
-        ) or any(
-            str(u.get("conversation_key_version", "")) == expected_key_version for u in undec_items if isinstance(u, dict)
+        raw_events = [row["encoded_event"] for row in (kres.get("json") or {}).get("data", []) if row.get("encoded_event")]
+        if not raw_events:
+            last_note = "GET /keys returned 0 key events"
+            if attempt + 1 < tries:
+                time.sleep(delay_s)
+                continue
+            return kres, False, last_note
+
+        fresh = _make_direct_chat(
+            recipient_user_id,
+            recipient_key_version,
+            recipient_private_keys_b64,
+            pks_by_user,
+            api,
+            recipient_token,
         )
-        has_target = expected_key_version in keys_map
-        ok = has_target and not dropped_target and not unv_items and not errs
-    else:
-        ok = len(keys_map) > 0 and not unv_items and not undec_items and not errs
+        dec = fresh.decrypt_events(DecryptEventsParams(raw_events))
+        keys_map = dec.get("conversation_keys", {}).get("keys", {})
+        unv = dec.get("unverified_key_changes", {})
+        undec = dec.get("undecryptable_key_changes", {})
+        errs = dec.get("errors", {})
+        unv_items = list(unv.values()) if isinstance(unv, dict) else list(unv)
+        undec_items = list(undec.values()) if isinstance(undec, dict) else list(undec)
 
-    note = (
-        f"keys={len(keys_map)} unverified={json.dumps(unv)[:160]} "
-        f"undecryptable={json.dumps(undec)[:120]} errors={json.dumps(errs)[:200]}"
-    )
-    return kres, ok, note
+        last_note = (
+            f"keys={len(keys_map)} unverified={json.dumps(unv)[:160]} "
+            f"undecryptable={json.dumps(undec)[:120]} errors={json.dumps(errs)[:200]}"
+        )
+
+        if unv_items or errs:
+            return kres, False, last_note
+
+        if expected_key_version:
+            dropped_target = any(
+                str(u.get("conversation_key_version", "")) == expected_key_version for u in undec_items if isinstance(u, dict)
+            )
+            if dropped_target:
+                return kres, False, last_note
+            if expected_key_version in keys_map:
+                return kres, True, last_note
+            if attempt + 1 < tries:
+                time.sleep(delay_s)
+                continue
+            return kres, False, f"expected key version {expected_key_version} not observed | {last_note}"
+
+        if len(keys_map) > 0 and not undec_items:
+            return kres, True, last_note
+        return kres, False, last_note
+
+    return last_kres, False, last_note
 
 
 def _wait_for_message(
