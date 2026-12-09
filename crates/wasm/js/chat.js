@@ -501,6 +501,7 @@ export class ChatWithJuicebox {
   prepareConversationMute(params) { return this.#inner.prepareConversationMute(params); }
   prepareScreenCapture(params) { return this.#inner.prepareScreenCapture(params); }
   prepareConversationArchive(params) { return this.#inner.prepareConversationArchive(params); }
+  prepareConversationDelete(params) { return this.#inner.prepareConversationDelete(params); }
 
   // The public-key hook (handled in this JS layer)
 
@@ -695,10 +696,52 @@ export class ChatWithJuicebox {
     return this.encryptEdit(params);
   }
 
+  /** `prepareMessageDelete`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareMessageDeleteAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareMessageDelete(params);
+  }
+
   /** `prepareMarkConversationRead`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareMarkConversationReadAsync(params) {
     await this.#resolvePublicKeysForSend(params);
     return this.prepareMarkConversationRead(params);
+  }
+
+  /** `prepareMessageTtlChange`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareMessageTtlChangeAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareMessageTtlChange(params);
+  }
+
+  /** `prepareMessageTtlRemove`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareMessageTtlRemoveAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareMessageTtlRemove(params);
+  }
+
+  /** `prepareConversationMute`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareConversationMuteAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareConversationMute(params);
+  }
+
+  /** `prepareScreenCapture`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareScreenCaptureAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareScreenCapture(params);
+  }
+
+  /** `prepareConversationArchive`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareConversationArchiveAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareConversationArchive(params);
+  }
+
+  /** `prepareConversationDelete`, fetching missing participant public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareConversationDeleteAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareConversationDelete(params);
   }
 
   /** `encryptFile`, fetching the message's conversation key through the hook on a cold cache. */

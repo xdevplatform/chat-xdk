@@ -51,6 +51,7 @@ from chat_xdk._native import __version__
 from chat_xdk._native import (
     ChatXdkError,
     ConversationArchiveParams,
+    ConversationDeleteParams,
     ConversationKeyChangeParams,
     DecryptEventParams,
     DecryptEventsParams,
@@ -1039,12 +1040,68 @@ class Chat(_native.Chat):
         return super().encrypt_edit(params)
 
     @_documented_natively
+    def prepare_message_delete(self, params):
+        if isinstance(params, MessageDeleteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_delete(params)
+
+    @_documented_natively
     def prepare_mark_conversation_read(self, params):
         if isinstance(params, MarkConversationReadParams):
             self._resolve_public_keys_for_send(
                 conversation_id=params.conversation_id, sender_id=params.sender_id
             )
         return super().prepare_mark_conversation_read(params)
+
+    @_documented_natively
+    def prepare_message_ttl_change(self, params):
+        if isinstance(params, MessageTtlChangeParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_ttl_change(params)
+
+    @_documented_natively
+    def prepare_message_ttl_remove(self, params):
+        if isinstance(params, MessageTtlRemoveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_ttl_remove(params)
+
+    @_documented_natively
+    def prepare_conversation_mute(self, params):
+        if isinstance(params, ConversationMuteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_mute(params)
+
+    @_documented_natively
+    def prepare_screen_capture(self, params):
+        if isinstance(params, ScreenCaptureParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_screen_capture(params)
+
+    @_documented_natively
+    def prepare_conversation_archive(self, params):
+        if isinstance(params, ConversationArchiveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_archive(params)
+
+    @_documented_natively
+    def prepare_conversation_delete(self, params):
+        if isinstance(params, ConversationDeleteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_delete(params)
 
     @_documented_natively
     def encrypt_file(self, params):
@@ -1182,6 +1239,7 @@ __all__ = [
     "Chat",
     "ChatXdkError",
     "ConversationArchiveParams",
+    "ConversationDeleteParams",
     "ConversationKeyChangeParams",
     "ConversationKeyResult",
     "ConversationParticipantKey",

@@ -1351,6 +1351,15 @@ namespace ChatXdk
         public PreparedAction PrepareConversationArchive(ConversationArchiveParams parameters)
             => CallAction(BuildPrepareConversationArchiveJson(parameters), NativeMethods.chat_xdk_prepare_conversation_archive);
 
+        /// <summary>
+        /// Sign deleting a conversation, group or one-to-one, for the signer alone:
+        /// the <c>action_signatures</c> of the delete-conversation request
+        /// (<c>POST /2/chat/conversations/{id}/delete</c>), one entry. The SDK generates
+        /// the action's message id; read it back from the entry.
+        /// </summary>
+        public PreparedAction PrepareConversationDelete(ConversationDeleteParams parameters)
+            => CallAction(BuildPrepareConversationDeleteJson(parameters), NativeMethods.chat_xdk_prepare_conversation_delete);
+
         // Shared helper: marshal the single-JSON params document, call the
         // native prepare export, deserialise PreparedConversationChange.
         private PreparedConversationChange CallPrepareEndpoint(string paramsJson, ParamsJsonDelegate fn)
@@ -2081,6 +2090,14 @@ namespace ChatXdk
             {
                 ["conversation_id"] = p.ConversationId,
                 ["archived"] = p.Archived,
+            }, p.SenderId, p.SigningKeyVersion);
+        }
+
+        private static string BuildPrepareConversationDeleteJson(ConversationDeleteParams p)
+        {
+            return IdentityJson(new Dictionary<string, object?>
+            {
+                ["conversation_id"] = p.ConversationId,
             }, p.SenderId, p.SigningKeyVersion);
         }
 

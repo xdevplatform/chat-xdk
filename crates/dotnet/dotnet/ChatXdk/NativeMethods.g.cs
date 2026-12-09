@@ -1068,6 +1068,18 @@ namespace ChatXdk
         internal static extern FfiResult chat_xdk_prepare_conversation_archive(ChatHandle* handle, byte* params_json);
 
         /// <summary>
+        ///  Sign deleting a conversation, group or one-to-one, for the signer alone.
+        ///
+        ///  `params_json` — `conversation_id`, plus optional `sender_id` /
+        ///  `signing_key_version`.
+        ///
+        ///  Returns JSON `PreparedAction`: the delete-conversation request's
+        ///  `action_signatures`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_prepare_conversation_delete", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_prepare_conversation_delete(ChatHandle* handle, byte* params_json);
+
+        /// <summary>
         ///  Build the signed action for marking a conversation read.
         ///
         ///  `params_json` — single JSON document: `conversation_id`,

@@ -1221,6 +1221,18 @@ export interface ConversationArchiveParams {
 }
 
 /**
+ * Parameters for prepareConversationDelete.
+ */
+export interface ConversationDeleteParams {
+  /** ID of the conversation: a group id or a one-to-one id, in either `A:B` or `A-B` form. */
+  conversationId: string;
+  /** User ID of the sender signing the delete; resolves from the session identity (setIdentity) when omitted. */
+  senderId?: string | null;
+  /** Version of the signing key used to sign the delete; resolves from the session identity when omitted. */
+  signingKeyVersion?: string | null;
+}
+
+/**
  * Parameters for prepareConversationKeyChange.
  */
 export interface ConversationKeyChangeParams {
@@ -2284,6 +2296,9 @@ interface ChatCrypto {
 
   /** Sign archiving or unarchiving a conversation, group or one-to-one. */
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+
+  /** Sign deleting a conversation, group or one-to-one, for the signer alone. */
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 }
 
 /** Internal crypto engine wrapped by ChatWithJuicebox. Not part of the public API. */
@@ -2346,6 +2361,7 @@ declare class Chat implements ChatCrypto {
   prepareConversationMute(params: ConversationMuteParams): PreparedAction;
   prepareScreenCapture(params: ScreenCaptureParams): PreparedAction;
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 }
 
 /**
@@ -2460,10 +2476,52 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
 
   /**
+   * `prepareMessageDelete`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageDeleteAsync(params: MessageDeleteParams): Promise<PreparedAction>;
+
+  /**
    * `prepareMarkConversationRead`, fetching missing participant public keys
    * through `resolvePublicKeys` when in connected-app mode.
    */
   prepareMarkConversationReadAsync(params: MarkConversationReadParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareMessageTtlChange`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageTtlChangeAsync(params: MessageTtlChangeParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareMessageTtlRemove`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageTtlRemoveAsync(params: MessageTtlRemoveParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationMute`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationMuteAsync(params: ConversationMuteParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareScreenCapture`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareScreenCaptureAsync(params: ScreenCaptureParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationArchive`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationArchiveAsync(params: ConversationArchiveParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationDelete`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationDeleteAsync(params: ConversationDeleteParams): Promise<PreparedAction>;
 
   /**
    * `encryptFile`, fetching the message's conversation key through
@@ -2603,6 +2661,7 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   prepareConversationMute(params: ConversationMuteParams): PreparedAction;
   prepareScreenCapture(params: ScreenCaptureParams): PreparedAction;
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 
   /**
    * Release the WASM-side crypto engine: clears key material (`lock()`) and

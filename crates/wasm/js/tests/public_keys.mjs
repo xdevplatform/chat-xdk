@@ -605,9 +605,49 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     ["third_party_app_signature"],
   );
   for (const fn of [
+  // All 7 1:1 action prepares (and their *Async variants) work in connected-app mode.
+  for (const action of [
+    await appOwner.chat.prepareMessageDeleteAsync({
+      conversationId: rotated.conversationId,
+      sequenceIds: ["10"],
+      deleteForAll: true,
+    }),
+    await appOwner.chat.prepareMessageTtlChangeAsync({
+      conversationId: rotated.conversationId,
+      ttlMsec: 86_400_000,
+    }),
+    await appOwner.chat.prepareMessageTtlRemoveAsync({
+      conversationId: rotated.conversationId,
+    }),
+    await appOwner.chat.prepareConversationMuteAsync({
+      conversationId: rotated.conversationId,
+      muted: true,
+    }),
+    await appOwner.chat.prepareScreenCaptureAsync({
+      conversationId: rotated.conversationId,
+      change: "blockingEnabled",
+    }),
+    await appOwner.chat.prepareConversationArchiveAsync({
+      conversationId: rotated.conversationId,
+      archived: true,
+    }),
+    await appOwner.chat.prepareConversationDeleteAsync({
+      conversationId: rotated.conversationId,
+    }),
+  ]) {
+    assert.equal(action.restConversationId, "5001-5002");
+    assert.ok(action.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+  }
+  const directConvDel = admin.chat.prepareConversationDelete({
+    conversationId: rotated.conversationId,
+  });
+  assert.equal(directConvDel.restConversationId, "5001-5002");
+  assert.equal(directConvDel.actionSignatures[0].messageEventSignature.thirdPartyAppSignature, undefined);
+
+  for (const fn of [
     () =>
       appOwner.chat.prepareMessageDelete({
-        conversationId: rotated.conversationId,
+        conversationId: GROUP,
         sequenceIds: ["10"],
         deleteForAll: true,
       }),
@@ -629,8 +669,12 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       }),
     () =>
       appOwner.chat.prepareConversationArchive({
-        conversationId: rotated.conversationId,
+        conversationId: GROUP,
         archived: true,
+      }),
+    () =>
+      appOwner.chat.prepareConversationDelete({
+        conversationId: GROUP,
       }),
   ]) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });

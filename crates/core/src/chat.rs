@@ -82,7 +82,8 @@ use crate::error::{JuiceboxError, KeyError, SdkError};
 use crate::keys::juicebox::{JuiceboxApi, JuiceboxClient, JuiceboxConfig, RegisterResult};
 #[cfg(feature = "juicebox")]
 use crate::params::{
-    ConversationArchiveParams, ConversationKeyChangeParams, ConversationMuteParams,
+    ConversationArchiveParams, ConversationDeleteParams, ConversationKeyChangeParams,
+    ConversationMuteParams,
     DecryptEventParams, DecryptEventsParams, DecryptFileParams, DecryptFileWithKeyParams,
     EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams, EncryptForwardParams,
     EncryptMessageParams, EncryptReactionParams, EncryptReplyParams, FileDecryptorParams,
@@ -713,6 +714,13 @@ impl Chat {
         params: &ConversationArchiveParams,
     ) -> Result<crate::PreparedAction, SdkError> {
         self.inner.prepare_conversation_archive(params)
+    }
+    /// Sign deleting a conversation for the signer alone.
+    pub fn prepare_conversation_delete(
+        &self,
+        params: &ConversationDeleteParams,
+    ) -> Result<crate::PreparedAction, SdkError> {
+        self.inner.prepare_conversation_delete(params)
     }
     /// Sign application data; see [`crate::ChatCore::sign`] for the data it
     /// refuses.

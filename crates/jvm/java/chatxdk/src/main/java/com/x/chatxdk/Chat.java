@@ -1124,6 +1124,7 @@ public final class Chat implements AutoCloseable {
      */
     public PreparedAction prepareMessageDelete(MessageDeleteParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         try (Memory j = FfiStrings.utf8(buildPrepareMessageDeleteJson(parameters))) {
             String resultJson = FfiStrings.consume(
                     ChatNative.INSTANCE.chat_xdk_prepare_message_delete(handle, j));
@@ -1301,6 +1302,7 @@ public final class Chat implements AutoCloseable {
     /** Sign a message-TTL change. */
     public PreparedAction prepareMessageTtlChange(MessageTtlChangeParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareMessageTtlChangeJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_message_ttl_change);
@@ -1309,6 +1311,7 @@ public final class Chat implements AutoCloseable {
     /** Sign clearing a conversation's message TTL. */
     public PreparedAction prepareMessageTtlRemove(MessageTtlRemoveParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareMessageTtlRemoveJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_message_ttl_remove);
@@ -1325,6 +1328,7 @@ public final class Chat implements AutoCloseable {
     public PreparedAction prepareConversationMute(ConversationMuteParams parameters)
             throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareConversationMuteJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_conversation_mute);
@@ -1333,6 +1337,7 @@ public final class Chat implements AutoCloseable {
     /** Sign one screen-capture setting change. */
     public PreparedAction prepareScreenCapture(ScreenCaptureParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareScreenCaptureJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_screen_capture);
@@ -1348,9 +1353,25 @@ public final class Chat implements AutoCloseable {
     public PreparedAction prepareConversationArchive(ConversationArchiveParams parameters)
             throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareConversationArchiveJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_conversation_archive);
+    }
+
+    /**
+     * Sign deleting a conversation, group or one-to-one, for the signer alone: the
+     * {@code action_signatures} of the delete-conversation request
+     * ({@code POST /2/chat/conversations/{id}/delete}), one entry. The SDK
+     * generates the action's message id; read it back from the entry.
+     */
+    public PreparedAction prepareConversationDelete(ConversationDeleteParams parameters)
+            throws Exception {
+        throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
+        return callAction(
+                buildPrepareConversationDeleteJson(parameters),
+                ChatNative.INSTANCE::chat_xdk_prepare_conversation_delete);
     }
 
     private PreparedConversationChange callPrepare(String paramsJson, ParamsJsonFn fn) throws Exception {
@@ -2216,6 +2237,14 @@ public final class Chat implements AutoCloseable {
         ObjectNode n = ChatJson.MAPPER.createObjectNode();
         n.put("conversation_id", p.conversationId);
         n.put("archived", p.archived);
+        putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
+        return ChatJson.MAPPER.writeValueAsString(n);
+    }
+
+    private static String buildPrepareConversationDeleteJson(ConversationDeleteParams p)
+            throws Exception {
+        ObjectNode n = ChatJson.MAPPER.createObjectNode();
+        n.put("conversation_id", p.conversationId);
         putIdentityAndKey(n, p.senderId, p.signingKeyVersion, null, null);
         return ChatJson.MAPPER.writeValueAsString(n);
     }

@@ -1089,11 +1089,17 @@ func (c *Chat) PrepareGroupJoinReject(params GroupJoinRejectParams) (*PreparedAc
 // PrepareMessageTtlChange signs a message-TTL change. The signature covers
 // the TTL only.
 func (c *Chat) PrepareMessageTtlChange(params MessageTtlChangeParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareMessageTtlChange)
 }
 
 // PrepareMessageTtlRemove signs clearing a conversation's message TTL.
 func (c *Chat) PrepareMessageTtlRemove(params MessageTtlRemoveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareMessageTtlRemove)
 }
 
@@ -1104,11 +1110,17 @@ func (c *Chat) PrepareMessageTtlRemove(params MessageTtlRemoveParams) (*Prepared
 // canonical colon form, the form the request must name it in. The SDK
 // generates the action's message id; read it back from the entry.
 func (c *Chat) PrepareConversationMute(params ConversationMuteParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareConversationMute)
 }
 
 // PrepareScreenCapture signs one screen-capture setting change.
 func (c *Chat) PrepareScreenCapture(params ScreenCaptureParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareScreenCapture)
 }
 
@@ -1152,7 +1164,21 @@ func (c *Chat) prepareAction(params any, call func(handle, string) (string, erro
 // on the same path), one entry. The SDK generates the action's message id;
 // read it back from the entry.
 func (c *Chat) PrepareConversationArchive(params ConversationArchiveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareConversationArchive)
+}
+
+// PrepareConversationDelete signs deleting a conversation, group or one-to-one,
+// for the signer alone: the action_signatures of the delete-conversation
+// request (POST /2/chat/conversations/{id}/delete), one entry. The SDK
+// generates the action's message id; read it back from the entry.
+func (c *Chat) PrepareConversationDelete(params ConversationDeleteParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
+	return c.prepareAction(params, ffiPrepareConversationDelete)
 }
 
 // PrepareMessageDelete builds the signed action for deleting messages from a
@@ -1163,6 +1189,9 @@ func (c *Chat) PrepareConversationArchive(params ConversationArchiveParams) (*Pr
 // read it back from the entry.
 func (c *Chat) PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	// Sequence ids are a required field; marshal a nil slice as [] rather
 	// than null.
 	params.SequenceIDs = orEmpty(params.SequenceIDs)

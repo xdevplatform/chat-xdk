@@ -575,6 +575,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_delete(params)
       require_params!(params, MessageDeleteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "sequence_ids" => params.sequence_ids || [],
@@ -768,6 +769,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_ttl_change(params)
       require_params!(params, MessageTtlChangeParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "ttl_msec" => params.ttl_msec
@@ -782,6 +784,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_ttl_remove(params)
       require_params!(params, MessageTtlRemoveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = { "conversation_id" => params.conversation_id }
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_message_ttl_remove)
@@ -793,6 +796,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_conversation_mute(params)
       require_params!(params, ConversationMuteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "muted" => params.muted
@@ -807,6 +811,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_screen_capture(params)
       require_params!(params, ScreenCaptureParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "change" => params.change.to_s
@@ -821,12 +826,25 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_conversation_archive(params)
       require_params!(params, ConversationArchiveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "archived" => params.archived
       }
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_conversation_archive)
+    end
+
+    # Sign deleting a conversation for the signer alone.
+    #
+    # @param params [ConversationDeleteParams]
+    # @return [PreparedAction]
+    def prepare_conversation_delete(params)
+      require_params!(params, ConversationDeleteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
+      doc = { "conversation_id" => params.conversation_id }
+      put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
+      call_action(JSON.generate(doc), :chat_xdk_prepare_conversation_delete)
     end
 
     # Decrypt an ECIES-encrypted conversation key from a KeyChange event.

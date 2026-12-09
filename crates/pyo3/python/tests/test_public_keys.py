@@ -590,9 +590,51 @@ class TestPreparePublicKeys(_PublicKeysTest):
             app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
         )
 
+        # All 7 1:1 action prepares sign with third_party_app_signature in connected-app mode.
+        for action in [
+            app_owner.chat.prepare_message_delete(
+                chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
+            ),
+            app_owner.chat.prepare_message_ttl_change(
+                chat_xdk.MessageTtlChangeParams(rotated["conversation_id"], 86_400_000)
+            ),
+            app_owner.chat.prepare_message_ttl_remove(
+                chat_xdk.MessageTtlRemoveParams(rotated["conversation_id"])
+            ),
+            app_owner.chat.prepare_conversation_mute(
+                chat_xdk.ConversationMuteParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_screen_capture(
+                chat_xdk.ScreenCaptureParams(
+                    rotated["conversation_id"],
+                    chat_xdk.ScreenCaptureChange.BlockingEnabled,
+                )
+            ),
+            app_owner.chat.prepare_conversation_archive(
+                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+            ),
+        ]:
+            self.assertEqual(action["rest_conversation_id"], "5001-5002")
+            self.assertIn(
+                "third_party_app_signature",
+                action["action_signatures"][0]["message_event_signature"],
+            )
+
+        direct_conv_del = admin.chat.prepare_conversation_delete(
+            chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+        )
+        self.assertEqual(direct_conv_del["rest_conversation_id"], "5001-5002")
+        self.assertNotIn(
+            "third_party_app_signature",
+            direct_conv_del["action_signatures"][0]["message_event_signature"],
+        )
+
         for unsupported in [
             lambda: app_owner.chat.prepare_message_delete(
-                chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
+                chat_xdk.MessageDeleteParams(GROUP, ["10"], True)
             ),
             lambda: app_owner.chat.prepare_conversation_key_change(
                 chat_xdk.ConversationKeyChangeParams(
@@ -604,7 +646,10 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
             ),
             lambda: app_owner.chat.prepare_conversation_archive(
-                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+                chat_xdk.ConversationArchiveParams(GROUP, True)
+            ),
+            lambda: app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(GROUP)
             ),
             lambda: app_owner.chat.recover_send(
                 chat_xdk.RecoverSendParams(

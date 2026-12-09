@@ -10,7 +10,8 @@
 use super::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use super::*;
 use crate::params::{
-    ConversationArchiveParams, GroupAdminsAddParams, GroupAdminsRemoveParams,
+    ConversationArchiveParams, ConversationDeleteParams, GroupAdminsAddParams,
+    GroupAdminsRemoveParams,
     GroupAvatarChangeParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
     GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupTitleChangeParams,
     MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
@@ -224,6 +225,13 @@ fn single_actions(party: &Party) -> Vec<(ActionSignature, String)> {
                     .unwrap(),
             ),
             "ConversationMetadataChangeEvent.UnarchiveConversation,{id},910004,g100".to_string(),
+        ),
+        (
+            first(
+                core.prepare_conversation_delete(&ConversationDeleteParams::new(GROUP))
+                    .unwrap(),
+            ),
+            "ConversationDeleteEvent,{id},910004,g100".to_string(),
         ),
         (
             first(

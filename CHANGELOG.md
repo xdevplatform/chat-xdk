@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+  - Added `prepare_conversation_delete` (`prepareConversationDelete` /
+    `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
+    `PrepareConversationDeleteAsync` in .NET, `prepareConversationDelete` in
+    Java, `PrepareConversationDelete` in Go, `chat_xdk_prepare_conversation_delete`
+    in C ABI) with `ConversationDeleteParams` to sign deleting a conversation
+    for the signer alone in both direct sessions (groups and 1:1s) and
+    connected-app mode (non-self 1:1s).
+  - Connected-app mode (`client_app_id` on `set_identity`) now supports all
+    signed 1:1 actions on behalf of a connected user: message delete
+    (`prepare_message_delete`), conversation archive/unarchive
+    (`prepare_conversation_archive`), conversation delete
+    (`prepare_conversation_delete`), message TTL (`prepare_message_ttl_change`,
+    `prepare_message_ttl_remove`), screen capture (`prepare_screen_capture`),
+    and mute/unmute (`prepare_conversation_mute`). Groups, self-DMs, bare user
+    IDs, and group-only actions remain rejected in connected-app mode.
+  - Added async connected-app public-key hook variants in JS
+    (`prepareMessageDeleteAsync`, `prepareMessageTtlChangeAsync`,
+    `prepareMessageTtlRemoveAsync`, `prepareConversationMuteAsync`,
+    `prepareScreenCaptureAsync`, `prepareConversationArchiveAsync`,
+    `prepareConversationDeleteAsync`) and .NET (`PrepareMessageDeleteAsync`,
+    `PrepareMessageTtlChangeAsync`, `PrepareMessageTtlRemoveAsync`,
+    `PrepareConversationMuteAsync`, `PrepareScreenCaptureAsync`,
+    `PrepareConversationArchiveAsync`, `PrepareConversationDeleteAsync`), plus
+    `with_sender_id` builders on the corresponding Rust params structs.
+
 ### Fixed
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):

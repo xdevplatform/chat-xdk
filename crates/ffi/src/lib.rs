@@ -23,7 +23,8 @@ use chat_xdk_core::error::{ErrorKind, SdkError};
 #[cfg(feature = "juicebox")]
 use chat_xdk_core::keys::juicebox::JuiceboxConfig;
 use chat_xdk_core::{
-    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationKeyChangeParams,
+    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationDeleteParams,
+    ConversationKeyChangeParams,
     ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
     DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
     EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,

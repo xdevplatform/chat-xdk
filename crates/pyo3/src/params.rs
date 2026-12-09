@@ -1616,6 +1616,46 @@ impl ConversationArchiveParams {
     }
 }
 
+/// Parameters for ``Chat.prepare_conversation_delete``.
+#[pyclass(get_all, set_all)]
+pub struct ConversationDeleteParams {
+    /// ID of the conversation: a group id or a one-to-one id, in either
+    /// ``A:B`` or ``A-B`` form.
+    pub(crate) conversation_id: String,
+    /// Your user ID; defaults to the ``set_identity`` value.
+    pub(crate) sender_id: Option<String>,
+    /// Your registered signing public key version; defaults to the
+    /// ``set_identity`` value.
+    pub(crate) signing_key_version: Option<String>,
+}
+
+#[pymethods]
+impl ConversationDeleteParams {
+    #[new]
+    #[pyo3(signature = (conversation_id, *, sender_id=None, signing_key_version=None))]
+    pub(crate) fn new(
+        conversation_id: String,
+        sender_id: Option<String>,
+        signing_key_version: Option<String>,
+    ) -> Self {
+        Self {
+            conversation_id,
+            sender_id,
+            signing_key_version,
+        }
+    }
+}
+
+impl ConversationDeleteParams {
+    pub(crate) fn to_core(&self) -> chat_xdk_core::ConversationDeleteParams {
+        let mut params =
+            chat_xdk_core::ConversationDeleteParams::new(self.conversation_id.as_str());
+        params.sender_id = self.sender_id.clone();
+        params.signing_key_version = self.signing_key_version.clone();
+        params
+    }
+}
+
 /// Parameters for ``Chat.set_identity``.
 #[pyclass(get_all, set_all)]
 pub struct SetIdentityParams {

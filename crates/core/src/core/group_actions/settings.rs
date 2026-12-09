@@ -4,18 +4,19 @@
 use crate::core::ChatCore;
 use crate::error::SdkError;
 use crate::params::{
-    ConversationArchiveParams, ConversationMuteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, ScreenCaptureParams,
+    ConversationArchiveParams, ConversationDeleteParams, ConversationMuteParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
 };
 use crate::thrift::event::{
-    ArchiveConversation, ConversationMetadataChange, ConversationMetadataChangeEvent,
-    DisableScreenCaptureBlocking, DisableScreenCaptureDetection, EnableScreenCaptureBlocking,
-    EnableScreenCaptureDetection, MessageDurationChange, MessageDurationRemove, MessageEventDetail,
-    MuteConversation, UnarchiveConversation, UnmuteConversation,
+    ArchiveConversation, ConversationDeleteEvent, ConversationMetadataChange,
+    ConversationMetadataChangeEvent, DisableScreenCaptureBlocking, DisableScreenCaptureDetection,
+    EnableScreenCaptureBlocking, EnableScreenCaptureDetection, MessageDurationChange,
+    MessageDurationRemove, MessageEventDetail, MuteConversation, UnarchiveConversation,
+    UnmuteConversation,
 };
 use crate::types::PreparedAction;
 
-use super::{action_signatures_only_body, one_action, sign_change};
+use super::{action_signatures_only_body, one_action, sign_change, ActionCtx};
 
 impl ChatCore {
     /// Sign a message-TTL change. The signature covers `ttl_msec` only.
@@ -23,7 +24,7 @@ impl ChatCore {
         &self,
         params: &MessageTtlChangeParams,
     ) -> Result<PreparedAction, SdkError> {
-        let ctx = self.action_ctx(
+        let ctx = self.conversation_action_ctx(
             &params.conversation_id,
             params.sender_id.as_deref(),
             params.signing_key_version.as_deref(),
@@ -54,7 +55,7 @@ impl ChatCore {
         &self,
         params: &MessageTtlRemoveParams,
     ) -> Result<PreparedAction, SdkError> {
-        let ctx = self.action_ctx(
+        let ctx = self.conversation_action_ctx(
             &params.conversation_id,
             params.sender_id.as_deref(),
             params.signing_key_version.as_deref(),
@@ -83,21 +84,32 @@ impl ChatCore {
         &self,
         params: &ConversationMuteParams,
     ) -> Result<PreparedAction, SdkError> {
-        self.reject_if_connected_app_mode("prepare_conversation_mute")?;
         if params.conversation_id.is_empty() {
             return Err(SdkError::InvalidInput(
                 "conversation_id is empty: pass the conversation this action belongs to".into(),
             ));
         }
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let target =
             crate::pipeline::canonical_conversation_id(&params.conversation_id, &sender_id)
                 .into_owned();
-        let ctx = self.action_ctx(
-            &format!("{sender_id}:{sender_id}"),
-            Some(&sender_id),
-            params.signing_key_version.as_deref(),
-        )?;
+        let signing_key_version =
+            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
+        let signing_key = self.get_signing_private_key()?;
+        let send_version = self.send_version();
+        let ctx = ActionCtx {
+            conversation_id: format!("{sender_id}:{sender_id}"),
+            sender_id,
+            signing_key_version,
+            signing_key,
+            send_version,
+            signature_version: crate::core::signing::action_signature_version(
+                send_version,
+                crate::signatures::CURRENT_SIGNATURE_VERSION,
+            ),
+            connected_app,
+        };
         let change = if params.muted {
             ConversationMetadataChange::MuteConversation(MuteConversation {
                 muted_conversation_ids: Some(vec![target.clone()]),
@@ -121,7 +133,7 @@ impl ChatCore {
         &self,
         params: &ScreenCaptureParams,
     ) -> Result<PreparedAction, SdkError> {
-        let ctx = self.action_ctx(
+        let ctx = self.conversation_action_ctx(
             &params.conversation_id,
             params.sender_id.as_deref(),
             params.signing_key_version.as_deref(),
@@ -156,7 +168,7 @@ impl ChatCore {
         &self,
         params: &ConversationArchiveParams,
     ) -> Result<PreparedAction, SdkError> {
-        let ctx = self.action_ctx(
+        let ctx = self.conversation_action_ctx(
             &params.conversation_id,
             params.sender_id.as_deref(),
             params.signing_key_version.as_deref(),
@@ -171,6 +183,28 @@ impl ChatCore {
             })
         };
         let signature = sign_change(&ctx, metadata_detail(change))?;
+        let request_body = action_signatures_only_body(&signature);
+        Ok(one_action(&ctx.conversation_id, signature, request_body))
+    }
+
+    /// Sign deleting a conversation, group or one-to-one, for the signer alone.
+    ///
+    /// `clear_conversation_options` stays unset, so the signed payload has no
+    /// fields after the conversation id.
+    pub fn prepare_conversation_delete(
+        &self,
+        params: &ConversationDeleteParams,
+    ) -> Result<PreparedAction, SdkError> {
+        let ctx = self.conversation_action_ctx(
+            &params.conversation_id,
+            params.sender_id.as_deref(),
+            params.signing_key_version.as_deref(),
+        )?;
+        let detail = MessageEventDetail::ConversationDeleteEvent(ConversationDeleteEvent {
+            conversation_id: Some(ctx.conversation_id.clone()),
+            clear_conversation_options: None,
+        });
+        let signature = sign_change(&ctx, detail)?;
         let request_body = action_signatures_only_body(&signature);
         Ok(one_action(&ctx.conversation_id, signature, request_body))
     }
