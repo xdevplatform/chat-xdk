@@ -1,0 +1,93 @@
+# Builds the Linux libchat_xdk_ffi.so the way release.yml's dotnet-build job
+# does (cargo-zigbuild against a glibc floor), then checks that floor and
+# loads the library on Amazon Linux 2 (glibc 2.26). The .NET, JVM and Ruby
+# packages ship this .so, so a change that raises its glibc requirement fails
+# here instead of at release time.
+name: Native glibc floor
+
+on:
+  pull_request:
+    paths:
+      - "crates/core/**"
+      - "crates/ffi/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/native-glibc.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/check-glibc-floor.sh"
+      - "scripts/smoke_load_ffi.py"
+  push:
+    branches: [main]
+    paths:
+      - "crates/core/**"
+      - "crates/ffi/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/native-glibc.yml"
+      - ".github/workflows/release.yml"
+      - "scripts/check-glibc-floor.sh"
+      - "scripts/smoke_load_ffi.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: libchat_xdk_ffi.so (${{ matrix.rid }}, glibc ${{ matrix.glibc }})
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs_on: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            rid: linux-x64
+            glibc: "2.17"
+          - runs_on: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            rid: linux-arm64
+            glibc: "2.17"
+    defaults:
+      run:
+        working-directory: chat-xdk
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+      # Needed for the workspace path dependency `../juicebox-sdk` (see Cargo.toml).
+      - name: Checkout juicebox-sdk (sibling path dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: juicebox-systems/juicebox-sdk
+          ref: "0.3.4"
+          path: juicebox-sdk
+          submodules: false
+      - uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: ${{ matrix.rust_target }}
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            chat-xdk -> target
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install zig and cargo-zigbuild
+        run: |
+          python -m pip install ziglang==0.13.0
+          cargo install --locked cargo-zigbuild --version 0.24.1
+      - name: Build cdylib (chat-xdk-ffi, glibc ${{ matrix.glibc }})
+        run: cargo zigbuild -p chat-xdk-ffi --release --target ${{ matrix.rust_target }}.${{ matrix.glibc }}
+      - name: Check glibc floor
+        run: scripts/check-glibc-floor.sh target/${{ matrix.rust_target }}/release/libchat_xdk_ffi.so ${{ matrix.glibc }}
+      # Amazon Linux 2 ships glibc 2.26, older than any runner image.
+      - name: Smoke-load on Amazon Linux 2 (glibc 2.26)
+        run: |
+          docker run --rm \
+            -v "$PWD/target/${{ matrix.rust_target }}/release:/native:ro" \
+            -v "$PWD/scripts:/scripts:ro" \
+            amazonlinux:2 \
+            sh -c 'yum install -y -q python3 >/dev/null && python3 /scripts/smoke_load_ffi.py /native/libchat_xdk_ffi.so'
