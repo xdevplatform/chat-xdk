@@ -131,7 +131,7 @@ pub(super) struct CheckedSigningKeys {
 
 impl CheckedSigningKeys {
     /// The verified keys of `sender_id`.
-    fn of_sender(&self, sender_id: Option<&str>) -> Vec<SigningKeyEntry> {
+    pub(super) fn of_sender(&self, sender_id: Option<&str>) -> Vec<SigningKeyEntry> {
         match sender_id {
             Some(sender_id) => self
                 .verified
@@ -145,7 +145,7 @@ impl CheckedSigningKeys {
 
     /// Whether the signing key that `event`'s signature names was given and
     /// rejected.
-    fn rejected_key_of(&self, event: &MessageEvent) -> bool {
+    pub(super) fn rejected_key_of(&self, event: &MessageEvent) -> bool {
         let Some(sender_id) = event.sender_id.as_deref() else {
             return false;
         };

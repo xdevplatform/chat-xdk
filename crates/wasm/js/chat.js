@@ -794,14 +794,13 @@ export class ChatWithJuicebox {
   }
 
   /**
-   * Before the prepare call `call` runs with `params`: when a hook is set
-   * and `params` passes no public keys, fetch through the hook the keys of
-   * the members the call would encrypt to who have none stored, and add
-   * them.
+   * Before the prepare call `call` runs with `params`: when a hook is set,
+   * fetch through the hook any public keys the call is missing and add them.
    */
   async #resolvePublicKeysFor(call, params) {
     const resolvePublicKeys = this.#resolvePublicKeys;
-    if (!resolvePublicKeys || !passesNone(params?.publicKeys)) return;
+    if (!resolvePublicKeys) return;
+    if (call !== "conversationKeyChange" && !passesNone(params?.publicKeys)) return;
     const missing = this.#inner.missingPublicKeysFor(call, params);
     if (missing.length > 0) this.#inner.addPublicKeys(await resolvePublicKeys(missing));
   }

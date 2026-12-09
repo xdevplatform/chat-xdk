@@ -395,7 +395,7 @@ public final class Chat implements AutoCloseable {
     private void resolvePublicKeysFor(String call, List<PublicKeyInput> publicKeys, String paramsJson)
             throws Exception {
         PublicKeyResolver resolver = publicKeyResolver;
-        if (resolver == null || (publicKeys != null && !publicKeys.isEmpty())) {
+        if (resolver == null || (!"conversation_key_change".equals(call) && publicKeys != null && !publicKeys.isEmpty())) {
             return;
         }
         List<String> missing = missingPublicKeysFor(call, paramsJson);

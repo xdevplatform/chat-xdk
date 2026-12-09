@@ -636,6 +636,35 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
   }
 
+  // Slim publicKeys (without connectedApps) in connected-app mode fetch
+  // missing connectedApps via resolvePublicKeys in prepareConversationKeyChangeAsync.
+  const slimApp = await party(newChat, "9001");
+  const slimHookCalls = [];
+  slimApp.chat.setIdentity({
+    userId: slimApp.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  const slimAppEntry = {
+    client_app_id: "app-1",
+    owner_id: slimApp.userId,
+    public_key: slimApp.signingKey.identityPublicKey,
+    public_key_version: KEY_VERSION,
+    signing_public_key: slimApp.signingKey.publicKey,
+    identity_public_key_signature: slimApp.signingKey.identityPublicKeySignature,
+  };
+  const slimMemberRecord = { ...record(member), connected_apps: [slimAppEntry] };
+  slimApp.chat.setResolvePublicKeys(async (ids) => {
+    slimHookCalls.push(ids);
+    return { [admin.userId]: [record(admin)], [member.userId]: [slimMemberRecord] };
+  });
+  const slimKc = await slimApp.chat.prepareConversationKeyChangeAsync({
+    publicKeys: [admin.publicKey, member.publicKey],
+  });
+  assert.equal(slimKc.conversationId, "5001:5002");
+  assert.deepEqual(slimHookCalls, [["5001", "5002"]]);
+  assert.ok(slimKc.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+
   // recoverSend(recipientKeyChanged) works for non-self 1:1 in connected-app mode
   // and rejects groups/self-DMs up front without calling hooks or flipping cache.
   const pkHookCalls = [];
