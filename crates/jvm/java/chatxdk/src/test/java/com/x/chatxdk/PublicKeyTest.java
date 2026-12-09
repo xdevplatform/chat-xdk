@@ -626,7 +626,7 @@ class PublicKeyTest {
             assertTrue(bodySig.has("third_party_app_signature"));
             assertFalse(bodySig.get("third_party_app_signature").has("signing_public_key"));
 
-            // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
+            // Misuse cases: participant who doesn't list app, group without senderId,
             // wrong sender on business path.
             EncryptMessageParams unauthSender = new EncryptMessageParams(rotated.conversationId, "bad");
             unauthSender.senderId = admin.userId;

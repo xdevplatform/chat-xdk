@@ -126,8 +126,8 @@ The hook also supplies the keys a new conversation key is encrypted to:
 `publicKeys`, only the members' user ids (connected apps on those records are
 handled automatically — post `requestBody` to
 `/2/chat/conversations/${restConversationId}/keys`, and pass `clientAppId`
-once in `setIdentity` to turn on connected-app mode for 1:1 key changes, sends,
-and signed 1:1 actions; see
+once in `setIdentity` to turn on connected-app mode for 1:1 and group key
+changes, sends, and signed actions; see
 [Connected apps](../../../docs/API.md#connected-apps)). `recoverSendAsync` and the
 cold-cache send/file/group-metadata `*Async` wrappers (when
 `resolveConversationKeys` fetches records with missing signer keys) also call

@@ -790,7 +790,7 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	}
 
 	// Misuse cases: non-participant, participant who doesn't list app, owner as sender,
-	// group, self-DM, unsupported prepare actions, wrong sender on business path.
+	// group without SenderID, self-DM, wrong sender on business path.
 	for _, p := range []EncryptMessageParams{
 		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: "8888", ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},
 		{ConversationID: rotated.ConversationID, Text: "bad", SenderID: admin.userID, ConversationKey: ckey, ConversationKeyVersion: rotated.ConversationKeyVersion},

@@ -152,16 +152,22 @@ user id. After registering the keys from `generate_keypairs`, call
 `set_identity` stores the **session identity**.
 Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
-from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
-`ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
-the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
-message deletes, conversation archive/unarchive, conversation delete, message
-TTL, screen capture, mute/unmute, and `recover_send` recovery, the SDK infers
-which participant authorized that app and signs on their behalf, and rejects
-actions not supported in connected-app mode (groups, self-DMs, bare user IDs,
-and group-only prepares `prepare_group_*`). Because connected-app mode applies
-to the whole session, an app owner that also sends its own direct DMs or runs
-group actions should use a separate `Chat` instance without `client_app_id`
+from it. Passing optional `client_app_id` (`clientAppId` in JS/Java/PHP,
+`ClientAppID` in Go, `ClientAppId` in .NET, `client_app_id` in Rust/Python/Ruby)
+turns on **connected-app mode** for the entire `Chat` session: on non-self 1:1
+key changes, sends, read receipts, message deletes, conversation
+archive/unarchive, conversation delete, message TTL, screen capture,
+mute/unmute, and `recover_send` recovery, the SDK infers which participant
+authorized that app and signs on their behalf. Connected-app mode also supports
+group (`g…`) sends, conversation actions, group actions (`prepare_group_*`),
+and group key changes (`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, `prepare_conversation_key_change`, and
+`recover_send` with `recipient_key_changed`); group sends and actions require
+an explicit `sender_id`, while group key changes infer `sender_id` when
+unambiguous or accept it explicitly. Self-DMs and bare user IDs without
+`sender_id` remain rejected in connected-app mode. Because connected-app mode
+applies to the whole session, an app owner that also sends its own direct DMs
+or self-DMs should use a separate `Chat` instance without `client_app_id`
 (see [Connected apps](#connected-apps)). On both paths, sending or preparing a
 1:1 action checks that the resolved event sender is one of the two participants
 in the conversation ID. Calling a signing method with neither a
@@ -191,8 +197,8 @@ not be a single repeated character or a sequential digit run; `unlock`
 performs no validation so existing registrations stay recoverable. The SDK
 core applies the rule in every binding. The Rust core takes PINs as
 `&[u8]`, Go, .NET, the JVM and the C ABI take bytes, Python takes `str`,
-`bytes` or `bytearray`, and JS a string or a `Uint8Array`, so callers can
-zeroize their buffers.
+`bytes` or `bytearray`, Ruby and PHP take strings (binary bytes), and JS a
+string or a `Uint8Array`, so callers can zeroize their buffers.
 
 A wrong PIN fails `unlock` (and `change_pin`, which unlocks with the old PIN
 first) with an error of the invalid-PIN kind that carries the attempt budget
@@ -203,8 +209,10 @@ the stored keys are locked; it is absent when no count is available: Rust
 `ChatXdkError.guessesRemaining` (`number | null`), Go
 `(*chatxdk.Error).GuessesRemaining` (`*int`), .NET
 `ChatXdkException.GuessesRemaining` (`int?`), JVM
-`ChatXdkException.getGuessesRemaining()` (`Integer`), and the C ABI error
-document's `guesses_remaining`. The message reads
+`ChatXdkException.getGuessesRemaining()` (`Integer`), Ruby
+`ChatXdk::InvalidPinError#guesses_remaining` (`Integer | nil`), PHP
+`ChatXdkException::$guessesRemaining` / `getGuessesRemaining()` (`?int`), and
+the C ABI error document's `guesses_remaining`. The message reads
 `Juicebox error: Invalid PIN: guesses_remaining=N` in every binding.
 
 ### Conversation Keys
@@ -1639,8 +1647,8 @@ array, as the API returned them: `public_key_version`, `public_key`,
 `signing_public_key` and `identity_public_key_signature`, read under those
 names or their camelCase forms, with other fields ignored and the version a
 string or a number. A record that lacks its version, identity key or signing
-key is left out. Go, .NET and the JVM have a `PublicKeyRecord` type that
-unmarshals from the API's JSON.
+key is left out. Go, .NET, the JVM, Ruby, and PHP have a `PublicKeyRecord` type
+that unmarshals from the API's JSON.
 
 **`missing_public_keys(result)`** returns the users whose keys a
 `decrypt_events` result lacked: the sender of each entry of its
@@ -1659,6 +1667,7 @@ each user's records, by user id; leave out a user it has nothing for.
 | JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
 | Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 | Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| PHP | `$chat->setResolvePublicKeys($resolver)` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
 
 In JS and .NET the hook is asynchronous, so only the `Async` methods call
 it; the methods without `Async` never do. In the other languages the hook
@@ -1716,7 +1725,7 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
   the call without caching any key.
 - With a conversation-keys hook set, cold-cache sends fetch the latest key
   automatically — via existing send/file/group-metadata methods in blocking
-  bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS
+  bindings (Rust, Python, Go, JVM, Ruby, PHP), and via the async wrappers in JS
   and .NET (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
   `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
   `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
@@ -1739,9 +1748,9 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     rotated conversation key change, and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
     `key_change` to publish before retrying. In connected-app mode, supports
-    non-self 1:1 conversations (producing a connected-app signed key change)
-    and rejects groups, self-DMs, and bare recipient IDs up front without
-    fetching keys or mutating cache state.
+    non-self 1:1 conversations and groups (when `participant_ids` is supplied)
+    and rejects self-DMs, groups without `participant_ids`, and bare recipient
+    IDs up front without fetching keys or mutating cache state.
 
 ```typescript
 const chat = await createChat({
@@ -1931,11 +1940,11 @@ A key change that verifies is recorded as `decryptEvents` records it: its versio
 
 **Params: `DecryptEventParams`**
 
-| Field | JS | Python | Rust | Go | JVM | .NET | Description |
-|---|---|---|---|---|---|---|---|
-| event_b64 | `eventB64: string` | `event_b64: str` | `event_b64: String` | `EventB64 string` | `String eventB64` | `string EventB64` | One base64-encoded raw event. |
-| conversation_keys | `conversationKeys?: ConversationKeyMap \| null` | `conversation_keys: dict[str, bytes] \| None = None` | `conversation_keys: HashMap<String, XChatConversationKey>` | `ConversationKeys map[string][]byte` | `Map<String, byte[]> conversationKeys` (or the one-argument constructor) | `IReadOnlyDictionary<string, byte[]>? ConversationKeys` (optional constructor argument) | Pre-extracted keys: **version → raw 32-byte key**, the event's conversation's entry in `keys_by_conversation` of a batch result (or its `keys`, when the batch was one conversation's). Every binding passes raw key bytes. Optional everywhere but Rust, where the map may be empty: omitted or empty, the keys come from the opt-in key cache (`setCacheKeys`), and non-message events (typing, read receipts) need no keys at all. |
-| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | Signing keys for **the event's sender**. The SDK matches by `publicKeyVersion` against the version in the event's signature. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`); if none are stored either, under the default reject-unverified policy every **signed** event fails with an error. This call never calls a public-keys hook. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
+| Field | JS | Python | Rust | Go | JVM | .NET | Ruby | PHP | Description |
+|---|---|---|---|---|---|---|---|---|---|
+| event_b64 | `eventB64: string` | `event_b64: str` | `event_b64: String` | `EventB64 string` | `String eventB64` | `string EventB64` | `event_b64: String` | `string $eventB64` | One base64-encoded raw event. |
+| conversation_keys | `conversationKeys?: ConversationKeyMap \| null` | `conversation_keys: dict[str, bytes] \| None = None` | `conversation_keys: HashMap<String, XChatConversationKey>` | `ConversationKeys map[string][]byte` | `Map<String, byte[]> conversationKeys` (or the one-argument constructor) | `IReadOnlyDictionary<string, byte[]>? ConversationKeys` (optional constructor argument) | `conversation_keys: Hash{String => String} \| nil` | `?array $conversationKeys = null` | Pre-extracted keys: **version → raw 32-byte key**, the event's conversation's entry in `keys_by_conversation` of a batch result (or its `keys`, when the batch was one conversation's). Every binding passes raw key bytes. Optional everywhere but Rust, where the map may be empty: omitted or empty, the keys come from the opt-in key cache (`setCacheKeys`), and non-message events (typing, read receipts) need no keys at all. |
+| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | `signing_keys: Array<SigningKeyEntry> \| nil` | `?array $signingKeys = null` | Signing keys for **the event's sender**. The SDK matches by `publicKeyVersion` against the version in the event's signature. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`); if none are stored either, under the default reject-unverified policy every **signed** event fails with an error. This call never calls a public-keys hook. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
 
 **Returns: `Event`** directly — or **throws/raises** on failure (unlike `decryptEvents` which collects errors). It also throws an invalid-input error for an event decrypt drops: a member removal's title or description re-encryption, marked `for_key_rotation` (see [decrypt_events](#decrypt_events--batch-self-contained)). A loop over single events catches the error and moves on to the next event, as it does for an unverified one.
 
@@ -2263,7 +2272,7 @@ integer written without a sign or leading zeros, and anything else fails
 with an error naming the field.
 
 The format follows the X API's `v1_send` feature switch, which the JS,
-Python, Go, .NET and JVM bindings read in the background when a chat is
+Python, Go, .NET, JVM, Ruby, and PHP bindings read in the background when a chat is
 created, again once `set_identity` gives it a sender, and again every 5
 minutes, retrying a read that fails (see [ARCHITECTURE.md — Feature
 Switches](ARCHITECTURE.md#feature-switches)). Every switch is off until an
@@ -2279,7 +2288,7 @@ send used, read the payload's `signature_info.signature_version`: `"7"` for
 v0, `"10"` for v1. A 0.5.x reader rejects a v1 send as a signature
 verification failure, so in its logs v1 sends look like forged messages.
 
-The `entities` parameter shape is split by binding: **Rust, .NET, JVM, and Ruby**
+The `entities` parameter shape is split by binding: **Rust, .NET, JVM, Ruby, and PHP**
 take structured `EntityDescriptor` objects (`{ start, end, entity_type }`),
 while **JS, Python, and Go** take positional `[start, end, type]` tuples
 (`EntityTuple` in JS/Go, plain tuples in Python). Offsets are half-open
@@ -2775,7 +2784,7 @@ appChat.setIdentity({
 - **`resolvePublicKeys` hook (recommended for servers)** — fetches each
   participant's public keys on demand and caches them across conversations.
   Pairs with the `*Async` calls in JS and .NET (and runs automatically on all
-  calls in Rust, Python, Go, JVM, and Ruby).
+  calls in Rust, Python, Go, JVM, Ruby, and PHP).
 - **`addPublicKeys` up front** — preload the participants' records yourself
   when you already fetched them (e.g. from your own cache) or want synchronous
   calls (`prepareConversationKeyChange`, `encryptMessage`,
@@ -2915,8 +2924,8 @@ await xApiAsUser.post(
   `prepareScreenCapture`, `prepareConversationMute`, and `prepareGroup*` in JS
   and .NET):** uses only public keys already stored via `addPublicKeys` (or
   earlier `decryptEvents*` calls) and throws a clear error if required keys are
-  missing. In Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
-  `resolve_public_keys` hook directly when one is set.
+  missing. In Rust, Python, Go, JVM, Ruby, and PHP, the synchronous methods call
+  the `resolve_public_keys` hook directly when one is set.
 
 **When to pass `senderId`:**
 - Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
@@ -2937,7 +2946,7 @@ await xApiAsUser.post(
 On the peer's (or connected user's) side, call `decryptEventsAsync` or
 `decryptEvent` as usual. As long as the SDK has the user's public-keys record
 (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK verifies
-the connected app's key changes, messages, and signed 1:1 actions automatically:
+the connected app's key changes, messages, and signed 1:1 and group actions automatically:
 
 ```typescript
 const event = peerChat.decryptEvent({ eventB64 });
@@ -3003,7 +3012,7 @@ so a file encrypted for another message or attachment does not decrypt.
 derived from it, so every file encrypted under it opens with it.
 
 **Sending files.** Uploading and downloading media via `/2/chat/media/*`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). A message with files is built before its files are
 encrypted:
 
@@ -3075,7 +3084,7 @@ and so on (the examples send 3 MB segments), with their count as
 `num_parts`.
 
 **Receiving files.** Downloading media from `/2/chat/media/{conversation_id}/{media_hash_key}`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). Pass the base64 event of the message that carries the
 file and the conversation's key map — the same two values `decrypt_event`
 takes — plus the file's `media_hash_key` from the decrypted message: one of
@@ -3245,17 +3254,17 @@ byte offset or Unicode code-point offset in `text` into the UTF-16 code-unit
 offset expected by message entities. JavaScript, Java/Kotlin, and .NET
 strings already index in UTF-16 code units, so those bindings do not need a
 conversion helper. On an out-of-range offset or a UTF-8 byte offset that splits
-a character, Rust returns `None` while Python, Go, and Ruby fail with an
+a character, Rust returns `None` while Python, Go, Ruby, and PHP fail with an
 invalid-input error.
 
 **Failure modes differ by binding.** On undecodable input,
 `base64_to_bytes` / `hex_to_bytes` return `None` (Rust `Option`), `undefined`
-(JS), and `None` (Python), while Go returns a non-nil `error` and .NET/JVM
-throw `ChatXdkException` (`"Invalid base64"` / `"Invalid hex"`). For an
-unrecognized file type, `detect_mime_type` returns `None`/`undefined`/`null`
-in Rust/JS/Python/.NET/JVM, but Go returns `("", nil)` — an empty string with
-no error. Match on the failure convention of the binding you are using when
-porting code.
+(JS), and `None` (Python), while Go returns a non-nil `error`, Ruby raises
+`ChatXdk::Error`, and .NET/JVM/PHP throw `ChatXdkException` (`"Invalid base64"`
+/ `"Invalid hex"`). For an unrecognized file type, `detect_mime_type` returns
+`None`/`undefined`/`null`/`nil` in Rust/JS/Python/.NET/JVM/Ruby/PHP, but Go
+returns `("", nil)` — an empty string with no error. Match on the failure
+convention of the binding you are using when porting code.
 
 ```typescript
 // JS/TS example

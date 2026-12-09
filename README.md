@@ -92,7 +92,7 @@ Python/Rust, PascalCase in .NET/Go):
    `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
    `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — uploading and downloading media via `/2/chat/media/*` requires
-   the OAuth 2.0 `media.write` scope in addition to the DM scopes (`dm.read`,
+   the OAuth 2.0 `media` scope in addition to the DM scopes (`dm.read`,
    `dm.write`). A message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's
@@ -167,7 +167,7 @@ const payload = chat.encryptMessage({ conversationId, text: "hello" });
 ```
 
 Full per-language API (params + return types) is in [docs/API.md](docs/API.md);
-runnable code for all six is in [`examples/`](examples).
+runnable code for every language is in [`examples/`](examples).
 
 ## Key storage
 
@@ -239,7 +239,7 @@ flowchart TD
         py["Python (PyO3)"]
         js["JS / WASM"]
         go["Go (cgo)"]
-        net[".NET / JVM (FFI)"]
+        net[".NET / JVM / Ruby / PHP (FFI)"]
         rs["Rust"]
     end
     bindings --> core["chat-xdk-core<br/>(ChatCore: keys, crypto, Thrift)"]

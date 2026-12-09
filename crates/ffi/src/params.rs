@@ -2,7 +2,7 @@
 
 use super::*;
 
-// FFI params mirrors — one JSON document per method, snake_case keys matching
+// FFI params documents — one JSON document per method, snake_case keys matching
 // the core param structs. Consolidating every argument into a single JSON
 // document keeps the C ABI stable: a future optional field is an additive
 // JSON key, not a new C argument. An absent or null key deserializes to
