@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Changed
 
 - .NET, JVM and Ruby: the bundled Linux native library
@@ -9,6 +10,53 @@
   the same floor as the Python manylinux2014 wheels, instead of glibc 2.34.
   Releases build it with cargo-zigbuild against glibc 2.17; CI checks its
   glibc symbol versions and loads it on Amazon Linux 2 (glibc 2.26).
+=======
+### Added
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+  - Added `prepare_conversation_delete` (`prepareConversationDelete` /
+    `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
+    `PrepareConversationDeleteAsync` in .NET, `prepareConversationDelete` in
+    Java, `PrepareConversationDelete` in Go, `chat_xdk_prepare_conversation_delete`
+    in C ABI) with `ConversationDeleteParams` to sign deleting a conversation
+    for the signer alone in both direct sessions (groups and 1:1s) and
+    connected-app mode (non-self 1:1s).
+  - Connected-app mode (`client_app_id` on `set_identity`) now supports all
+    signed 1:1 actions on behalf of a connected user: message delete
+    (`prepare_message_delete`), conversation archive/unarchive
+    (`prepare_conversation_archive`), conversation delete
+    (`prepare_conversation_delete`), message TTL (`prepare_message_ttl_change`,
+    `prepare_message_ttl_remove`), screen capture (`prepare_screen_capture`),
+    and mute/unmute (`prepare_conversation_mute`). Self-DMs and bare user IDs
+    without `sender_id` remain rejected in connected-app mode.
+  - Connected-app mode (`client_app_id` on `set_identity`) now also supports
+    group (`g…`) sends, conversation actions, group actions (`prepare_group_*`),
+    and group key changes (`prepare_group_create`,
+    `prepare_group_members_change`, `prepare_group_members_remove`,
+    `prepare_conversation_key_change`, and `recover_send` with
+    `recipient_key_changed`). Group sends and actions require an explicit
+    `sender_id` (validated against the user's `connected_apps` and never equal
+    to the app owner); group key-change calls infer `sender_id` when
+    unambiguous or accept it explicitly, and keep
+    `connected_app_conversation_keys` empty and omitted from `request_body`.
+  - Added async connected-app public-key hook variants for group actions in JS
+    (`prepareGroupLeaveAsync`, `prepareGroupAdminsAddAsync`,
+    `prepareGroupAdminsRemoveAsync`, `prepareGroupInviteEnableAsync`,
+    `prepareGroupInviteDisableAsync`, `prepareGroupJoinRequestAsync`,
+    `prepareGroupJoinRejectAsync`) and .NET (`PrepareGroupLeaveAsync`,
+    `PrepareGroupAdminsAddAsync`, `PrepareGroupAdminsRemoveAsync`,
+    `PrepareGroupInviteEnableAsync`, `PrepareGroupInviteDisableAsync`,
+    `PrepareGroupJoinRequestAsync`, `PrepareGroupJoinRejectAsync`).
+  - Added async connected-app public-key hook variants in JS
+    (`prepareMessageDeleteAsync`, `prepareMessageTtlChangeAsync`,
+    `prepareMessageTtlRemoveAsync`, `prepareConversationMuteAsync`,
+    `prepareScreenCaptureAsync`, `prepareConversationArchiveAsync`,
+    `prepareConversationDeleteAsync`) and .NET (`PrepareMessageDeleteAsync`,
+    `PrepareMessageTtlChangeAsync`, `PrepareMessageTtlRemoveAsync`,
+    `PrepareConversationMuteAsync`, `PrepareScreenCaptureAsync`,
+    `PrepareConversationArchiveAsync`, `PrepareConversationDeleteAsync`), plus
+    `with_sender_id` builders on the corresponding Rust params structs.
+>>>>>>> origin/main
 
 ### Fixed
 

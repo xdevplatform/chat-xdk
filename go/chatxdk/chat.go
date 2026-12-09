@@ -356,8 +356,9 @@ func (c *Chat) runPublicKeysHook(hook func(userIDs []string) (map[string][]Publi
 // resolvePublicKeysFor gets, through the hook when one is set, the public
 // keys the prepare call named call lacks.
 func (c *Chat) resolvePublicKeysFor(call string, params any, passesPublicKeys bool) error {
+	_ = passesPublicKeys
 	hook := c.publicKeysHook()
-	if hook == nil || (call != callConversationKeyChange && passesPublicKeys) {
+	if hook == nil {
 		return nil
 	}
 	missing, err := c.missingPublicKeysFor(call, params)
@@ -1010,12 +1011,18 @@ func decodePreparedConversationChange(data string) (*PreparedConversationChange,
 // add when PromoteAdminID is set, and a conversation delete. Leave does not
 // rotate the conversation key.
 func (c *Chat) PrepareGroupLeave(params GroupLeaveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareGroupLeave)
 }
 
 // PrepareGroupTitleChange encrypts a new group title (plaintext NewTitle)
 // under the conversation key and signs the change.
 func (c *Chat) PrepareGroupTitleChange(params GroupTitleChangeParams) (*PreparedGroupMetadataChange, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1031,6 +1038,9 @@ func (c *Chat) PrepareGroupTitleChange(params GroupTitleChangeParams) (*Prepared
 // (SetCacheKeys), the key the encrypt methods resolve; with no key cached
 // the call fails with an ErrorKindInvalidState error.
 func (c *Chat) PrepareGroupAvatarChange(params GroupAvatarChangeParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1042,6 +1052,9 @@ func (c *Chat) PrepareGroupAvatarChange(params GroupAvatarChangeParams) (*Prepar
 // PrepareGroupDescriptionChange encrypts a new group description (plaintext
 // NewDescription) under the conversation key and signs the change.
 func (c *Chat) PrepareGroupDescriptionChange(params GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	if len(params.ConversationKey) == 0 && params.ConversationKeyVersion == "" {
 		if err := c.resolveConversationKeyFor(params.ConversationID, params.SenderID); err != nil {
 			return nil, err
@@ -1052,12 +1065,18 @@ func (c *Chat) PrepareGroupDescriptionChange(params GroupDescriptionChangeParams
 
 // PrepareGroupAdminsAdd signs adding group admins.
 func (c *Chat) PrepareGroupAdminsAdd(params GroupAdminsAddParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	params.UserIDs = orEmpty(params.UserIDs)
 	return c.prepareAction(params, ffiPrepareGroupAdminsAdd)
 }
 
 // PrepareGroupAdminsRemove signs removing group admins.
 func (c *Chat) PrepareGroupAdminsRemove(params GroupAdminsRemoveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	params.UserIDs = orEmpty(params.UserIDs)
 	return c.prepareAction(params, ffiPrepareGroupAdminsRemove)
 }
@@ -1065,23 +1084,35 @@ func (c *Chat) PrepareGroupAdminsRemove(params GroupAdminsRemoveParams) (*Prepar
 // PrepareGroupInviteEnable signs enabling a group invite. A nil expiry and an
 // empty affiliate id sign null.
 func (c *Chat) PrepareGroupInviteEnable(params GroupInviteEnableParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareGroupInviteEnable)
 }
 
 // PrepareGroupInviteDisable signs disabling a group invite. An empty
 // DisabledBy uses the sender.
 func (c *Chat) PrepareGroupInviteDisable(params GroupInviteDisableParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareGroupInviteDisable)
 }
 
 // PrepareGroupJoinRequest signs a request to join a group. An empty
 // RequestingUserID uses the sender.
 func (c *Chat) PrepareGroupJoinRequest(params GroupJoinRequestParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareGroupJoinRequest)
 }
 
 // PrepareGroupJoinReject signs rejecting group join requests.
 func (c *Chat) PrepareGroupJoinReject(params GroupJoinRejectParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	params.UserIDs = orEmpty(params.UserIDs)
 	return c.prepareAction(params, ffiPrepareGroupJoinReject)
 }
@@ -1089,11 +1120,17 @@ func (c *Chat) PrepareGroupJoinReject(params GroupJoinRejectParams) (*PreparedAc
 // PrepareMessageTtlChange signs a message-TTL change. The signature covers
 // the TTL only.
 func (c *Chat) PrepareMessageTtlChange(params MessageTtlChangeParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareMessageTtlChange)
 }
 
 // PrepareMessageTtlRemove signs clearing a conversation's message TTL.
 func (c *Chat) PrepareMessageTtlRemove(params MessageTtlRemoveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareMessageTtlRemove)
 }
 
@@ -1104,11 +1141,17 @@ func (c *Chat) PrepareMessageTtlRemove(params MessageTtlRemoveParams) (*Prepared
 // canonical colon form, the form the request must name it in. The SDK
 // generates the action's message id; read it back from the entry.
 func (c *Chat) PrepareConversationMute(params ConversationMuteParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareConversationMute)
 }
 
 // PrepareScreenCapture signs one screen-capture setting change.
 func (c *Chat) PrepareScreenCapture(params ScreenCaptureParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareScreenCapture)
 }
 
@@ -1152,7 +1195,21 @@ func (c *Chat) prepareAction(params any, call func(handle, string) (string, erro
 // on the same path), one entry. The SDK generates the action's message id;
 // read it back from the entry.
 func (c *Chat) PrepareConversationArchive(params ConversationArchiveParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	return c.prepareAction(params, ffiPrepareConversationArchive)
+}
+
+// PrepareConversationDelete signs deleting a conversation, group or one-to-one,
+// for the signer alone: the action_signatures of the delete-conversation
+// request (POST /2/chat/conversations/{id}/delete), one entry. The SDK
+// generates the action's message id; read it back from the entry.
+func (c *Chat) PrepareConversationDelete(params ConversationDeleteParams) (*PreparedAction, error) {
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
+	return c.prepareAction(params, ffiPrepareConversationDelete)
 }
 
 // PrepareMessageDelete builds the signed action for deleting messages from a
@@ -1163,6 +1220,9 @@ func (c *Chat) PrepareConversationArchive(params ConversationArchiveParams) (*Pr
 // read it back from the entry.
 func (c *Chat) PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error) {
 	defer runtime.KeepAlive(c)
+	if err := c.resolvePublicKeysForSend(params.ConversationID, "", params.SenderID); err != nil {
+		return nil, err
+	}
 	// Sequence ids are a required field; marshal a nil slice as [] rather
 	// than null.
 	params.SequenceIDs = orEmpty(params.SequenceIDs)

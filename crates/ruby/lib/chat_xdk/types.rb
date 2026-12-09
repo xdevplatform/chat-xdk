@@ -2181,6 +2181,17 @@ module ChatXdk
     end
   end
 
+  # Parameters for {Chat#prepare_conversation_delete}.
+  class ConversationDeleteParams
+    attr_accessor :conversation_id, :sender_id, :signing_key_version
+
+    def initialize(conversation_id:, sender_id: nil, signing_key_version: nil)
+      @conversation_id = conversation_id
+      @sender_id = sender_id
+      @signing_key_version = signing_key_version
+    end
+  end
+
   # Parameters for {Chat#prepare_message_delete}.
   class MessageDeleteParams
     attr_accessor :conversation_id, :sequence_ids, :delete_for_all,

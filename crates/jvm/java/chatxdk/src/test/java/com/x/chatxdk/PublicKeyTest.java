@@ -648,21 +648,55 @@ class PublicKeyTest {
             assertEquals("5001:5002", appKc.conversationId);
             assertNotNull(appKc.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
 
-            assertEquals(
-                    ChatXdkException.Kind.INVALID_INPUT,
-                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
-                            new MessageDeleteParams(rotated.conversationId, listOf("10"), true))).getKind());
+            for (PreparedAction action : listOf(
+                    appOwner.chat.prepareMessageDelete(
+                            new MessageDeleteParams(rotated.conversationId, listOf("10"), true)),
+                    appOwner.chat.prepareMessageTtlChange(
+                            new MessageTtlChangeParams(rotated.conversationId, 86_400_000L)),
+                    appOwner.chat.prepareMessageTtlRemove(
+                            new MessageTtlRemoveParams(rotated.conversationId)),
+                    appOwner.chat.prepareConversationMute(
+                            new ConversationMuteParams(rotated.conversationId, true)),
+                    appOwner.chat.prepareScreenCapture(
+                            new ScreenCaptureParams(rotated.conversationId, ScreenCaptureChange.BlockingEnabled)),
+                    appOwner.chat.prepareConversationArchive(
+                            new ConversationArchiveParams(rotated.conversationId, true)),
+                    appOwner.chat.prepareConversationDelete(
+                            new ConversationDeleteParams(rotated.conversationId)))) {
+                assertEquals("5001-5002", action.restConversationId);
+                assertNotNull(action.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
+            }
+            PreparedAction directConvDel = admin.chat.prepareConversationDelete(
+                    new ConversationDeleteParams(rotated.conversationId));
+            assertEquals("5001-5002", directConvDel.restConversationId);
+            assertNull(directConvDel.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
+
             ConversationKeyChangeParams groupKc = new ConversationKeyChangeParams(
                     listOf(admin.publicKey, member.publicKey));
             groupKc.conversationId = GROUP;
+            PreparedConversationChange groupKcResult = appOwner.chat.prepareConversationKeyChange(groupKc);
+            assertEquals(GROUP, groupKcResult.conversationId);
+            assertTrue(groupKcResult.connectedAppConversationKeys == null || groupKcResult.connectedAppConversationKeys.isEmpty());
+            assertNotNull(groupKcResult.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
+
+            GroupLeaveParams groupLeaveParams = new GroupLeaveParams(GROUP);
+            groupLeaveParams.senderId = member.userId;
+            PreparedAction groupLeave = appOwner.chat.prepareGroupLeave(groupLeaveParams);
+            assertEquals(GROUP, groupLeave.restConversationId);
+            assertNotNull(groupLeave.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
+
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
-                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationKeyChange(groupKc))
-                            .getKind());
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareMessageDelete(
+                            new MessageDeleteParams(GROUP, listOf("10"), true))).getKind());
             assertEquals(
                     ChatXdkException.Kind.INVALID_INPUT,
                     assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationArchive(
-                            new ConversationArchiveParams(rotated.conversationId, true))).getKind());
+                            new ConversationArchiveParams(GROUP, true))).getKind());
+            assertEquals(
+                    ChatXdkException.Kind.INVALID_INPUT,
+                    assertThrows(ChatXdkException.class, () -> appOwner.chat.prepareConversationDelete(
+                            new ConversationDeleteParams(GROUP))).getKind());
 
             GroupJoinRequestParams joinParams = new GroupJoinRequestParams(GROUP);
             joinParams.token = "AbCdEf1234";

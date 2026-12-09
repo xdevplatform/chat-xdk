@@ -575,6 +575,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_delete(params)
       require_params!(params, MessageDeleteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "sequence_ids" => params.sequence_ids || [],
@@ -606,6 +607,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_leave(params)
       require_params!(params, GroupLeaveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = { "conversation_id" => params.conversation_id }
       doc["promote_admin_id"] = params.promote_admin_id unless params.promote_admin_id.nil?
       doc["conversation_key_version"] = params.conversation_key_version unless params.conversation_key_version.nil?
@@ -619,6 +621,7 @@ module ChatXdk
     # @return [PreparedGroupMetadataChange]
     def prepare_group_title_change(params)
       require_params!(params, GroupTitleChangeParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -642,6 +645,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_avatar_change(params)
       require_params!(params, GroupAvatarChangeParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key_version.nil? || params.conversation_key_version.empty?
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -662,6 +666,7 @@ module ChatXdk
     # @return [PreparedGroupMetadataChange]
     def prepare_group_description_change(params)
       require_params!(params, GroupDescriptionChangeParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       if params.conversation_key.nil? && (params.conversation_key_version.nil? || params.conversation_key_version.empty?)
         resolve_conversation_key_for(params.conversation_id, params.sender_id)
       end
@@ -685,6 +690,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_admins_add(params)
       require_params!(params, GroupAdminsAddParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "user_ids" => params.user_ids || []
@@ -699,6 +705,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_admins_remove(params)
       require_params!(params, GroupAdminsRemoveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "user_ids" => params.user_ids || []
@@ -713,6 +720,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_invite_enable(params)
       require_params!(params, GroupInviteEnableParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "invite_url" => params.invite_url
@@ -729,6 +737,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_invite_disable(params)
       require_params!(params, GroupInviteDisableParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = { "conversation_id" => params.conversation_id }
       doc["disabled_by"] = params.disabled_by unless params.disabled_by.nil?
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
@@ -741,6 +750,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_join_request(params)
       require_params!(params, GroupJoinRequestParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = { "conversation_id" => params.conversation_id }
       doc["requesting_user_id"] = params.requesting_user_id unless params.requesting_user_id.nil?
       doc["token"] = params.token unless params.token.nil?
@@ -754,6 +764,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_group_join_reject(params)
       require_params!(params, GroupJoinRejectParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "user_ids" => params.user_ids || []
@@ -768,6 +779,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_ttl_change(params)
       require_params!(params, MessageTtlChangeParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "ttl_msec" => params.ttl_msec
@@ -782,6 +794,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_message_ttl_remove(params)
       require_params!(params, MessageTtlRemoveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = { "conversation_id" => params.conversation_id }
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_message_ttl_remove)
@@ -793,6 +806,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_conversation_mute(params)
       require_params!(params, ConversationMuteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "muted" => params.muted
@@ -807,6 +821,7 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_screen_capture(params)
       require_params!(params, ScreenCaptureParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "change" => params.change.to_s
@@ -821,12 +836,25 @@ module ChatXdk
     # @return [PreparedAction]
     def prepare_conversation_archive(params)
       require_params!(params, ConversationArchiveParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
       doc = {
         "conversation_id" => params.conversation_id,
         "archived" => params.archived
       }
       put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
       call_action(JSON.generate(doc), :chat_xdk_prepare_conversation_archive)
+    end
+
+    # Sign deleting a conversation for the signer alone.
+    #
+    # @param params [ConversationDeleteParams]
+    # @return [PreparedAction]
+    def prepare_conversation_delete(params)
+      require_params!(params, ConversationDeleteParams)
+      resolve_public_keys_for_send(conversation_id: params.conversation_id, sender_id: params.sender_id)
+      doc = { "conversation_id" => params.conversation_id }
+      put_identity_and_key(doc, params.sender_id, params.signing_key_version, nil, nil)
+      call_action(JSON.generate(doc), :chat_xdk_prepare_conversation_delete)
     end
 
     # Decrypt an ECIES-encrypted conversation key from a KeyChange event.
@@ -1381,9 +1409,9 @@ module ChatXdk
       resolve_public_keys_for("send", nil, JSON.generate(doc))
     end
 
-    def resolve_public_keys_for(call_name, public_keys, params_json)
+    def resolve_public_keys_for(call_name, _public_keys, params_json)
       resolver = current_resolver
-      return if resolver.nil? || (call_name != "conversation_key_change" && public_keys && !public_keys.empty?)
+      return if resolver.nil?
 
       missing = missing_public_keys_for(call_name, params_json)
       return if missing.empty?

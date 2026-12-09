@@ -823,21 +823,69 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if appRecov.Action != SendRecoveryActionRotateKey || appRecov.KeyChange == nil || appRecov.KeyChange.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
 		t.Fatalf("expected app-signed RotateKey recovery, got %+v", appRecov)
 	}
+	// All 7 1:1 action prepares work in connected-app mode.
+	for _, tc := range []struct {
+		name string
+		call func() (*PreparedAction, error)
+	}{
+		{"PrepareMessageDelete", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
+		}},
+		{"PrepareMessageTtlChange", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareMessageTtlChange(MessageTtlChangeParams{ConversationID: rotated.ConversationID, TTLMsec: 86_400_000})
+		}},
+		{"PrepareMessageTtlRemove", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareMessageTtlRemove(MessageTtlRemoveParams{ConversationID: rotated.ConversationID})
+		}},
+		{"PrepareConversationMute", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareConversationMute(ConversationMuteParams{ConversationID: rotated.ConversationID, Muted: true})
+		}},
+		{"PrepareScreenCapture", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareScreenCapture(ScreenCaptureParams{ConversationID: rotated.ConversationID, Change: BlockingEnabled})
+		}},
+		{"PrepareConversationArchive", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
+		}},
+		{"PrepareConversationDelete", func() (*PreparedAction, error) {
+			return appOwner.chat.PrepareConversationDelete(ConversationDeleteParams{ConversationID: rotated.ConversationID})
+		}},
+	} {
+		act, err := tc.call()
+		if err != nil {
+			t.Fatalf("connected-app %s failed: %v", tc.name, err)
+		}
+		if act.RestConversationID != "5001-5002" || act.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+			t.Fatalf("unexpected connected-app %s result: %+v", tc.name, act)
+		}
+	}
+	directConvDel, err := admin.chat.PrepareConversationDelete(ConversationDeleteParams{ConversationID: rotated.ConversationID})
+	if err != nil || directConvDel.RestConversationID != "5001-5002" || directConvDel.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature != nil {
+		t.Fatalf("direct PrepareConversationDelete unexpected result: %+v, err=%v", directConvDel, err)
+	}
+
+	groupCreated, err := appOwner.chat.PrepareGroupCreate(groupOfTwo())
+	if err != nil {
+		t.Fatalf("connected-app PrepareGroupCreate failed: %v", err)
+	}
+	if len(groupCreated.ConnectedAppConversationKeys) != 0 || groupCreated.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("unexpected connected-app PrepareGroupCreate result: %+v", groupCreated)
+	}
+	groupLeave, err := appOwner.chat.PrepareGroupLeave(GroupLeaveParams{ConversationID: signerGroup, SenderID: member.userID})
+	if err != nil || groupLeave.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("connected-app PrepareGroupLeave failed: %+v, err=%v", groupLeave, err)
+	}
+
 	for _, fn := range []func() error{
 		func() error {
-			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: rotated.ConversationID, SequenceIDs: []string{"10"}, DeleteForAll: true})
+			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: signerGroup, SequenceIDs: []string{"10"}, DeleteForAll: true})
 			return e
 		},
 		func() error {
-			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{ConversationID: signerGroup, PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
+			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: signerGroup, Archived: true})
 			return e
 		},
 		func() error {
-			_, e := appOwner.chat.PrepareGroupCreate(groupOfTwo())
-			return e
-		},
-		func() error {
-			_, e := appOwner.chat.PrepareConversationArchive(ConversationArchiveParams{ConversationID: rotated.ConversationID, Archived: true})
+			_, e := appOwner.chat.PrepareConversationDelete(ConversationDeleteParams{ConversationID: signerGroup})
 			return e
 		},
 		func() error {

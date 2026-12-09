@@ -2,7 +2,7 @@
 
 Encryption SDK for **X Chat** (encrypted Direct Messages). A single Rust core
 (`chat-xdk-core`) handles key management, message encryption, signing, and the
-Thrift wire protocol, exposed through idiomatic bindings for seven languages.
+Thrift wire protocol, exposed through idiomatic bindings for eight languages.
 
 ## Bindings
 
@@ -16,14 +16,15 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
 | JVM | `com.x:chatxdk` (`https://maven.x.com` for `0.8.0+`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
 | Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
+| PHP | `xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk`) | PHP ext-ffi | [crates/php/README.md](crates/php/README.md) |
 
 ### Installing JVM (`com.x:chatxdk` `0.8.0+`)
 
 Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.0")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.0'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.0</version></dependency>`
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.1")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.1'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.1</version></dependency>`
 
 Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
@@ -51,7 +52,7 @@ Python/Rust, PascalCase in .NET/Go):
    once per instance, where `signingKeyVersion` is the `public_key_version`
    returned when your keys were registered; every signed action defaults its
    sender and signing-key version to these values (passing `clientAppId` turns
-   on connected-app mode for 1:1 key changes, sends, and read receipts — see
+   on connected-app mode for 1:1 and group sends, actions, and key changes — see
    [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
@@ -258,10 +259,11 @@ chat-xdk/
 │   ├── core/     # chat-xdk-core: ChatCore engine, crypto, keys, Thrift types
 │   ├── pyo3/     # Python binding (chat_xdk)
 │   ├── wasm/     # JS/WASM binding (+ js/ wrapper and tests, js-server/ server package)
-│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's and Ruby's shared library
+│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's, Ruby's and PHP's shared library
 │   ├── dotnet/   # .NET binding (P/Invoke)
 │   ├── jvm/      # JVM binding (JNA)
-│   └── ruby/     # Ruby binding (Ruby FFI)
+│   ├── ruby/     # Ruby binding (Ruby FFI)
+│   └── php/      # PHP binding (ext-ffi)
 ├── go/chatxdk/   # Go binding (cgo + prebuilt static archives)
 ├── examples/     # one clone-and-run bot per binding (+ Makefile, CI)
 ├── docs/         # API.md, ARCHITECTURE.md, CRYPTO.md
@@ -280,6 +282,7 @@ make test-go            # Go: build staticlib + go test
 make dotnet-test        # .NET: native cdylib + xUnit
 make jvm-test           # JVM: native cdylib + mvn test (JDK 8+)
 make ruby-test          # Ruby: native cdylib + rake test (Ruby 3.0+)
+make php-test           # PHP: native cdylib + PHP test suite (PHP 8.1+ with ext-ffi)
 ```
 
 The repo depends on the [Juicebox SDK](https://github.com/juicebox-systems/juicebox-sdk)
@@ -295,7 +298,7 @@ version, so one run bumps it, tags `vX.Y.Z` and publishes to each registry.
 
 | Input | Meaning |
 |---|---|
-| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
+| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`, `php`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
 | `bump` | `patch`, `minor`, `major` or `beta`. `none` releases the version already in the manifests, or republishes it if its tag exists. |
 | `dry_run` | On by default: builds and checks everything, publishes and pushes nothing. |
 

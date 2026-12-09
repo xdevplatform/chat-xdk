@@ -190,8 +190,11 @@ crates/
 ├── jvm/                          # JVM bindings (JNA over the ffi shared library)
 │   └── java/chatxdk/             # Java package
 │
-└── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
-    └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+├── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
+│   └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+│
+└── php/                          # PHP bindings (ext-ffi over the ffi shared library)
+    └── src/                      # Composer package (`xdevplatform/chat-xdk`)
 
 go/chatxdk/                       # Go bindings (cgo over the ffi static archive)
 ```
@@ -248,7 +251,11 @@ validation; without it, every switch stays off:
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
   waits for the times of the next), a goroutine in Go, a daemon thread in the
-  JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
+  JVM, a thread-pool task in .NET, a background thread in Ruby, and a promise
+  in JavaScript. PHP-FPM has no background threads, so the PHP binding fetches
+  per request and shares both answers and retry backoff windows across
+  requests via APCu (or atomic files under `sys_get_temp_dir()` when APCu is
+  unavailable), staying fail-closed on any failure. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never

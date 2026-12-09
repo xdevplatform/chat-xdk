@@ -344,6 +344,15 @@ pub(crate) struct FfiConversationArchiveParams {
 }
 
 #[derive(serde::Deserialize)]
+pub(crate) struct FfiConversationDeleteParams {
+    pub(crate) conversation_id: String,
+    #[serde(default)]
+    pub(crate) sender_id: Option<String>,
+    #[serde(default)]
+    pub(crate) signing_key_version: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 pub(crate) struct FfiMarkConversationReadParams {
     pub(crate) conversation_id: String,
     pub(crate) seen_until_sequence_id: String,

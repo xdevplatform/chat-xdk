@@ -10,9 +10,9 @@ REPO     := $(abspath ..)
 PYO3_PKG := $(REPO)/crates/pyo3/python
 JAVA17   := $(shell /usr/libexec/java_home -v 17+ 2>/dev/null)
 
-.PHONY: test-all test-rust test-go test-js test-python test-dotnet test-jvm test-ruby build-python help
+.PHONY: test-all test-rust test-go test-js test-python test-dotnet test-jvm test-ruby test-php build-python help
 
-test-all: test-rust test-go test-js test-python test-dotnet test-jvm test-ruby ## Run all available example tests
+test-all: test-rust test-go test-js test-python test-dotnet test-jvm test-ruby test-php ## Run all available example tests
 
 test-rust: ## Rust (builds chat-xdk-core from source)
 	@echo "== rust ==" && cd rust && cargo test
@@ -51,6 +51,12 @@ test-ruby: ## Ruby (needs Ruby 3.0+ with ffi and minitest; builds the native cha
 	@echo "== ruby =="
 	cd $(REPO) && cargo build -p chat-xdk-ffi --release
 	cd ruby && CHAT_XDK_LIB_PATH=$(REPO)/target/release rake test
+
+test-php: ## PHP (needs PHP 8.1+ with ext-ffi; builds the native chat_xdk_ffi lib)
+	@command -v php >/dev/null 2>&1 || { echo "== php == (skipped: php not installed)"; exit 0; }
+	@echo "== php =="
+	cd $(REPO) && cargo build -p chat-xdk-ffi --release
+	CHAT_XDK_LIB_PATH=$(REPO)/target/release php -d ffi.enable=true php/tests/ChatCoreTest.php
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sort | \

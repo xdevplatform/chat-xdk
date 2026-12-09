@@ -194,7 +194,7 @@ to that user's records, leaving out a user it has nothing for. Pass each record
 straight from the X API — connected apps are handled automatically (post
 `request_body` using `rest_conversation_id` in the URL path, and pass
 `client_app_id=...` once on `SetIdentityParams` to enable connected-app mode
-for 1:1 key changes, sends, and read receipts; see
+for 1:1 and group sends, actions, and key changes; see
 [Connected apps](../../docs/API.md#connected-apps)), while other fields such as
 `juicebox_config` are ignored. The hook runs on the calling thread, and an exception it raises
 reaches the caller. Setting a hook turns the key cache on. A lookup that

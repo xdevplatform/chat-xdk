@@ -1,0 +1,48 @@
+{
+    "name": "xdevplatform/chat-xdk",
+    "description": "Encryption SDK for X Chat (encrypted Direct Messages) — PHP ext-ffi bindings over chat-xdk-core",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/xdevplatform/chat-xdk",
+    "keywords": [
+        "x",
+        "chat",
+        "encryption",
+        "dm",
+        "e2ee",
+        "ffi"
+    ],
+    "require": {
+        "php": ">=8.1",
+        "ext-ffi": "*",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5 || ^11.0"
+    },
+    "suggest": {
+        "ext-apcu": "Shared-memory caching for feature switches across PHP-FPM requests",
+        "ext-curl": "HTTP client for feature-switch fetches and prebuilt native library downloads",
+        "ext-zlib": "Decompressing prebuilt native library archives on install"
+    },
+    "autoload": {
+        "psr-4": {
+            "XDevPlatform\\ChatXdk\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "XDevPlatform\\ChatXdk\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/chat-xdk-install-native"
+    ],
+    "scripts": {
+        "test": "phpunit",
+        "install-native": "XDevPlatform\\ChatXdk\\Internal\\NativeInstaller::composerPostInstall"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -51,6 +51,7 @@ from chat_xdk._native import __version__
 from chat_xdk._native import (
     ChatXdkError,
     ConversationArchiveParams,
+    ConversationDeleteParams,
     ConversationKeyChangeParams,
     DecryptEventParams,
     DecryptEventsParams,
@@ -1041,12 +1042,68 @@ class Chat(_native.Chat):
         return super().encrypt_edit(params)
 
     @_documented_natively
+    def prepare_message_delete(self, params):
+        if isinstance(params, MessageDeleteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_delete(params)
+
+    @_documented_natively
     def prepare_mark_conversation_read(self, params):
         if isinstance(params, MarkConversationReadParams):
             self._resolve_public_keys_for_send(
                 conversation_id=params.conversation_id, sender_id=params.sender_id
             )
         return super().prepare_mark_conversation_read(params)
+
+    @_documented_natively
+    def prepare_message_ttl_change(self, params):
+        if isinstance(params, MessageTtlChangeParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_ttl_change(params)
+
+    @_documented_natively
+    def prepare_message_ttl_remove(self, params):
+        if isinstance(params, MessageTtlRemoveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_message_ttl_remove(params)
+
+    @_documented_natively
+    def prepare_conversation_mute(self, params):
+        if isinstance(params, ConversationMuteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_mute(params)
+
+    @_documented_natively
+    def prepare_screen_capture(self, params):
+        if isinstance(params, ScreenCaptureParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_screen_capture(params)
+
+    @_documented_natively
+    def prepare_conversation_archive(self, params):
+        if isinstance(params, ConversationArchiveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_archive(params)
+
+    @_documented_natively
+    def prepare_conversation_delete(self, params):
+        if isinstance(params, ConversationDeleteParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_conversation_delete(params)
 
     @_documented_natively
     def encrypt_file(self, params):
@@ -1071,30 +1128,90 @@ class Chat(_native.Chat):
         return super().file_encryptor(params)
 
     @_documented_natively
+    def prepare_group_leave(self, params):
+        if isinstance(params, GroupLeaveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_leave(params)
+
+    @_documented_natively
     def prepare_group_title_change(self, params):
-        if (
-            isinstance(params, GroupTitleChangeParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        if isinstance(params, GroupTitleChangeParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_title_change(params)
 
     @_documented_natively
     def prepare_group_description_change(self, params):
-        if (
-            isinstance(params, GroupDescriptionChangeParams)
-            and not params.conversation_key
-            and not params.conversation_key_version
-        ):
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        if isinstance(params, GroupDescriptionChangeParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key and not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_description_change(params)
 
     @_documented_natively
     def prepare_group_avatar_change(self, params):
-        if isinstance(params, GroupAvatarChangeParams) and not params.conversation_key_version:
-            self._ensure_conversation_key(params.conversation_id, params.sender_id)
+        if isinstance(params, GroupAvatarChangeParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+            if not params.conversation_key_version:
+                self._ensure_conversation_key(params.conversation_id, params.sender_id)
         return super().prepare_group_avatar_change(params)
+
+    @_documented_natively
+    def prepare_group_admins_add(self, params):
+        if isinstance(params, GroupAdminsAddParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_admins_add(params)
+
+    @_documented_natively
+    def prepare_group_admins_remove(self, params):
+        if isinstance(params, GroupAdminsRemoveParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_admins_remove(params)
+
+    @_documented_natively
+    def prepare_group_invite_enable(self, params):
+        if isinstance(params, GroupInviteEnableParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_invite_enable(params)
+
+    @_documented_natively
+    def prepare_group_invite_disable(self, params):
+        if isinstance(params, GroupInviteDisableParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_invite_disable(params)
+
+    @_documented_natively
+    def prepare_group_join_request(self, params):
+        if isinstance(params, GroupJoinRequestParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_join_request(params)
+
+    @_documented_natively
+    def prepare_group_join_reject(self, params):
+        if isinstance(params, GroupJoinRejectParams):
+            self._resolve_public_keys_for_send(
+                conversation_id=params.conversation_id, sender_id=params.sender_id
+            )
+        return super().prepare_group_join_reject(params)
 
     @_documented_natively
     def decrypt_events(self, params):
@@ -1134,9 +1251,7 @@ class Chat(_native.Chat):
         """With a hook set, fetch through the hook any public keys the prepare
         call ``call`` is missing and store them."""
         hook = self._resolve_public_keys
-        if hook is None or (
-            call != "conversation_key_change" and getattr(params, "public_keys", None)
-        ):
+        if hook is None:
             return
         missing = self._missing_public_keys_for(call, params)
         if missing:
@@ -1184,6 +1299,7 @@ __all__ = [
     "Chat",
     "ChatXdkError",
     "ConversationArchiveParams",
+    "ConversationDeleteParams",
     "ConversationKeyChangeParams",
     "ConversationKeyResult",
     "ConversationParticipantKey",

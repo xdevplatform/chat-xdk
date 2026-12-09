@@ -143,17 +143,45 @@ impl ChatCore {
     pub fn missing_public_keys_for(&self, call: KeyChangeCall<'_>) -> Vec<String> {
         if !call.public_keys().is_empty() {
             if self.client_app_id().is_some() {
-                if let KeyChangeCall::ConversationKeyChange(params) = call {
-                    return self.connected_app_missing_public_keys_for_passed(params);
-                }
+                return self.connected_app_missing_public_keys_for_passed_call(call);
             }
             return Vec::new();
         }
         let members = if self.client_app_id().is_some() {
-            let KeyChangeCall::ConversationKeyChange(params) = call else {
-                return Vec::new();
-            };
-            self.connected_app_key_change_users(params)
+            match call {
+                KeyChangeCall::ConversationKeyChange(params)
+                    if !params
+                        .conversation_id
+                        .as_deref()
+                        .is_some_and(super::connected_app::is_group_conversation_id) =>
+                {
+                    self.connected_app_key_change_users(params)
+                }
+                _ => {
+                    let mut members = self.key_change_members(call);
+                    let explicit_sender = match call {
+                        KeyChangeCall::ConversationKeyChange(p) => p.sender_id.as_deref(),
+                        KeyChangeCall::GroupCreate(p) => p.sender_id.as_deref(),
+                        KeyChangeCall::GroupMembersChange(p) => p.sender_id.as_deref(),
+                        KeyChangeCall::GroupMembersRemove(p) => p.sender_id.as_deref(),
+                    }
+                    .filter(|s| !s.is_empty());
+                    if let Some(sender) = explicit_sender {
+                        let owner_id = self
+                            .owner_user_id
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        if owner_id.as_deref() != Some(sender)
+                            && crate::pipeline::validate_user_id("sender_id", sender).is_ok()
+                            && !members.iter().any(|id| id == sender)
+                        {
+                            members.push(sender.to_string());
+                        }
+                    }
+                    members
+                }
+            }
         } else {
             self.key_change_members(call)
         };
@@ -256,6 +284,25 @@ impl ChatCore {
             },
         };
         let explicit = sender_id.filter(|s| !s.is_empty());
+        if super::connected_app::is_group_conversation_id(&conv_id) {
+            let Some(sender) = explicit else {
+                return Vec::new();
+            };
+            if crate::pipeline::validate_user_id("sender_id", sender).is_err() {
+                return Vec::new();
+            }
+            let owner_id = self
+                .owner_user_id
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if owner_id.as_deref() == Some(sender) {
+                return Vec::new();
+            }
+            let needed = vec![sender.to_string()];
+            let (_, without) = self.stored_public_keys(&needed);
+            return self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)));
+        }
         let Some((p1, p2)) = resolve_one_to_one_pair(&conv_id, explicit) else {
             return Vec::new();
         };
