@@ -1805,8 +1805,16 @@ empty, the keys come from the stored set, for the members the params name:
 Only a stored key whose identity binding verifies is encrypted to. A member
 with none fails the call with an invalid-input error that names the user
 (`public_keys is empty and no public keys are stored for user(s) …`). With
-`public_keys` passed, the call uses them as before and reads neither the
-store nor the hook.
+`public_keys` passed, the call uses those keys directly; on a non-self 1:1
+`prepare_conversation_key_change`, any passed entry with `connected_apps`
+omitted (`None`) is enriched from stored keys and, when a `resolve_public_keys`
+hook is set and the user has no stored record yet, fetched through the hook so
+neither participant's connected apps are dropped (passing an explicit
+`connected_apps` list — including `[]` — or having no hook uses the passed
+entries as given). Similarly, on `recover_send(RecipientKeyChanged)` with
+partial `public_keys` that omit a participant (such as `sender_id` in direct
+mode), the SDK fetches missing participants through `resolve_public_keys` when
+set before falling back to the local identity key.
 
 The call encrypts to the newest key version the chat has stored for each
 member, and asks the hook only for members it has no key for. A chat that

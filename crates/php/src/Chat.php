@@ -254,11 +254,17 @@ final class Chat
             : [];
         if ($needPk !== []) {
             if ($this->publicKeyResolver === null) {
-                throw new InvalidStateException(
-                    'cannot recover from recipient_key_changed without public_keys or a setResolvePublicKeys hook'
-                );
+                if ($params->publicKeys === null) {
+                    throw new InvalidStateException(
+                        'cannot recover from recipient_key_changed without public_keys or a setResolvePublicKeys hook'
+                    );
+                }
+            } else {
+                $fetched = ($this->publicKeyResolver)($needPk) ?? [];
+                $resolvedPublicKeys = $params->publicKeys !== null
+                    ? $params->publicKeys + $fetched
+                    : $fetched;
             }
-            $resolvedPublicKeys = ($this->publicKeyResolver)($needPk) ?? [];
         }
 
         $finalDoc = $this->buildRecoverSendDoc($params, $resolvedKeys, $resolvedPublicKeys);

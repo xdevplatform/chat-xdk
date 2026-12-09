@@ -288,12 +288,16 @@ module ChatXdk
       unless need_pk.empty?
         pk_resolver = current_resolver
         if pk_resolver.nil?
-          raise InvalidStateError.new(
-            "cannot recover from recipient_key_changed without public_keys or a set_resolve_public_keys hook",
-            kind: :invalid_state
-          )
+          if params.public_keys.nil?
+            raise InvalidStateError.new(
+              "cannot recover from recipient_key_changed without public_keys or a set_resolve_public_keys hook",
+              kind: :invalid_state
+            )
+          end
+        else
+          fetched = pk_resolver.call(need_pk) || {}
+          resolved_public_keys = params.public_keys.nil? ? fetched : fetched.merge(params.public_keys)
         end
-        resolved_public_keys = pk_resolver.call(need_pk) || {}
       end
 
       final_doc = build_recover_send_doc(params, resolved_keys, resolved_public_keys)

@@ -528,17 +528,27 @@ public final class Chat implements AutoCloseable {
         if (needPk != null && needPk.isArray() && needPk.size() > 0) {
             PublicKeyResolver resolver = publicKeyResolver;
             if (resolver == null) {
-                throw new ChatXdkException(
-                        ChatXdkException.Kind.INVALID_STATE,
-                        "cannot recover from recipient_key_changed without publicKeys or a setResolvePublicKeys resolver");
-            }
-            List<String> uids = new ArrayList<>();
-            for (JsonNode uid : needPk) {
-                uids.add(uid.asText());
-            }
-            resolvedPublicKeys = resolver.resolve(uids);
-            if (resolvedPublicKeys == null) {
-                resolvedPublicKeys = Collections.emptyMap();
+                if (parameters.publicKeys == null) {
+                    throw new ChatXdkException(
+                            ChatXdkException.Kind.INVALID_STATE,
+                            "cannot recover from recipient_key_changed without publicKeys or a setResolvePublicKeys resolver");
+                }
+            } else {
+                List<String> uids = new ArrayList<>();
+                for (JsonNode uid : needPk) {
+                    uids.add(uid.asText());
+                }
+                Map<String, List<PublicKeyRecord>> fetched = resolver.resolve(uids);
+                if (fetched == null) {
+                    fetched = Collections.emptyMap();
+                }
+                if (parameters.publicKeys != null) {
+                    Map<String, List<PublicKeyRecord>> merged = new LinkedHashMap<>(fetched);
+                    merged.putAll(parameters.publicKeys);
+                    resolvedPublicKeys = merged;
+                } else {
+                    resolvedPublicKeys = fetched;
+                }
             }
         }
 

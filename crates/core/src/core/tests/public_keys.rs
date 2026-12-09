@@ -3072,7 +3072,8 @@ fn missing_public_keys_for_connected_app_slim_public_keys() {
         .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params))
         .is_empty());
 
-    // With explicit sender_id on a fresh instance, only that sender is reported.
+    // With explicit sender_id on a fresh instance, both slim participants are
+    // reported so neither participant's connected apps are dropped.
     let app_owner_explicit = Party::new("9001");
     app_owner_explicit
         .core
@@ -3087,7 +3088,7 @@ fn missing_public_keys_for_connected_app_slim_public_keys() {
         app_owner_explicit
             .core
             .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&explicit_params)),
-        vec![user_a.user_id.clone()]
+        vec![user_a.user_id.clone(), user_b.user_id.clone()]
     );
 
     // Once keys are added (or connected_apps are already on the passed inputs),
@@ -3118,6 +3119,201 @@ fn missing_public_keys_for_connected_app_slim_public_keys() {
     assert!(app_owner_full
         .core
         .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&full_params))
+        .is_empty());
+}
+
+#[test]
+fn direct_mode_slim_public_keys_fetches_connected_apps_through_hook() {
+    let alice = with_identity("5201");
+    let bob = with_identity("5202");
+    let app_a = with_identity("9201");
+    let app_b = with_identity("9202");
+
+    let alice_rec = record(&alice).with_connected_apps(vec![connected_app_for(&app_a, "app-a")]);
+    let bob_rec = record(&bob).with_connected_apps(vec![connected_app_for(&app_b, "app-b")]);
+
+    let slim_alice = PublicKeyInput::new(
+        &alice.user_id,
+        &alice.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+    let slim_bob = PublicKeyInput::new(
+        &bob.user_id,
+        &bob.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+
+    let hook_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let calls_ref = Arc::clone(&hook_calls);
+    let alice_rec_hook = alice_rec.clone();
+    let bob_rec_hook = bob_rec.clone();
+    alice
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            calls_ref.lock().unwrap().push(ids.to_vec());
+            let mut out = HashMap::new();
+            for id in ids {
+                if id == "5201" {
+                    out.insert(id.clone(), vec![alice_rec_hook.clone()]);
+                } else if id == "5202" {
+                    out.insert(id.clone(), vec![bob_rec_hook.clone()]);
+                }
+            }
+            out
+        })));
+
+    // 1. Direct-mode slim PublicKeyInputs (connected_apps: None) fetch both
+    //    uncached participants via resolve_public_keys and wrap both apps.
+    let prepared = alice
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![slim_alice.clone(), slim_bob.clone()]),
+            "7700",
+        )
+        .expect("direct slim key change resolves connected apps via hook");
+    assert_eq!(
+        *hook_calls.lock().unwrap(),
+        vec![vec!["5201".to_string(), "5202".to_string()]]
+    );
+    assert_eq!(prepared.connected_app_conversation_keys.len(), 2);
+    let ckey = prepared.conversation_key.as_ref().expect("ckey present");
+    for (app, owner_id) in [(&app_a, "9201"), (&app_b, "9202")] {
+        let entry = prepared
+            .connected_app_conversation_keys
+            .iter()
+            .find(|k| k.user_id == owner_id)
+            .expect("app key entry present");
+        let unwrapped = app
+            .core
+            .decrypt_conversation_key(&entry.encrypted_conversation_key)
+            .expect("app decrypts conversation key");
+        assert_eq!(unwrapped.to_bytes(), ckey.to_bytes());
+    }
+
+    // 2. Explicit connected_apps: Some(vec![]) stays authoritative and makes no hook calls.
+    let explicit_alice = with_identity("5201");
+    let explicit_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let explicit_ref = Arc::clone(&explicit_calls);
+    explicit_alice
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            explicit_ref.lock().unwrap().push(ids.to_vec());
+            HashMap::new()
+        })));
+    let explicit_prep = explicit_alice
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                slim_alice.clone().with_connected_apps(vec![]),
+                slim_bob.clone().with_connected_apps(vec![]),
+            ]),
+            "7701",
+        )
+        .expect("explicit empty connected_apps succeeds");
+    assert!(explicit_calls.lock().unwrap().is_empty());
+    assert!(explicit_prep.connected_app_conversation_keys.is_empty());
+
+    // 3. Without a hook, slim inputs keep current behavior with no error.
+    let no_hook_alice = with_identity("5201");
+    let no_hook_prep = no_hook_alice
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![slim_alice, slim_bob]),
+            "7702",
+        )
+        .expect("no-hook slim inputs still succeed");
+    assert!(no_hook_prep.connected_app_conversation_keys.is_empty());
+}
+
+#[test]
+fn direct_mode_recover_send_fetches_sender_connected_apps_before_local_fallback() {
+    let alice = with_identity("5301");
+    let bob = with_identity("5302");
+    let app_a = with_identity("9301");
+
+    let alice_rec = record(&alice).with_connected_apps(vec![connected_app_for(&app_a, "app-a")]);
+    let bob_rec = record(&bob);
+
+    // 1. Caller passes only Bob's public_keys, with a resolve_public_keys hook set:
+    //    core fetches Alice (sender_id) through the hook before falling back to
+    //    the local identity key, so App A receives a copy.
+    let hook_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let calls_ref = Arc::clone(&hook_calls);
+    let alice_rec_hook = alice_rec.clone();
+    alice
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            calls_ref.lock().unwrap().push(ids.to_vec());
+            let mut out = HashMap::new();
+            for id in ids {
+                if id == "5301" {
+                    out.insert(id.clone(), vec![alice_rec_hook.clone()]);
+                }
+            }
+            out
+        })));
+
+    let recov = alice
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5301:5302", SendProblem::RecipientKeyChanged)
+                .with_public_keys(HashMap::from([(bob.user_id.clone(), vec![bob_rec.clone()])])),
+            "7800",
+        )
+        .expect("recover_send fetches missing sender via hook");
+    assert_eq!(*hook_calls.lock().unwrap(), vec![vec!["5301".to_string()]]);
+    let kc = recov.key_change.expect("key_change present");
+    assert_eq!(kc.connected_app_conversation_keys.len(), 1);
+    assert_eq!(kc.connected_app_conversation_keys[0].user_id, app_a.user_id);
+    let unwrapped = app_a
+        .core
+        .decrypt_conversation_key(&kc.connected_app_conversation_keys[0].encrypted_conversation_key)
+        .expect("app A decrypts recovered key");
+    assert_eq!(
+        unwrapped.to_bytes(),
+        kc.conversation_key.as_ref().unwrap().to_bytes()
+    );
+
+    // 2. When the hook returns nothing for sender_id, core falls back to the
+    //    local identity key with no connected apps and no error.
+    let empty_hook_alice = with_identity("5301");
+    let empty_calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let empty_ref = Arc::clone(&empty_calls);
+    empty_hook_alice
+        .core
+        .set_resolve_public_keys(Some(Arc::new(move |ids| {
+            empty_ref.lock().unwrap().push(ids.to_vec());
+            HashMap::new()
+        })));
+    let fallback_recov = empty_hook_alice
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5301:5302", SendProblem::RecipientKeyChanged)
+                .with_public_keys(HashMap::from([(bob.user_id.clone(), vec![bob_rec.clone()])])),
+            "7801",
+        )
+        .expect("empty hook for sender falls back to local identity");
+    assert_eq!(*empty_calls.lock().unwrap(), vec![vec!["5301".to_string()]]);
+    assert!(fallback_recov
+        .key_change
+        .expect("key_change present")
+        .connected_app_conversation_keys
+        .is_empty());
+
+    // 3. Without a hook, passing only Bob's records keeps the local-identity fallback.
+    let no_hook_alice = with_identity("5301");
+    let no_hook_recov = no_hook_alice
+        .core
+        .recover_send_with_version(
+            &RecoverSendParams::new("5301:5302", SendProblem::RecipientKeyChanged)
+                .with_public_keys(HashMap::from([(bob.user_id.clone(), vec![bob_rec])])),
+            "7802",
+        )
+        .expect("no-hook partial public_keys falls back to local identity");
+    assert!(no_hook_recov
+        .key_change
+        .expect("key_change present")
+        .connected_app_conversation_keys
         .is_empty());
 }
 
