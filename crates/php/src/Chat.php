@@ -254,9 +254,8 @@ final class Chat
             : [];
         if ($needPk !== []) {
             if ($this->publicKeyResolver === null) {
-                $problemName = is_array($plan) ? (string) ($plan['problem'] ?? $params->problem->value) : $params->problem->value;
                 throw new InvalidStateException(
-                    "cannot recover from {$problemName} without public_keys or a setResolvePublicKeys hook"
+                    'cannot recover from recipient_key_changed without public_keys or a setResolvePublicKeys hook'
                 );
             }
             $resolvedPublicKeys = ($this->publicKeyResolver)($needPk) ?? [];

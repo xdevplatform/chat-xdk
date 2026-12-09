@@ -782,8 +782,7 @@ impl ChatCore {
 
         if participants.is_empty() {
             return Err(SdkError::InvalidInput(format!(
-                "member_ids is required to recover from {} in group conversation '{canonical_conv_id}'",
-                params.problem.as_str()
+                "member_ids is required to recover from recipient_key_changed in group conversation '{canonical_conv_id}'"
             )));
         }
         if !participants.iter().any(|id| id == sender_id) {
@@ -844,7 +843,7 @@ impl ChatCore {
                     fetch_public_keys: Vec::new(),
                 })
             }
-            SendProblem::RecipientKeyChanged | SendProblem::ConnectedAppKeysChanged => {
+            SendProblem::RecipientKeyChanged => {
                 let (canonical, participants) = if self.client_app_id().is_some() {
                     self.connected_app_recovery_target(trimmed, params)?
                 } else {
@@ -1014,7 +1013,7 @@ impl ChatCore {
                     key_change: None,
                 })
             }
-            SendProblem::RecipientKeyChanged | SendProblem::ConnectedAppKeysChanged => {
+            SendProblem::RecipientKeyChanged => {
                 let connected_app_mode = self.client_app_id().is_some();
                 let signing_key_version =
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;

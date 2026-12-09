@@ -327,7 +327,6 @@ impl Chat {
         let problem_name = match plan.problem {
             chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversation_key_out_of_date",
             chat_xdk_core::SendProblem::RecipientKeyChanged => "recipient_key_changed",
-            chat_xdk_core::SendProblem::ConnectedAppKeysChanged => "connected_app_keys_changed",
             _ => "unknown",
         };
         out.set_item("problem", problem_name)?;
@@ -337,9 +336,8 @@ impl Chat {
         Ok(out.into())
     }
 
-    /// Recover from a send problem (``SendProblem.CONVERSATION_KEY_OUT_OF_DATE``,
-    /// ``SendProblem.RECIPIENT_KEY_CHANGED``, or
-    /// ``SendProblem.CONNECTED_APP_KEYS_CHANGED``).
+    /// Recover from a send problem (``SendProblem.CONVERSATION_KEY_OUT_OF_DATE``
+    /// or ``SendProblem.RECIPIENT_KEY_CHANGED``).
     pub(crate) fn recover_send(
         &self,
         py: Python<'_>,

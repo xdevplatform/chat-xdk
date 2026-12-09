@@ -240,34 +240,6 @@ class ConversationKeysTests(unittest.TestCase):
         self.assertEqual(len(dec["events"]), 2)
         self.assertEqual(dec["events"][1]["event"]["content"]["text"], "after rotate")
 
-        app_owner = _with_identity("9200")
-        app_entry = {
-            "client_app_id": "app-recover",
-            "owner_id": app_owner.user_id,
-            "public_key_version": app_owner.signing_key["public_key_version"],
-            "public_key": app_owner.signing_key["identity_public_key"],
-            "signing_public_key": app_owner.signing_key["public_key"],
-            "identity_public_key_signature": app_owner.signing_key["identity_public_key_signature"],
-        }
-        bob_v2_with_app = dict(_pk_map(alice, bob_v2))
-        bob_v2_with_app[bob_v2.user_id] = [
-            {**bob_v2_with_app[bob_v2.user_id][0], "connected_apps": [app_entry]}
-        ]
-        alice.chat.set_resolve_public_keys(lambda _ids: bob_v2_with_app)
-        recov3 = alice.chat.recover_send(
-            chat_xdk.RecoverSendParams(
-                "100-200", chat_xdk.SendProblem.CONNECTED_APP_KEYS_CHANGED
-            )
-        )
-        self.assertEqual(recov3["action"], chat_xdk.SendRecoveryAction.ROTATE_KEY)
-        app_keys = recov3["key_change"]["connected_app_conversation_keys"]
-        self.assertEqual(len(app_keys), 1)
-        self.assertEqual(app_keys[0]["user_id"], app_owner.user_id)
-        self.assertEqual(
-            app_owner.chat.decrypt_conversation_key(app_keys[0]["encrypted_conversation_key"]),
-            recov3["key_change"]["conversation_key"],
-        )
-
     def test_group_id_unchanged_in_hook_across_send_metadata_and_decrypt(self):
         alice = _with_identity("100")
         bob = _with_identity("200")

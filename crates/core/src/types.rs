@@ -2394,20 +2394,6 @@ pub enum SendProblem {
     /// A recipient registered a newer public key that the current
     /// conversation key is not encrypted to.
     RecipientKeyChanged,
-    /// A participant's connected apps changed and the current conversation
-    /// key lacks a valid connected-app key copy.
-    ConnectedAppKeysChanged,
-}
-
-impl SendProblem {
-    /// The snake_case wire name of this problem.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ConversationKeyOutOfDate => "conversation_key_out_of_date",
-            Self::RecipientKeyChanged => "recipient_key_changed",
-            Self::ConnectedAppKeysChanged => "connected_app_keys_changed",
-        }
-    }
 }
 
 /// What the app should do after [`crate::ChatCore::recover_send`] succeeds.
@@ -3707,10 +3693,6 @@ mod tests {
             serde_json::json!("recipient_key_changed")
         );
         assert_eq!(
-            serde_json::to_value(SendProblem::ConnectedAppKeysChanged).unwrap(),
-            serde_json::json!("connected_app_keys_changed")
-        );
-        assert_eq!(
             serde_json::from_value::<SendProblem>(serde_json::json!(
                 "conversation_key_out_of_date"
             ))
@@ -3721,11 +3703,6 @@ mod tests {
             serde_json::from_value::<SendProblem>(serde_json::json!("recipient_key_changed"))
                 .unwrap(),
             SendProblem::RecipientKeyChanged
-        );
-        assert_eq!(
-            serde_json::from_value::<SendProblem>(serde_json::json!("connected_app_keys_changed"))
-                .unwrap(),
-            SendProblem::ConnectedAppKeysChanged
         );
         assert!(
             serde_json::from_value::<SendProblem>(serde_json::json!("something_else")).is_err()
@@ -3756,11 +3733,6 @@ mod tests {
         assert_eq!(
             serde_json::to_value(JsSendProblem::from(SendProblem::RecipientKeyChanged)).unwrap(),
             serde_json::json!("recipientKeyChanged")
-        );
-        assert_eq!(
-            serde_json::to_value(JsSendProblem::from(SendProblem::ConnectedAppKeysChanged))
-                .unwrap(),
-            serde_json::json!("connectedAppKeysChanged")
         );
         assert_eq!(
             serde_json::to_value(JsSendRecoveryAction::from(SendRecoveryAction::Reencrypt))

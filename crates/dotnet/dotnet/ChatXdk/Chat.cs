@@ -499,7 +499,6 @@ namespace ChatXdk
         {
             SendProblem.ConversationKeyOutOfDate => "conversation_key_out_of_date",
             SendProblem.RecipientKeyChanged => "recipient_key_changed",
-            SendProblem.ConnectedAppKeysChanged => "connected_app_keys_changed",
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem, "Unknown SendProblem"),
         };
 

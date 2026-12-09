@@ -12,19 +12,12 @@
   native library installer (`vendor/bin/chat-xdk-install-native`), APCu and
   file-backed feature-switch cache, and a runnable key-custody example under
   `examples/php/`. Install with `composer require xdevplatform/chat-xdk`.
+- Examples (`examples/{js,python,rust,go,dotnet,jvm,ruby,php}`): added
+  `SharedPublicKeys.invalidate(userIds)` across all eight language examples and
+  documented evicting participants from any caller-side public-key TTL cache
+  before calling `recover_send` with `RecipientKeyChanged` (including when a
+  participant's `connected_apps` changed on the same `public_key_version`).
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
-  - Added `SendProblem::ConnectedAppKeysChanged` (`"connected_app_keys_changed"`,
-    JS `"connectedAppKeysChanged"`, Python/JVM/Ruby `CONNECTED_APP_KEYS_CHANGED`,
-    Go `SendProblemConnectedAppKeysChanged`, .NET/PHP `ConnectedAppKeysChanged`)
-    for recovering when a 1:1 conversation key change or send is rejected
-    because a participant's `connected_apps` changed and the key change omitted
-    a valid connected-app key copy. Calling `recover_send` with
-    `ConnectedAppKeysChanged` clears lookup cooldowns, refreshes participant
-    public keys (including updated `connected_apps` on the same
-    `public_key_version`), and returns a rotated `key_change` wrapping every
-    valid connected app. Added `SharedPublicKeys.invalidate` in all eight
-    language examples so callers using a TTL cache can evict participants
-    before calling `recover_send`.
   - Added `prepare_conversation_delete` (`prepareConversationDelete` /
     `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
     `PrepareConversationDeleteAsync` in .NET, `prepareConversationDelete` in

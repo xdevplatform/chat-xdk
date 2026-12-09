@@ -438,10 +438,7 @@ export interface ConversationKeyRecord {
 /**
  * Send failure problem kind passed to `recoverSend` / `recoverSendAsync`.
  */
-export type SendProblem =
-  | "conversationKeyOutOfDate"
-  | "recipientKeyChanged"
-  | "connectedAppKeysChanged";
+export type SendProblem = "conversationKeyOutOfDate" | "recipientKeyChanged";
 
 /** Next step after `recoverSend` / `recoverSendAsync` succeeds. */
 export type SendRecoveryAction = "reencrypt" | "rotateKey";
@@ -450,13 +447,13 @@ export type SendRecoveryAction = "reencrypt" | "rotateKey";
 export interface RecoverSendParams {
   /** Conversation id (`A-B`, `A:B`, bare recipient id, or `g…`). */
   conversationId: string;
-  /** Send or key-change problem returned by the X API. */
+  /** Send problem returned when attempting to send. */
   problem: SendProblem;
-  /** Group member ids for `recipientKeyChanged` or `connectedAppKeysChanged` in a group conversation. */
+  /** Group member ids for `recipientKeyChanged` in a group conversation. */
   memberIds?: string[];
   /** Explicit conversation key records for `conversationKeyOutOfDate`. */
   conversationKeys?: ConversationKeyRecord[];
-  /** Explicit public key records keyed by user id for `recipientKeyChanged` or `connectedAppKeysChanged`. */
+  /** Explicit public key records keyed by user id for `recipientKeyChanged`. */
   publicKeys?: PublicKeyRecords;
   /** Optional sender user id override. */
   senderId?: string | null;

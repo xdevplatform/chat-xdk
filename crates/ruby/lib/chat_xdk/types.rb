@@ -1027,7 +1027,6 @@ module ChatXdk
   module SendProblem
     CONVERSATION_KEY_OUT_OF_DATE = "conversation_key_out_of_date"
     RECIPIENT_KEY_CHANGED = "recipient_key_changed"
-    CONNECTED_APP_KEYS_CHANGED = "connected_app_keys_changed"
   end
 
   # Action returned by {Chat#recover_send}.

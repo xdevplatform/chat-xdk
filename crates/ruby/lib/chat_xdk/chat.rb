@@ -289,7 +289,7 @@ module ChatXdk
         pk_resolver = current_resolver
         if pk_resolver.nil?
           raise InvalidStateError.new(
-            "cannot recover from #{plan['problem']} without public_keys or a set_resolve_public_keys hook",
+            "cannot recover from recipient_key_changed without public_keys or a set_resolve_public_keys hook",
             kind: :invalid_state
           )
         end

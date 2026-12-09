@@ -89,11 +89,11 @@ Python/Rust, PascalCase in .NET/Go):
    `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
    directly to `/2/chat/conversations/${restConversationId}/messages` (every
    send and prepare result returns `requestBody` and `restConversationId`). If a
-   send or 1:1 key change is rejected with `ConversationKeyOutOfDate`,
-   `RecipientKeyChanged`, or `ConnectedAppKeysChanged`, evict the participants
-   from any caller-side public-key TTL cache (`SharedPublicKeys.invalidate`)
-   and call `recoverSend` (`recoverSendAsync` / `RecoverSendAsync` in JS and
-   .NET) to refresh or rotate the key and retry.
+   send is rejected with `ConversationKeyOutOfDate` or `RecipientKeyChanged`
+   (including when a participant's connected apps changed), evict the
+   participants from any caller-side public-key TTL cache
+   (`SharedPublicKeys.invalidate`) and call `recoverSend` (`recoverSendAsync` /
+   `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — uploading and downloading media via `/2/chat/media/*` requires
    the OAuth 2.0 `media` scope in addition to the DM scopes (`dm.read`,
    `dm.write`). A message with files is built first: start each upload, list

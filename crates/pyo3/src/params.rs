@@ -2150,7 +2150,7 @@ impl RecoverSendParams {
             serde_json::from_value(serde_json::Value::String(self.problem.clone())).map_err(
                 |_| {
                     invalid_input(format!(
-                        "Unknown send problem {:?}: expected SendProblem.CONVERSATION_KEY_OUT_OF_DATE ('conversation_key_out_of_date'), SendProblem.RECIPIENT_KEY_CHANGED ('recipient_key_changed'), or SendProblem.CONNECTED_APP_KEYS_CHANGED ('connected_app_keys_changed')",
+                        "Unknown send problem {:?}: expected SendProblem.CONVERSATION_KEY_OUT_OF_DATE ('conversation_key_out_of_date') or SendProblem.RECIPIENT_KEY_CHANGED ('recipient_key_changed')",
                         self.problem
                     ))
                 },

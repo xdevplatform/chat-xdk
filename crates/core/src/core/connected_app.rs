@@ -421,9 +421,8 @@ impl ChatCore {
                 keys
             } else {
                 return Err(SdkError::InvalidInput(format!(
-                    "member_ids is required to recover from {} in group \
-                     conversation '{trimmed}'",
-                    params.problem.as_str()
+                    "member_ids is required to recover from recipient_key_changed in group \
+                     conversation '{trimmed}'"
                 )));
             };
             if let Some(sender) = explicit_sender {

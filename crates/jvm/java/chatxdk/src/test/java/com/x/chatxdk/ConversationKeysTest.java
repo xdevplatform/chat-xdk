@@ -247,38 +247,6 @@ class ConversationKeysTest {
             assertEquals(
                     "after rotation",
                     dec.events.get(1).event.path("content").path("text").asText());
-
-            try (TestParty appOwner = new TestParty("9200", "1")) {
-                ConnectedApp appEntry = new ConnectedApp();
-                appEntry.clientAppId = "app-recover";
-                appEntry.ownerId = appOwner.userId;
-                appEntry.publicKeyVersion = appOwner.record.publicKeyVersion;
-                appEntry.publicKey = appOwner.record.publicKey;
-                appEntry.signingPublicKey = appOwner.record.signingPublicKey;
-                appEntry.identityPublicKeySignature = appOwner.record.identityPublicKeySignature;
-
-                PublicKeyRecord bobWithApp = new PublicKeyRecord();
-                bobWithApp.publicKeyVersion = bobV2.record.publicKeyVersion;
-                bobWithApp.publicKey = bobV2.record.publicKey;
-                bobWithApp.signingPublicKey = bobV2.record.signingPublicKey;
-                bobWithApp.identityPublicKeySignature = bobV2.record.identityPublicKeySignature;
-                bobWithApp.connectedApps = Collections.singletonList(appEntry);
-
-                Map<String, List<PublicKeyRecord>> refreshed = new LinkedHashMap<>();
-                refreshed.put(alice.userId, Collections.singletonList(alice.record));
-                refreshed.put(bobV2.userId, Collections.singletonList(bobWithApp));
-                alice.chat.setResolvePublicKeys(ids -> refreshed);
-
-                SendRecovery appRecovery = alice.chat.recoverSend(
-                        new RecoverSendParams("100:200", SendProblem.CONNECTED_APP_KEYS_CHANGED));
-                assertEquals(SendRecoveryAction.ROTATE_KEY, appRecovery.action);
-                assertNotNull(appRecovery.keyChange);
-                assertEquals(1, appRecovery.keyChange.connectedAppConversationKeys.size());
-                assertEquals(appOwner.userId, appRecovery.keyChange.connectedAppConversationKeys.get(0).userId);
-                byte[] unwrapped = appOwner.chat.decryptConversationKey(
-                        appRecovery.keyChange.connectedAppConversationKeys.get(0).encryptedConversationKey);
-                assertArrayEquals(appRecovery.keyChange.conversationKey, unwrapped);
-            }
         }
     }
 

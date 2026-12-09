@@ -530,8 +530,7 @@ public final class Chat implements AutoCloseable {
             if (resolver == null) {
                 throw new ChatXdkException(
                         ChatXdkException.Kind.INVALID_STATE,
-                        "cannot recover from " + plan.path("problem").asText()
-                                + " without publicKeys or a setResolvePublicKeys resolver");
+                        "cannot recover from recipient_key_changed without publicKeys or a setResolvePublicKeys resolver");
             }
             List<String> uids = new ArrayList<>();
             for (JsonNode uid : needPk) {

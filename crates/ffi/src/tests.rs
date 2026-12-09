@@ -1915,66 +1915,6 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     assert!(!rotated_ver.is_empty());
     assert_eq!(rkc["key_change"]["conversation_id"], "100:200");
 
-    // Recover from connected_app_keys_changed refreshes same public_key_version with a new connected app.
-    let (app_owner, app_pk) = party("9200");
-    let mut bob_with_app = public_key_record(&bob_pk);
-    bob_with_app["connected_apps"] = serde_json::json!([{
-        "client_app_id": "app-recover",
-        "owner_id": "9200",
-        "public_key": app_pk["identity_public_key"],
-        "public_key_version": app_pk["public_key_version"],
-        "signing_public_key": app_pk["public_key"],
-        "identity_public_key_signature": app_pk["identity_public_key_signature"],
-    }]);
-    let ckc_plan_req = c(&serde_json::json!({
-        "kind": "for_recovery",
-        "params": {
-            "conversation_id": "100-200",
-            "problem": "connected_app_keys_changed",
-        }
-    })
-    .to_string());
-    let ckc_plan = document(chat_xdk_conversation_key_fetch_plan(
-        alice,
-        ckc_plan_req.as_ptr(),
-    ));
-    assert_eq!(ckc_plan["problem"], "connected_app_keys_changed");
-    assert_eq!(
-        ckc_plan["fetch_public_keys"],
-        serde_json::json!(["100", "200"])
-    );
-    let recover_ckc = c(&serde_json::json!({
-        "conversation_id": "100-200",
-        "problem": "connected_app_keys_changed",
-        "public_keys": {
-            "100": [public_key_record(&alice_pk)],
-            "200": [bob_with_app],
-        },
-    })
-    .to_string());
-    let ckc = document(chat_xdk_recover_send(alice, recover_ckc.as_ptr()));
-    assert_eq!(ckc["action"], "rotate_key");
-    let app_keys = ckc["key_change"]["connected_app_conversation_keys"]
-        .as_array()
-        .unwrap();
-    assert_eq!(app_keys.len(), 1);
-    assert_eq!(app_keys[0]["user_id"], "9200");
-    let enc_key_for_app = c(app_keys[0]["encrypted_conversation_key"].as_str().unwrap());
-    let unwrapped = data(chat_xdk_decrypt_conversation_key(
-        app_owner,
-        enc_key_for_app.as_ptr(),
-    ))
-    .unwrap();
-    assert_eq!(
-        unwrapped,
-        ckc["key_change"]["conversation_key"].as_str().unwrap()
-    );
-    chat_xdk_free(app_owner);
-    let rotated_ver = ckc["conversation_key_version"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
     let msg_params = c(&serde_json::json!({
         "conversation_id": "100-200",
         "text": "hello after rotate",

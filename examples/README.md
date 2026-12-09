@@ -148,8 +148,8 @@ Register a conversation-keys hook backed by
 (`A-B` for numeric 1:1 conversations, `g…` unchanged for groups), so the hook
 interpolates `conversationId` straight into the endpoint path with no `:` → `-`
 conversion, while signing and the key cache stay on canonical `A:B`. When the
-server rejects a send or 1:1 key change with `ConversationKeyOutOfDate`,
-`RecipientKeyChanged`, or `ConnectedAppKeysChanged`, evict the participants
+server rejects a send with `ConversationKeyOutOfDate` or `RecipientKeyChanged`
+(including when a participant's connected apps changed), evict the participants
 from any caller-side TTL cache (`SharedPublicKeys.invalidate`) and call
 `recoverSend` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET) to
 refresh or rotate the key.
@@ -188,7 +188,7 @@ two rules, and every example has them as code with an offline test:
   that is under way, drops a lookup that failed so the next call tries
   again, fetches an answer again after its TTL (5 minutes unless you say
   otherwise), and exposes `invalidate(userIds)` to evict specific users before
-  calling `recoverSend` on `RecipientKeyChanged` or `ConnectedAppKeysChanged`.
+  calling `recoverSend` on `RecipientKeyChanged`.
 
 | Language | File | Shared hook | One chat per user |
 |----------|------|-------------|-------------------|

@@ -2482,12 +2482,12 @@ fn connected_app_starts_one_to_one_and_recovers_recipient_key_changed() {
 }
 
 #[test]
-fn recover_send_connected_app_keys_changed_refreshes_same_version_direct_and_connected_app() {
+fn recover_send_recipient_key_changed_refreshes_same_version_connected_apps_direct_and_connected_app() {
     // 1. Direct mode: Alice starts a 1:1 while her caller-side TTL cache holds
     //    Bob's pre-authorization record (same public_key_version, no connected_apps).
-    //    When the key change is rejected, evicting the TTL cache and calling
-    //    recover_send(ConnectedAppKeysChanged) re-fetches Bob's updated record,
-    //    wraps a copy for App B, and lets App B decrypt the key and follow-up message.
+    //    After evicting the TTL cache and calling recover_send(RecipientKeyChanged),
+    //    core re-fetches Bob's updated record, wraps a copy for App B, and lets
+    //    App B decrypt the key and follow-up message.
     let alice = with_identity("5101");
     let bob = with_identity("5102");
     let app_b = with_identity("9102");
@@ -2551,10 +2551,10 @@ fn recover_send_connected_app_keys_changed_refreshes_same_version_direct_and_con
     let recov = alice
         .core
         .recover_send_with_version(
-            &RecoverSendParams::new("5101:5102", SendProblem::ConnectedAppKeysChanged),
+            &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
             "7401",
         )
-        .expect("direct recover_send(ConnectedAppKeysChanged) succeeds");
+        .expect("direct recover_send(RecipientKeyChanged) refreshes connected_apps on same version");
     assert_eq!(recov.action, SendRecoveryAction::RotateKey);
     assert_eq!(recov.conversation_key_version, "7401");
     let kc = recov.key_change.expect("key_change present");
@@ -2634,10 +2634,10 @@ fn recover_send_connected_app_keys_changed_refreshes_same_version_direct_and_con
     let app_recov = app_a
         .core
         .recover_send_with_version(
-            &RecoverSendParams::new("5101:5102", SendProblem::ConnectedAppKeysChanged),
+            &RecoverSendParams::new("5101:5102", SendProblem::RecipientKeyChanged),
             "7501",
         )
-        .expect("connected-app recover_send(ConnectedAppKeysChanged) succeeds");
+        .expect("connected-app recover_send(RecipientKeyChanged) refreshes connected_apps on same version");
     assert_eq!(app_recov.action, SendRecoveryAction::RotateKey);
     let app_kc = app_recov.key_change.expect("key_change present");
     assert!(app_kc.action_signatures[0]

@@ -239,38 +239,6 @@ export async function conversationKeyTests(newChat) {
       assert.deepEqual(dec.errors, {});
       assert.equal(dec.events.length, 2);
       assert.equal(dec.events[1].event.content.text, "after rotate");
-
-      // connectedAppKeysChanged -> refresh same public_key_version with new connected app
-      const appOwner = await withIdentity(newChat, "9200");
-      try {
-        const appRecord = {
-          client_app_id: "app-recover",
-          owner_id: appOwner.userId,
-          public_key_version: appOwner.version,
-          public_key: appOwner.signingKey.identityPublicKey,
-          signing_public_key: appOwner.signingKey.publicKey,
-          identity_public_key_signature: appOwner.signingKey.identityPublicKeySignature,
-        };
-        const bobV2WithApp = {
-          ...pkMap(bobV2),
-          [bobV2.userId]: [{ ...pkMap(bobV2)[bobV2.userId][0], connected_apps: [appRecord] }],
-        };
-        alice.chat.setResolvePublicKeys(async () => ({ ...pkMap(alice), ...bobV2WithApp }));
-        const recov3 = await alice.chat.recoverSendAsync({
-          conversationId: "100-200",
-          problem: "connectedAppKeysChanged",
-        });
-        assert.equal(recov3.action, "rotateKey");
-        assert.ok(recov3.keyChange);
-        assert.equal(recov3.keyChange.connectedAppConversationKeys.length, 1);
-        assert.equal(recov3.keyChange.connectedAppConversationKeys[0].userId, appOwner.userId);
-        const unwrapped = appOwner.chat.decryptConversationKey(
-          recov3.keyChange.connectedAppConversationKeys[0].encryptedConversationKey,
-        );
-        assert.deepEqual(unwrapped, recov3.keyChange.conversationKey);
-      } finally {
-        free(appOwner);
-      }
     } finally {
       free(alice, bobV1, bobV2);
     }
