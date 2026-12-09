@@ -31,6 +31,7 @@ ALL_BINDINGS = (
     "dotnet",
     "jvm",
     "ruby",
+    "php",
 )
 
 
@@ -947,6 +948,107 @@ def _extract_ruby(reader: GitTreeReader) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# PHP extractor
+# ---------------------------------------------------------------------------
+
+
+def _extract_php(reader: GitTreeReader) -> dict[str, Any]:
+    composer_raw = reader.read_text("crates/php/composer.json")
+    ver_php = reader.read_text("crates/php/src/Version.php") or ""
+    ver_m = re.search(r"public\s+const\s+VERSION\s*=\s*'([^']+)'", ver_php)
+    version = ver_m.group(1) if ver_m else ""
+    floor = ""
+    if composer_raw:
+        try:
+            composer = json.loads(composer_raw)
+            floor = str((composer.get("require") or {}).get("php", ""))
+        except json.JSONDecodeError:
+            pass
+
+    methods: dict[str, dict[str, Any]] = {}
+    functions: dict[str, dict[str, Any]] = {}
+    types: dict[str, dict[str, Any]] = {}
+    enums: dict[str, list[str]] = {}
+    defaults: dict[str, str] = {}
+    deprecated: set[str] = set()
+
+    for rel, cls in (
+        ("crates/php/src/Chat.php", "Chat"),
+        ("crates/php/src/FileEncryptor.php", "FileEncryptor"),
+        ("crates/php/src/FileDecryptor.php", "FileDecryptor"),
+    ):
+        src = reader.read_text(rel) or ""
+        for mm in re.finditer(
+            r"public\s+(?:static\s+)?function\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*(?::\s*([^\s{;]+))?",
+            src,
+            re.S,
+        ):
+            mname, params_raw, ret = mm.groups()
+            if mname in ("__construct", "__destruct", "__debugInfo", "create"):
+                continue
+            params = [_normalize_ws(p) for p in _split_top_level(params_raw or "") if p.strip()]
+            methods[f"{cls}.{mname}"] = {
+                "params": params,
+                "return": _normalize_ws(ret or "void"),
+            }
+
+    utils_php = reader.read_text("crates/php/src/ChatXdkUtilities.php") or ""
+    for mm in re.finditer(
+        r"public\s+static\s+function\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^)]*)\)\s*(?::\s*([^\s{;]+))?",
+        utils_php,
+        re.S,
+    ):
+        mname, params_raw, ret = mm.groups()
+        params = [_normalize_ws(p) for p in _split_top_level(params_raw or "") if p.strip()]
+        functions[mname] = {
+            "params": params,
+            "return": _normalize_ws(ret or "mixed"),
+        }
+
+    err_classes: list[str] = []
+    for rel in reader.list_prefix("crates/php/src/", ".php"):
+        if "/Internal/" in rel or "/Composer/" in rel:
+            continue
+        base = Path(rel).stem
+        if base in ("Version", "Chat", "FileEncryptor", "FileDecryptor", "ChatXdkUtilities"):
+            continue
+        src = reader.read_text(rel) or ""
+        enum_m = re.search(r"(?m)^\s*enum\s+([A-Z][A-Za-z0-9_]*)\b", src)
+        if enum_m:
+            cases = re.findall(r"(?m)^\s*case\s+([A-Z][A-Za-z0-9_]*)\b", src)
+            enums[enum_m.group(1)] = sorted(set(cases))
+            continue
+        if base.endswith("Exception"):
+            err_classes.append(base)
+            continue
+        cls_m = re.search(r"(?m)^\s*(?:final\s+|abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)\b", src)
+        if cls_m:
+            fields: dict[str, dict[str, Any]] = {}
+            for fm in re.finditer(
+                r"public\s+(?:readonly\s+)?([^\s$]+)\s+\$([a-zA-Z_][a-zA-Z0-9_]*)\s*(=[^,;\n)]+)?",
+                src,
+            ):
+                ftype, fname, default_val = fm.groups()
+                required = default_val is None and not ftype.startswith("?") and "null" not in ftype
+                fields[fname] = {"type": _normalize_ws(ftype), "required": required}
+            types[cls_m.group(1)] = {"fields": fields}
+
+    if err_classes:
+        enums["Errors"] = sorted(set(err_classes))
+
+    return {
+        "version": version,
+        "floor": floor,
+        "methods": methods,
+        "functions": functions,
+        "types": types,
+        "enums": enums,
+        "defaults": defaults,
+        "deprecated": sorted(deprecated),
+    }
+
+
 def extract_snapshot(repo_root: Path, ref: str | None) -> dict[str, Any]:
     """Build a deterministic API surface snapshot across all shipped bindings."""
     reader = GitTreeReader(repo_root, ref)
@@ -962,6 +1064,7 @@ def extract_snapshot(repo_root: Path, ref: str | None) -> dict[str, Any]:
             "dotnet": _extract_dotnet(reader),
             "jvm": _extract_jvm(reader),
             "ruby": _extract_ruby(reader),
+            "php": _extract_php(reader),
         },
     }
 

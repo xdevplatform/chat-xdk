@@ -78,6 +78,13 @@ jobs:
           bundler-cache: true
           working-directory: chat-xdk/crates/ruby
 
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2
         with:

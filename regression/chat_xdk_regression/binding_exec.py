@@ -89,6 +89,23 @@ def _ensure_cdylib(repo_root: Path, env: dict[str, str]) -> Path | None:
     return repo_root / "target" / "release"
 
 
+def _find_php_with_ffi() -> list[str] | None:
+    """Return a PHP 8.1+ command prefix with ext-ffi enabled, or None if unavailable."""
+    php_exe = shutil.which("php")
+    if not php_exe:
+        return None
+    extra = os.environ.get("CHAT_XDK_PHP_INI_ARGS", "").split()
+    cmd = [php_exe, *extra, "-d", "ffi.enable=true"]
+    probe = subprocess.run(
+        [*cmd, "-r", "echo (PHP_VERSION_ID >= 80100 && class_exists(FFI::class)) ? 'ok' : 'no';"],
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode == 0 and probe.stdout.strip() == "ok":
+        return cmd
+    return None
+
+
 def run_binding_parity_execution(
     repo_root: Path,
     requested_bindings: list[str] | None = None,
@@ -98,10 +115,12 @@ def run_binding_parity_execution(
     env = os.environ.copy()
     env["CHAT_XDK_API_BASE_URL"] = "http://127.0.0.1:9/"
 
-    wanted = set(requested_bindings) if requested_bindings else {"rust", "python", "js", "go", "jvm", "dotnet", "ruby"}
+    wanted = set(requested_bindings) if requested_bindings else {"rust", "python", "js", "go", "jvm", "dotnet", "ruby", "php"}
     executed: list[str] = []
     skipped: dict[str, str] = {}
     bundles: dict[str, Path] = {}
+    php_cmd = _find_php_with_ffi() if "php" in wanted else None
+    php_lib_dir: Path | None = None
 
     with tempfile.TemporaryDirectory(prefix="chat-xdk-bindings-") as tmp:
         tmp_path = Path(tmp)
@@ -241,6 +260,59 @@ def run_binding_parity_execution(
                     executed.append("go")
                     bundles["go"] = go_bundle
 
+        # 5. PHP binding (ext-ffi)
+        if "php" in wanted:
+            if not (repo_root / "crates" / "php" / "src" / "Chat.php").is_file():
+                skipped["php"] = "crates/php not present in this checkout"
+            elif not php_cmd:
+                skipped["php"] = "PHP >=8.1 with ext-ffi not available (runs in CI)"
+            else:
+                php_lib_dir = _ensure_cdylib(repo_root, env)
+                if not php_lib_dir:
+                    skipped["php"] = "Could not build chat_xdk_ffi shared library"
+                else:
+                    php_env = env.copy()
+                    php_env["CHAT_XDK_LIB_PATH"] = str(php_lib_dir)
+                    php_bundle = tmp_path / "bundle_php.json"
+                    proc = subprocess.run(
+                        [*php_cmd, str(repo_root / "regression" / "bindings" / "php_parity.php"), "write", str(php_bundle)],
+                        cwd=repo_root,
+                        env=php_env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    if proc.returncode != 0:
+                        findings.append(
+                            Finding(
+                                severity=Verdict.FAIL,
+                                category="binding_exec",
+                                binding="php",
+                                code="PHP_PARITY_WRITE_FAILED",
+                                message=(proc.stderr or proc.stdout)[-1500:],
+                            )
+                        )
+                    else:
+                        suite = subprocess.run(
+                            [*php_cmd, str(repo_root / "crates" / "php" / "tests" / "run.php")],
+                            cwd=repo_root,
+                            env=php_env,
+                            capture_output=True,
+                            text=True,
+                        )
+                        if suite.returncode != 0:
+                            findings.append(
+                                Finding(
+                                    severity=Verdict.FAIL,
+                                    category="binding_exec",
+                                    binding="php",
+                                    code="PHP_SUITE_FAILED",
+                                    message=(suite.stderr or suite.stdout)[-1500:],
+                                )
+                            )
+                        else:
+                            executed.append("php")
+                            bundles["php"] = php_bundle
+
         # Cross-verify every produced bundle with every other executing runtime!
         cross_pairs = 0
         for producer, bundle_path in bundles.items():
@@ -280,6 +352,16 @@ def run_binding_parity_execution(
                     cwd = repo_root / "go" / "chatxdk"
                     run_env = env.copy()
                     run_env["CGO_ENABLED"] = "1"
+                elif verifier == "php" and php_cmd and php_lib_dir:
+                    cmd = [
+                        *php_cmd,
+                        str(repo_root / "regression" / "bindings" / "php_parity.php"),
+                        "verify",
+                        str(bundle_path),
+                    ]
+                    cwd = repo_root
+                    run_env = env.copy()
+                    run_env["CHAT_XDK_LIB_PATH"] = str(php_lib_dir)
                 else:
                     continue
 

@@ -2,7 +2,7 @@
 
 Deterministic regression verification for `chat-xdk` version bumps across every
 shipped binding (Rust core, C ABI, Python, JS browser + Node server, Go, .NET,
-JVM, Ruby) in both direct mode and connected-app mode.
+JVM, Ruby, PHP) in both direct mode and connected-app mode.
 
 ## How it works
 
@@ -13,7 +13,7 @@ The suite is split into two layers behind one CLI (`./regression/bin/regression`
 Runs with fixed keys, frozen vectors, and no network access:
 
 - **API surface diff (`api_surface_diff`)** — Extracts public API snapshots across
-  all 9 shipped surfaces directly from git refs (`--from` vs `--to`), checking
+  all 10 shipped surfaces directly from git refs (`--from` vs `--to`), checking
   methods, parameters, return types, structs/fields, enums, defaults,
   deprecations, runtime floors, unified version lockstep, and the browser JS
   no-private-key-export rule.

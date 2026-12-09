@@ -130,7 +130,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             name="binding_parity",
             verdict=verdict_from_findings(parity_findings),
             duration_ms=int((time.monotonic() - t0) * 1000),
-            summary=f"All 9 surfaces checked, {len(parity_findings)} finding(s)",
+            summary=f"All {len(new_snap['bindings'])} surfaces checked, {len(parity_findings)} finding(s)",
             findings=parity_findings,
         )
     )
