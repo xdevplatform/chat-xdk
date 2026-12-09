@@ -553,6 +553,7 @@ def write_binding_bundles(
     env = os.environ.copy()
     env["CHAT_XDK_API_BASE_URL"] = "http://127.0.0.1:9/"
     wanted = [b for b in ALL_PARITY_BINDINGS if not requested_bindings or b in requested_bindings]
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     produced: list[str] = []
 
@@ -599,6 +600,7 @@ def verify_binding_against_bundles(
     env = os.environ.copy()
     env["CHAT_XDK_API_BASE_URL"] = "http://127.0.0.1:9/"
 
+    bundles_dir = bundles_dir.resolve()
     bundle_files = sorted(bundles_dir.glob("bundle_*.json"))
     if not bundle_files:
         findings.append(
