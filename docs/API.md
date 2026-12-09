@@ -965,14 +965,15 @@ Sign muting or unmuting a conversation for the signer alone.
 one-to-one id in `A:B` or `A-B` form, or the other member's bare user id) and
 `muted`: `true` signs a mute, `false` an unmute.
 
-Mute state is personal: in a direct session, the call signs one entry over the
-user's self conversation (`{sender_id}:{sender_id}`) naming the muted
-conversation in canonical form (`min:max` for a 1:1). In connected-app mode,
-`prepare_conversation_mute` validates the non-self 1:1 target and authorizing
-user and returns an unsigned request (`action_signatures: []`,
-`request_body: {}`) to post directly to
-`POST /2/chat/conversations/{rest_conversation_id}/mute` or `.../unmute`. In
-direct sessions, it returns one `PreparedAction` signature over:
+Mute state is personal, so the event is not sent in the muted conversation:
+X sends it in the signer's own self conversation, `{sender_id}:{sender_id}`,
+with the muted conversation as the one id of its `MuteConversation` (or
+`UnmuteConversation`) change. The id is signed in canonical form, a
+one-to-one as `min:max`. Send the `PreparedAction`'s `action_signatures` with
+a mute or unmute request that names the conversation in that same form: the
+backend builds the event from the request's ids and accepts the signature
+only if its encoded event matches. Returns one `PreparedAction` signature,
+over:
 
 ```text
 ConversationMetadataChangeEvent.MuteConversation,{message_id},{sender_id},{sender_id}:{sender_id},{conversation_id}
@@ -2712,13 +2713,11 @@ conversations, self-DMs, and unencrypted messages never do. In connected-app
 mode, this SDK supports starting or rotating non-self 1:1 conversation keys
 (`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
 signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
-edits), signing 1:1 actions (read receipts, message deletes, conversation
-archive/unarchive, conversation delete, message TTL, and screen capture), and
-preparing unsigned 1:1 mute/unmute requests (`prepareConversationMute`, which
-validates the non-self 1:1 target and connected user and returns an empty
-`requestBody: {}` with no `actionSignatures`), while rejecting groups,
-self-DMs, bare user IDs, and group-only prepares (`prepareGroup*`) so a
-connected-app session never falls back to signing as the app owner.
+edits), and signing 1:1 actions (read receipts, message deletes, conversation
+archive/unarchive, conversation delete, message TTL, screen capture, and
+mute/unmute), while rejecting groups, self-DMs, bare user IDs, and group-only
+prepares (`prepareGroup*`) so a connected-app session never falls back to
+signing as the app owner.
 
 #### 1. Set up the connected app's session once
 

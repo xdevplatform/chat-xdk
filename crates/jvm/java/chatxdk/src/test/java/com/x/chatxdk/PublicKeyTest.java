@@ -655,6 +655,8 @@ class PublicKeyTest {
                             new MessageTtlChangeParams(rotated.conversationId, 86_400_000L)),
                     appOwner.chat.prepareMessageTtlRemove(
                             new MessageTtlRemoveParams(rotated.conversationId)),
+                    appOwner.chat.prepareConversationMute(
+                            new ConversationMuteParams(rotated.conversationId, true)),
                     appOwner.chat.prepareScreenCapture(
                             new ScreenCaptureParams(rotated.conversationId, ScreenCaptureChange.BlockingEnabled)),
                     appOwner.chat.prepareConversationArchive(
@@ -663,13 +665,6 @@ class PublicKeyTest {
                             new ConversationDeleteParams(rotated.conversationId)))) {
                 assertEquals("5001-5002", action.restConversationId);
                 assertNotNull(action.actionSignatures.get(0).messageEventSignature.thirdPartyAppSignature);
-            }
-            for (boolean muted : new boolean[] { true, false }) {
-                PreparedAction muteAction = appOwner.chat.prepareConversationMute(
-                        new ConversationMuteParams(rotated.conversationId, muted));
-                assertEquals("5001-5002", muteAction.restConversationId);
-                assertTrue(muteAction.actionSignatures.isEmpty());
-                assertEquals(0, muteAction.requestBody.size());
             }
             PreparedAction directConvDel = admin.chat.prepareConversationDelete(
                     new ConversationDeleteParams(rotated.conversationId));

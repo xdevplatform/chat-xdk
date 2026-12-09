@@ -604,8 +604,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     Object.keys(appKc.requestBody.action_signatures[0].message_event_signature),
     ["third_party_app_signature"],
   );
-  // Connected-app 1:1 action prepares (and their *Async variants): signed
-  // actions carry thirdPartyAppSignature; mute/unmute return an unsigned request.
+  // All 7 1:1 action prepares (and their *Async variants) work in connected-app mode.
   for (const action of [
     await appOwner.chat.prepareMessageDeleteAsync({
       conversationId: rotated.conversationId,
@@ -618,6 +617,10 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     }),
     await appOwner.chat.prepareMessageTtlRemoveAsync({
       conversationId: rotated.conversationId,
+    }),
+    await appOwner.chat.prepareConversationMuteAsync({
+      conversationId: rotated.conversationId,
+      muted: true,
     }),
     await appOwner.chat.prepareScreenCaptureAsync({
       conversationId: rotated.conversationId,
@@ -633,15 +636,6 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   ]) {
     assert.equal(action.restConversationId, "5001-5002");
     assert.ok(action.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
-  }
-  for (const muted of [true, false]) {
-    const muteAction = await appOwner.chat.prepareConversationMuteAsync({
-      conversationId: rotated.conversationId,
-      muted,
-    });
-    assert.equal(muteAction.restConversationId, "5001-5002");
-    assert.deepEqual(muteAction.actionSignatures, []);
-    assert.deepEqual(muteAction.requestBody, {});
   }
   const directConvDel = admin.chat.prepareConversationDelete({
     conversationId: rotated.conversationId,

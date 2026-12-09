@@ -1148,17 +1148,15 @@ key map is empty. Its guardrails:
   (`ConversationMetadataChangeEvent`: `ArchiveConversation`,
   `UnarchiveConversation`, `MessageDurationChange`, `MessageDurationRemove`,
   `EnableScreenCaptureBlocking`, `DisableScreenCaptureBlocking`,
-  `EnableScreenCaptureDetection`, and `DisableScreenCaptureDetection`).
-  `prepare_conversation_mute` (`MuteConversation` / `UnmuteConversation`) in
-  connected-app mode validates the non-self 1:1 target and authorizing user
-  and returns an unsigned `PreparedAction` (`action_signatures: []`,
-  `request_body: {}`) because mute/unmute events are emitted on the user's
-  self-conversation (`{sender_id}:{sender_id}`), where `ThirdPartyAppSignature`
-  is rejected. Group/self-DM key changes and group-only prepares
-  (`prepare_group_*`) are rejected so the session never falls back to signing
-  directly as the app owner. On each 1:1 key change, send, or action, the SDK
-  loads both participants' public keys and infers the event's `sender_id` from
-  the participant whose verified
+  `EnableScreenCaptureDetection`, `DisableScreenCaptureDetection`,
+  `MuteConversation`, and `UnmuteConversation` — where mute/unmute targets the
+  non-self 1:1 conversation in `muted_conversation_ids` /
+  `unmuted_conversation_ids` while signing on the acted-for user's self
+  conversation `{sender_id}:{sender_id}`), while rejecting group/self-DM key
+  changes and group-only prepares (`prepare_group_*`) so the session never
+  falls back to signing directly as the app owner. On each 1:1 key change,
+  send, or signed action, the SDK loads both participants' public keys and
+  infers the event's `sender_id` from the participant whose verified
   `connected_apps` authorizes `client_app_id` for the session's `owner_id`
   (requiring an explicit `sender_id` only if both participants authorize it,
   and rejecting groups, self-DMs, non-participants, and the app owner). On

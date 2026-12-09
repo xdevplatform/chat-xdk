@@ -760,6 +760,8 @@ namespace ChatXdk.Tests
                     new MessageTtlChangeParams(rotated.ConversationId, 86_400_000)),
                 await appOwner.Chat.PrepareMessageTtlRemoveAsync(
                     new MessageTtlRemoveParams(rotated.ConversationId)),
+                await appOwner.Chat.PrepareConversationMuteAsync(
+                    new ConversationMuteParams(rotated.ConversationId, true)),
                 await appOwner.Chat.PrepareScreenCaptureAsync(
                     new ScreenCaptureParams(rotated.ConversationId, ScreenCaptureChange.BlockingEnabled)),
                 await appOwner.Chat.PrepareConversationArchiveAsync(
@@ -770,14 +772,6 @@ namespace ChatXdk.Tests
             {
                 Assert.Equal("5001-5002", action.RestConversationId);
                 Assert.NotNull(action.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
-            }
-            foreach (var muted in new[] { true, false })
-            {
-                var muteAction = await appOwner.Chat.PrepareConversationMuteAsync(
-                    new ConversationMuteParams(rotated.ConversationId, muted));
-                Assert.Equal("5001-5002", muteAction.RestConversationId);
-                Assert.Empty(muteAction.ActionSignatures);
-                Assert.Empty(muteAction.RequestBody.EnumerateObject());
             }
             var directConvDel = admin.Chat.PrepareConversationDelete(
                 new ConversationDeleteParams(rotated.ConversationId));

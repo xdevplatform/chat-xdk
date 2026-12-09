@@ -1673,8 +1673,10 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         mute_params.as_ptr(),
     ));
     assert_eq!(mute_action["rest_conversation_id"], "5001-5002");
-    assert_eq!(mute_action["action_signatures"], serde_json::json!([]));
-    assert_eq!(mute_action["request_body"], serde_json::json!({}));
+    assert!(
+        mute_action["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
+            .is_object()
+    );
 
     let sc_params = c(&serde_json::json!({
         "conversation_id": rotated["conversation_id"],
