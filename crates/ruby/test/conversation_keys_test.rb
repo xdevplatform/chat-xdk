@@ -214,7 +214,42 @@ class ConversationKeysTest < Minitest::Test
     )
     assert_equal 2, dec.events.length
     assert_equal "after rotation", dec.events[1].event.dig("content", "text")
+
+    app_owner = make_party("9200", "1")
+    app_entry = ChatXdk::ConnectedApp.new(
+      client_app_id: "app-recover",
+      owner_id: app_owner[:user_id],
+      public_key_version: app_owner[:record].public_key_version,
+      public_key: app_owner[:record].public_key,
+      signing_public_key: app_owner[:record].signing_public_key,
+      identity_public_key_signature: app_owner[:record].identity_public_key_signature
+    )
+    bob_with_app = ChatXdk::PublicKeyRecord.new(
+      public_key_version: bob_v2[:record].public_key_version,
+      public_key: bob_v2[:record].public_key,
+      signing_public_key: bob_v2[:record].signing_public_key,
+      identity_public_key_signature: bob_v2[:record].identity_public_key_signature,
+      connected_apps: [app_entry]
+    )
+    alice[:chat].set_resolve_public_keys do |_ids|
+      { alice[:user_id] => [alice[:record]], bob_v2[:user_id] => [bob_with_app] }
+    end
+    app_recovery = alice[:chat].recover_send(
+      ChatXdk::RecoverSendParams.new(
+        conversation_id: "100:200",
+        problem: ChatXdk::SendProblem::CONNECTED_APP_KEYS_CHANGED
+      )
+    )
+    assert_equal ChatXdk::SendRecoveryAction::ROTATE_KEY, app_recovery.action
+    refute_nil app_recovery.key_change
+    assert_equal 1, app_recovery.key_change.connected_app_conversation_keys.length
+    assert_equal app_owner[:user_id], app_recovery.key_change.connected_app_conversation_keys.first.user_id
+    unwrapped = app_owner[:chat].decrypt_conversation_key(
+      app_recovery.key_change.connected_app_conversation_keys.first.encrypted_conversation_key
+    )
+    assert_equal app_recovery.key_change.conversation_key, unwrapped
   ensure
+    app_owner[:chat]&.close if app_owner
     alice[:chat]&.close if alice
     bob_v1[:chat]&.close if bob_v1
     bob_v2[:chat]&.close if bob_v2

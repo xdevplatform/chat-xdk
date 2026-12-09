@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace XDevPlatform\ChatXdk\Tests;
 
+use XDevPlatform\ChatXdk\ConnectedApp;
 use XDevPlatform\ChatXdk\ConversationKeyRecord;
 use XDevPlatform\ChatXdk\DecryptEventsParams;
 use XDevPlatform\ChatXdk\EncryptMessageParams;
+use XDevPlatform\ChatXdk\PublicKeyRecord;
 use XDevPlatform\ChatXdk\RecoverSendParams;
 use XDevPlatform\ChatXdk\SendProblem;
 use XDevPlatform\ChatXdk\SendRecoveryAction;
@@ -70,6 +72,45 @@ final class ConversationKeysTest extends TestCase
             $this->assertSame(SendRecoveryAction::RotateKey, $rot->action);
             $this->assertNotNull($rot->keyChange);
             $this->assertSame($rot->conversationKeyVersion, $rot->keyChange->conversationKeyVersion);
+
+            // Recover from connected_app_keys_changed refreshes same public_key_version with a newly added connected app.
+            $appOwner = new Party('9200', setIdentity: true);
+            try {
+                $appRec = $appOwner->publicKeyRecord();
+                $bobRec = $bob->publicKeyRecord();
+                $directory['9002'] = [
+                    new PublicKeyRecord(
+                        publicKeyVersion: $bobRec->publicKeyVersion,
+                        publicKey: $bobRec->publicKey,
+                        signingPublicKey: $bobRec->signingPublicKey,
+                        identityPublicKeySignature: $bobRec->identityPublicKeySignature,
+                        connectedApps: [
+                            new ConnectedApp(
+                                clientAppId: 'app-recover',
+                                ownerId: $appOwner->userId,
+                                publicKeyVersion: $appRec->publicKeyVersion,
+                                publicKey: $appRec->publicKey,
+                                signingPublicKey: $appRec->signingPublicKey,
+                                identityPublicKeySignature: $appRec->identityPublicKeySignature,
+                            ),
+                        ],
+                    ),
+                ];
+                $appRot = $alice->chat->recoverSend(new RecoverSendParams(
+                    conversationId: '9001:9002',
+                    problem: SendProblem::ConnectedAppKeysChanged,
+                ));
+                $this->assertSame(SendRecoveryAction::RotateKey, $appRot->action);
+                $this->assertNotNull($appRot->keyChange);
+                $this->assertCount(1, $appRot->keyChange->connectedAppConversationKeys);
+                $this->assertSame($appOwner->userId, $appRot->keyChange->connectedAppConversationKeys[0]->userId);
+                $unwrapped = $appOwner->chat->decryptConversationKey(
+                    $appRot->keyChange->connectedAppConversationKeys[0]->encryptedConversationKey
+                );
+                $this->assertSame($appRot->keyChange->conversationKey, $unwrapped);
+            } finally {
+                $appOwner->close();
+            }
         } finally {
             $alice->close();
             $bob->close();

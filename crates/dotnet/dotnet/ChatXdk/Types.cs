@@ -837,6 +837,7 @@ namespace ChatXdk
     {
         ConversationKeyOutOfDate,
         RecipientKeyChanged,
+        ConnectedAppKeysChanged,
     }
 
     /// <summary>Action returned by <see cref="Chat.RecoverSend"/> / <see cref="Chat.RecoverSendAsync"/>.</summary>

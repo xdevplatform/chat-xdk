@@ -451,8 +451,9 @@ type sendRecoveryWire struct {
 	KeyChange              *preparedConversationChangeWire `json:"key_change,omitempty"`
 }
 
-// RecoverSend recovers from a send problem (SendProblemConversationKeyOutOfDate
-// or SendProblemRecipientKeyChanged).
+// RecoverSend recovers from a send or key-change problem
+// (SendProblemConversationKeyOutOfDate, SendProblemRecipientKeyChanged, or
+// SendProblemConnectedAppKeysChanged).
 func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	defer runtime.KeepAlive(c)
 	planReq, err := json.Marshal(struct {
@@ -499,7 +500,7 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 		if hook == nil {
 			return nil, &Error{
 				Kind:    ErrorKindInvalidState,
-				Message: "cannot recover from recipient_key_changed without PublicKeys or a SetResolvePublicKeys hook",
+				Message: "cannot recover from " + string(plan.Problem) + " without PublicKeys or a SetResolvePublicKeys hook",
 			}
 		}
 		pks, err := hook(plan.FetchPublicKeys)

@@ -240,6 +240,43 @@ namespace ChatXdk.Tests
             var dec = bobV2.Chat.DecryptEvents(new DecryptEventsParams(new[] { changeEv, afterRotation.EventB64 }));
             Assert.Equal(2, dec.Events.Count);
             Assert.Equal("after rotation", dec.Events[1].Event.GetProperty("content").GetProperty("text").GetString());
+
+            // Recover from connected_app_keys_changed wraps key for newly authorized connected app on same version.
+            using var appOwner = new TestParty("9200", "1");
+            var bobV2WithApp = new PublicKeyRecord
+            {
+                PublicKeyVersion = bobV2.Record.PublicKeyVersion,
+                PublicKey = bobV2.Record.PublicKey,
+                SigningPublicKey = bobV2.Record.SigningPublicKey,
+                IdentityPublicKeySignature = bobV2.Record.IdentityPublicKeySignature,
+                ConnectedApps = new[]
+                {
+                    new ConnectedApp
+                    {
+                        ClientAppId = "app-recover",
+                        OwnerId = appOwner.UserId,
+                        PublicKeyVersion = appOwner.Record.PublicKeyVersion,
+                        PublicKey = appOwner.Record.PublicKey,
+                        SigningPublicKey = appOwner.Record.SigningPublicKey,
+                        IdentityPublicKeySignature = appOwner.Record.IdentityPublicKeySignature,
+                    },
+                },
+            };
+            alice.Chat.ResolvePublicKeys = _ => Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>>(
+                new Dictionary<string, IReadOnlyList<PublicKeyRecord>>
+                {
+                    [alice.UserId] = new[] { alice.Record },
+                    [bobV2.UserId] = new[] { bobV2WithApp },
+                });
+            var appRecovery = await alice.Chat.RecoverSendAsync(
+                new RecoverSendParams("100:200", SendProblem.ConnectedAppKeysChanged));
+            Assert.Equal(SendRecoveryAction.RotateKey, appRecovery.Action);
+            Assert.NotNull(appRecovery.KeyChange);
+            Assert.Single(appRecovery.KeyChange!.ConnectedAppConversationKeys);
+            Assert.Equal(appOwner.UserId, appRecovery.KeyChange.ConnectedAppConversationKeys[0].UserId);
+            var unwrapped = appOwner.Chat.DecryptConversationKey(
+                appRecovery.KeyChange.ConnectedAppConversationKeys[0].EncryptedConversationKey);
+            Assert.Equal(appRecovery.KeyChange.ConversationKey, unwrapped);
         }
 
         [Fact]

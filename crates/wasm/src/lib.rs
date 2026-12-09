@@ -614,6 +614,7 @@ impl Chat {
         let problem_tag = match plan.problem {
             chat_xdk_core::SendProblem::ConversationKeyOutOfDate => "conversationKeyOutOfDate",
             chat_xdk_core::SendProblem::RecipientKeyChanged => "recipientKeyChanged",
+            chat_xdk_core::SendProblem::ConnectedAppKeysChanged => "connectedAppKeysChanged",
             _ => "unknown",
         };
         js_sys::Reflect::set(&out, &"problem".into(), &JsValue::from_str(problem_tag))
@@ -639,8 +640,8 @@ impl Chat {
         Ok(out.into())
     }
 
-    /// Recover from a send problem (`conversationKeyOutOfDate` or
-    /// `recipientKeyChanged`).
+    /// Recover from a send problem (`conversationKeyOutOfDate`,
+    /// `recipientKeyChanged`, or `connectedAppKeysChanged`).
     #[wasm_bindgen(js_name = recoverSend)]
     pub fn recover_send(&self, params: JsValue) -> Result<JsValue, JsValue> {
         let p: JsRecoverSendParams = from_js_params("recoverSend", params)?;
@@ -2650,6 +2651,7 @@ struct JsDecryptEventsParams {
 enum JsSendProblemInput {
     ConversationKeyOutOfDate,
     RecipientKeyChanged,
+    ConnectedAppKeysChanged,
 }
 
 impl From<JsSendProblemInput> for chat_xdk_core::SendProblem {
@@ -2657,6 +2659,7 @@ impl From<JsSendProblemInput> for chat_xdk_core::SendProblem {
         match problem {
             JsSendProblemInput::ConversationKeyOutOfDate => Self::ConversationKeyOutOfDate,
             JsSendProblemInput::RecipientKeyChanged => Self::RecipientKeyChanged,
+            JsSendProblemInput::ConnectedAppKeysChanged => Self::ConnectedAppKeysChanged,
         }
     }
 }

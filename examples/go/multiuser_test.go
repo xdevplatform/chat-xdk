@@ -184,4 +184,14 @@ func TestSharedPublicKeysSharesALookupRetriesAFailureAndFetchesAgainAfterTheTTL(
 	if len(shared.lookups) != 1 {
 		t.Errorf("expected the cache to hold user 5 alone, got %d users", len(shared.lookups))
 	}
+
+	// Invalidating before TTL forces a fresh fetch for the evicted user only.
+	resolve("7")
+	before := len(directory.askedFor())
+	shared.Invalidate([]string{"5"})
+	resolve("5")
+	resolve("7")
+	if got := len(directory.askedFor()); got != before+1 {
+		t.Errorf("expected exactly 1 fresh fetch after Invalidate([5]), got %d total (before=%d)", got, before)
+	}
 }

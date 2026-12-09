@@ -490,6 +490,7 @@ type SendProblem string
 const (
 	SendProblemConversationKeyOutOfDate SendProblem = "conversation_key_out_of_date"
 	SendProblemRecipientKeyChanged      SendProblem = "recipient_key_changed"
+	SendProblemConnectedAppKeysChanged  SendProblem = "connected_app_keys_changed"
 )
 
 // SendRecoveryAction describes what the caller should do after RecoverSend.

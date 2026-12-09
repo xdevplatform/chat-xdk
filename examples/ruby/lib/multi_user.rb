@@ -56,6 +56,14 @@ module ChatBot
       end
     end
 
+    # Evict cached entries for user_ids so the next resolve fetches fresh keys.
+    def invalidate(user_ids)
+      @mutex.synchronize do
+        Array(user_ids).each { |user_id| @lookups.delete(user_id.to_s) }
+      end
+      nil
+    end
+
     private
 
     def look_up(user_id)

@@ -19,8 +19,10 @@ namespace ChatXdk
         }
 
         /// <summary>
-        /// Recover from a send problem (<see cref="SendProblem.ConversationKeyOutOfDate"/> or
-        /// <see cref="SendProblem.RecipientKeyChanged"/>), invoking
+        /// Recover from a send or key-change problem
+        /// (<see cref="SendProblem.ConversationKeyOutOfDate"/>,
+        /// <see cref="SendProblem.RecipientKeyChanged"/>, or
+        /// <see cref="SendProblem.ConnectedAppKeysChanged"/>), invoking
         /// <see cref="ResolveConversationKeys"/> and/or <see cref="ResolvePublicKeys"/> when needed.
         /// </summary>
         public async Task<SendRecovery> RecoverSendAsync(RecoverSendParams parameters)
@@ -53,7 +55,7 @@ namespace ChatXdk
                 {
                     throw new ChatXdkException(
                         ChatXdkErrorKind.InvalidState,
-                        "cannot recover from recipient_key_changed without PublicKeys or a ResolvePublicKeys hook");
+                        $"cannot recover from {problem} without PublicKeys or a ResolvePublicKeys hook");
                 }
                 var pending = pkResolve(needPk);
                 resolvedPublicKeys = (pending == null ? null : await pending.ConfigureAwait(false))

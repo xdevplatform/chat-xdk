@@ -48,6 +48,19 @@ final class SharedPublicKeys
     }
 
     /**
+     * Evict cached entries for $userIds so the next resolve() fetches fresh
+     * records from the X API.
+     *
+     * @param list<string> $userIds
+     */
+    public function invalidate(array $userIds): void
+    {
+        foreach ($userIds as $userId) {
+            unset($this->cache[(string) $userId]);
+        }
+    }
+
+    /**
      * @return list<array<string, mixed>>|null
      */
     private function lookUp(string $userId): ?array

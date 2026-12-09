@@ -306,6 +306,41 @@ func TestRecoverSendRecipientKeyChanged(t *testing.T) {
 		t.Fatalf("unexpected bobV2 decrypt result: %#v", res)
 	}
 
+	// Recover from connected_app_keys_changed refreshes the same public_key_version with a newly added connected app.
+	appOwner := newIdentityParty(t, "9200", "1")
+	bobWithApp := publicKeyMapFor(alice, bobV2)
+	bobWithApp[bobV2.userID][0].ConnectedApps = []ConnectedApp{{
+		ClientAppID:                "app-recover",
+		OwnerID:                    appOwner.userID,
+		PublicKeyVersion:           appOwner.signingKey.PublicKeyVersion,
+		PublicKey:                  appOwner.signingKey.IdentityPublicKey,
+		SigningPublicKey:           appOwner.signingKey.PublicKey,
+		IdentityPublicKeySignature: appOwner.signingKey.IdentityPublicKeySignature,
+	}}
+	alice.chat.SetResolvePublicKeys(func(userIDs []string) (map[string][]PublicKeyRecord, error) {
+		return bobWithApp, nil
+	})
+	appRec, err := alice.chat.RecoverSend(RecoverSendParams{
+		ConversationID: "100:200",
+		Problem:        SendProblemConnectedAppKeysChanged,
+	})
+	if err != nil {
+		t.Fatalf("RecoverSend(connected_app_keys_changed) failed: %v", err)
+	}
+	if appRec.Action != SendRecoveryActionRotateKey || appRec.KeyChange == nil {
+		t.Fatalf("expected rotate_key with KeyChange, got %#v", appRec)
+	}
+	if len(appRec.KeyChange.ConnectedAppConversationKeys) != 1 || appRec.KeyChange.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected connected app copy for %s, got %#v", appOwner.userID, appRec.KeyChange.ConnectedAppConversationKeys)
+	}
+	unwrapped, err := appOwner.chat.DecryptConversationKey(appRec.KeyChange.ConnectedAppConversationKeys[0].EncryptedConversationKey)
+	if err != nil {
+		t.Fatalf("appOwner DecryptConversationKey failed: %v", err)
+	}
+	if string(unwrapped) != string(appRec.KeyChange.ConversationKey) {
+		t.Fatalf("connected app unwrapped key did not match rotated key")
+	}
+
 	// Hook error propagates on cold cache.
 	charlie := newIdentityParty(t, "300", "1")
 	boom := errors.New("network boom")

@@ -1748,9 +1748,22 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     rotated conversation key change, and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
     `key_change` to publish before retrying. In connected-app mode, supports
-    non-self 1:1 conversations and groups (when `participant_ids` is supplied)
-    and rejects self-DMs, groups without `participant_ids`, and bare recipient
+    non-self 1:1 conversations and groups (when `member_ids` is supplied)
+    and rejects self-DMs, groups without `member_ids`, and bare recipient
     IDs up front without fetching keys or mutating cache state.
+  - `SendProblem::ConnectedAppKeysChanged` (`"connected_app_keys_changed"`, JS
+    `"connectedAppKeysChanged"`): use when a 1:1 conversation key change
+    (`POST /2/chat/conversations/{id}/keys`) or send is rejected because a
+    participant's `connected_apps` changed and the key change omitted a valid
+    connected-app key copy. Clears public-key lookup cooldowns, refreshes all
+    participants' public keys (overwriting stored `connected_apps` even when
+    `public_key_version` did not change), prepares and caches a rotated key
+    change with updated `connected_app_conversation_keys`, and returns
+    `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`).
+    **If your `resolve_public_keys` hook sits in front of a TTL cache (such as
+    `SharedPublicKeys`), evict the conversation's participants from that cache
+    (e.g. `shared.invalidate(participantIds)`) before calling `recover_send`**,
+    and cap recovery to one retry per attempt so a persistent error cannot loop.
 
 ```typescript
 const chat = await createChat({
@@ -1770,13 +1783,17 @@ const chat = await createChat({
 // Cold cache: fetches the conversation's latest key automatically.
 const payload = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
 
-// On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+// On a send or key-change rejection (`conversationKeyOutOfDate`,
+// `recipientKeyChanged`, or `connectedAppKeysChanged`):
+// If resolvePublicKeys uses a TTL cache, evict participants first:
+//   resolvePublicKeys.invalidate(["100", "200"]);
 const recovery = await chat.recoverSendAsync({
   conversationId: "100:200",
-  problem: "conversationKeyOutOfDate",
+  problem: "connectedAppKeysChanged",
 });
 if (recovery.action === "rotateKey") {
-  // POST recovery.keyChange to /2/chat/conversations/{id}/keys first.
+  // POST recovery.keyChange.requestBody to
+  // /2/chat/conversations/${recovery.keyChange.restConversationId}/keys first.
 }
 const retried = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
 ```
@@ -2814,12 +2831,15 @@ if (prep.skippedConnectedApps?.length) {
 await xApiAsUser.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
 ```
 
-When a send fails with `recipient-key-changed` on a 1:1 in connected-app mode,
-call `recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to
-re-fetch both participants' public keys and prepare a rotated key change signed
-by the connected app, then post `recovery.keyChange.requestBody` to
+When a 1:1 conversation key change (`POST /2/chat/conversations/{id}/keys`) or
+send fails because a participant rotated keys or a participant's
+`connected_apps` changed (missing a valid connected-app key copy), evict both
+participants from any caller-side public-key TTL cache (for example
+`shared.invalidate([peerId, userId])`), call
+`recoverSendAsync({ conversationId, problem: "connectedAppKeysChanged" })` (or
+`"recipientKeyChanged"`), and post `recovery.keyChange.requestBody` to
 `/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` before
-re-encrypting and retrying.
+re-encrypting and retrying (cap to one retry per attempt).
 
 **`requestBody` vs individual fields:**
 - **Prefer `requestBody` + `restConversationId`** when calling the X API

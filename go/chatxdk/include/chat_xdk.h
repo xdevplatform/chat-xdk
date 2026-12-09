@@ -385,8 +385,9 @@ struct FfiResult chat_xdk_conversation_key_fetch_plan(const struct ChatHandle *h
                                                       const char *request_json);
 
 /**
- * Recover from a send problem (`conversation_key_out_of_date` or
- * `recipient_key_changed`). Returns `SendRecovery` JSON in `data`.
+ * Recover from a send or key-change problem (`conversation_key_out_of_date`,
+ * `recipient_key_changed`, or `connected_app_keys_changed`). Returns
+ * `SendRecovery` JSON in `data`.
  */
 struct FfiResult chat_xdk_recover_send(const struct ChatHandle *handle, const char *params_json);
 
