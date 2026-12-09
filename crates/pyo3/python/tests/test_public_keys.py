@@ -396,7 +396,10 @@ class TestPreparePublicKeys(_PublicKeysTest):
         member = _Party("5002")
         hook = _Directory()
         admin.chat.set_resolve_public_keys(hook)
-        passed = [admin.public_key, member.public_key]
+        passed = [
+            {**admin.public_key, "connected_apps": []},
+            {**member.public_key, "connected_apps": []},
+        ]
 
         for name, (prepare, _) in _PREPARES.items():
             with self.subTest(name):
@@ -751,18 +754,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
         )
         direct_slim_kc = direct_alice.chat.prepare_conversation_key_change(
             chat_xdk.ConversationKeyChangeParams(
-                [
-                    {
-                        "user_id": direct_alice.user_id,
-                        "identity_public_key": direct_alice.signing_key["identity_public_key"],
-                        "public_key_version": KEY_VERSION,
-                    },
-                    {
-                        "user_id": direct_bob.user_id,
-                        "identity_public_key": direct_bob.signing_key["identity_public_key"],
-                        "public_key_version": KEY_VERSION,
-                    },
-                ]
+                [direct_alice.public_key, direct_bob.public_key]
             )
         )
         self.assertEqual(direct_calls, [[direct_alice.user_id, direct_bob.user_id]])

@@ -382,8 +382,8 @@ async function asyncPrepareCallsFetchThroughTheHook(newChat) {
     admin.chat.setResolvePublicKeys(hook.resolvePublicKeys);
     const prepareAsync = (callParams) => admin.chat[`${method}Async`](callParams);
 
-    // Public keys that are passed are used as they are.
-    const publicKeys = users.map((userId) => everyone[userId].publicKey);
+    // Public keys passed with explicit connectedApps are used as they are.
+    const publicKeys = users.map((userId) => ({ ...everyone[userId].publicKey, connectedApps: [] }));
     assert.deepEqual(recipients(await prepareAsync({ ...params, publicKeys })), users);
     assert.deepEqual(hook.calls, []);
 
@@ -823,10 +823,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       return out;
     });
     const directSlimKc = await directAlice.chat.prepareConversationKeyChangeAsync({
-      publicKeys: [
-        { userId: directAlice.userId, identityPublicKey: directAlice.signingKey.identityPublicKey, publicKeyVersion: KEY_VERSION },
-        { userId: directBob.userId, identityPublicKey: directBob.signingKey.identityPublicKey, publicKeyVersion: KEY_VERSION },
-      ],
+      publicKeys: [directAlice.publicKey, directBob.publicKey],
     });
     assert.deepEqual(directSlimCalls, [[directAlice.userId, directBob.userId]]);
     assert.equal(directSlimKc.connectedAppConversationKeys.length, 1);
