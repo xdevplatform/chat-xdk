@@ -55,9 +55,11 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
     When `app_allowlisted` is False (the test app is not allowlisted for
     connected-app 1:1 writes), connected-app 1:1 backend-verified writes are
     expected to return 400 (or 403 on read receipt) — while a 503 or unexpected
-    status reports as FAIL. Direct-mode operations and connected-app group
-    operations are expected to succeed and pass recipient-side cryptographic
-    verification.
+    status reports as FAIL. Direct-mode operations and non-key-change
+    connected-app group operations are expected to succeed (with recipient-side
+    cryptographic verification on direct sends and key changes), while
+    connected-app group sends and group key-change routes are expected to be
+    rejected with HTTP 400.
     """
     app_1on1_verified_status = (200, 201) if app_allowlisted else (400,)
     app_1on1_read_status = (200, 201) if app_allowlisted else (400, 403)
@@ -118,9 +120,12 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.1on1.mark_read", "connected_app", "1on1", app_1on1_read_status, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.ckce_rotate", "connected_app", "1on1", app_1on1_verified_status, require_recipient_verify=app_allowlisted, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.self_dm_archive_rejected", "connected_app", "1on1", (400,), deliberate_rejection=True),
-        # Connected-app mode — groups (recipient verification required on every key change)
-        LiveCaseSpec("connected_app.group.create", "connected_app", "group", (200, 201), require_recipient_verify=True),
-        LiveCaseSpec("connected_app.group.send_message", "connected_app", "group", (200, 201)),
+        # Connected-app mode — groups:
+        # Group sends and group key-change routes deliberately reject
+        # third_party_app_signature with HTTP 400 (unsigned group CKCEs would
+        # lock out recipients); non-key-change group actions are expected to succeed.
+        LiveCaseSpec("connected_app.group.create", "connected_app", "group", (400,), deliberate_rejection=True),
+        LiveCaseSpec("connected_app.group.send_message", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.edit_title", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.edit_description", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.add_admins", "connected_app", "group", (200, 201)),
@@ -135,10 +140,10 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.group.message_ttl_set", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.message_ttl_remove", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.delete_for_self", "connected_app", "group", (200, 201)),
-        LiveCaseSpec("connected_app.group.remove_members", "connected_app", "group", (200, 201), require_recipient_verify=True),
-        LiveCaseSpec("connected_app.group.add_members", "connected_app", "group", (200, 201), require_recipient_verify=True),
-        LiveCaseSpec("connected_app.group.key_rotation", "connected_app", "group", (200, 201), require_recipient_verify=True),
-        LiveCaseSpec("connected_app.group.leave", "connected_app", "group", (200, 201)),
+        LiveCaseSpec("connected_app.group.remove_members", "connected_app", "group", (400,), deliberate_rejection=True),
+        LiveCaseSpec("connected_app.group.add_members", "connected_app", "group", (400,), deliberate_rejection=True),
+        LiveCaseSpec("connected_app.group.key_rotation", "connected_app", "group", (400,), deliberate_rejection=True),
+        LiveCaseSpec("connected_app.group.leave", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.delete_for_all_rejected", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.delete_for_all_empty_sigs_rejected", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.delete_conversation", "connected_app", "group", (200, 201)),

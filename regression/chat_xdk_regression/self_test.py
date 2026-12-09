@@ -122,9 +122,15 @@ def run_self_tests(repo_root: Path) -> tuple[list[Finding], list[dict[str, Any]]
         ),
         (
             "live-table-201-with-recipient-key-dropped-fails",
-            [{"case_id": "connected_app.group.create", "status": 201, "trace_id": "t2", "api_error": False, "recipient_verified": False, "note": "keyDropped"}],
+            [{"case_id": "direct.group.create", "status": 201, "trace_id": "t2", "api_error": False, "recipient_verified": False, "note": "keyDropped"}],
             Verdict.FAIL,
             ["LIVE_RECIPIENT_VERIFY_FAILED"],
+        ),
+        (
+            "live-table-connected-app-group-create-201-fails",
+            [{"case_id": "connected_app.group.create", "status": 201, "trace_id": "t2b", "api_error": False, "recipient_verified": True, "note": "unexpectedly accepted"}],
+            Verdict.FAIL,
+            ["LIVE_UNEXPECTED_RESPONSE"],
         ),
         (
             "live-table-503-instead-of-expected-400-fails",

@@ -791,11 +791,10 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
         r_self = api.call(tok_peer, "POST", f"/2/chat/conversations/{self_conv}/archive", p_self["request_body"])
         obs("connected_app.1on1.self_dm_archive_rejected", r_self["status"], r_self["trace_id"], _has_api_errors(r_self), note=_err_snippet(r_self))
 
-        # C2. Connected-app group create + CRITICAL direct-mode recipient verification of initial group CKCE
+        # C2. Connected-app group create (expected 400 rejection; verify no unsigned group CKCE slips through)
         r_ag_init = api.call(tok_peer, "POST", "/2/chat/conversations/group/initialize", {})
         app_gid = (r_ag_init.get("json") or {}).get("data", {}).get("conversation_id")
         if app_gid:
-            created_groups.append(app_gid)
             p_agc = app_chat.prepare_group_create(
                 GroupCreateParams(
                     conversation_id=app_gid,
@@ -806,18 +805,28 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 )
             )
             r_agc = api.call(tok_peer, "POST", "/2/chat/conversations/group", p_agc["request_body"])
-            agk_r, agk_ok, agk_note = _verify_recipient_keys(
-                api, tok_peer, peer_id, users["peer"]["key_version"], users["peer"]["private_keys_b64"], pks_by_user, app_gid,
-                expected_key_version=p_agc["conversation_key_version"],
-            )
-            obs(
-                "connected_app.group.create",
-                r_agc["status"],
-                r_agc["trace_id"],
-                _has_api_errors(r_agc),
-                recipient_verified=agk_ok,
-                note=f"id={app_gid} | recip({agk_r['trace_id']}): {agk_note}",
-            )
+            if not _has_api_errors(r_agc):
+                created_groups.append(app_gid)
+                agk_r, agk_ok, agk_note = _verify_recipient_keys(
+                    api, tok_peer, peer_id, users["peer"]["key_version"], users["peer"]["private_keys_b64"], pks_by_user, app_gid,
+                    expected_key_version=p_agc["conversation_key_version"],
+                )
+                obs(
+                    "connected_app.group.create",
+                    r_agc["status"],
+                    r_agc["trace_id"],
+                    False,
+                    recipient_verified=agk_ok,
+                    note=f"id={app_gid} | recip({agk_r['trace_id']}): {agk_note}",
+                )
+            else:
+                obs(
+                    "connected_app.group.create",
+                    r_agc["status"],
+                    r_agc["trace_id"],
+                    True,
+                    note=_err_snippet(r_agc),
+                )
 
         # C3. Connected-app group operations on direct_gid (which has a valid direct-mode signed key)
         if direct_gid and direct_gkey and direct_gkey_ver:
@@ -893,7 +902,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 )
                 api.call(tok_peer, "POST", f"/2/chat/conversations/{direct_gid}/members/remove", drm["request_body"])
 
-            # Connected-app group add_members + CRITICAL direct-mode recipient verification of rotated group CKCE!
+            # Connected-app group add_members (expected 400 rejection)
             p_aam = app_chat.prepare_group_members_change(
                 GroupMembersChangeParams(
                     conversation_id=direct_gid,
@@ -906,18 +915,39 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 )
             )
             r_aam = api.call(tok_peer, "POST", f"/2/chat/conversations/{direct_gid}/members", p_aam["request_body"])
-            aam_r, aam_ok, aam_note = _verify_recipient_keys(
-                api, tok_enr, enr_id, users["enr"]["key_version"], users["enr"]["private_keys_b64"], pks_by_user, direct_gid,
-                expected_key_version=p_aam["conversation_key_version"],
-            )
-            obs(
-                "connected_app.group.add_members",
-                r_aam["status"],
-                r_aam["trace_id"],
-                _has_api_errors(r_aam),
-                recipient_verified=aam_ok,
-                note=f"kv={p_aam['conversation_key_version']} | recip({aam_r['trace_id']}): {aam_note}",
-            )
+            if not _has_api_errors(r_aam):
+                aam_r, aam_ok, aam_note = _verify_recipient_keys(
+                    api, tok_enr, enr_id, users["enr"]["key_version"], users["enr"]["private_keys_b64"], pks_by_user, direct_gid,
+                    expected_key_version=p_aam["conversation_key_version"],
+                )
+                obs(
+                    "connected_app.group.add_members",
+                    r_aam["status"],
+                    r_aam["trace_id"],
+                    False,
+                    recipient_verified=aam_ok,
+                    note=f"kv={p_aam['conversation_key_version']} | recip({aam_r['trace_id']}): {aam_note}",
+                )
+            else:
+                obs(
+                    "connected_app.group.add_members",
+                    r_aam["status"],
+                    r_aam["trace_id"],
+                    True,
+                    note=_err_snippet(r_aam),
+                )
+                # Re-add enr via direct mode so enr is a valid member before testing connected_app.group.leave.
+                dam = peer.prepare_group_members_change(
+                    GroupMembersChangeParams(
+                        conversation_id=direct_gid,
+                        new_member_ids=[enr_id],
+                        current_member_ids=[peer_id, grp_id],
+                        current_admin_ids=[peer_id],
+                        current_pending_member_ids=[],
+                        current_title=f"reg-app-title-{run_id}",
+                    )
+                )
+                api.call(tok_peer, "POST", f"/2/chat/conversations/{direct_gid}/members", dam["request_body"])
 
             # Connected-app group key rotation
             p_grot = app_chat.prepare_conversation_key_change(
