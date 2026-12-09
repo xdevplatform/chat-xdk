@@ -1116,6 +1116,16 @@ type ConversationArchiveParams struct {
 	SigningKeyVersion string `json:"signing_key_version,omitempty"` // empty = session identity
 }
 
+// ConversationDeleteParams are the parameters for PrepareConversationDelete.
+// ConversationID is a group id or a one-to-one id, in either "A:B" or "A-B"
+// form. SenderID and SigningKeyVersion are optional overrides: empty resolves
+// from the session identity set via SetIdentity.
+type ConversationDeleteParams struct {
+	ConversationID    string `json:"conversation_id"`
+	SenderID          string `json:"sender_id,omitempty"`           // empty = session identity
+	SigningKeyVersion string `json:"signing_key_version,omitempty"` // empty = session identity
+}
+
 // MessageDeleteParams are the parameters for PrepareMessageDelete.
 //
 // A delete is a signed plaintext event, not an encrypted message, so no

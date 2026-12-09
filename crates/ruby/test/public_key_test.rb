@@ -524,9 +524,43 @@ class PublicKeyTest < Minitest::Test
       refute_nil app_kc.action_signatures.first.message_event_signature.third_party_app_signature
 
       [
-        -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)) },
+        app_owner.chat.prepare_message_delete(
+          ChatXdk::MessageDeleteParams.new(conversation_id: rotated.conversation_id, sequence_ids: ["10"], delete_for_all: true)
+        ),
+        app_owner.chat.prepare_message_ttl_change(
+          ChatXdk::MessageTtlChangeParams.new(conversation_id: rotated.conversation_id, ttl_msec: 86_400_000)
+        ),
+        app_owner.chat.prepare_message_ttl_remove(
+          ChatXdk::MessageTtlRemoveParams.new(conversation_id: rotated.conversation_id)
+        ),
+        app_owner.chat.prepare_conversation_mute(
+          ChatXdk::ConversationMuteParams.new(conversation_id: rotated.conversation_id, muted: true)
+        ),
+        app_owner.chat.prepare_screen_capture(
+          ChatXdk::ScreenCaptureParams.new(conversation_id: rotated.conversation_id, change: ChatXdk::ScreenCaptureChange::BLOCKING_ENABLED)
+        ),
+        app_owner.chat.prepare_conversation_archive(
+          ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)
+        ),
+        app_owner.chat.prepare_conversation_delete(
+          ChatXdk::ConversationDeleteParams.new(conversation_id: rotated.conversation_id)
+        )
+      ].each do |action|
+        assert_equal "5001-5002", action.rest_conversation_id
+        refute_nil action.action_signatures.first.message_event_signature.third_party_app_signature
+      end
+
+      direct_conv_del = admin.chat.prepare_conversation_delete(
+        ChatXdk::ConversationDeleteParams.new(conversation_id: rotated.conversation_id)
+      )
+      assert_equal "5001-5002", direct_conv_del.rest_conversation_id
+      assert_nil direct_conv_del.action_signatures.first.message_event_signature.third_party_app_signature
+
+      [
+        -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: GROUP, sequence_ids: ["10"], delete_for_all: true)) },
         -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])) },
-        -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: rotated.conversation_id, archived: true)) }
+        -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: GROUP, archived: true)) },
+        -> { app_owner.chat.prepare_conversation_delete(ChatXdk::ConversationDeleteParams.new(conversation_id: GROUP)) }
       ].each do |call|
         err = assert_raises(ChatXdk::InvalidInputError, &call)
         assert_equal :invalid_input, err.kind

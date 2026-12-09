@@ -1483,6 +1483,26 @@ impl Chat {
         prepared_action_to_pydict(py, &prepared)
     }
 
+    /// Sign deleting a conversation, group or one-to-one, for the signer alone.
+    ///
+    /// Args:
+    ///     params: A ``ConversationDeleteParams``.
+    ///
+    /// Returns:
+    ///     A dict with ``action_signatures``, shaped as
+    ///     ``prepare_message_delete`` returns it.
+    pub(crate) fn prepare_conversation_delete(
+        &self,
+        py: Python<'_>,
+        params: PyRef<'_, ConversationDeleteParams>,
+    ) -> PyResult<Py<PyAny>> {
+        let prepared = self
+            .inner
+            .prepare_conversation_delete(&params.to_core())
+            .map_err(to_py_err)?;
+        prepared_action_to_pydict(py, &prepared)
+    }
+
     /// Export private keys as raw bytes for secure storage.
     ///
     /// Warning: Handle with care — these are your secret keys!

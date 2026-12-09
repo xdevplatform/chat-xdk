@@ -624,7 +624,16 @@ the event so X clients don't show the re-encryption as a change; then the
 `prepare_group_leave` signs that same removal of the sender, without
 rotating the key, so the key version its event names is the one the caller
 passes, if any; then a `GroupAdminAddChange` when a member is promoted, then
-`ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}`. The
+`ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}`.
+`prepare_conversation_delete` signs a standalone `ConversationDeleteEvent`
+(with `conversation_id` set to the canonical conversation id and
+`clear_conversation_options` unset) over that same canonical payload:
+
+```
+"ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}"
+```
+
+(ending with `,signature_version=10` under v1 sends, like all other actions). The
 other group and metadata prepares sign one payload: title
 (`GroupTitleChange`, key version then the encrypted title), avatar
 (`GroupAvatarUrlChange`, the version of the key the image is encrypted under
@@ -1128,15 +1137,26 @@ key map is empty. Its guardrails:
   instead of aborting the 1:1 key change.
   Connected-app mode is enabled once via `set_identity` with `client_app_id`.
   App-signed events are valid only in **non-self 1:1** conversations (groups,
-  self-DMs, and unencrypted messages are rejected). In connected-app mode, this
-  SDK signs non-self 1:1 conversation key changes (`ConversationKeyChangeEvent`,
-  both directly via `prepare_conversation_key_change` and through `recover_send`
-  with `recipient_key_changed`), encrypted messages (`MessageCreateEvent`), and
-  read receipts (`MarkConversationReadEvent`), while rejecting group/self-DM
-  key changes, message deletes, and group/settings prepares so the session
-  never falls back to signing directly as the app owner. On each 1:1 key
-  change, send, or read receipt, the SDK loads both participants' public keys
-  and infers the event's `sender_id` from the participant whose verified
+  self-DMs, bare user ids, and unencrypted messages are rejected). In
+  connected-app mode, this SDK signs non-self 1:1 conversation key changes
+  (`ConversationKeyChangeEvent`, both directly via
+  `prepare_conversation_key_change` and through `recover_send` with
+  `recipient_key_changed`), encrypted messages (`MessageCreateEvent`), read
+  receipts (`MarkConversationReadEvent`), message deletes
+  (`MessageDeleteEvent` for self and for all), conversation deletes
+  (`ConversationDeleteEvent`), and conversation settings changes
+  (`ConversationMetadataChangeEvent`: `ArchiveConversation`,
+  `UnarchiveConversation`, `MessageDurationChange`, `MessageDurationRemove`,
+  `EnableScreenCaptureBlocking`, `DisableScreenCaptureBlocking`,
+  `EnableScreenCaptureDetection`, `DisableScreenCaptureDetection`,
+  `MuteConversation`, and `UnmuteConversation` — where mute/unmute targets the
+  non-self 1:1 conversation in `muted_conversation_ids` /
+  `unmuted_conversation_ids` while signing on the acted-for user's self
+  conversation `{sender_id}:{sender_id}`), while rejecting group/self-DM key
+  changes and group-only prepares (`prepare_group_*`) so the session never
+  falls back to signing directly as the app owner. On each 1:1 key change,
+  send, or signed action, the SDK loads both participants' public keys and
+  infers the event's `sender_id` from the participant whose verified
   `connected_apps` authorizes `client_app_id` for the session's `owner_id`
   (requiring an explicit `sender_id` only if both participants authorize it,
   and rejecting groups, self-DMs, non-participants, and the app owner). On

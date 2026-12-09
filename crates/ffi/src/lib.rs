@@ -23,12 +23,12 @@ use chat_xdk_core::error::{ErrorKind, SdkError};
 #[cfg(feature = "juicebox")]
 use chat_xdk_core::keys::juicebox::JuiceboxConfig;
 use chat_xdk_core::{
-    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationKeyChangeParams,
-    ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
-    DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
-    EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,
-    EntityDescriptor, FileDecryptorParams, FileEncryptorParams, GroupAdminsAddParams,
-    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupCreateParams,
+    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationDeleteParams,
+    ConversationKeyChangeParams, ConversationMuteParams, DecryptEventParams, DecryptEventsParams,
+    DecryptFileParams, DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams,
+    EncryptFileWithKeyParams, EncryptForwardParams, EncryptMessageParams, EncryptReactionParams,
+    EncryptReplyParams, EntityDescriptor, FileDecryptorParams, FileEncryptorParams,
+    GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupCreateParams,
     GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
     GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams,
     GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams, KeyChangeCall,
@@ -592,8 +592,8 @@ pub extern "C" fn chat_xdk_set_reject_unverified(
 
 /// Set the session identity from a params JSON document:
 /// `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
-/// `client_app_id` is optional; when set, turns on connected-app mode for 1:1
-/// sends and read receipts.
+/// `client_app_id` is optional; when set, turns on connected-app mode for this
+/// session.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_identity(
     handle: *const ChatHandle,

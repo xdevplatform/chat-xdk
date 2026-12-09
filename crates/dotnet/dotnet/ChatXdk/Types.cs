@@ -2541,4 +2541,24 @@ namespace ChatXdk
         /// <summary>Version of the sender's signing key; resolves from the session identity when null.</summary>
         public string? SigningKeyVersion { get; init; }
     }
+
+    /// <summary>
+    /// Parameters for <see cref="Chat.PrepareConversationDelete"/>.
+    /// </summary>
+    public sealed class ConversationDeleteParams
+    {
+        /// <summary>Create params with the required fields; all optional fields default to null.</summary>
+        /// <param name="conversationId">ID of the conversation: a group id or a one-to-one id, in either <c>A:B</c> or <c>A-B</c> form.</param>
+        public ConversationDeleteParams(string conversationId)
+        {
+            ConversationId = conversationId;
+        }
+
+        /// <summary>ID of the conversation.</summary>
+        public string ConversationId { get; }
+        /// <summary>User ID of the sender signing the delete; resolves from the session identity when null.</summary>
+        public string? SenderId { get; init; }
+        /// <summary>Version of the sender's signing key; resolves from the session identity when null.</summary>
+        public string? SigningKeyVersion { get; init; }
+    }
 }

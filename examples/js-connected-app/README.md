@@ -149,8 +149,12 @@ app receives every event, so run one consumer.
   and retry.
 - **Durable dedup.** Deliveries (`event_uuid`) and messages (the signed
   message id) are deduplicated in memory only.
-- **Read receipts.** `prepareMarkConversationReadAsync` builds them; sending
-  them as a connected app needs an X API update that is in progress.
+- **Actions.** Read receipts (`prepareMarkConversationReadAsync`) and other 1:1
+  actions (`prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`,
+  `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`,
+  `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`,
+  `prepareConversationMuteAsync`) are not wired in this minimal bot; see
+  [Connected apps](../../docs/API.md#connected-apps) for how to call them.
 
 ## License
 

@@ -2734,4 +2734,19 @@ public final class Types {
             this.archived = archived;
         }
     }
+
+    /**
+     * Parameters for {@link Chat#prepareConversationDelete}. {@code senderId} and
+     * {@code signingKeyVersion} are optional overrides: null resolves from the session identity.
+     */
+    public static final class ConversationDeleteParams {
+        /** A group id or a one-to-one id, in either {@code A:B} or {@code A-B} form. */
+        public final String conversationId;
+        public String senderId;
+        public String signingKeyVersion;
+
+        public ConversationDeleteParams(String conversationId) {
+            this.conversationId = conversationId;
+        }
+    }
 }

@@ -505,7 +505,6 @@ impl ChatCore {
         &self,
         params: &MessageDeleteParams,
     ) -> Result<PreparedAction, SdkError> {
-        self.reject_if_connected_app_mode("prepare_message_delete")?;
         if params.sequence_ids.is_empty() {
             return Err(SdkError::InvalidInput(
                 "sequence_ids is empty: pass at least one message to delete".into(),
@@ -521,7 +520,8 @@ impl ChatCore {
                 "conversation_id is empty: pass the conversation the messages belong to".into(),
             ));
         }
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+        let (sender_id, connected_app) =
+            self.resolve_message_sender(&params.conversation_id, params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let conversation_id =
@@ -539,14 +539,25 @@ impl ChatCore {
                 pme_sequence_ids: None,
             },
         );
-        let signature = self.sign_action_event(
-            &signing_key_version,
-            &sender_id,
-            &conversation_id,
-            crate::signatures::CURRENT_SIGNATURE_VERSION,
-            detail,
-            None,
-        )?;
+        let signature = match connected_app {
+            Some(app) => self.sign_connected_app_action_event(
+                &app.client_app_id,
+                &app.owner_id,
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                crate::signatures::CURRENT_SIGNATURE_VERSION,
+                detail,
+            )?,
+            None => self.sign_action_event(
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                crate::signatures::CURRENT_SIGNATURE_VERSION,
+                detail,
+                None,
+            )?,
+        };
         let action_signatures = vec![signature];
         let rest_conversation_id =
             super::conversation_key_store::rest_conversation_id(&conversation_id);

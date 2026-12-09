@@ -116,6 +116,8 @@ public interface ChatNative extends Library {
 
     FfiResult.ByValue chat_xdk_prepare_conversation_archive(Pointer handle, Pointer paramsJson);
 
+    FfiResult.ByValue chat_xdk_prepare_conversation_delete(Pointer handle, Pointer paramsJson);
+
     FfiResult.ByValue chat_xdk_prepare_mark_conversation_read(Pointer handle, Pointer paramsJson);
 
     FfiResult.ByValue chat_xdk_decrypt_event(Pointer handle, Pointer paramsJson);

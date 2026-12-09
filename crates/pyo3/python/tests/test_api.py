@@ -230,6 +230,7 @@ class TestParams(unittest.TestCase):
             "ScreenCaptureChange",
             "ScreenCaptureParams",
             "ConversationArchiveParams",
+            "ConversationDeleteParams",
             "MarkConversationReadParams",
             "SetIdentityParams",
             "ImportKeysParams",

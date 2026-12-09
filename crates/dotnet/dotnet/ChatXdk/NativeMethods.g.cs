@@ -174,8 +174,8 @@ namespace ChatXdk
         /// <summary>
         ///  Set the session identity from a params JSON document:
         ///  `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
-        ///  `client_app_id` is optional; when set, turns on connected-app mode for 1:1
-        ///  sends and read receipts.
+        ///  `client_app_id` is optional; when set, turns on connected-app mode for this
+        ///  session.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_set_identity", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_set_identity(ChatHandle* handle, byte* params_json);
@@ -1066,6 +1066,18 @@ namespace ChatXdk
         /// </summary>
         [DllImport(__DllName, EntryPoint = "chat_xdk_prepare_conversation_archive", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern FfiResult chat_xdk_prepare_conversation_archive(ChatHandle* handle, byte* params_json);
+
+        /// <summary>
+        ///  Sign deleting a conversation, group or one-to-one, for the signer alone.
+        ///
+        ///  `params_json` — `conversation_id`, plus optional `sender_id` /
+        ///  `signing_key_version`.
+        ///
+        ///  Returns JSON `PreparedAction`: the delete-conversation request's
+        ///  `action_signatures`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_prepare_conversation_delete", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_prepare_conversation_delete(ChatHandle* handle, byte* params_json);
 
         /// <summary>
         ///  Build the signed action for marking a conversation read.

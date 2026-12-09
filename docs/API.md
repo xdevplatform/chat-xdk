@@ -155,15 +155,16 @@ Every method with optional `sender_id` / `signing_key_version` fields — the
 from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
 `ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
 the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
-and `recover_send` recovery, the SDK infers which participant authorized that
-app and signs on their behalf, and rejects actions not supported in
-connected-app mode (groups, self-DMs, message deletes, group key-change
-prepares, and group/settings actions). Because connected-app mode applies to
-the whole session, an app owner that also sends its own direct DMs or runs
+message deletes, conversation archive/unarchive, conversation delete, message
+TTL, screen capture, mute/unmute, and `recover_send` recovery, the SDK infers
+which participant authorized that app and signs on their behalf, and rejects
+actions not supported in connected-app mode (groups, self-DMs, bare user IDs,
+and group-only prepares `prepare_group_*`). Because connected-app mode applies
+to the whole session, an app owner that also sends its own direct DMs or runs
 group actions should use a separate `Chat` instance without `client_app_id`
-(see [Connected apps](#connected-apps)). On both paths, sending or marking read
-in a 1:1 conversation checks that the resolved event sender is one of the two
-participants in the conversation ID. Calling a signing method with neither a
+(see [Connected apps](#connected-apps)). On both paths, sending or preparing a
+1:1 action checks that the resolved event sender is one of the two participants
+in the conversation ID. Calling a signing method with neither a
 per-call value nor a session identity is an error. After `set_identity`, the
 bindings read the feature switches again for the sender's bucket, the last four
 digits of the user id (see [ARCHITECTURE.md](ARCHITECTURE.md#feature-switches)).
@@ -225,11 +226,12 @@ document's `guesses_remaining`. The message reads
 | 57 | **prepare_group_invite_disable** | `prepare_group_invite_disable(&GroupInviteDisableParams) → PreparedAction` | `prepareGroupInviteDisable(params) → PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams) → dict` | `PrepareGroupInviteDisable(GroupInviteDisableParams) (*PreparedAction, error)` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `PrepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams)` → `PreparedAction` |
 | 58 | **prepare_group_join_request** | `prepare_group_join_request(&GroupJoinRequestParams) → PreparedAction` | `prepareGroupJoinRequest(params) → PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams) → dict` | `PrepareGroupJoinRequest(GroupJoinRequestParams) (*PreparedAction, error)` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `PrepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams)` → `PreparedAction` |
 | 59 | **prepare_group_join_reject** | `prepare_group_join_reject(&GroupJoinRejectParams) → PreparedAction` | `prepareGroupJoinReject(params) → PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams) → dict` | `PrepareGroupJoinReject(GroupJoinRejectParams) (*PreparedAction, error)` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `PrepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams)` → `PreparedAction` |
-| 60 | **prepare_message_ttl_change** | `prepare_message_ttl_change(&MessageTtlChangeParams) → PreparedAction` | `prepareMessageTtlChange(params) → PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams) → dict` | `PrepareMessageTtlChange(MessageTtlChangeParams) (*PreparedAction, error)` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `PrepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams)` → `PreparedAction` |
-| 61 | **prepare_message_ttl_remove** | `prepare_message_ttl_remove(&MessageTtlRemoveParams) → PreparedAction` | `prepareMessageTtlRemove(params) → PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams) → dict` | `PrepareMessageTtlRemove(MessageTtlRemoveParams) (*PreparedAction, error)` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `PrepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams)` → `PreparedAction` |
-| 66 | **prepare_conversation_mute** | `prepare_conversation_mute(&ConversationMuteParams) → PreparedAction` | `prepareConversationMute(params) → PreparedAction` | `prepare_conversation_mute(ConversationMuteParams) → dict` | `PrepareConversationMute(ConversationMuteParams) (*PreparedAction, error)` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `PrepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams)` → `PreparedAction` |
-| 62 | **prepare_screen_capture** | `prepare_screen_capture(&ScreenCaptureParams) → PreparedAction` | `prepareScreenCapture(params) → PreparedAction` | `prepare_screen_capture(ScreenCaptureParams) → dict` | `PrepareScreenCapture(ScreenCaptureParams) (*PreparedAction, error)` | `prepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` | `PrepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams)` → `PreparedAction` |
-| 65 | **prepare_conversation_archive** | `prepare_conversation_archive(&ConversationArchiveParams) → PreparedAction` | `prepareConversationArchive(params) → PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams) → dict` | `PrepareConversationArchive(ConversationArchiveParams) (*PreparedAction, error)` | `prepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` | `PrepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams)` → `PreparedAction` |
+| 60 | **prepare_message_ttl_change** | `prepare_message_ttl_change(&MessageTtlChangeParams) → PreparedAction` | `prepareMessageTtlChange(params)` / `prepareMessageTtlChangeAsync(params)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams) → dict` | `PrepareMessageTtlChange(MessageTtlChangeParams) (*PreparedAction, error)` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `PrepareMessageTtlChange(MessageTtlChangeParams)` / `PrepareMessageTtlChangeAsync(…)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams)` → `PreparedAction` |
+| 61 | **prepare_message_ttl_remove** | `prepare_message_ttl_remove(&MessageTtlRemoveParams) → PreparedAction` | `prepareMessageTtlRemove(params)` / `prepareMessageTtlRemoveAsync(params)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams) → dict` | `PrepareMessageTtlRemove(MessageTtlRemoveParams) (*PreparedAction, error)` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `PrepareMessageTtlRemove(MessageTtlRemoveParams)` / `PrepareMessageTtlRemoveAsync(…)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams)` → `PreparedAction` |
+| 66 | **prepare_conversation_mute** | `prepare_conversation_mute(&ConversationMuteParams) → PreparedAction` | `prepareConversationMute(params)` / `prepareConversationMuteAsync(params)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams) → dict` | `PrepareConversationMute(ConversationMuteParams) (*PreparedAction, error)` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `PrepareConversationMute(ConversationMuteParams)` / `PrepareConversationMuteAsync(…)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams)` → `PreparedAction` |
+| 62 | **prepare_screen_capture** | `prepare_screen_capture(&ScreenCaptureParams) → PreparedAction` | `prepareScreenCapture(params)` / `prepareScreenCaptureAsync(params)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams) → dict` | `PrepareScreenCapture(ScreenCaptureParams) (*PreparedAction, error)` | `prepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` | `PrepareScreenCapture(ScreenCaptureParams)` / `PrepareScreenCaptureAsync(…)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams)` → `PreparedAction` |
+| 65 | **prepare_conversation_archive** | `prepare_conversation_archive(&ConversationArchiveParams) → PreparedAction` | `prepareConversationArchive(params)` / `prepareConversationArchiveAsync(params)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams) → dict` | `PrepareConversationArchive(ConversationArchiveParams) (*PreparedAction, error)` | `prepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` | `PrepareConversationArchive(ConversationArchiveParams)` / `PrepareConversationArchiveAsync(…)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams)` → `PreparedAction` |
+| 67 | **prepare_conversation_delete** | `prepare_conversation_delete(&ConversationDeleteParams) → PreparedAction` | `prepareConversationDelete(params)` / `prepareConversationDeleteAsync(params)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams) → dict` | `PrepareConversationDelete(ConversationDeleteParams) (*PreparedAction, error)` | `prepareConversationDelete(ConversationDeleteParams)` → `PreparedAction` | `PrepareConversationDelete(ConversationDeleteParams)` / `PrepareConversationDeleteAsync(…)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams)` → `PreparedAction` |
 
 Each `prepare_*`, `encrypt_*`, `decrypt_event(s)` and file method takes a
 single params value, named the same in every language: Rust
@@ -1127,6 +1129,60 @@ id list is set, the verifier signs those ids after the conversation id.
 
 ---
 
+#### prepare_conversation_delete
+
+Sign deleting a conversation for the signer alone. `ConversationDeleteParams`
+requires `conversation_id` (a group id, or a one-to-one id in `A:B` or `A-B`
+form), plus optional `sender_id` and `signing_key_version`. It works for groups
+and one-to-one conversations in a direct session, and for non-self 1:1
+conversations in connected-app mode. Post the `PreparedAction`'s `request_body`
+(carrying `action_signatures`) to
+`POST /2/chat/conversations/{rest_conversation_id}/delete`.
+
+```rust
+let deleted = chat.prepare_conversation_delete(&ConversationDeleteParams::new(conversation_id))?;
+// deleted.action_signatures, deleted.request_body, deleted.rest_conversation_id
+```
+
+```typescript
+const deleted = chat.prepareConversationDelete({ conversationId });
+// or in connected-app mode with resolvePublicKeys:
+const deletedAsync = await appChat.prepareConversationDeleteAsync({ conversationId });
+```
+
+```python
+deleted = chat.prepare_conversation_delete(ConversationDeleteParams(conversation_id))
+# deleted["action_signatures"], deleted["request_body"], deleted["rest_conversation_id"]
+```
+
+```go
+deleted, err := chat.PrepareConversationDelete(chatxdk.ConversationDeleteParams{
+    ConversationID: conversationID,
+})
+// deleted.ActionSignatures, deleted.RequestBody, deleted.RestConversationID
+```
+
+```java
+PreparedAction deleted = chat.prepareConversationDelete(new ConversationDeleteParams(conversationId));
+// deleted.actionSignatures, deleted.requestBody, deleted.restConversationId
+```
+
+```csharp
+var deleted = chat.PrepareConversationDelete(new ConversationDeleteParams(conversationId));
+// or in connected-app mode with ResolvePublicKeys:
+var deletedAsync = await appChat.PrepareConversationDeleteAsync(new ConversationDeleteParams(conversationId));
+```
+
+```ruby
+deleted = chat.prepare_conversation_delete(ChatXdk::ConversationDeleteParams.new(conversation_id: conversation_id))
+# deleted.action_signatures, deleted.request_body, deleted.rest_conversation_id
+```
+
+`decrypt_events` and `decrypt_event` verify a conversation delete event and
+return it as a `ConversationDeleted` event (`clear_all_messages: false`).
+
+---
+
 #### extract_conversation_keys
 
 Scans an array of raw events for KeyChange events and decrypts the conversation keys from them.
@@ -2009,8 +2065,8 @@ rather than failing the 1:1 key change. Group conversations
 and self-DMs (`user:user`) never include connected apps. When a
 `PublicKeyInput` omits `connected_apps` (`None` / `null` / `undefined`), the
 SDK uses any connected apps already stored for that user; passing an explicit
-empty list (`[]`) opts out. On decrypt, messages and read receipts sent by a
-connected app are verified automatically. See [Connected apps](#connected-apps)
+empty list (`[]`) opts out. On decrypt, key changes, messages, and signed 1:1
+actions sent by a connected app are verified automatically. See [Connected apps](#connected-apps)
 for an end-to-end walkthrough, and [`docs/CRYPTO.md`](CRYPTO.md) for wire
 details:
 ```typescript
@@ -2131,7 +2187,7 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 | 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params)` / `encryptAddReactionAsync(params)` → `SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` / `EncryptAddReactionAsync(…)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
 | 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
 | 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
-| 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params: MessageDeleteParams) → PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
+| 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params)` / `prepareMessageDeleteAsync(params)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` / `PrepareMessageDeleteAsync(…)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
 | 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params)` / `prepareMarkConversationReadAsync(params)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` / `PrepareMarkConversationReadAsync(…)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
 
 Required fields of `EncryptMessageParams` (all bindings, names per language
@@ -2450,9 +2506,9 @@ directly to `POST /2/chat/conversations/${readAction.restConversationId}/read`.
 
 **Sending as a connected app** — pass `clientAppId` (`client_app_id` in
 Rust/Python/Ruby, `ClientAppID` in Go, `ClientAppId` in .NET) once in
-`setIdentity`. On every non-self 1:1 key change, send, or read receipt, the SDK
-automatically infers which participant authorized your app and signs on their
-behalf — no per-call connected-app argument is needed. See
+`setIdentity`. On every non-self 1:1 key change, send, or signed 1:1 action,
+the SDK automatically infers which participant authorized your app and signs on
+their behalf — no per-call connected-app argument is needed. See
 [Connected apps](#connected-apps) for the full end-to-end walkthrough.
 
 ```typescript
@@ -2657,9 +2713,11 @@ conversations, self-DMs, and unencrypted messages never do. In connected-app
 mode, this SDK supports starting or rotating non-self 1:1 conversation keys
 (`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
 signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
-edits), and signing 1:1 read receipts, and rejects other `prepare_*` actions
-(groups, self-DMs, message deletes, and settings actions) so a connected-app
-session never falls back to signing as the app owner.
+edits), and signing 1:1 actions (read receipts, message deletes, conversation
+archive/unarchive, conversation delete, message TTL, screen capture, and
+mute/unmute), while rejecting groups, self-DMs, bare user IDs, and group-only
+prepares (`prepareGroup*`) so a connected-app session never falls back to
+signing as the app owner.
 
 #### 1. Set up the connected app's session once
 
@@ -2770,15 +2828,18 @@ for (const ev of decrypted) {
 }
 ```
 
-#### 4. Send a message or read receipt as the user
+#### 4. Send messages and 1:1 actions as the user
 
 Because `clientAppId` was set in `setIdentity`, just call `encryptMessageAsync`
 (or `encryptReplyAsync`, `encryptForwardAsync`, `encryptAddReactionAsync`,
-`encryptRemoveReactionAsync`, `encryptEditAsync`) or
-`prepareMarkConversationReadAsync` with the 1:1 conversation ID. The SDK checks
-both participants' public keys, infers which participant authorized your app,
-and signs on their behalf. Post `requestBody` directly with the user's OAuth
-token:
+`encryptRemoveReactionAsync`, `encryptEditAsync`) or any 1:1 action prepare
+method (`prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`,
+`prepareConversationArchiveAsync`, `prepareConversationDeleteAsync`,
+`prepareMessageTtlChangeAsync`, `prepareMessageTtlRemoveAsync`,
+`prepareScreenCaptureAsync`, `prepareConversationMuteAsync`) with the 1:1
+conversation ID. The SDK checks both participants' public keys, infers which
+participant authorized your app, and signs on their behalf. Post `requestBody`
+directly with the user's OAuth token:
 
 ```typescript
 const conversationId = `${peerId}:${userId}`;
@@ -2802,19 +2863,37 @@ await xApiAsUser.post(
   `/2/chat/conversations/${readAction.restConversationId}/read`,
   readAction.requestBody,
 );
+
+// Delete a message or archive/delete/mute/configure TTL/screen capture on the 1:1
+const deleteAction = await appChat.prepareMessageDeleteAsync({
+  conversationId,
+  sequenceIds: [messageSequenceId],
+  deleteForAll: true,
+});
+await xApiAsUser.post(
+  `/2/chat/conversations/${deleteAction.restConversationId}/messages/delete`,
+  deleteAction.requestBody,
+);
 ```
 
 **Sync vs async in connected-app mode:**
 - **Async (`prepareConversationKeyChangeAsync`, `recoverSendAsync`,
-  `encrypt*Async`, `prepareMarkConversationReadAsync` in JS and .NET):**
+  `encrypt*Async`, `prepareMarkConversationReadAsync`,
+  `prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`,
+  `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`,
+  `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`,
+  `prepareConversationMuteAsync` in JS and .NET):**
   automatically calls your `resolvePublicKeys` hook if either participant's
   public keys aren't loaded yet.
 - **Sync (`prepareConversationKeyChange`, `recoverSend`, `encrypt*`,
-  `prepareMarkConversationRead` in JS and .NET):** uses only public keys
-  already stored via `addPublicKeys` (or earlier `decryptEvents*` calls) and
-  throws a clear error if either participant's keys are missing. In Rust,
-  Python, Go, JVM, and Ruby, the synchronous methods call the
-  `resolve_public_keys` hook directly when one is set.
+  `prepareMarkConversationRead`, `prepareMessageDelete`,
+  `prepareConversationArchive`, `prepareConversationDelete`,
+  `prepareMessageTtlChange`, `prepareMessageTtlRemove`,
+  `prepareScreenCapture`, `prepareConversationMute` in JS and .NET):** uses
+  only public keys already stored via `addPublicKeys` (or earlier
+  `decryptEvents*` calls) and throws a clear error if either participant's keys
+  are missing. In Rust, Python, Go, JVM, and Ruby, the synchronous methods call
+  the `resolve_public_keys` hook directly when one is set.
 
 **When to pass `senderId`:**
 - Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
@@ -2824,17 +2903,16 @@ await xApiAsUser.post(
   choose). Any explicit `senderId` must still be a participant of the 1:1,
   must authorize your `clientAppId`, and cannot be the app owner. In
   connected-app mode, the SDK never falls back to sending as the app owner,
-  rejects groups and self-DMs, and rejects unsupported actions
-  (`prepareMessageDelete`, group or self-DM key changes, and all
-  group/settings prepares). Use a separate `Chat` instance without
-  `clientAppId` for the app owner's own DMs and actions.
+  rejects groups, self-DMs, and bare user IDs, and rejects group-only prepares
+  (`prepareGroup*`). Use a separate `Chat` instance without `clientAppId` for
+  the app owner's own DMs and actions.
 
 #### 5. Recipients decrypt and verify with no extra code
 
 On the peer's (or connected user's) side, call `decryptEventsAsync` or
 `decryptEvent` as usual. As long as the SDK has the user's public-keys record
 (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK verifies
-the connected app's key changes, messages, and read receipts automatically:
+the connected app's key changes, messages, and signed 1:1 actions automatically:
 
 ```typescript
 const event = peerChat.decryptEvent({ eventB64 });

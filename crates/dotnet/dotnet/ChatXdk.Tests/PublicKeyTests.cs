@@ -752,10 +752,36 @@ namespace ChatXdk.Tests
             Assert.Equal("5001:5002", appKc.ConversationId);
             Assert.NotNull(appKc.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
 
+            foreach (var action in new[]
+            {
+                await appOwner.Chat.PrepareMessageDeleteAsync(
+                    new MessageDeleteParams(rotated.ConversationId, new[] { "10" }, true)),
+                await appOwner.Chat.PrepareMessageTtlChangeAsync(
+                    new MessageTtlChangeParams(rotated.ConversationId, 86_400_000)),
+                await appOwner.Chat.PrepareMessageTtlRemoveAsync(
+                    new MessageTtlRemoveParams(rotated.ConversationId)),
+                await appOwner.Chat.PrepareConversationMuteAsync(
+                    new ConversationMuteParams(rotated.ConversationId, true)),
+                await appOwner.Chat.PrepareScreenCaptureAsync(
+                    new ScreenCaptureParams(rotated.ConversationId, ScreenCaptureChange.BlockingEnabled)),
+                await appOwner.Chat.PrepareConversationArchiveAsync(
+                    new ConversationArchiveParams(rotated.ConversationId, true)),
+                await appOwner.Chat.PrepareConversationDeleteAsync(
+                    new ConversationDeleteParams(rotated.ConversationId)),
+            })
+            {
+                Assert.Equal("5001-5002", action.RestConversationId);
+                Assert.NotNull(action.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
+            }
+            var directConvDel = admin.Chat.PrepareConversationDelete(
+                new ConversationDeleteParams(rotated.ConversationId));
+            Assert.Equal("5001-5002", directConvDel.RestConversationId);
+            Assert.Null(directConvDel.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
+
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareMessageDelete(
-                    new MessageDeleteParams(rotated.ConversationId, new[] { "10" }, true))).Kind);
+                    new MessageDeleteParams(Group, new[] { "10" }, true))).Kind);
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationKeyChange(
@@ -766,7 +792,11 @@ namespace ChatXdk.Tests
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationArchive(
-                    new ConversationArchiveParams(rotated.ConversationId, true))).Kind);
+                    new ConversationArchiveParams(Group, true))).Kind);
+            Assert.Equal(
+                ChatXdkErrorKind.InvalidInput,
+                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationDelete(
+                    new ConversationDeleteParams(Group))).Kind);
 
             var joinAction = admin.Chat.PrepareGroupJoinRequest(new GroupJoinRequestParams(Group) { Token = "AbCdEf1234" });
             Assert.Equal("AbCdEf1234", joinAction.RequestBody.GetProperty("token").GetString());
