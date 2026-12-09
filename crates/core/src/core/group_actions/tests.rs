@@ -850,12 +850,12 @@ fn member_remove_reencrypts_the_metadata_under_the_new_key() {
     );
     assert!(payloads[1].contains(",42,"), "{}", payloads[1]);
     // The re-encryptions are marked as such, so recipients don't show
-    // them as changes; the removal itself is not.
+    // them as changes; the removal itself omits for_key_rotation.
     let rotation: Vec<Option<bool>> = prepared.action_signatures[..3]
         .iter()
         .map(for_key_rotation)
         .collect();
-    assert_eq!(rotation, [Some(false), Some(true), Some(true)]);
+    assert_eq!(rotation, [None, Some(true), Some(true)]);
 
     let keys = HashMap::from([("42".to_string(), prepared.conversation_key.clone().unwrap())]);
     assert_eq!(
@@ -1058,6 +1058,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
     assert!(enabled.action_signatures[0]
         .signature_payload
         .ends_with(",https://x.com/i/invite/abc,null,null"));
+    assert_eq!(for_key_rotation(&enabled.action_signatures[0]), None);
     assert_actions(&core, &enabled.action_signatures, &sender, "g100", None);
 
     let mut timed = GroupInviteEnableParams::new("g100", "https://x.com/i/invite/abc")
@@ -1077,6 +1078,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
     assert!(disabled.action_signatures[0]
         .signature_payload
         .ends_with(&format!(",{sender}")));
+    assert_eq!(for_key_rotation(&disabled.action_signatures[0]), None);
     assert_actions(&core, &disabled.action_signatures, &sender, "g100", None);
 
     let request = core
@@ -1090,6 +1092,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
     assert!(request.action_signatures[0]
         .signature_payload
         .ends_with(&format!(",{sender}")));
+    assert_eq!(for_key_rotation(&request.action_signatures[0]), None);
     assert_actions(&core, &request.action_signatures, &sender, "g100", None);
 }
 
