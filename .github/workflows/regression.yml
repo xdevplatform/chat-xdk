@@ -193,6 +193,8 @@ jobs:
       - name: Rust toolchain
         if: steps.check_secrets.outputs.enabled == 'true'
         uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Rust cache
         if: steps.check_secrets.outputs.enabled == 'true'
@@ -200,6 +202,7 @@ jobs:
         with:
           workspaces: |
             chat-xdk -> target
+            chat-xdk/regression/rust-suite -> regression/rust-suite/target
 
       - name: Setup Python
         if: steps.check_secrets.outputs.enabled == 'true'
@@ -207,18 +210,71 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build Python extension
+      - name: Setup Node
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chat-xdk/go/chatxdk/go.mod
+          cache: false
+
+      - name: Setup Java
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: chat-xdk/crates/jvm/java/chatxdk/pom.xml
+
+      - name: Setup .NET
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Ruby
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Setup PHP
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+
+      - name: Install wasm-pack
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Build Python, WASM, Go, and FFI artifacts
         if: steps.check_secrets.outputs.enabled == 'true'
         working-directory: chat-xdk
         env:
           PYO3_PYTHON: python
         run: |
           set -euo pipefail
+          make wasm
+          make prebuilt
           cargo build -p chat-xdk-python
+          cargo build -p chat-xdk-ffi --release
           EXT_SUFFIX="$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')"
           cp -f target/debug/libchat_xdk.so "crates/pyo3/python/chat_xdk/_native${EXT_SUFFIX}"
 
-      - name: Run live X API regression
+      - name: Run live X API regression (all bindings)
         if: steps.check_secrets.outputs.enabled == 'true'
         working-directory: chat-xdk
         env:
@@ -243,7 +299,8 @@ jobs:
         run: |
           set -euo pipefail
           LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
-          ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --api-only --live
+          ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --api-only --live \
+            --live-bindings rust,python,js_node,js_browser,go,php,jvm,dotnet,ruby
 
       - name: Persist rotated OAuth 2.0 refresh tokens
         if: always() && steps.check_secrets.outputs.enabled == 'true'

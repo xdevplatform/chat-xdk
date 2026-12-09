@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/xdevplatform/chat-xdk/go/chatxdk"
 )
@@ -519,9 +522,562 @@ func verifyBundle(inPath string) {
 	fmt.Printf("Go verified bundle from '%s' cleanly\n", b.Producer)
 }
 
+func decodeB64(s string) ([]byte, error) {
+	if rem := len(s) % 4; rem != 0 {
+		s += strings.Repeat("=", 4-rem)
+	}
+	return base64.StdEncoding.DecodeString(s)
+}
+
+func runLiveWorker() {
+	chats := map[string]*chatxdk.Chat{}
+	defer func() {
+		for _, c := range chats {
+			c.Close()
+		}
+	}()
+	nextID := 1
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
+	enc := json.NewEncoder(os.Stdout)
+
+	type rpcResp struct {
+		OK     bool `json:"ok"`
+		Result any  `json:"result,omitempty"`
+		Error  string `json:"error,omitempty"`
+	}
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			_ = enc.Encode(rpcResp{OK: false, Error: err.Error()})
+			continue
+		}
+		strField := func(k string) string {
+			raw, ok := req[k]
+			if !ok || string(raw) == "null" {
+				return ""
+			}
+			var s string
+			_ = json.Unmarshal(raw, &s)
+			return s
+		}
+		boolField := func(k string, def bool) bool {
+			raw, ok := req[k]
+			if !ok || string(raw) == "null" {
+				return def
+			}
+			var v bool
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return def
+			}
+			return v
+		}
+		int64Field := func(k string) int64 {
+			raw, ok := req[k]
+			if !ok || string(raw) == "null" {
+				return 0
+			}
+			var v int64
+			_ = json.Unmarshal(raw, &v)
+			return v
+		}
+		strSlice := func(k string) []string {
+			raw, ok := req[k]
+			if !ok || string(raw) == "null" {
+				return nil
+			}
+			var out []string
+			_ = json.Unmarshal(raw, &out)
+			return out
+		}
+
+		op := strField("op")
+		handle := func() (any, error) {
+			switch op {
+			case "create_chat":
+				cid := fmt.Sprintf("c%d", nextID)
+				nextID++
+				chat, err := chatxdk.NewChat("")
+				if err != nil {
+					return nil, err
+				}
+				chat.SetRejectUnverified(boolField("reject_unverified", true))
+				chat.SetCacheKeys(true)
+				kv := strField("key_version")
+				var genPk map[string]string
+				if priv := strField("private_keys_b64"); priv != "" {
+					rawKeys, err := decodeB64(priv)
+					if err != nil {
+						chat.Close()
+						return nil, err
+					}
+					if err := chat.ImportKeys(chatxdk.ImportKeysParams{Keys: rawKeys, SigningKeyVersion: kv}); err != nil {
+						chat.Close()
+						return nil, err
+					}
+				} else {
+					reg, err := chat.GenerateKeypairs()
+					if err != nil {
+						chat.Close()
+						return nil, err
+					}
+					genPk = map[string]string{
+						"public_key":                    reg.PublicKey.PublicKey,
+						"signing_public_key":            reg.PublicKey.SigningPublicKey,
+						"identity_public_key_signature": reg.PublicKey.IdentityPublicKeySignature,
+					}
+				}
+				if err := chat.SetIdentity(chatxdk.SetIdentityParams{
+					UserID:            strField("user_id"),
+					SigningKeyVersion: kv,
+					ClientAppID:       strField("client_app_id"),
+				}); err != nil {
+					chat.Close()
+					return nil, err
+				}
+				if rawPks, ok := req["public_keys"]; ok && string(rawPks) != "null" && string(rawPks) != "{}" {
+					var roster map[string][]chatxdk.PublicKeyRecord
+					if err := json.Unmarshal(rawPks, &roster); err != nil {
+						chat.Close()
+						return nil, err
+					}
+					if err := chat.AddPublicKeys(roster); err != nil {
+						chat.Close()
+						return nil, err
+					}
+				}
+				chats[cid] = chat
+				return map[string]any{"chat_id": cid, "generated_public_key": genPk}, nil
+			case "close_chat":
+				cid := strField("chat_id")
+				if c, ok := chats[cid]; ok {
+					c.Close()
+					delete(chats, cid)
+				}
+				return map[string]any{}, nil
+			case "add_public_keys":
+				var roster map[string][]chatxdk.PublicKeyRecord
+				if err := json.Unmarshal(req["public_keys"], &roster); err != nil {
+					return nil, err
+				}
+				if err := chats[strField("chat_id")].AddPublicKeys(roster); err != nil {
+					return nil, err
+				}
+				return map[string]any{}, nil
+			case "encrypted_file_size":
+				sz, err := chatxdk.EncryptedFileSize(uint64(int64Field("plaintext_size")))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"encrypted_size": sz}, nil
+			case "prepare_conversation_key_change":
+				p, err := chats[strField("chat_id")].PrepareConversationKeyChange(chatxdk.ConversationKeyChangeParams{
+					ConversationID: strField("conversation_id"),
+					MemberIDs:      strSlice("member_ids"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"request_body":             p.RequestBody,
+					"conversation_key_b64":     base64.StdEncoding.EncodeToString(p.ConversationKey),
+					"conversation_key_version": p.ConversationKeyVersion,
+				}, nil
+			case "encrypt_message":
+				params := chatxdk.EncryptMessageParams{
+					ConversationID:         strField("conversation_id"),
+					Text:                   strField("text"),
+					SenderID:               strField("sender_id"),
+					ConversationKeyVersion: strField("conversation_key_version"),
+				}
+				if ckb64 := strField("conversation_key_b64"); ckb64 != "" {
+					ck, err := decodeB64(ckb64)
+					if err != nil {
+						return nil, err
+					}
+					params.ConversationKey = ck
+				}
+				if rawAtt, ok := req["attachments"]; ok && string(rawAtt) != "null" {
+					var atts []chatxdk.AttachmentDescriptor
+					if err := json.Unmarshal(rawAtt, &atts); err != nil {
+						return nil, err
+					}
+					params.Attachments = atts
+				}
+				p, err := chats[strField("chat_id")].EncryptMessage(params)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody, "event_b64": p.EventB64}, nil
+			case "encrypt_file":
+				pt, err := decodeB64(strField("plaintext_b64"))
+				if err != nil {
+					return nil, err
+				}
+				ct, err := chats[strField("chat_id")].EncryptFile(chatxdk.EncryptFileParams{
+					File:         pt,
+					EventB64:     strField("event_b64"),
+					MediaHashKey: strField("media_hash_key"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"ciphertext_b64": base64.StdEncoding.EncodeToString(ct)}, nil
+			case "decrypt_file":
+				ct, err := decodeB64(strField("ciphertext_b64"))
+				if err != nil {
+					return nil, err
+				}
+				var rawKeys map[string]string
+				_ = json.Unmarshal(req["conversation_keys"], &rawKeys)
+				ckm := make(map[string][]byte, len(rawKeys))
+				for k, v := range rawKeys {
+					b, err := decodeB64(v)
+					if err != nil {
+						return nil, err
+					}
+					ckm[k] = b
+				}
+				pt, err := chats[strField("chat_id")].DecryptFile(chatxdk.DecryptFileParams{
+					Encrypted:        ct,
+					EventB64:         strField("event_b64"),
+					ConversationKeys: ckm,
+					MediaHashKey:     strField("media_hash_key"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"plaintext_b64": base64.StdEncoding.EncodeToString(pt)}, nil
+			case "encrypt_reply":
+				p, err := chats[strField("chat_id")].EncryptReply(chatxdk.EncryptReplyParams{
+					ConversationID: strField("conversation_id"),
+					Text:           strField("text"),
+					ReplyToEvent:   strField("reply_to_event"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "encrypt_reaction":
+				c := chats[strField("chat_id")]
+				rp := chatxdk.EncryptReactionParams{TargetEvent: strField("target_event"), Emoji: strField("emoji")}
+				var (
+					p   *chatxdk.SendPayload
+					err error
+				)
+				if boolField("add", true) {
+					p, err = c.EncryptAddReaction(rp)
+				} else {
+					p, err = c.EncryptRemoveReaction(rp)
+				}
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "encrypt_edit":
+				p, err := chats[strField("chat_id")].EncryptEdit(chatxdk.EncryptEditParams{
+					TargetEvent: strField("target_event"),
+					UpdatedText: strField("text"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_message_delete":
+				p, err := chats[strField("chat_id")].PrepareMessageDelete(chatxdk.MessageDeleteParams{
+					ConversationID: strField("conversation_id"),
+					SequenceIDs:    strSlice("sequence_ids"),
+					DeleteForAll:   boolField("delete_for_all", false),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_conversation_archive":
+				p, err := chats[strField("chat_id")].PrepareConversationArchive(chatxdk.ConversationArchiveParams{
+					ConversationID: strField("conversation_id"),
+					Archived:       boolField("archived", true),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_message_ttl_change":
+				p, err := chats[strField("chat_id")].PrepareMessageTtlChange(chatxdk.MessageTtlChangeParams{
+					ConversationID: strField("conversation_id"),
+					TTLMsec:        int64Field("ttl_msec"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_message_ttl_remove":
+				p, err := chats[strField("chat_id")].PrepareMessageTtlRemove(chatxdk.MessageTtlRemoveParams{
+					ConversationID: strField("conversation_id"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_screen_capture":
+				p, err := chats[strField("chat_id")].PrepareScreenCapture(chatxdk.ScreenCaptureParams{
+					ConversationID: strField("conversation_id"),
+					Change:         chatxdk.ScreenCaptureChange(strField("change")),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_conversation_mute":
+				p, err := chats[strField("chat_id")].PrepareConversationMute(chatxdk.ConversationMuteParams{
+					ConversationID: strField("conversation_id"),
+					Muted:          boolField("muted", true),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_mark_conversation_read":
+				p, err := chats[strField("chat_id")].PrepareMarkConversationRead(chatxdk.MarkConversationReadParams{
+					ConversationID:      strField("conversation_id"),
+					SeenUntilSequenceID: strField("seen_until_sequence_id"),
+					SenderID:            strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_conversation_delete":
+				p, err := chats[strField("chat_id")].PrepareConversationDelete(chatxdk.ConversationDeleteParams{
+					ConversationID: strField("conversation_id"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_create":
+				p, err := chats[strField("chat_id")].PrepareGroupCreate(chatxdk.GroupCreateParams{
+					ConversationID: strField("conversation_id"),
+					MemberIDs:      strSlice("member_ids"),
+					AdminIDs:       strSlice("admin_ids"),
+					Title:          strField("title"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"request_body":             p.RequestBody,
+					"conversation_key_b64":     base64.StdEncoding.EncodeToString(p.ConversationKey),
+					"conversation_key_version": p.ConversationKeyVersion,
+				}, nil
+			case "prepare_group_title_change":
+				params := chatxdk.GroupTitleChangeParams{
+					ConversationID:         strField("conversation_id"),
+					NewTitle:               strField("new_title"),
+					SenderID:               strField("sender_id"),
+					ConversationKeyVersion: strField("conversation_key_version"),
+				}
+				if ckb64 := strField("conversation_key_b64"); ckb64 != "" {
+					ck, err := decodeB64(ckb64)
+					if err != nil {
+						return nil, err
+					}
+					params.ConversationKey = ck
+				}
+				p, err := chats[strField("chat_id")].PrepareGroupTitleChange(params)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_description_change":
+				params := chatxdk.GroupDescriptionChangeParams{
+					ConversationID:         strField("conversation_id"),
+					NewDescription:         strField("new_description"),
+					SenderID:               strField("sender_id"),
+					ConversationKeyVersion: strField("conversation_key_version"),
+				}
+				if ckb64 := strField("conversation_key_b64"); ckb64 != "" {
+					ck, err := decodeB64(ckb64)
+					if err != nil {
+						return nil, err
+					}
+					params.ConversationKey = ck
+				}
+				p, err := chats[strField("chat_id")].PrepareGroupDescriptionChange(params)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_admins_add":
+				p, err := chats[strField("chat_id")].PrepareGroupAdminsAdd(chatxdk.GroupAdminsAddParams{
+					ConversationID: strField("conversation_id"),
+					UserIDs:        strSlice("user_ids"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_admins_remove":
+				p, err := chats[strField("chat_id")].PrepareGroupAdminsRemove(chatxdk.GroupAdminsRemoveParams{
+					ConversationID: strField("conversation_id"),
+					UserIDs:        strSlice("user_ids"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_invite_enable":
+				p, err := chats[strField("chat_id")].PrepareGroupInviteEnable(chatxdk.GroupInviteEnableParams{
+					ConversationID: strField("conversation_id"),
+					InviteURL:      strField("invite_url"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_invite_disable":
+				p, err := chats[strField("chat_id")].PrepareGroupInviteDisable(chatxdk.GroupInviteDisableParams{
+					ConversationID: strField("conversation_id"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "prepare_group_members_remove":
+				p, err := chats[strField("chat_id")].PrepareGroupMembersRemove(chatxdk.GroupMembersRemoveParams{
+					ConversationID:     strField("conversation_id"),
+					UserIDs:            strSlice("user_ids"),
+					RemainingMemberIDs: strSlice("remaining_member_ids"),
+					Title:              strField("title"),
+					SenderID:           strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"request_body":             p.RequestBody,
+					"conversation_key_b64":     base64.StdEncoding.EncodeToString(p.ConversationKey),
+					"conversation_key_version": p.ConversationKeyVersion,
+				}, nil
+			case "prepare_group_members_change":
+				p, err := chats[strField("chat_id")].PrepareGroupMembersChange(chatxdk.GroupMembersChangeParams{
+					ConversationID:          strField("conversation_id"),
+					NewMemberIDs:            strSlice("new_member_ids"),
+					CurrentMemberIDs:        strSlice("current_member_ids"),
+					CurrentAdminIDs:         strSlice("current_admin_ids"),
+					CurrentPendingMemberIDs: strSlice("current_pending_member_ids"),
+					CurrentTitle:            strField("current_title"),
+					SenderID:                strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"request_body":             p.RequestBody,
+					"conversation_key_b64":     base64.StdEncoding.EncodeToString(p.ConversationKey),
+					"conversation_key_version": p.ConversationKeyVersion,
+				}, nil
+			case "prepare_group_leave":
+				p, err := chats[strField("chat_id")].PrepareGroupLeave(chatxdk.GroupLeaveParams{
+					ConversationID: strField("conversation_id"),
+					SenderID:       strField("sender_id"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"request_body": p.RequestBody}, nil
+			case "decrypt_events":
+				res, err := chats[strField("chat_id")].DecryptEvents(chatxdk.DecryptEventsParams{Events: strSlice("events")})
+				if err != nil {
+					return nil, err
+				}
+				keysB64 := make(map[string]string, len(res.ConversationKeys.Keys))
+				for k, v := range res.ConversationKeys.Keys {
+					keysB64[k] = base64.StdEncoding.EncodeToString(v)
+				}
+				evs := make([]map[string]any, 0, len(res.Events))
+				for _, item := range res.Events {
+					evs = append(evs, map[string]any{"event": item.Event, "original_b64": item.OriginalB64})
+				}
+				return map[string]any{
+					"events":                    evs,
+					"conversation_keys":         map[string]any{"keys": keysB64},
+					"unverified_key_changes":    res.UnverifiedKeyChanges,
+					"undecryptable_key_changes": res.UndecryptableKeyChanges,
+					"errors":                    res.Errors,
+				}, nil
+			case "decrypt_event_strict":
+				fresh, err := chatxdk.NewChat("")
+				if err != nil {
+					return nil, err
+				}
+				defer fresh.Close()
+				fresh.SetRejectUnverified(true)
+				var rawKeys map[string]string
+				_ = json.Unmarshal(req["conversation_keys"], &rawKeys)
+				ckm := make(map[string][]byte, len(rawKeys))
+				for k, v := range rawKeys {
+					b, err := decodeB64(v)
+					if err != nil {
+						return nil, err
+					}
+					ckm[k] = b
+				}
+				_, err = fresh.DecryptEvent(chatxdk.DecryptEventParams{
+					EventB64:         strField("event_b64"),
+					ConversationKeys: ckm,
+				})
+				rejected := false
+				errMsg := ""
+				if err != nil {
+					var xerr *chatxdk.Error
+					if errors.As(err, &xerr) && xerr.Kind == chatxdk.ErrorKindVerification {
+						rejected = true
+						errMsg = xerr.Message
+					} else {
+						return nil, err
+					}
+				}
+				return map[string]any{"rejected": rejected, "error": errMsg}, nil
+			default:
+				return nil, fmt.Errorf("unknown op: %s", op)
+			}
+		}
+
+		res, err := handle()
+		if err != nil {
+			_ = enc.Encode(rpcResp{OK: false, Error: err.Error()})
+		} else {
+			_ = enc.Encode(rpcResp{OK: true, Result: res})
+		}
+	}
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "live-worker" {
+		runLiveWorker()
+		return
+	}
 	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "Usage: go_parity <write|verify> <path>")
+		fmt.Fprintln(os.Stderr, "Usage: go_parity <write|verify> <path> | live-worker")
 		os.Exit(2)
 	}
 	switch os.Args[1] {

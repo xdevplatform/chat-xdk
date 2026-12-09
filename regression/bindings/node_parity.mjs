@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -363,12 +364,340 @@ async function verifyBundle(inPath) {
   console.log(`JS/WASM verified bundle from '${b.producer}' cleanly`);
 }
 
+async function runLiveWorker(browserMode) {
+  const mod = browserMode ? browserMod : serverMod;
+  if (browserMode) {
+    await checkBrowserInvariant();
+  }
+  const chats = new Map();
+  let nextId = 1;
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  try {
+    for await (const rawLine of rl) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      try {
+        const req = JSON.parse(line);
+        const op = req.op;
+        let result;
+        if (op === "create_chat") {
+          const cid = `c${nextId++}`;
+          const chat = await mod.createChat();
+          chat.setRejectUnverified(req.reject_unverified !== false);
+          chat.setCacheKeys(true);
+          let genPk = null;
+          if (req.private_keys_b64) {
+            chat.importKeys({
+              keys: b64Decode(req.private_keys_b64),
+              signingKeyVersion: String(req.key_version),
+            });
+          } else {
+            const reg = chat.generateKeypairs().publicKey;
+            genPk = {
+              public_key: reg.publicKey,
+              signing_public_key: reg.signingPublicKey,
+              identity_public_key_signature: reg.identityPublicKeySignature,
+            };
+          }
+          chat.setIdentity({
+            userId: String(req.user_id),
+            signingKeyVersion: String(req.key_version),
+            ...(req.client_app_id ? { clientAppId: String(req.client_app_id) } : {}),
+          });
+          if (req.public_keys && Object.keys(req.public_keys).length > 0) {
+            chat.addPublicKeys(req.public_keys);
+          }
+          chats.set(cid, chat);
+          result = { chat_id: cid, generated_public_key: genPk };
+        } else if (op === "close_chat") {
+          const c = chats.get(req.chat_id);
+          chats.delete(req.chat_id);
+          if (c && typeof c.free === "function") c.free();
+          result = {};
+        } else if (op === "add_public_keys") {
+          chats.get(req.chat_id).addPublicKeys(req.public_keys);
+          result = {};
+        } else if (op === "encrypted_file_size") {
+          result = { encrypted_size: Number(mod.encryptedFileSize(req.plaintext_size)) };
+        } else if (op === "prepare_conversation_key_change") {
+          const p = chats.get(req.chat_id).prepareConversationKeyChange({
+            conversationId: req.conversation_id,
+            memberIds: req.member_ids,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = {
+            request_body: p.requestBody,
+            conversation_key_b64: b64Encode(p.conversationKey),
+            conversation_key_version: p.conversationKeyVersion,
+          };
+        } else if (op === "encrypt_message") {
+          const atts = req.attachments
+            ? req.attachments.map((a) => ({
+                attachmentType: a.attachment_type,
+                mediaHashKey: a.media_hash_key,
+                width: a.width,
+                height: a.height,
+                filesizeBytes: a.filesize_bytes,
+                filename: a.filename,
+                mediaType: a.media_type,
+                plaintextSha256: a.plaintext_sha256,
+              }))
+            : undefined;
+          const p = chats.get(req.chat_id).encryptMessage({
+            conversationId: req.conversation_id,
+            text: req.text,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+            ...(atts ? { attachments: atts } : {}),
+            ...(req.conversation_key_b64 ? { conversationKey: b64Decode(req.conversation_key_b64) } : {}),
+            ...(req.conversation_key_version ? { conversationKeyVersion: req.conversation_key_version } : {}),
+          });
+          result = { request_body: p.requestBody, event_b64: p.eventB64 };
+        } else if (op === "encrypt_file") {
+          const enc = chats.get(req.chat_id).encryptFile({
+            file: b64Decode(req.plaintext_b64),
+            eventB64: req.event_b64,
+            mediaHashKey: req.media_hash_key,
+          });
+          result = { ciphertext_b64: b64Encode(enc) };
+        } else if (op === "decrypt_file") {
+          const ckm = {};
+          for (const [k, v] of Object.entries(req.conversation_keys || {})) ckm[k] = b64Decode(v);
+          const dec = chats.get(req.chat_id).decryptFile({
+            encrypted: b64Decode(req.ciphertext_b64),
+            eventB64: req.event_b64,
+            conversationKeys: ckm,
+            mediaHashKey: req.media_hash_key,
+          });
+          result = { plaintext_b64: b64Encode(dec) };
+        } else if (op === "encrypt_reply") {
+          const p = chats.get(req.chat_id).encryptReply({
+            conversationId: req.conversation_id,
+            text: req.text,
+            replyToEvent: req.reply_to_event,
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "encrypt_reaction") {
+          const c = chats.get(req.chat_id);
+          const rp = { targetEvent: req.target_event, emoji: req.emoji };
+          const p = req.add ? c.encryptAddReaction(rp) : c.encryptRemoveReaction(rp);
+          result = { request_body: p.requestBody };
+        } else if (op === "encrypt_edit") {
+          const p = chats.get(req.chat_id).encryptEdit({
+            targetEvent: req.target_event,
+            updatedText: req.text,
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_message_delete") {
+          const p = chats.get(req.chat_id).prepareMessageDelete({
+            conversationId: req.conversation_id,
+            sequenceIds: req.sequence_ids,
+            deleteForAll: Boolean(req.delete_for_all),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_conversation_archive") {
+          const p = chats.get(req.chat_id).prepareConversationArchive({
+            conversationId: req.conversation_id,
+            archived: Boolean(req.archived),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_message_ttl_change") {
+          const p = chats.get(req.chat_id).prepareMessageTtlChange({
+            conversationId: req.conversation_id,
+            ttlMsec: Number(req.ttl_msec),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_message_ttl_remove") {
+          const p = chats.get(req.chat_id).prepareMessageTtlRemove({
+            conversationId: req.conversation_id,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_screen_capture") {
+          const p = chats.get(req.chat_id).prepareScreenCapture({
+            conversationId: req.conversation_id,
+            change: req.change,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_conversation_mute") {
+          const p = chats.get(req.chat_id).prepareConversationMute({
+            conversationId: req.conversation_id,
+            muted: Boolean(req.muted),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_mark_conversation_read") {
+          const p = chats.get(req.chat_id).prepareMarkConversationRead({
+            conversationId: req.conversation_id,
+            seenUntilSequenceId: req.seen_until_sequence_id,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_conversation_delete") {
+          const p = chats.get(req.chat_id).prepareConversationDelete({
+            conversationId: req.conversation_id,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_create") {
+          const p = chats.get(req.chat_id).prepareGroupCreate({
+            conversationId: req.conversation_id,
+            memberIds: req.member_ids,
+            adminIds: req.admin_ids,
+            ...(req.title ? { title: req.title } : {}),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = {
+            request_body: p.requestBody,
+            conversation_key_b64: b64Encode(p.conversationKey),
+            conversation_key_version: p.conversationKeyVersion,
+          };
+        } else if (op === "prepare_group_title_change") {
+          const p = chats.get(req.chat_id).prepareGroupTitleChange({
+            conversationId: req.conversation_id,
+            newTitle: req.new_title,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+            ...(req.conversation_key_b64 ? { conversationKey: b64Decode(req.conversation_key_b64) } : {}),
+            ...(req.conversation_key_version ? { conversationKeyVersion: req.conversation_key_version } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_description_change") {
+          const p = chats.get(req.chat_id).prepareGroupDescriptionChange({
+            conversationId: req.conversation_id,
+            newDescription: req.new_description,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+            ...(req.conversation_key_b64 ? { conversationKey: b64Decode(req.conversation_key_b64) } : {}),
+            ...(req.conversation_key_version ? { conversationKeyVersion: req.conversation_key_version } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_admins_add") {
+          const p = chats.get(req.chat_id).prepareGroupAdminsAdd({
+            conversationId: req.conversation_id,
+            userIds: req.user_ids,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_admins_remove") {
+          const p = chats.get(req.chat_id).prepareGroupAdminsRemove({
+            conversationId: req.conversation_id,
+            userIds: req.user_ids,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_invite_enable") {
+          const p = chats.get(req.chat_id).prepareGroupInviteEnable({
+            conversationId: req.conversation_id,
+            inviteUrl: req.invite_url,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_invite_disable") {
+          const p = chats.get(req.chat_id).prepareGroupInviteDisable({
+            conversationId: req.conversation_id,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "prepare_group_members_remove") {
+          const p = chats.get(req.chat_id).prepareGroupMembersRemove({
+            conversationId: req.conversation_id,
+            userIds: req.user_ids,
+            remainingMemberIds: req.remaining_member_ids,
+            ...(req.title ? { title: req.title } : {}),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = {
+            request_body: p.requestBody,
+            conversation_key_b64: b64Encode(p.conversationKey),
+            conversation_key_version: p.conversationKeyVersion,
+          };
+        } else if (op === "prepare_group_members_change") {
+          const p = chats.get(req.chat_id).prepareGroupMembersChange({
+            conversationId: req.conversation_id,
+            newMemberIds: req.new_member_ids,
+            currentMemberIds: req.current_member_ids,
+            currentAdminIds: req.current_admin_ids,
+            currentPendingMemberIds: req.current_pending_member_ids,
+            ...(req.current_title ? { currentTitle: req.current_title } : {}),
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = {
+            request_body: p.requestBody,
+            conversation_key_b64: b64Encode(p.conversationKey),
+            conversation_key_version: p.conversationKeyVersion,
+          };
+        } else if (op === "prepare_group_leave") {
+          const p = chats.get(req.chat_id).prepareGroupLeave({
+            conversationId: req.conversation_id,
+            ...(req.sender_id ? { senderId: req.sender_id } : {}),
+          });
+          result = { request_body: p.requestBody };
+        } else if (op === "decrypt_events") {
+          const res = chats.get(req.chat_id).decryptEvents({ events: req.events });
+          const keysB64 = {};
+          for (const [k, v] of Object.entries(res.conversationKeys?.keys || {})) {
+            keysB64[k] = b64Encode(v);
+          }
+          result = {
+            events: (res.events || []).map((e) => ({
+              event: e.event,
+              original_b64: e.originalB64 ?? e.original_b64 ?? null,
+            })),
+            conversation_keys: { keys: keysB64 },
+            unverified_key_changes: res.unverifiedKeyChanges || {},
+            undecryptable_key_changes: res.undecryptableKeyChanges || {},
+            errors: res.errors || {},
+          };
+        } else if (op === "decrypt_event_strict") {
+          const fresh = await mod.createChat();
+          try {
+            fresh.setRejectUnverified(true);
+            const ckm = {};
+            for (const [k, v] of Object.entries(req.conversation_keys || {})) ckm[k] = b64Decode(v);
+            let rejected = false;
+            let errMsg = null;
+            try {
+              fresh.decryptEvent({
+                eventB64: req.event_b64,
+                ...(Object.keys(ckm).length > 0 ? { conversationKeys: ckm } : {}),
+              });
+            } catch (e) {
+              if (e?.kind === "verification" || String(e).toLowerCase().includes("verification")) {
+                rejected = true;
+                errMsg = String(e.message || e);
+              } else {
+                throw e;
+              }
+            }
+            result = { rejected, error: errMsg };
+          } finally {
+            if (typeof fresh.free === "function") fresh.free();
+          }
+        } else {
+          throw new Error(`Unknown op: ${op}`);
+        }
+        process.stdout.write(`${JSON.stringify({ ok: true, result })}\n`);
+      } catch (e) {
+        process.stdout.write(`${JSON.stringify({ ok: false, error: `${e?.name || "Error"}: ${e?.message || e}` })}\n`);
+      }
+    }
+  } finally {
+    for (const c of chats.values()) {
+      if (c && typeof c.free === "function") c.free();
+    }
+  }
+}
+
 const [, , cmd, targetPath] = process.argv;
-if (cmd === "write" && targetPath) {
+if (cmd === "live-worker") {
+  await runLiveWorker(targetPath === "--browser");
+} else if (cmd === "write" && targetPath) {
   await writeBundle(targetPath);
 } else if (cmd === "verify" && targetPath) {
   await verifyBundle(targetPath);
 } else {
-  console.error("Usage: node_parity.mjs <write|verify> <path>");
+  console.error("Usage: node_parity.mjs <write|verify> <path> | live-worker [--browser]");
   process.exit(2);
 }

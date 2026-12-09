@@ -217,10 +217,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
     # 8. Live X API layer (optional)
     if args.live:
         t0 = time.monotonic()
+        live_req = (
+            [b.strip() for b in args.live_bindings.split(",") if b.strip()]
+            if args.live_bindings and args.live_bindings.strip().lower() != "all"
+            else None
+        )
         live_findings, live_meta = run_live_suite(
             repo_root,
             cli_headers=args.headers,
             base_url_override=args.api_base_url,
+            requested_bindings=live_req,
+        )
+        b_summary = ", ".join(
+            f"{b}={info.get('passed', 0)}/{info.get('total', 0)}"
+            for b, info in (live_meta.get("bindings") or {}).items()
         )
         checks.append(
             CheckResult(
@@ -231,6 +241,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                     f"status={live_meta.get('status')} "
                     f"passed={live_meta.get('cases_passed', 0)}/{live_meta.get('cases_total', 0)} "
                     f"failed={live_meta.get('cases_failed', 0)}"
+                    + (f" [{b_summary}]" if b_summary else "")
                 ),
                 findings=live_findings,
                 metrics=live_meta,
@@ -294,11 +305,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--from", dest="from_ref", required=True, help="Baseline git tag or ref (e.g. v0.8.0)")
     p_run.add_argument("--to", dest="to_ref", default="WORKTREE", help="Target git ref or WORKTREE (default: WORKTREE)")
     p_run.add_argument("--live", action="store_true", help="Run live E2E layer against the X API")
+    p_run.add_argument("--live-bindings", default=None, help="Comma-separated bindings for --live (default: all available — rust,python,js_node,js_browser,go,php,jvm,dotnet,ruby)")
     p_run.add_argument("--header", dest="headers", action="append", default=[], help="Extra HTTP header ('Name: value') sent on every live API call (repeatable)")
     p_run.add_argument("--api-base-url", default=None, help="Optional base URL override for live API calls (default: CHAT_XDK_API_BASE_URL or https://api.x.com)")
     p_run.add_argument("--kmp-peer", action="store_true", help="Run headless x-android KMP JVM peer interop")
     p_run.add_argument("--x-android-path", default=None, help="Path to local x-android checkout (default: ../x-android)")
-    p_run.add_argument("--bindings", default=None, help="Comma-separated subset of bindings to execute (rust,python,js,go,jvm,dotnet,ruby)")
+    p_run.add_argument("--bindings", default=None, help="Comma-separated subset of bindings to execute (rust,python,js,go,php,jvm,dotnet,ruby)")
     p_run.add_argument("--skip-interop", action="store_true", help="Skip cross-version worktree interop build/run")
     p_run.add_argument("--skip-binding-exec", action="store_true", help="Skip live binding runtime parity execution")
     p_run.add_argument("--api-only", action="store_true", help="Run only API surface diff, binding parity, and doc lint")

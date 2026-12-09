@@ -15,6 +15,7 @@ import sys
 from chat_xdk import (
     Chat,
     ConversationArchiveParams,
+    ConversationDeleteParams,
     ConversationKeyChangeParams,
     ConversationMuteParams,
     DecryptEventParams,
@@ -28,12 +29,22 @@ from chat_xdk import (
     EncryptMessageParams,
     EncryptReactionParams,
     EncryptReplyParams,
+    GroupAdminsAddParams,
+    GroupAdminsRemoveParams,
     GroupCreateParams,
+    GroupDescriptionChangeParams,
+    GroupInviteDisableParams,
+    GroupInviteEnableParams,
+    GroupLeaveParams,
+    GroupMembersChangeParams,
+    GroupMembersRemoveParams,
+    GroupTitleChangeParams,
     ImportKeysParams,
     InvalidInputError,
     MarkConversationReadParams,
     MessageDeleteParams,
     MessageTtlChangeParams,
+    MessageTtlRemoveParams,
     ScreenCaptureChange,
     ScreenCaptureParams,
     SetIdentityParams,
@@ -397,10 +408,286 @@ def verify_bundle(in_path: str) -> None:
     print(f"Python verified bundle from '{b['producer']}' cleanly")
 
 
+def _screen_capture_enum(name: str) -> ScreenCaptureChange:
+    return {
+        "DetectionEnabled": ScreenCaptureChange.DetectionEnabled,
+        "DetectionDisabled": ScreenCaptureChange.DetectionDisabled,
+        "BlockingEnabled": ScreenCaptureChange.BlockingEnabled,
+        "BlockingDisabled": ScreenCaptureChange.BlockingDisabled,
+    }[name]
+
+
+def run_live_worker() -> None:
+    chats: dict[str, Chat] = {}
+    next_id = 1
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            op = req["op"]
+            if op == "create_chat":
+                cid = f"c{next_id}"
+                next_id += 1
+                chat = Chat()
+                chat.set_reject_unverified(bool(req.get("reject_unverified", True)))
+                chat.set_cache_keys(True)
+                gen_pk = None
+                if req.get("private_keys_b64"):
+                    chat.import_keys(
+                        ImportKeysParams(
+                            base64.b64decode(req["private_keys_b64"]),
+                            signing_key_version=str(req["key_version"]),
+                        )
+                    )
+                else:
+                    reg = chat.generate_keypairs().public_key
+                    gen_pk = {
+                        "public_key": reg.public_key,
+                        "signing_public_key": reg.signing_public_key,
+                        "identity_public_key_signature": reg.identity_public_key_signature,
+                    }
+                chat.set_identity(
+                    SetIdentityParams(
+                        str(req["user_id"]),
+                        str(req["key_version"]),
+                        client_app_id=req.get("client_app_id"),
+                    )
+                )
+                if req.get("public_keys"):
+                    chat.add_public_keys(req["public_keys"])
+                chats[cid] = chat
+                result: object = {"chat_id": cid, "generated_public_key": gen_pk}
+            elif op == "close_chat":
+                chats.pop(req["chat_id"], None)
+                result = {}
+            elif op == "add_public_keys":
+                chats[req["chat_id"]].add_public_keys(req["public_keys"])
+                result = {}
+            elif op == "encrypted_file_size":
+                result = {"encrypted_size": int(encrypted_file_size(int(req["plaintext_size"])))}
+            elif op == "prepare_conversation_key_change":
+                p = chats[req["chat_id"]].prepare_conversation_key_change(
+                    ConversationKeyChangeParams(
+                        conversation_id=req.get("conversation_id"),
+                        member_ids=req.get("member_ids"),
+                        sender_id=req.get("sender_id"),
+                    )
+                )
+                result = {
+                    "request_body": p["request_body"],
+                    "conversation_key_b64": base64.b64encode(bytes(p["conversation_key"])).decode("ascii"),
+                    "conversation_key_version": p["conversation_key_version"],
+                }
+            elif op == "encrypt_message":
+                ck_b64 = req.get("conversation_key_b64")
+                p = chats[req["chat_id"]].encrypt_message(
+                    EncryptMessageParams(
+                        req["conversation_id"],
+                        req["text"],
+                        sender_id=req.get("sender_id"),
+                        attachments=req.get("attachments"),
+                        conversation_key=base64.b64decode(ck_b64) if ck_b64 else None,
+                        conversation_key_version=req.get("conversation_key_version"),
+                    )
+                )
+                result = {"request_body": p.request_body, "event_b64": p.event_b64}
+            elif op == "encrypt_file":
+                enc = chats[req["chat_id"]].encrypt_file(
+                    EncryptFileParams(base64.b64decode(req["plaintext_b64"]), req["event_b64"], req["media_hash_key"])
+                )
+                result = {"ciphertext_b64": base64.b64encode(bytes(enc)).decode("ascii")}
+            elif op == "decrypt_file":
+                ckm = {str(k): base64.b64decode(v) for k, v in (req.get("conversation_keys") or {}).items()}
+                dec = chats[req["chat_id"]].decrypt_file(
+                    DecryptFileParams(base64.b64decode(req["ciphertext_b64"]), req["event_b64"], ckm, req["media_hash_key"])
+                )
+                result = {"plaintext_b64": base64.b64encode(bytes(dec)).decode("ascii")}
+            elif op == "encrypt_reply":
+                p = chats[req["chat_id"]].encrypt_reply(
+                    EncryptReplyParams(req["conversation_id"], req["text"], reply_to_event=req["reply_to_event"])
+                )
+                result = {"request_body": p.request_body}
+            elif op == "encrypt_reaction":
+                c = chats[req["chat_id"]]
+                rp = EncryptReactionParams(req["target_event"], req["emoji"])
+                p = c.encrypt_add_reaction(rp) if req.get("add") else c.encrypt_remove_reaction(rp)
+                result = {"request_body": p.request_body}
+            elif op == "encrypt_edit":
+                p = chats[req["chat_id"]].encrypt_edit(EncryptEditParams(req["target_event"], req["text"]))
+                result = {"request_body": p.request_body}
+            elif op == "prepare_message_delete":
+                p = chats[req["chat_id"]].prepare_message_delete(
+                    MessageDeleteParams(req["conversation_id"], req["sequence_ids"], bool(req["delete_for_all"]), sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_conversation_archive":
+                p = chats[req["chat_id"]].prepare_conversation_archive(
+                    ConversationArchiveParams(req["conversation_id"], bool(req["archived"]), sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_message_ttl_change":
+                p = chats[req["chat_id"]].prepare_message_ttl_change(
+                    MessageTtlChangeParams(req["conversation_id"], int(req["ttl_msec"]), sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_message_ttl_remove":
+                p = chats[req["chat_id"]].prepare_message_ttl_remove(
+                    MessageTtlRemoveParams(req["conversation_id"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_screen_capture":
+                p = chats[req["chat_id"]].prepare_screen_capture(
+                    ScreenCaptureParams(req["conversation_id"], _screen_capture_enum(req["change"]), sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_conversation_mute":
+                p = chats[req["chat_id"]].prepare_conversation_mute(
+                    ConversationMuteParams(req["conversation_id"], bool(req["muted"]), sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_mark_conversation_read":
+                p = chats[req["chat_id"]].prepare_mark_conversation_read(
+                    MarkConversationReadParams(req["conversation_id"], req["seen_until_sequence_id"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_conversation_delete":
+                p = chats[req["chat_id"]].prepare_conversation_delete(
+                    ConversationDeleteParams(req["conversation_id"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_create":
+                p = chats[req["chat_id"]].prepare_group_create(
+                    GroupCreateParams(
+                        conversation_id=req["conversation_id"],
+                        member_ids=req["member_ids"],
+                        admin_ids=req["admin_ids"],
+                        title=req.get("title"),
+                        sender_id=req.get("sender_id"),
+                    )
+                )
+                result = {
+                    "request_body": p["request_body"],
+                    "conversation_key_b64": base64.b64encode(bytes(p["conversation_key"])).decode("ascii"),
+                    "conversation_key_version": p["conversation_key_version"],
+                }
+            elif op == "prepare_group_title_change":
+                ck_b64 = req.get("conversation_key_b64")
+                p = chats[req["chat_id"]].prepare_group_title_change(
+                    GroupTitleChangeParams(
+                        req["conversation_id"],
+                        req["new_title"],
+                        sender_id=req.get("sender_id"),
+                        conversation_key=base64.b64decode(ck_b64) if ck_b64 else None,
+                        conversation_key_version=req.get("conversation_key_version"),
+                    )
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_description_change":
+                ck_b64 = req.get("conversation_key_b64")
+                p = chats[req["chat_id"]].prepare_group_description_change(
+                    GroupDescriptionChangeParams(
+                        req["conversation_id"],
+                        req["new_description"],
+                        sender_id=req.get("sender_id"),
+                        conversation_key=base64.b64decode(ck_b64) if ck_b64 else None,
+                        conversation_key_version=req.get("conversation_key_version"),
+                    )
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_admins_add":
+                p = chats[req["chat_id"]].prepare_group_admins_add(
+                    GroupAdminsAddParams(req["conversation_id"], req["user_ids"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_admins_remove":
+                p = chats[req["chat_id"]].prepare_group_admins_remove(
+                    GroupAdminsRemoveParams(req["conversation_id"], req["user_ids"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_invite_enable":
+                p = chats[req["chat_id"]].prepare_group_invite_enable(
+                    GroupInviteEnableParams(req["conversation_id"], req["invite_url"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_invite_disable":
+                p = chats[req["chat_id"]].prepare_group_invite_disable(
+                    GroupInviteDisableParams(req["conversation_id"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "prepare_group_members_remove":
+                p = chats[req["chat_id"]].prepare_group_members_remove(
+                    GroupMembersRemoveParams(
+                        conversation_id=req["conversation_id"],
+                        user_ids=req["user_ids"],
+                        remaining_member_ids=req["remaining_member_ids"],
+                        title=req.get("title"),
+                        sender_id=req.get("sender_id"),
+                    )
+                )
+                result = {
+                    "request_body": p["request_body"],
+                    "conversation_key_b64": base64.b64encode(bytes(p["conversation_key"])).decode("ascii"),
+                    "conversation_key_version": p["conversation_key_version"],
+                }
+            elif op == "prepare_group_members_change":
+                p = chats[req["chat_id"]].prepare_group_members_change(
+                    GroupMembersChangeParams(
+                        conversation_id=req["conversation_id"],
+                        new_member_ids=req["new_member_ids"],
+                        current_member_ids=req["current_member_ids"],
+                        current_admin_ids=req["current_admin_ids"],
+                        current_pending_member_ids=req["current_pending_member_ids"],
+                        current_title=req.get("current_title"),
+                        sender_id=req.get("sender_id"),
+                    )
+                )
+                result = {
+                    "request_body": p["request_body"],
+                    "conversation_key_b64": base64.b64encode(bytes(p["conversation_key"])).decode("ascii"),
+                    "conversation_key_version": p["conversation_key_version"],
+                }
+            elif op == "prepare_group_leave":
+                p = chats[req["chat_id"]].prepare_group_leave(
+                    GroupLeaveParams(req["conversation_id"], sender_id=req.get("sender_id"))
+                )
+                result = {"request_body": p["request_body"]}
+            elif op == "decrypt_events":
+                res = chats[req["chat_id"]].decrypt_events(DecryptEventsParams(req["events"]))
+                keys_b64 = {str(k): base64.b64encode(bytes(v)).decode("ascii") for k, v in res["conversation_keys"]["keys"].items()}
+                result = {
+                    "events": res["events"],
+                    "conversation_keys": {"keys": keys_b64},
+                    "unverified_key_changes": res.get("unverified_key_changes", {}),
+                    "undecryptable_key_changes": res.get("undecryptable_key_changes", {}),
+                    "errors": res.get("errors", {}),
+                }
+            elif op == "decrypt_event_strict":
+                fresh = Chat()
+                fresh.set_reject_unverified(True)
+                ckm = {str(k): base64.b64decode(v) for k, v in (req.get("conversation_keys") or {}).items()}
+                rejected = False
+                err_msg = None
+                try:
+                    fresh.decrypt_event(DecryptEventParams(req["event_b64"], ckm or None))
+                except VerificationError as exc:
+                    rejected = True
+                    err_msg = str(exc)
+                result = {"rejected": rejected, "error": err_msg}
+            else:
+                raise ValueError(f"Unknown op: {op}")
+            print(json.dumps({"ok": True, "result": result}), flush=True)
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), flush=True)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("write", "verify"):
-        sys.exit("Usage: python_parity.py <write|verify> <path>")
-    if sys.argv[1] == "write":
+    if len(sys.argv) == 2 and sys.argv[1] == "live-worker":
+        run_live_worker()
+    elif len(sys.argv) == 3 and sys.argv[1] == "write":
         write_bundle(sys.argv[2])
-    else:
+    elif len(sys.argv) == 3 and sys.argv[1] == "verify":
         verify_bundle(sys.argv[2])
+    else:
+        sys.exit("Usage: python_parity.py <write|verify> <path> | live-worker")

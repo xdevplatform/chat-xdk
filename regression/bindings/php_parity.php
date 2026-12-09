@@ -20,6 +20,7 @@ use XDevPlatform\ChatXdk\Chat;
 use XDevPlatform\ChatXdk\ChatXdkUtilities;
 use XDevPlatform\ChatXdk\ConnectedApp;
 use XDevPlatform\ChatXdk\ConversationArchiveParams;
+use XDevPlatform\ChatXdk\ConversationDeleteParams;
 use XDevPlatform\ChatXdk\ConversationKeyChangeParams;
 use XDevPlatform\ChatXdk\ConversationMuteParams;
 use XDevPlatform\ChatXdk\DecryptEventParams;
@@ -33,12 +34,22 @@ use XDevPlatform\ChatXdk\EncryptForwardParams;
 use XDevPlatform\ChatXdk\EncryptMessageParams;
 use XDevPlatform\ChatXdk\EncryptReactionParams;
 use XDevPlatform\ChatXdk\EncryptReplyParams;
+use XDevPlatform\ChatXdk\GroupAdminsAddParams;
+use XDevPlatform\ChatXdk\GroupAdminsRemoveParams;
 use XDevPlatform\ChatXdk\GroupCreateParams;
+use XDevPlatform\ChatXdk\GroupDescriptionChangeParams;
+use XDevPlatform\ChatXdk\GroupInviteDisableParams;
+use XDevPlatform\ChatXdk\GroupInviteEnableParams;
+use XDevPlatform\ChatXdk\GroupLeaveParams;
+use XDevPlatform\ChatXdk\GroupMembersChangeParams;
+use XDevPlatform\ChatXdk\GroupMembersRemoveParams;
+use XDevPlatform\ChatXdk\GroupTitleChangeParams;
 use XDevPlatform\ChatXdk\ImportKeysParams;
 use XDevPlatform\ChatXdk\InvalidInputException;
 use XDevPlatform\ChatXdk\MarkConversationReadParams;
 use XDevPlatform\ChatXdk\MessageDeleteParams;
 use XDevPlatform\ChatXdk\MessageTtlChangeParams;
+use XDevPlatform\ChatXdk\MessageTtlRemoveParams;
 use XDevPlatform\ChatXdk\PublicKeyInput;
 use XDevPlatform\ChatXdk\QuickReply;
 use XDevPlatform\ChatXdk\QuickReplyOption;
@@ -463,13 +474,363 @@ function verifyParityBundle(string $inPath): void
     }
 }
 
-if ($argc !== 3 || !in_array($argv[1], ['write', 'verify'], true)) {
-    fwrite(STDERR, "Usage: php_parity.php <write|verify> <path>\n");
-    exit(2);
+function phpScreenCaptureEnum(string $name): ScreenCaptureChange
+{
+    return match ($name) {
+        'DetectionEnabled' => ScreenCaptureChange::DetectionEnabled,
+        'DetectionDisabled' => ScreenCaptureChange::DetectionDisabled,
+        'BlockingEnabled' => ScreenCaptureChange::BlockingEnabled,
+        'BlockingDisabled' => ScreenCaptureChange::BlockingDisabled,
+        default => throw new \InvalidArgumentException("Unknown ScreenCaptureChange: {$name}"),
+    };
 }
 
-if ($argv[1] === 'write') {
+function runPhpLiveWorker(): void
+{
+    /** @var array<string, Chat> $chats */
+    $chats = [];
+    $nextId = 1;
+    try {
+        while (($rawLine = fgets(STDIN)) !== false) {
+            $line = trim($rawLine);
+            if ($line === '') {
+                continue;
+            }
+            try {
+                /** @var array<string, mixed> $req */
+                $req = json_decode($line, true, 512, \JSON_THROW_ON_ERROR);
+                $op = (string) ($req['op'] ?? '');
+                $result = match ($op) {
+                    'create_chat' => (static function () use (&$chats, &$nextId, $req): array {
+                        $cid = 'c' . ($nextId++);
+                        $chat = new Chat();
+                        $chat->setRejectUnverified((bool) ($req['reject_unverified'] ?? true));
+                        $chat->setCacheKeys(true);
+                        $genPk = null;
+                        $kv = (string) $req['key_version'];
+                        if (!empty($req['private_keys_b64'])) {
+                            $chat->importKeys(new ImportKeysParams(parityB64Decode((string) $req['private_keys_b64']), signingKeyVersion: $kv));
+                        } else {
+                            $reg = $chat->generateKeypairs()->publicKey;
+                            $genPk = [
+                                'public_key' => $reg->publicKey,
+                                'signing_public_key' => $reg->signingPublicKey,
+                                'identity_public_key_signature' => $reg->identityPublicKeySignature,
+                            ];
+                        }
+                        $chat->setIdentity(new SetIdentityParams(
+                            (string) $req['user_id'],
+                            $kv,
+                            clientAppId: isset($req['client_app_id']) ? (string) $req['client_app_id'] : null,
+                        ));
+                        if (!empty($req['public_keys'])) {
+                            $chat->addPublicKeys($req['public_keys']);
+                        }
+                        $chats[$cid] = $chat;
+                        return ['chat_id' => $cid, 'generated_public_key' => $genPk];
+                    })(),
+                    'close_chat' => (static function () use (&$chats, $req): array {
+                        $cid = (string) $req['chat_id'];
+                        if (isset($chats[$cid])) {
+                            $chats[$cid]->close();
+                            unset($chats[$cid]);
+                        }
+                        return [];
+                    })(),
+                    'add_public_keys' => (static function () use (&$chats, $req): array {
+                        $chats[(string) $req['chat_id']]->addPublicKeys($req['public_keys']);
+                        return [];
+                    })(),
+                    'encrypted_file_size' => ['encrypted_size' => ChatXdkUtilities::encryptedFileSize((int) $req['plaintext_size'])],
+                    'prepare_conversation_key_change' => (static function () use (&$chats, $req): array {
+                        $p = $chats[(string) $req['chat_id']]->prepareConversationKeyChange(new ConversationKeyChangeParams(
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            conversationId: isset($req['conversation_id']) ? (string) $req['conversation_id'] : null,
+                            memberIds: $req['member_ids'] ?? null,
+                        ));
+                        return [
+                            'request_body' => $p->requestBody,
+                            'conversation_key_b64' => base64_encode($p->conversationKey),
+                            'conversation_key_version' => $p->conversationKeyVersion,
+                        ];
+                    })(),
+                    'encrypt_message' => (static function () use (&$chats, $req): array {
+                        $atts = null;
+                        if (!empty($req['attachments'])) {
+                            $atts = [];
+                            foreach ($req['attachments'] as $a) {
+                                $atts[] = AttachmentDescriptor::media(
+                                    mediaHashKey: (string) $a['media_hash_key'],
+                                    width: (int) $a['width'],
+                                    height: (int) $a['height'],
+                                    filesizeBytes: (int) $a['filesize_bytes'],
+                                    filename: (string) $a['filename'],
+                                    mediaType: isset($a['media_type']) ? (int) $a['media_type'] : null,
+                                    plaintextSha256: isset($a['plaintext_sha256']) ? (string) $a['plaintext_sha256'] : null,
+                                );
+                            }
+                        }
+                        $p = $chats[(string) $req['chat_id']]->encryptMessage(new EncryptMessageParams(
+                            conversationId: (string) $req['conversation_id'],
+                            text: (string) $req['text'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            conversationKey: !empty($req['conversation_key_b64']) ? parityB64Decode((string) $req['conversation_key_b64']) : null,
+                            conversationKeyVersion: isset($req['conversation_key_version']) ? (string) $req['conversation_key_version'] : null,
+                            attachments: $atts,
+                        ));
+                        return ['request_body' => $p->requestBody, 'event_b64' => $p->eventB64];
+                    })(),
+                    'encrypt_file' => [
+                        'ciphertext_b64' => base64_encode($chats[(string) $req['chat_id']]->encryptFile(new EncryptFileParams(
+                            parityB64Decode((string) $req['plaintext_b64']),
+                            (string) $req['event_b64'],
+                            (string) $req['media_hash_key'],
+                        ))),
+                    ],
+                    'decrypt_file' => (static function () use (&$chats, $req): array {
+                        $ckm = [];
+                        foreach (($req['conversation_keys'] ?? []) as $k => $v) {
+                            $ckm[(string) $k] = parityB64Decode((string) $v);
+                        }
+                        $dec = $chats[(string) $req['chat_id']]->decryptFile(new DecryptFileParams(
+                            encrypted: parityB64Decode((string) $req['ciphertext_b64']),
+                            eventB64: (string) $req['event_b64'],
+                            mediaHashKey: (string) $req['media_hash_key'],
+                            conversationKeys: $ckm,
+                        ));
+                        return ['plaintext_b64' => base64_encode($dec)];
+                    })(),
+                    'encrypt_reply' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->encryptReply(new EncryptReplyParams(
+                            (string) $req['conversation_id'],
+                            (string) $req['text'],
+                            replyToEvent: (string) $req['reply_to_event'],
+                        ))->requestBody,
+                    ],
+                    'encrypt_reaction' => (static function () use (&$chats, $req): array {
+                        $c = $chats[(string) $req['chat_id']];
+                        $rp = new EncryptReactionParams((string) $req['emoji'], targetEvent: (string) $req['target_event']);
+                        $p = !empty($req['add']) ? $c->encryptAddReaction($rp) : $c->encryptRemoveReaction($rp);
+                        return ['request_body' => $p->requestBody];
+                    })(),
+                    'encrypt_edit' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->encryptEdit(new EncryptEditParams(
+                            (string) $req['text'],
+                            targetEvent: (string) $req['target_event'],
+                        ))->requestBody,
+                    ],
+                    'prepare_message_delete' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareMessageDelete(new MessageDeleteParams(
+                            (string) $req['conversation_id'],
+                            $req['sequence_ids'],
+                            (bool) $req['delete_for_all'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_conversation_archive' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareConversationArchive(new ConversationArchiveParams(
+                            (string) $req['conversation_id'],
+                            (bool) $req['archived'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_message_ttl_change' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareMessageTtlChange(new MessageTtlChangeParams(
+                            (string) $req['conversation_id'],
+                            (int) $req['ttl_msec'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_message_ttl_remove' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareMessageTtlRemove(new MessageTtlRemoveParams(
+                            (string) $req['conversation_id'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_screen_capture' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareScreenCapture(new ScreenCaptureParams(
+                            (string) $req['conversation_id'],
+                            phpScreenCaptureEnum((string) $req['change']),
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_conversation_mute' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareConversationMute(new ConversationMuteParams(
+                            (string) $req['conversation_id'],
+                            (bool) $req['muted'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_mark_conversation_read' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareMarkConversationRead(new MarkConversationReadParams(
+                            (string) $req['conversation_id'],
+                            (string) $req['seen_until_sequence_id'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_conversation_delete' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareConversationDelete(new ConversationDeleteParams(
+                            (string) $req['conversation_id'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_create' => (static function () use (&$chats, $req): array {
+                        $p = $chats[(string) $req['chat_id']]->prepareGroupCreate(new GroupCreateParams(
+                            conversationId: (string) $req['conversation_id'],
+                            memberIds: $req['member_ids'],
+                            adminIds: $req['admin_ids'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            title: isset($req['title']) ? (string) $req['title'] : null,
+                        ));
+                        return [
+                            'request_body' => $p->requestBody,
+                            'conversation_key_b64' => base64_encode($p->conversationKey),
+                            'conversation_key_version' => $p->conversationKeyVersion,
+                        ];
+                    })(),
+                    'prepare_group_title_change' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupTitleChange(new GroupTitleChangeParams(
+                            (string) $req['conversation_id'],
+                            (string) $req['new_title'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            conversationKey: !empty($req['conversation_key_b64']) ? parityB64Decode((string) $req['conversation_key_b64']) : null,
+                            conversationKeyVersion: isset($req['conversation_key_version']) ? (string) $req['conversation_key_version'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_description_change' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupDescriptionChange(new GroupDescriptionChangeParams(
+                            (string) $req['conversation_id'],
+                            (string) $req['new_description'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            conversationKey: !empty($req['conversation_key_b64']) ? parityB64Decode((string) $req['conversation_key_b64']) : null,
+                            conversationKeyVersion: isset($req['conversation_key_version']) ? (string) $req['conversation_key_version'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_admins_add' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupAdminsAdd(new GroupAdminsAddParams(
+                            (string) $req['conversation_id'],
+                            $req['user_ids'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_admins_remove' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupAdminsRemove(new GroupAdminsRemoveParams(
+                            (string) $req['conversation_id'],
+                            $req['user_ids'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_invite_enable' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupInviteEnable(new GroupInviteEnableParams(
+                            (string) $req['conversation_id'],
+                            (string) $req['invite_url'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_invite_disable' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupInviteDisable(new GroupInviteDisableParams(
+                            (string) $req['conversation_id'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'prepare_group_members_remove' => (static function () use (&$chats, $req): array {
+                        $p = $chats[(string) $req['chat_id']]->prepareGroupMembersRemove(new GroupMembersRemoveParams(
+                            conversationId: (string) $req['conversation_id'],
+                            userIds: $req['user_ids'],
+                            remainingMemberIds: $req['remaining_member_ids'],
+                            title: isset($req['title']) ? (string) $req['title'] : null,
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ));
+                        return [
+                            'request_body' => $p->requestBody,
+                            'conversation_key_b64' => base64_encode($p->conversationKey),
+                            'conversation_key_version' => $p->conversationKeyVersion,
+                        ];
+                    })(),
+                    'prepare_group_members_change' => (static function () use (&$chats, $req): array {
+                        $p = $chats[(string) $req['chat_id']]->prepareGroupMembersChange(new GroupMembersChangeParams(
+                            conversationId: (string) $req['conversation_id'],
+                            newMemberIds: $req['new_member_ids'],
+                            currentMemberIds: $req['current_member_ids'],
+                            currentAdminIds: $req['current_admin_ids'],
+                            currentPendingMemberIds: $req['current_pending_member_ids'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                            currentTitle: isset($req['current_title']) ? (string) $req['current_title'] : null,
+                        ));
+                        return [
+                            'request_body' => $p->requestBody,
+                            'conversation_key_b64' => base64_encode($p->conversationKey),
+                            'conversation_key_version' => $p->conversationKeyVersion,
+                        ];
+                    })(),
+                    'prepare_group_leave' => [
+                        'request_body' => $chats[(string) $req['chat_id']]->prepareGroupLeave(new GroupLeaveParams(
+                            (string) $req['conversation_id'],
+                            senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
+                        ))->requestBody,
+                    ],
+                    'decrypt_events' => (static function () use (&$chats, $req): array {
+                        $res = $chats[(string) $req['chat_id']]->decryptEvents(new DecryptEventsParams($req['events']));
+                        $keysB64 = [];
+                        foreach ($res->conversationKeys->keys as $k => $v) {
+                            $keysB64[(string) $k] = base64_encode($v);
+                        }
+                        $evs = [];
+                        foreach ($res->events as $item) {
+                            $evs[] = ['event' => $item->event, 'original_b64' => $item->originalB64];
+                        }
+                        return [
+                            'events' => $evs,
+                            'conversation_keys' => ['keys' => $keysB64],
+                            'unverified_key_changes' => $res->unverifiedKeyChanges,
+                            'undecryptable_key_changes' => $res->undecryptableKeyChanges,
+                            'errors' => $res->errors,
+                        ];
+                    })(),
+                    'decrypt_event_strict' => (static function () use ($req): array {
+                        $fresh = new Chat();
+                        try {
+                            $fresh->setRejectUnverified(true);
+                            $ckm = [];
+                            foreach (($req['conversation_keys'] ?? []) as $k => $v) {
+                                $ckm[(string) $k] = parityB64Decode((string) $v);
+                            }
+                            $rejected = false;
+                            $errMsg = null;
+                            try {
+                                $fresh->decryptEvent(new DecryptEventParams((string) $req['event_b64'], conversationKeys: $ckm ?: null));
+                            } catch (VerificationException $ex) {
+                                $rejected = true;
+                                $errMsg = $ex->getMessage();
+                            }
+                            return ['rejected' => $rejected, 'error' => $errMsg];
+                        } finally {
+                            $fresh->close();
+                        }
+                    })(),
+                    default => throw new \InvalidArgumentException("Unknown op: {$op}"),
+                };
+                fwrite(STDOUT, json_encode(['ok' => true, 'result' => $result], \JSON_THROW_ON_ERROR) . "\n");
+                fflush(STDOUT);
+            } catch (\Throwable $ex) {
+                fwrite(STDOUT, json_encode(['ok' => false, 'error' => get_class($ex) . ': ' . $ex->getMessage()], \JSON_THROW_ON_ERROR) . "\n");
+                fflush(STDOUT);
+            }
+        }
+    } finally {
+        foreach ($chats as $c) {
+            $c->close();
+        }
+    }
+}
+
+if ($argc === 2 && $argv[1] === 'live-worker') {
+    runPhpLiveWorker();
+} elseif ($argc === 3 && $argv[1] === 'write') {
     writeParityBundle($argv[2]);
-} else {
+} elseif ($argc === 3 && $argv[1] === 'verify') {
     verifyParityBundle($argv[2]);
+} else {
+    fwrite(STDERR, "Usage: php_parity.php <write|verify> <path> | live-worker\n");
+    exit(2);
 }

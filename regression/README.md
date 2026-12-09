@@ -35,8 +35,10 @@ Runs with fixed keys, frozen vectors, and no network access:
   probes against `--from` and `--to` and runs bidirectional interop (old -> new
   and new -> old, direct + connected-app, v0 + v1 sends).
 - **Cross-binding runtime parity (`binding_exec_parity`)** — Drives every
-  available binding runtime (all 7 in CI) and cross-verifies each binding's
-  produced interop bundle with every other binding.
+  available binding runtime (all 8 in CI: Rust, Python, JS browser + Node
+  server, Go, PHP, JVM, .NET, Ruby) via `regression/bindings/*_parity.*` so each
+  produces an interop bundle and verifies every other binding's bundle (up to
+  8x8 = 64 cross-verification pairs), alongside each binding's native test suite.
 - **Headless KMP JVM peer (`--kmp-peer`, optional)** — Compiles and runs a local
   KMP shared crypto checkout headless on JVM 11+ for bidirectional ECIES,
   secretbox, secretstream, HKDF, and ECDSA verification.
@@ -45,15 +47,29 @@ Runs with fixed keys, frozen vectors, and no network access:
 
 Runs end-to-end against the X API (default base URL `https://api.x.com`,
 overrideable via `CHAT_XDK_API_BASE_URL` or `--api-base-url`) using real test
-accounts in **both direct mode and connected-app mode**:
+accounts in **both direct mode and connected-app mode**, sequentially across
+every binding (`rust`, `python`, `js_node`, `js_browser`, `go`, `php`, `jvm`,
+`dotnet`, `ruby`; filterable via `--live-bindings`):
 
-- Covers 1:1 and group lifecycle, key changes and rotations, text/UTF-16/media/
-  reply/reaction/edit sends, all 1:1 and group actions, and expected-400 negative
-  cases, with deterministic teardown.
+- **Symmetric coverage across bindings**: Each binding runs its own `live-worker`
+  process against the same declarative expected-behavior table covering 1:1 and
+  group lifecycle, key changes and rotations, text/UTF-16/media/reply/reaction/
+  edit sends, all 1:1 and group actions, and expected-400 negative cases.
+  Browser JS (`js_browser`, which intentionally omits `importKeys`/`exportKeys`)
+  verifies that invariant, runs the connected-app 1:1 and group cases using
+  ephemeral `generateKeypairs()`, and proves `reject_unverified = true` against
+  real live events.
+- **Rate-limit hygiene & deterministic teardown**: Pre-flight metadata
+  (`/2/chat/features`, batch `/2/users/public_keys`) is shared across bindings
+  in a run, live CI jobs are serialized via `concurrency`, each binding uses one
+  conversation set and restores 1:1 state / deletes its temporary group in
+  teardown.
 - **Recipient-side cryptographic verification**: HTTP 200/201 is not enough for
   key changes or sends — a cold-start direct-mode recipient fetches `/keys` and
-  `/events` and strictly verifies signatures with `reject_unverified = true`. A
-  dropped key or unverifiable signature always reports as `FAIL` with its trace ID.
+  `/events` and strictly verifies signatures with `reject_unverified = true`,
+  plus an explicit `reject_unverified` check proves unverified live events are
+  rejected when signing keys are absent. A dropped key or unverifiable signature
+  always reports as `FAIL` with its trace ID.
 - **Extra headers hook**: Pass repeatable `--header 'Name: value'` flags or set
   `CHAT_XDK_REGRESSION_EXTRA_HEADERS` (JSON object or newline/semicolon-separated
   `Name: value` lines) to attach custom HTTP headers to every live API call.
@@ -105,8 +121,11 @@ Provide credentials via generic environment variables (or a local JSON file via
 # Check working tree against the latest release tag:
 ./regression/bin/regression run --from v0.8.1 --to WORKTREE
 
-# Run with optional headless KMP JVM peer and live X API layer:
+# Run with optional headless KMP JVM peer and live X API layer (all bindings):
 ./regression/bin/regression run --from v0.8.1 --to WORKTREE --kmp-peer --live
+
+# Run live X API layer for a subset of bindings:
+./regression/bin/regression run --from v0.8.1 --to WORKTREE --api-only --live --live-bindings rust,python,js_node,go,php,jvm,dotnet,ruby,js_browser
 
 # Self-test proving PASS / WARN / FAIL classification on synthetic, historical, and live-table fixtures:
 ./regression/bin/regression self-test

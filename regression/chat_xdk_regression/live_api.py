@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -31,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .binding_exec import ALL_LIVE_BINDINGS, prepare_binding_drivers
 from .models import Finding, Verdict
 
 DEFAULT_API_BASE = "https://api.x.com"
@@ -73,6 +75,7 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         # Direct mode — 1:1
         LiveCaseSpec("direct.1on1.ckce_rotate", "direct", "1on1", (200, 201), require_recipient_verify=True),
         LiveCaseSpec("direct.1on1.send_text_utf16", "direct", "1on1", (200, 201), require_recipient_verify=True),
+        LiveCaseSpec("direct.1on1.reject_unverified", "direct", "1on1", (200,), require_recipient_verify=True, description="reject_unverified=True rejects live event without signing keys"),
         LiveCaseSpec("direct.1on1.send_media", "direct", "1on1", (200, 201), require_recipient_verify=True),
         LiveCaseSpec("direct.1on1.send_reply", "direct", "1on1", (200, 201), require_recipient_verify=True),
         LiveCaseSpec("direct.1on1.reaction_add", "direct", "1on1", (200, 201)),
@@ -120,6 +123,7 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.1on1.mark_read", "connected_app", "1on1", app_1on1_read_status, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.ckce_rotate", "connected_app", "1on1", app_1on1_verified_status, require_recipient_verify=app_allowlisted, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.self_dm_archive_rejected", "connected_app", "1on1", (400,), deliberate_rejection=True),
+        LiveCaseSpec("connected_app.browser.reject_unverified", "connected_app", "1on1", (200,), require_recipient_verify=True, description="Browser WASM reject_unverified=True rejects live event without signing keys"),
         # Connected-app mode — groups:
         # Group sends and group key-change routes deliberately reject
         # third_party_app_signature with HTTP 400 (unsigned group CKCEs would
@@ -202,8 +206,10 @@ def evaluate_live_observations(
                     f"(trace={trace_id}): {note}"
                 )
 
+        binding_tag = str(row.get("binding") or "")
         evaluated.append(
             {
+                "binding": binding_tag or "live",
                 "case_id": cid,
                 "mode": spec.mode,
                 "scope": spec.scope,
@@ -218,15 +224,16 @@ def evaluate_live_observations(
         )
         if not passed:
             code = "LIVE_RECIPIENT_VERIFY_FAILED" if (status_ok and not api_error) else "LIVE_UNEXPECTED_RESPONSE"
+            b_label = f"live:{binding_tag}:{spec.mode}" if binding_tag else f"live:{spec.mode}"
             findings.append(
                 Finding(
                     severity=Verdict.FAIL,
                     category="live",
-                    binding=f"live:{spec.mode}",
+                    binding=b_label,
                     code=code,
                     symbol=cid,
                     message=fail_reason,
-                    details={"status": status, "expected": list(spec.expected_statuses), "trace_id": trace_id},
+                    details={"binding": binding_tag, "status": status, "expected": list(spec.expected_statuses), "trace_id": trace_id},
                 )
             )
 
@@ -470,8 +477,9 @@ def run_live_suite(
     repo_root: Path,
     cli_headers: list[str] | None = None,
     base_url_override: str | None = None,
+    requested_bindings: list[str] | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
-    """Run full live direct + connected-app 1:1 & group suite against the X API."""
+    """Run full live direct + connected-app 1:1 & group suite across every requested binding."""
     findings: list[Finding] = []
     cfg = _load_live_config()
     api_base = (base_url_override or cfg["api_base"]).rstrip("/")
@@ -522,68 +530,127 @@ def run_live_suite(
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(rotated_out, fh)
 
-    # Ensure Python extension is built
+    explicit = bool(requested_bindings)
+    wanted = list(requested_bindings) if requested_bindings else list(ALL_LIVE_BINDINGS)
+
     py_exe = shutil.which("python3.12") or shutil.which("python3.10") or sys.executable
-    py_dir = repo_root / "crates" / "pyo3" / "python"
-    ext_suffix = subprocess.check_output(
-        [py_exe, "-c", 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))'],
-        text=True,
-    ).strip()
-    native_so = py_dir / "chat_xdk" / f"_native{ext_suffix}"
-    if not native_so.exists():
-        benv = os.environ.copy()
-        benv["PYO3_PYTHON"] = py_exe
-        subprocess.run(["cargo", "build", "-p", "chat-xdk-python"], cwd=repo_root, env=benv, check=True)
-        shutil.copy2(repo_root / "target" / "debug" / "libchat_xdk.so", native_so)
-
-    runner_input = {
-        "api_base": api_base,
-        "proxy": cfg.get("proxy", ""),
-        "headers": extra_headers,
-        "client_app_id": str(cfg.get("client_app_id", "900001")),
-        "users": resolved_users,
-        "app_owner": cfg.get("app_owner"),
-        "connected_apps_probe_user_id": cfg.get("connected_apps_probe_user_id"),
-    }
-
-    py_env = os.environ.copy()
-    py_env["PYTHONPATH"] = str(py_dir)
-    py_env["CHAT_XDK_API_BASE_URL"] = "http://127.0.0.1:9/"
-
-    proc = subprocess.run(
-        [py_exe, str(repo_root / "regression" / "bindings" / "live_runner.py")],
-        input=json.dumps(runner_input),
-        env=py_env,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        findings.append(
-            Finding(
-                severity=Verdict.FAIL,
-                category="live",
-                binding="live",
-                code="LIVE_RUNNER_CRASHED",
-                message=(proc.stderr or proc.stdout)[-2000:],
-            )
-        )
-        return findings, {"status": "runner_error"}
-
-    raw_out = json.loads(proc.stdout)
     app_allowlisted = bool(cfg.get("app_allowlisted", False))
     table = build_expected_behavior_table(app_allowlisted=app_allowlisted)
-    eval_findings, evaluated = evaluate_live_observations(raw_out.get("observations", []), table)
-    findings.extend(eval_findings)
 
-    passed_count = sum(1 for r in evaluated if r["pass"])
-    failed_count = len(evaluated) - passed_count
+    all_evaluated: list[dict[str, Any]] = []
+    per_binding: dict[str, dict[str, Any]] = {}
+
+    with tempfile.TemporaryDirectory(prefix="chat-xdk-live-workers-") as tmp:
+        tmp_path = Path(tmp)
+        drivers, skipped, build_errors = prepare_binding_drivers(repo_root, wanted, tmp_path)
+
+        for b, err in build_errors.items():
+            findings.append(
+                Finding(
+                    severity=Verdict.FAIL,
+                    category="live",
+                    binding=f"live:{b}",
+                    code="LIVE_WORKER_BUILD_FAILED",
+                    message=err,
+                )
+            )
+            per_binding[b] = {"status": "build_failed", "passed": 0, "failed": 1, "total": 0}
+
+        if explicit:
+            for b, reason in skipped.items():
+                findings.append(
+                    Finding(
+                        severity=Verdict.FAIL,
+                        category="live",
+                        binding=f"live:{b}",
+                        code="LIVE_BINDING_UNAVAILABLE",
+                        message=f"Explicitly requested live binding '{b}' is unavailable: {reason}",
+                    )
+                )
+                per_binding[b] = {"status": "unavailable", "passed": 0, "failed": 1, "total": 0}
+
+        # Share pre-flight features + public_keys across all bindings in one run to avoid rate-limit waste.
+        shared_features: dict[str, Any] | None = None
+        shared_pks: dict[str, Any] | None = None
+        helper_drv = drivers.get("rust") or drivers.get("python") or drivers.get("go")
+
+        for b in wanted:
+            drv = drivers.get(b)
+            if drv is None:
+                continue
+            is_browser = b == "js_browser"
+            worker_cmd = [*drv.cmd_prefix, "live-worker", "--browser"] if is_browser else [*drv.cmd_prefix, "live-worker"]
+
+            runner_input: dict[str, Any] = {
+                "binding": b,
+                "browser_mode": is_browser,
+                "worker_cmd": worker_cmd,
+                "worker_cwd": str(drv.cwd),
+                "worker_env": drv.env,
+                "api_base": api_base,
+                "proxy": cfg.get("proxy", ""),
+                "headers": extra_headers,
+                "client_app_id": str(cfg.get("client_app_id", "900001")),
+                "users": resolved_users,
+                "app_owner": cfg.get("app_owner"),
+                "connected_apps_probe_user_id": cfg.get("connected_apps_probe_user_id"),
+                "shared_features": shared_features,
+                "shared_public_keys": shared_pks,
+            }
+            if is_browser and helper_drv is not None:
+                runner_input["helper_worker_cmd"] = [*helper_drv.cmd_prefix, "live-worker"]
+                runner_input["helper_worker_cwd"] = str(helper_drv.cwd)
+                runner_input["helper_worker_env"] = helper_drv.env
+
+            proc = subprocess.run(
+                [py_exe, str(repo_root / "regression" / "bindings" / "live_runner.py")],
+                input=json.dumps(runner_input),
+                env=os.environ.copy(),
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                findings.append(
+                    Finding(
+                        severity=Verdict.FAIL,
+                        category="live",
+                        binding=f"live:{b}",
+                        code="LIVE_RUNNER_CRASHED",
+                        message=(proc.stderr or proc.stdout)[-2000:],
+                    )
+                )
+                per_binding[b] = {"status": "runner_error", "passed": 0, "failed": 1, "total": 0}
+                continue
+
+            raw_out = json.loads(proc.stdout)
+            if shared_features is None and raw_out.get("shared_features"):
+                shared_features = raw_out["shared_features"]
+            if shared_pks is None and raw_out.get("shared_public_keys"):
+                shared_pks = raw_out["shared_public_keys"]
+
+            eval_findings, evaluated = evaluate_live_observations(raw_out.get("observations", []), table)
+            findings.extend(eval_findings)
+            all_evaluated.extend(evaluated)
+            b_passed = sum(1 for r in evaluated if r["pass"])
+            b_failed = len(evaluated) - b_passed
+            per_binding[b] = {
+                "status": "passed" if b_failed == 0 else "failed",
+                "passed": b_passed,
+                "failed": b_failed,
+                "total": len(evaluated),
+            }
+
+    passed_count = sum(1 for r in all_evaluated if r["pass"])
+    failed_count = len(all_evaluated) - passed_count
 
     return findings, {
         "status": "passed" if not findings else "failed",
         "api_base": api_base,
         "app_allowlisted": app_allowlisted,
-        "cases_total": len(evaluated),
+        "bindings": per_binding,
+        "skipped": skipped,
+        "cases_total": len(all_evaluated),
         "cases_passed": passed_count,
         "cases_failed": failed_count,
-        "cases": evaluated,
+        "cases": all_evaluated,
     }
