@@ -1789,7 +1789,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     let group_archive = c(&serde_json::json!({
         "conversation_id": "g999",
         "archived": true,
-        "sender_id": "5001",
+        "sender_id": "5002",
     })
     .to_string());
     let group_archive_doc = document(prepare::chat_xdk_prepare_conversation_archive(
@@ -1805,7 +1805,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
 
     let group_conv_del = c(&serde_json::json!({
         "conversation_id": "g999",
-        "sender_id": "5001",
+        "sender_id": "5002",
     })
     .to_string());
     let group_conv_del_doc = document(prepare::chat_xdk_prepare_conversation_delete(
