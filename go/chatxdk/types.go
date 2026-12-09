@@ -692,9 +692,11 @@ type EncryptForwardParams struct {
 }
 
 // EntityTuple represents a text entity: [start, end, type]. start and end
-// are byte offsets into the text, as Go string indices are, start inclusive
-// and end exclusive, so 0 <= start <= end <= len(text); other offsets fail
-// the call with an error of kind ErrorKindInvalidInput naming them.
+// are a non-empty half-open range [start, end) of UTF-16 code units in the
+// text, so 0 <= start < end <= utf16Len(text) and neither offset may split a
+// UTF-16 surrogate pair; other offsets fail the call with an error of kind
+// ErrorKindInvalidInput naming them. Convert Go UTF-8 byte offsets or rune
+// offsets with [UTF8ByteOffsetToUTF16] and [CodePointOffsetToUTF16].
 type EntityTuple [3]interface{}
 
 // NewEntity creates an EntityTuple. entityType is one of "url", "mention",

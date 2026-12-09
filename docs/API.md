@@ -2221,11 +2221,12 @@ send used, read the payload's `signature_info.signature_version`: `"7"` for
 v0, `"10"` for v1. A 0.5.x reader rejects a v1 send as a signature
 verification failure, so in its logs v1 sends look like forged messages.
 
-The `entities` parameter shape is split by binding: **Rust, .NET, and JVM**
+The `entities` parameter shape is split by binding: **Rust, .NET, JVM, and Ruby**
 take structured `EntityDescriptor` objects (`{ start, end, entity_type }`),
 while **JS, Python, and Go** take positional `[start, end, type]` tuples
-(`EntityTuple` in JS/Go, plain tuples in Python). Same wire format underneath
-— see the [EntityDescriptor / EntityTuple](#entitydescriptor-rust-net-jvm--entitytuple-go-js--tuple-python)
+(`EntityTuple` in JS/Go, plain tuples in Python). Offsets are half-open
+`[start, end)` UTF-16 code units — see the
+[EntityDescriptor / EntityTuple](#entitydescriptor-rust-net-jvm-ruby--entitytuple-go-js--tuple-python)
 type section.
 The `attachments` parameter takes media, URL-card (optionally with encrypted
 banner/favicon preview images), and post descriptors — see
@@ -3123,12 +3124,22 @@ Common helpers exported as module-level functions (Rust crate root / JS module /
 | 46 | **detect_mime_type** | `(&[u8]) → Option<&str>` | `detectMimeType(Uint8Array) → string?` | `detect_mime_type(bytes) → str?` | `DetectMimeType(data []byte) (mime string, err error)` — empty string if unknown | `ChatXdkUtilities.detectMimeType(byte[])` → `String` or `null` | `ChatXdkUtilities.DetectMimeType(ReadOnlySpan<byte>)` → `string?` | `ChatXdk.detect_mime_type(data)` → `String` or `nil` |
 | 47 | **detect_image_dimensions** | `(&[u8]) → Option<ImageDimensions>` | `detectImageDimensions(Uint8Array) → {width, height}?` | `detect_image_dimensions(bytes) → (w, h)?` | `DetectImageDimensions(data []byte) (*ImageDimensions, error)` — nil if unknown | `ChatXdkUtilities.detectImageDimensions(byte[])` → `ImageDimensions` or `null` | `ChatXdkUtilities.DetectImageDimensions(ReadOnlySpan<byte>)` → `ImageDimensions?` | `ChatXdk.detect_image_dimensions(data)` → `ImageDimensions` or `nil` |
 | 48 | **encrypted_file_size** | `(plaintext_size: u64) → Option<u64>` | `encryptedFileSize(plaintextSize: number) → number` | `encrypted_file_size(plaintext_size: int) → int` | `EncryptedFileSize(plaintextSize uint64) (uint64, error)` | `ChatXdkUtilities.encryptedFileSize(long)` → `long` | `ChatXdkUtilities.EncryptedFileSize(ulong)` → `ulong` | `ChatXdk.encrypted_file_size(plaintext_size)` → `Integer` |
+| 49 | **utf8_byte_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `utf8_byte_offset_to_utf16(str, int) → int` | `UTF8ByteOffsetToUTF16(text string, byteOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.utf8_byte_offset_to_utf16(text, byte_offset)` → `Integer` |
+| 50 | **code_point_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `code_point_offset_to_utf16(str, int) → int` | `CodePointOffsetToUTF16(text string, codePointOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.code_point_offset_to_utf16(text, code_point_offset)` → `Integer` |
 
 `encrypted_file_size` returns the exact byte length that `encrypt_file` or
 `file_encryptor` will produce, without encrypting or requiring a key:
 `24 + plaintext_size + 17 × ceil(plaintext_size / 1024)` for non-empty input,
 and `24` for empty input. Use it for the upload's `total_bytes`, which the
 upload needs before the file is encrypted.
+
+`utf8_byte_offset_to_utf16` and `code_point_offset_to_utf16` convert a UTF-8
+byte offset or Unicode code-point offset in `text` into the UTF-16 code-unit
+offset expected by message entities. JavaScript, Java/Kotlin, and .NET
+strings already index in UTF-16 code units, so those bindings do not need a
+conversion helper. On an out-of-range offset or a UTF-8 byte offset that splits
+a character, Rust returns `None` while Python, Go, and Ruby fail with an
+invalid-input error.
 
 **Failure modes differ by binding.** On undecodable input,
 `base64_to_bytes` / `hex_to_bytes` return `None` (Rust `Option`), `undefined`
@@ -3987,15 +3998,15 @@ pub struct SendPayload {
 // xdk_version: str
 ```
 
-### EntityDescriptor (Rust, .NET, JVM) / EntityTuple (Go, JS) / tuple (Python)
+### EntityDescriptor (Rust, .NET, JVM, Ruby) / EntityTuple (Go, JS) / tuple (Python)
 
-Describes a rich-text entity to embed in a message. `start` and `end` are offsets into the text the entity is in (a message's `text`, or an edit's `updated_text`) counted in bytes of its UTF-8 encoding, `start` inclusive and `end` exclusive, so `0 <= start <= end <=` the text's length in UTF-8 bytes. Offsets outside that range fail the call with an invalid-input error naming them, in every binding: `Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8`. A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their start and order are checked. Rust and Go string indices are UTF-8 byte offsets already; from a string index `i`, Python takes `len(text[:i].encode())`, JS `new TextEncoder().encode(text.slice(0, i)).length`, .NET `Encoding.UTF8.GetByteCount(text[..i])` and the JVM `text.substring(0, i).getBytes(StandardCharsets.UTF_8).length`. Rust, .NET, and JVM expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET and JVM constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
+Describes a rich-text entity to embed in a message. `start` and `end` are a non-empty half-open range `[start, end)` of UTF-16 code units into the text the entity indexes (a message's `text`, a forward's `forwarded_text`, or an edit's `updated_text`), so `0 <= start < end <=` the text's length in UTF-16 code units, and neither offset may split a UTF-16 surrogate pair. Offsets outside that range, empty ranges (`start >= end`), or offsets that split a surrogate pair fail the call with an invalid-input error naming them, in every binding (for example `Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units` or `Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair`). A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their sign and order (`0 <= start < end`) are checked. JavaScript, Java/Kotlin, and .NET string indices (`indexOf` / `IndexOf`, `length` / `Length`) are UTF-16 code-unit offsets already; in Rust, Go, Python, and Ruby, use `utf8_byte_offset_to_utf16` (`UTF8ByteOffsetToUTF16` in Go) to convert a UTF-8 byte offset or `code_point_offset_to_utf16` (`CodePointOffsetToUTF16` in Go) to convert a code-point index. Rust, .NET, JVM, and Ruby expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET, JVM, and Ruby constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
 
 ```rust
 // Rust
 pub struct EntityDescriptor {
-    pub start: i32,          // First byte of the entity in the UTF-8 text (inclusive)
-    pub end: i32,            // Byte after the entity's last one (exclusive)
+    pub start: i32,          // First UTF-16 code unit of the entity (inclusive)
+    pub end: i32,            // UTF-16 code unit after the entity's last one (exclusive)
     pub entity_type: String, // One of the types below, e.g. "url", "mention"
 }
 ```

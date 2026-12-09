@@ -1448,12 +1448,16 @@ async function main() {
   for (const [extra, message] of [
     [
       { entities: [[-1, 4, "mention"]] },
-      "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0",
+      "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0",
     ],
     [{ entities: [[5, 3, "mention"]] }, "Invalid entity offsets 5..3: end is before start"],
     [
+      { entities: [[3, 3, "mention"]] },
+      "Invalid entity offsets 3..3: range is empty (start must be less than end)",
+    ],
+    [
       { entities: [[3, 8, "mention"]] },
-      "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8",
+      "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units",
     ],
     [
       { attachments: [{ attachment_type: "url", url: "" }] },
@@ -1480,8 +1484,26 @@ async function main() {
   ]) {
     assert.throws(() => send(extra), invalidInput(message));
   }
-  // Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-  send({ text: "é @bob", entities: [[3, 7, "mention"]] });
+  // Offsets count UTF-16 code units (matching JS string indices): "é @bob" is 6
+  // units ("@bob" is 2..6), and "😀 @bob" is 7 units ("@bob" is 3..7).
+  send({ text: "é @bob", entities: [[2, 6, "mention"]] });
+  send({ text: "😀 @bob", entities: [[3, 7, "mention"]] });
+  assert.throws(
+    () => send({ text: "😀 @bob", entities: [[0, 1, "mention"]] }),
+    invalidInput("Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair"),
+  );
+  const repro = "こんにちは https://x.com 😀 https://www.amazon.com";
+  const u1 = repro.indexOf("https://x.com");
+  const u2 = repro.indexOf("https://www.amazon.com");
+  assert.deepEqual([u1, u1 + "https://x.com".length], [6, 19]);
+  assert.deepEqual([u2, u2 + "https://www.amazon.com".length], [23, 45]);
+  send({
+    text: repro,
+    entities: [
+      [u1, u1 + "https://x.com".length, "url"],
+      [u2, u2 + "https://www.amazon.com".length, "url"],
+    ],
+  });
 
   // 5. decryptEvents / decryptEvent throw on a malformed (3-field) signingKeys entry
   const malformedSigningKeys = [

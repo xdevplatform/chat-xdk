@@ -645,10 +645,10 @@ pub fn build_reaction_remove_content(
 
 /// Convert [`EntityDescriptor`]s into Thrift `RichTextEntity` objects. An
 /// entity type the protocol doesn't have, an empty one included, fails with
-/// an error naming it, and so do offsets that aren't a range of the text:
-/// `start` and `end` count bytes of the text's UTF-8 encoding, `start`
-/// inclusive and `end` exclusive, so `0 <= start <= end`, and `end` is at
-/// most the length of `text`, the text the entities index, when given.
+/// an error naming it, and so do offsets that aren't a non-empty half-open
+/// range of the text in UTF-16 code units: `0 <= start < end`, and when
+/// `text` is given, `end <= text.encode_utf16().count()` with neither
+/// `start` nor `end` splitting a surrogate pair.
 #[allow(clippy::vec_box)]
 pub fn build_thrift_entities(
     descs: &[EntityDescriptor],
@@ -692,9 +692,10 @@ pub fn build_thrift_entities(
         .collect()
 }
 
-/// Check that an entity's offsets are a range of `text`, in bytes of its
-/// UTF-8 encoding: `0 <= start <= end <= text.len()`, the last bound only
-/// when the text is given.
+/// Check that an entity's offsets are a non-empty half-open range `[start, end)`
+/// of `text` in UTF-16 code units: `0 <= start < end <= utf16_len`, with
+/// neither endpoint splitting a surrogate pair. Upper-bound and surrogate
+/// checks run only when `text` is given.
 fn validate_entity_offsets(entity: &EntityDescriptor, text: Option<&str>) -> Result<(), SdkError> {
     let (start, end) = (entity.start, entity.end);
     let invalid = |problem: String| {
@@ -702,19 +703,53 @@ fn validate_entity_offsets(entity: &EntityDescriptor, text: Option<&str>) -> Res
     };
     if start < 0 || end < 0 {
         return Err(invalid(
-            "offsets count bytes of the UTF-8 text, from 0".into(),
+            "offsets count UTF-16 code units of the text, from 0".into(),
         ));
     }
     if end < start {
         return Err(invalid("end is before start".into()));
     }
-    match text {
-        Some(text) if end as usize > text.len() => Err(invalid(format!(
-            "end is past the end of the text, which is {} bytes of UTF-8",
-            text.len()
-        ))),
-        _ => Ok(()),
+    if end == start {
+        return Err(invalid(
+            "range is empty (start must be less than end)".into(),
+        ));
     }
+    if let Some(text) = text {
+        let start_u = start as usize;
+        let end_u = end as usize;
+        let mut utf16_len = 0usize;
+        let mut start_splits_surrogate = false;
+        let mut end_splits_surrogate = false;
+        for ch in text.chars() {
+            let width = ch.len_utf16();
+            if width == 2 {
+                let mid = utf16_len + 1;
+                if start_u == mid {
+                    start_splits_surrogate = true;
+                }
+                if end_u == mid {
+                    end_splits_surrogate = true;
+                }
+            }
+            utf16_len += width;
+        }
+        if end_u > utf16_len {
+            return Err(invalid(format!(
+                "end is past the end of the text, which is {utf16_len} UTF-16 code units"
+            )));
+        }
+        if start_splits_surrogate {
+            return Err(invalid(format!(
+                "start ({start}) splits a UTF-16 surrogate pair"
+            )));
+        }
+        if end_splits_surrogate {
+            return Err(invalid(format!(
+                "end ({end}) splits a UTF-16 surrogate pair"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Most attachments a single message may carry.
@@ -1700,6 +1735,73 @@ mod tests {
                 build_thrift_entities(&[EntityDescriptor::new(0, 10, etype)], None).unwrap();
             assert_eq!(entities.len(), 1, "Entity type '{etype}'");
         }
+    }
+
+    #[test]
+    fn test_validate_entity_offsets_utf16_and_surrogates() {
+        // ASCII is unchanged.
+        build_thrift_entities(&[EntityDescriptor::new(3, 7, "mention")], Some("hi @bob")).unwrap();
+
+        // Empty range is rejected even when text is absent.
+        for text in [Some("hi @bob"), None] {
+            let err = build_thrift_entities(&[EntityDescriptor::new(3, 3, "mention")], text)
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "Invalid entity offsets 3..3: range is empty (start must be less than end)"
+            );
+        }
+
+        // Surrogate pair edges: "😀" occupies UTF-16 code units 0..2, "🎉" occupies 2..4.
+        build_thrift_entities(&[EntityDescriptor::new(0, 2, "hashtag")], Some("😀")).unwrap();
+        build_thrift_entities(&[EntityDescriptor::new(2, 4, "hashtag")], Some("😀🎉")).unwrap();
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(0, 1, "hashtag")], Some("😀"))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair"
+        );
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(1, 2, "hashtag")], Some("😀"))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 1..2: start (1) splits a UTF-16 surrogate pair"
+        );
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(1, 3, "hashtag")], Some("😀🎉"))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 1..3: start (1) splits a UTF-16 surrogate pair"
+        );
+
+        // CJK + URL + emoji + URL (45 UTF-16 code units, 57 UTF-8 bytes).
+        let text = "こんにちは https://x.com 😀 https://www.amazon.com";
+        build_thrift_entities(
+            &[
+                EntityDescriptor::new(6, 19, "url"),
+                EntityDescriptor::new(23, 45, "url"),
+            ],
+            Some(text),
+        )
+        .unwrap();
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(35, 57, "url")], Some(text))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 35..57: end is past the end of the text, which is 45 UTF-16 code units"
+        );
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(20, 21, "url")], Some(text))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 20..21: end (21) splits a UTF-16 surrogate pair"
+        );
+        assert_eq!(
+            build_thrift_entities(&[EntityDescriptor::new(21, 45, "url")], Some(text))
+                .unwrap_err()
+                .to_string(),
+            "Invalid entity offsets 21..45: start (21) splits a UTF-16 surrogate pair"
+        );
     }
 
     // build_message_content — edge cases

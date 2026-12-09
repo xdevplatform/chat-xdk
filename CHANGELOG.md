@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+  message entity offsets (mentions, hashtags, cashtags, URLs, etc.) are now
+  validated and documented as **UTF-16 code units**, half-open `[start, end)`,
+  matching receiving clients and decrypted output. Offsets that are negative,
+  reversed, empty (`start >= end`), past the text's UTF-16 length, or split a
+  UTF-16 surrogate pair now fail with `InvalidInput` instead of
+  mis-highlighting on clients.
+- Rust (`chat_xdk_core::utils`), Go (`chatxdk`), Python (`chat_xdk`), and Ruby
+  (`ChatXdk`): added `utf8_byte_offset_to_utf16` and
+  `code_point_offset_to_utf16` (`UTF8ByteOffsetToUTF16` and
+  `CodePointOffsetToUTF16` in Go) to convert UTF-8 byte offsets or Unicode
+  code-point offsets into UTF-16 code-unit offsets for entities. JavaScript,
+  Java/Kotlin, and .NET strings already index in UTF-16 code units.
+
 ## [0.8.1] - 2026-12-07
 
 ### Added

@@ -1007,6 +1007,96 @@ class ChatTest < Minitest::Test
 
     assert_nil ChatXdk.detect_mime_type("plain text".b)
     assert_nil ChatXdk.detect_image_dimensions("plain text".b)
+
+    text = "こんにちは https://x.com 😀 https://www.amazon.com"
+    cp1 = text.index("https://x.com")
+    cp2 = text.index("https://www.amazon.com")
+    assert_equal 6, ChatXdk.code_point_offset_to_utf16(text, cp1)
+    assert_equal 19, ChatXdk.code_point_offset_to_utf16(text, cp1 + "https://x.com".length)
+    assert_equal 23, ChatXdk.code_point_offset_to_utf16(text, cp2)
+    assert_equal 45, ChatXdk.code_point_offset_to_utf16(text, cp2 + "https://www.amazon.com".length)
+
+    b1 = text.b.index("https://x.com".b)
+    b2 = text.b.index("https://www.amazon.com".b)
+    assert_equal 6, ChatXdk.utf8_byte_offset_to_utf16(text, b1)
+    assert_equal 19, ChatXdk.utf8_byte_offset_to_utf16(text, b1 + "https://x.com".bytesize)
+    assert_equal 23, ChatXdk.utf8_byte_offset_to_utf16(text, b2)
+    assert_equal 45, ChatXdk.utf8_byte_offset_to_utf16(text, b2 + "https://www.amazon.com".bytesize)
+
+    assert_raises(ChatXdk::InvalidInputError) { ChatXdk.code_point_offset_to_utf16(text, -1) }
+    assert_raises(ChatXdk::InvalidInputError) { ChatXdk.code_point_offset_to_utf16(text, text.length + 1) }
+    assert_raises(ChatXdk::InvalidInputError) { ChatXdk.utf8_byte_offset_to_utf16(text, -1) }
+    assert_raises(ChatXdk::InvalidInputError) { ChatXdk.utf8_byte_offset_to_utf16(text, 1) }
+    assert_raises(ChatXdk::InvalidInputError) { ChatXdk.utf8_byte_offset_to_utf16(text, text.bytesize + 1) }
+  end
+
+  def test_utf16_entity_offset_validation
+    alice = Party.new("1001", set_identity: true, cache_keys: true)
+    bob = Party.new("2002", set_identity: true, cache_keys: true)
+    begin
+      kc = alice.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [alice.public_key, bob.public_key])
+      )
+      ck_map = { kc.conversation_key_version => kc.conversation_key }
+
+      repro = "こんにちは https://x.com 😀 https://www.amazon.com"
+      u1_start = ChatXdk.code_point_offset_to_utf16(repro, repro.index("https://x.com"))
+      u1_end = ChatXdk.code_point_offset_to_utf16(repro, repro.index("https://x.com") + "https://x.com".length)
+      u2_start = ChatXdk.code_point_offset_to_utf16(repro, repro.index("https://www.amazon.com"))
+      u2_end = ChatXdk.code_point_offset_to_utf16(
+        repro,
+        repro.index("https://www.amazon.com") + "https://www.amazon.com".length
+      )
+
+      sent = alice.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(
+          conversation_id: "1001:2002",
+          text: repro,
+          conversation_key: kc.conversation_key,
+          conversation_key_version: kc.conversation_key_version,
+          entities: [
+            ChatXdk::EntityDescriptor.new(u1_start, u1_end, "url"),
+            ChatXdk::EntityDescriptor.new(u2_start, u2_end, "url")
+          ]
+        )
+      )
+      dec = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(
+          event_b64: sent.event_b64,
+          conversation_keys: ck_map,
+          signing_keys: [alice.signing_key]
+        )
+      )
+      entities = dec.dig("content", "entities")
+      assert_equal 2, entities.length
+      assert_equal [6, 19], [entities[0]["start_index"], entities[0]["end_index"]]
+      assert_equal [23, 45], [entities[1]["start_index"], entities[1]["end_index"]]
+
+      [
+        [-1, 4, "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0"],
+        [5, 3, "Invalid entity offsets 5..3: end is before start"],
+        [3, 3, "Invalid entity offsets 3..3: range is empty (start must be less than end)"],
+        [20, 21, "Invalid entity offsets 20..21: end (21) splits a UTF-16 surrogate pair"],
+        [21, 22, "Invalid entity offsets 21..22: start (21) splits a UTF-16 surrogate pair"],
+        [35, 57, "Invalid entity offsets 35..57: end is past the end of the text, which is 45 UTF-16 code units"]
+      ].each do |start_i, end_i, expected|
+        err = assert_raises(ChatXdk::InvalidInputError) do
+          alice.chat.encrypt_message(
+            ChatXdk::EncryptMessageParams.new(
+              conversation_id: "1001:2002",
+              text: repro,
+              conversation_key: kc.conversation_key,
+              conversation_key_version: kc.conversation_key_version,
+              entities: [ChatXdk::EntityDescriptor.new(start_i, end_i, "url")]
+            )
+          )
+        end
+        assert_equal expected, err.message
+      end
+    ensure
+      alice.close
+      bob.close
+    end
   end
 
   def test_error_document_parsing_and_guesses_remaining
