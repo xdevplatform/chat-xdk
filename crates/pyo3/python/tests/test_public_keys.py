@@ -550,7 +550,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
         )
 
         # Misuse cases: non-participant, participant who doesn't list app, owner as sender_id,
-        # group, self-DM, unsupported prepare actions, both listed, business-key wrong sender.
+        # group without sender_id, self-DM, both listed, business-key wrong sender.
         for cid, sid in [
             (rotated["conversation_id"], "8888"),
             (rotated["conversation_id"], admin.user_id),

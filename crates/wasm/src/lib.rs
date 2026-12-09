@@ -1964,7 +1964,7 @@ fn entity_tuples_to_descs(tuples: Vec<(i32, i32, String)>) -> Vec<chat_xdk_core:
         .collect()
 }
 
-// JS params mirrors — camelCase keys, deserialized from a single JS object.
+// JS params shapes — camelCase keys, deserialized from a single JS object.
 // Attachment objects keep the snake_case keys of the wire format (see
 // `AttachmentDescriptor` in the core).
 

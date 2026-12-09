@@ -114,7 +114,7 @@ a bug even when every binding "works".
 - **One type per concept, named the same everywhere.** A quick reply is
   `QuickReply` / `QuickReplyRequest` / `QuickReplyResponse` /
   `QuickReplyOptionsRequest` / `QuickReplyOptionsResponse` / `QuickReplyOption`
-  in Rust, JS, Python, Go, .NET and JVM. Only the casing follows the language
+  in Rust, JS, Python, Go, .NET, JVM, Ruby, and PHP. Only the casing follows the language
   (§2); the structure and the type names do not change.
 - **Input and output share the type.** When a binding types its decrypt output,
   the output field uses the same type as the input (Go `TextContent.QuickReply`

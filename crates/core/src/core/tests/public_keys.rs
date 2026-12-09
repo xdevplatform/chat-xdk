@@ -2522,8 +2522,8 @@ fn connected_app_recover_send_rejects_non_one_to_one_up_front_without_side_effec
         })));
     app_owner.core.set_cache_keys(false);
 
-    // 1. RecipientKeyChanged rejects groups, self-DMs, and bare ids up front
-    //    with zero hook calls and no cache mutation.
+    // 1. RecipientKeyChanged rejects groups without participant_ids, self-DMs,
+    //    and bare ids up front with zero hook calls and no cache mutation.
     for bad_conv in ["g999", "5001:5001", "5002"] {
         let params = RecoverSendParams::new(bad_conv, SendProblem::RecipientKeyChanged);
         let err = app_owner
