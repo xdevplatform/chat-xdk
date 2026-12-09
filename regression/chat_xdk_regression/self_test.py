@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .api_surface import diff_snapshots, extract_snapshot
+from .live_staging1 import build_expected_behavior_table, evaluate_live_observations
 from .models import Finding, Verdict, verdict_from_findings
 
 
@@ -106,5 +107,48 @@ def run_self_tests(repo_root: Path) -> tuple[list[Finding], list[dict[str, Any]]
                 message=f"Expected FAIL with SYMBOL_REMOVED for v0.7.2 -> v0.7.3, got {hist_verdict.value} ({hist_codes})",
             )
         )
+
+    # Declarative live expected-behavior evaluator self-tests:
+    # 1) deliberate expected-400 -> PASS
+    # 2) HTTP 201 with recipient keyDropped -> FAIL (LIVE_RECIPIENT_VERIFY_FAILED)
+    # 3) unexpected HTTP 503 on expected-400 -> FAIL (LIVE_UNEXPECTED_RESPONSE)
+    table = build_expected_behavior_table(app_allowlisted=False)
+    live_cases = [
+        (
+            "live-table-deliberate-400-passes",
+            [{"case_id": "connected_app.1on1.self_dm_archive_rejected", "status": 400, "trace_id": "t1", "api_error": True, "recipient_verified": None, "note": "rejected"}],
+            Verdict.PASS,
+            [],
+        ),
+        (
+            "live-table-201-with-recipient-key-dropped-fails",
+            [{"case_id": "connected_app.group.create", "status": 201, "trace_id": "t2", "api_error": False, "recipient_verified": False, "note": "keyDropped"}],
+            Verdict.FAIL,
+            ["LIVE_RECIPIENT_VERIFY_FAILED"],
+        ),
+        (
+            "live-table-503-instead-of-expected-400-fails",
+            [{"case_id": "connected_app.1on1.archive", "status": 503, "trace_id": "t3", "api_error": True, "recipient_verified": None, "note": "Service Unavailable"}],
+            Verdict.FAIL,
+            ["LIVE_UNEXPECTED_RESPONSE"],
+        ),
+    ]
+    for cid, obs_list, exp_v, exp_codes in live_cases:
+        lf, _ = evaluate_live_observations(obs_list, table)
+        act_v = verdict_from_findings(lf)
+        act_codes = sorted({f.code for f in lf})
+        ok = act_v == exp_v and all(c in act_codes for c in exp_codes)
+        results.append({"id": cid, "expected": exp_v.value, "actual": act_v.value, "codes": act_codes, "ok": ok, "description": cid})
+        if not ok:
+            findings.append(
+                Finding(
+                    severity=Verdict.FAIL,
+                    category="self_test",
+                    binding="live",
+                    code="LIVE_EVAL_SELF_TEST_MISMATCH",
+                    symbol=cid,
+                    message=f"Live table self-test '{cid}' expected {exp_v.value} ({exp_codes}), got {act_v.value} ({act_codes})",
+                )
+            )
 
     return findings, results

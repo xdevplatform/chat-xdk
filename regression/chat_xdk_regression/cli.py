@@ -223,7 +223,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 name=f"live_{args.live}",
                 verdict=verdict_from_findings(live_findings),
                 duration_ms=int((time.monotonic() - t0) * 1000),
-                summary=f"status={live_meta.get('status')} steps={len(live_meta.get('steps_ok', []))}",
+                summary=(
+                    f"status={live_meta.get('status')} "
+                    f"passed={live_meta.get('cases_passed', 0)}/{live_meta.get('cases_total', 0)} "
+                    f"failed={live_meta.get('cases_failed', 0)}"
+                ),
                 findings=live_findings,
                 metrics=live_meta,
             )
@@ -285,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="Run the regression test suite between two refs")
     p_run.add_argument("--from", dest="from_ref", required=True, help="Baseline git tag or ref (e.g. v0.8.0)")
     p_run.add_argument("--to", dest="to_ref", default="WORKTREE", help="Target git ref or WORKTREE (default: WORKTREE)")
-    p_run.add_argument("--live", default=None, help="Run live layer against target environment (only 'staging1' allowed)")
+    p_run.add_argument("--live", default=None, help="Run live layer against target environment (only non-prod allowed)")
     p_run.add_argument("--kmp-peer", action="store_true", help="Run headless x-android KMP JVM peer interop")
     p_run.add_argument("--x-android-path", default=None, help="Path to local x-android checkout (default: ../x-android)")
     p_run.add_argument("--bindings", default=None, help="Comma-separated subset of bindings to execute (rust,python,js,go,jvm,dotnet,ruby)")
