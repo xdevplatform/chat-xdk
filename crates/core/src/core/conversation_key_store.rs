@@ -245,18 +245,16 @@ impl ChatCore {
             let Some(sender) = parsed.sender_id.as_deref().filter(|s| !s.is_empty()) else {
                 continue;
             };
-            if let Some(ver) = signature_key_version(&parsed).filter(|v| !v.is_empty()) {
-                let has_key = signing_keys
-                    .verified
-                    .iter()
-                    .any(|k| k.user_id == sender && k.public_key_version == ver);
-                let rejected = signing_keys
-                    .rejected
-                    .values()
-                    .any(|r| r.user_id == sender && r.public_key_version == ver);
-                if !has_key && !rejected {
-                    missing.push(MissingSigningKey::new(sender, ver));
-                }
+            let sender_keys = signing_keys.of_sender(Some(sender));
+            let lacks_key = matches!(
+                event_signature(&parsed, &sender_keys),
+                Err(SignatureCheck::MissingSigningKey)
+            );
+            if lacks_key && !signing_keys.rejected_key_of(&parsed) {
+                missing.push(MissingSigningKey::new(
+                    sender,
+                    signature_key_version(&parsed).unwrap_or_default(),
+                ));
             }
         }
         self.missing_public_keys_among(&missing)

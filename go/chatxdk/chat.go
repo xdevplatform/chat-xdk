@@ -354,11 +354,10 @@ func (c *Chat) runPublicKeysHook(hook func(userIDs []string) (map[string][]Publi
 }
 
 // resolvePublicKeysFor gets, through the hook when one is set, the public
-// keys the prepare call named call lacks. params is that call's params; a
-// call that passes PublicKeys needs none.
+// keys the prepare call named call lacks.
 func (c *Chat) resolvePublicKeysFor(call string, params any, passesPublicKeys bool) error {
 	hook := c.publicKeysHook()
-	if hook == nil || passesPublicKeys {
+	if hook == nil || (call != callConversationKeyChange && passesPublicKeys) {
 		return nil
 	}
 	missing, err := c.missingPublicKeysFor(call, params)

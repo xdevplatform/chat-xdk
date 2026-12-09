@@ -1532,6 +1532,54 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     let body_sig = &read_action["request_body"]["action_signatures"][0]["message_event_signature"];
     assert_eq!(body_sig, read_sig);
 
+    // 5b. Connected-app missing_public_keys_for reports missing participants
+    // when slim public_keys (without connected_apps) are passed, and succeeds
+    // once those records are loaded.
+    let (slim_app, slim_app_keys) = party("9001");
+    let slim_app_json = serde_json::json!({
+        "client_app_id": "app-1",
+        "owner_id": "9001",
+        "public_key": slim_app_keys["identity_public_key"],
+        "public_key_version": slim_app_keys["public_key_version"],
+        "signing_public_key": slim_app_keys["public_key"],
+        "identity_public_key_signature": slim_app_keys["identity_public_key_signature"],
+    });
+    let mut slim_member_rec = public_key_record(&member_keys);
+    slim_member_rec["connected_apps"] = serde_json::json!([slim_app_json]);
+    let slim_records = c(&serde_json::json!({
+        "5001": [public_key_record(&admin_keys)],
+        "5002": [slim_member_rec],
+    })
+    .to_string());
+    data(chat_xdk_set_identity(slim_app, app_identity.as_ptr()));
+    let slim_kc_params = c(&serde_json::json!({
+        "public_keys": [public_key_input(&admin_keys), public_key_input(&member_keys)],
+    })
+    .to_string());
+    let kc_call = c("conversation_key_change");
+    let missing_for_slim = document(prepare::chat_xdk_missing_public_keys_for(
+        slim_app,
+        kc_call.as_ptr(),
+        slim_kc_params.as_ptr(),
+    ));
+    assert_eq!(missing_for_slim, serde_json::json!(["5001", "5002"]));
+    data(chat_xdk_add_public_keys(slim_app, slim_records.as_ptr()));
+    let missing_after_add = document(prepare::chat_xdk_missing_public_keys_for(
+        slim_app,
+        kc_call.as_ptr(),
+        slim_kc_params.as_ptr(),
+    ));
+    assert_eq!(missing_after_add, serde_json::json!([]));
+    let slim_kc = document(chat_xdk_prepare_conversation_key_change(
+        slim_app,
+        slim_kc_params.as_ptr(),
+    ));
+    assert_eq!(slim_kc["conversation_id"], "5001:5002");
+    assert!(slim_kc["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
+    chat_xdk_free(slim_app);
+
     // 6. Broken connected app entry is skipped and reported in skipped_connected_apps.
     let mut bad_app = app_json.clone();
     bad_app["identity_public_key_signature"] = serde_json::json!("AAAA");

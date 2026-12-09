@@ -53,7 +53,7 @@ impl ChatCore {
             if sender == owner_id {
                 return Err(SdkError::InvalidInput(format!(
                     "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
-                     mode: omit sender_id to infer the user account or pass its user id"
+                     mode: use a normal session (without clientAppId) to act as that user"
                 )));
             }
         }
@@ -169,13 +169,22 @@ impl ChatCore {
         }
 
         let mut matches: Vec<&str> = Vec::new();
+        let mut owner_self_authorized = false;
         for participant in [p1, p2] {
-            if participant != owner_id && authorizes(participant) {
-                matches.push(participant);
+            if authorizes(participant) {
+                if participant == owner_id {
+                    owner_self_authorized = true;
+                } else {
+                    matches.push(participant);
+                }
             }
         }
         match matches.as_slice() {
             [only] => Ok((*only).to_string()),
+            [] if owner_self_authorized => Err(SdkError::InvalidInput(format!(
+                "Cannot act as the app owner '{owner_id}' in connected-app mode for conversation \
+                 '{p1}:{p2}': use a normal session (without clientAppId) to act as that user"
+            ))),
             [] => Err(SdkError::InvalidInput(format!(
                 "Neither participant in conversation '{p1}:{p2}' authorizes connected app \
                  '{client_app_id}' for owner '{owner_id}'"
@@ -316,6 +325,71 @@ impl ChatCore {
         Ok((format!("{p1}:{p2}"), vec![p1, p2]))
     }
 
+    /// Participants of a connected-app 1:1 key change whose passed
+    /// `public_keys` omitted `connected_apps` and who have no stored bound key
+    /// yet, filtered by the negative-lookup cooldown.
+    pub(super) fn connected_app_missing_public_keys_for_passed(
+        &self,
+        params: &ConversationKeyChangeParams,
+    ) -> Vec<String> {
+        let explicit_sender = params.sender_id.as_deref().filter(|s| !s.is_empty());
+        if let Some(sender) = explicit_sender {
+            let owner_id = self
+                .owner_user_id
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if owner_id.as_deref() == Some(sender) {
+                return Vec::new();
+            }
+        }
+        let pair = if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            super::public_keys::resolve_one_to_one_pair(conv_id, explicit_sender)
+        } else {
+            Self::derive_one_to_one_conversation_id(&params.public_keys)
+                .ok()
+                .and_then(|derived| {
+                    super::public_keys::resolve_one_to_one_pair(&derived, explicit_sender)
+                })
+        };
+        let Some((p1, p2)) = pair.filter(|(a, b)| a != b) else {
+            return Vec::new();
+        };
+        if let Some(sender) = explicit_sender {
+            if sender != p1 && sender != p2 {
+                return Vec::new();
+            }
+        }
+        let enriched = self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
+        let best = latest_public_key_by_user(enriched.as_ref());
+        if best.len() != 2 || !best.contains_key(p1.as_str()) || !best.contains_key(p2.as_str()) {
+            return Vec::new();
+        }
+        let needed: &[&str] = match explicit_sender {
+            Some(sender) => &[sender],
+            None => &[p1.as_str(), p2.as_str()],
+        };
+        let missing_connected_apps: Vec<String> = needed
+            .iter()
+            .copied()
+            .filter(|uid| {
+                best.get(uid)
+                    .and_then(|pk| pk.connected_apps.as_ref())
+                    .is_none()
+            })
+            .map(str::to_string)
+            .collect();
+        if missing_connected_apps.is_empty() {
+            return Vec::new();
+        }
+        let (_, without) = self.stored_public_keys(&missing_connected_apps);
+        self.users_to_look_up(without.into_iter().map(|uid| (uid, None)))
+    }
+
     /// Resolve participant keys, canonical 1:1 conversation id, and the acted-for
     /// user for `prepare_conversation_key_change` in connected-app mode.
     pub(super) fn resolve_connected_app_key_change<'a>(
@@ -379,27 +453,6 @@ impl ChatCore {
         let (public_keys, sender_id) = if !params.public_keys.is_empty() {
             let mut enriched =
                 self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
-
-            fn latest_public_key_by_user<'b>(
-                keys: &'b [PublicKeyInput],
-            ) -> HashMap<&'b str, &'b PublicKeyInput> {
-                let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();
-                for pk in keys {
-                    let is_newer = match best.get(pk.user_id.as_str()) {
-                        None => true,
-                        Some(current) => {
-                            compare_key_versions(
-                                &pk.public_key_version,
-                                &current.public_key_version,
-                            ) == std::cmp::Ordering::Greater
-                        }
-                    };
-                    if is_newer {
-                        best.insert(pk.user_id.as_str(), pk);
-                    }
-                }
-                best
-            }
 
             let missing_connected_apps: Vec<String> = {
                 let best = latest_public_key_by_user(enriched.as_ref());
@@ -487,4 +540,23 @@ impl ChatCore {
             }),
         })
     }
+}
+
+fn latest_public_key_by_user<'b>(
+    keys: &'b [PublicKeyInput],
+) -> HashMap<&'b str, &'b PublicKeyInput> {
+    let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();
+    for pk in keys {
+        let is_newer = match best.get(pk.user_id.as_str()) {
+            None => true,
+            Some(current) => {
+                compare_key_versions(&pk.public_key_version, &current.public_key_version)
+                    == std::cmp::Ordering::Greater
+            }
+        };
+        if is_newer {
+            best.insert(pk.user_id.as_str(), pk);
+        }
+    }
+    best
 }

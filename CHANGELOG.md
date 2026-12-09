@@ -5,18 +5,32 @@
 ### Fixed
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
-  message entity offsets (mentions, hashtags, cashtags, URLs, etc.) are now
-  validated and documented as **UTF-16 code units**, half-open `[start, end)`,
-  matching receiving clients and decrypted output. Offsets that are negative,
-  reversed, empty (`start >= end`), past the text's UTF-16 length, or split a
-  UTF-16 surrogate pair now fail with `InvalidInput` instead of
-  mis-highlighting on clients.
+  - Message entity offsets (mentions, hashtags, cashtags, URLs, etc.) are now
+    validated and documented as **UTF-16 code units**, half-open `[start, end)`,
+    matching receiving clients and decrypted output. Offsets that are negative,
+    reversed, empty (`start >= end`), past the text's UTF-16 length, or split a
+    UTF-16 surrogate pair now fail with `InvalidInput` instead of
+    mis-highlighting on clients.
+  - `add_conversation_keys` and `recover_send` no longer spuriously re-fetch
+    public keys (or ignore rejected connected-app key bindings) for
+    connected-app signed `ConversationKeyChangeEvent` records when the sender's
+    public keys are already stored.
+  - `prepare_conversation_key_change` in connected-app mode now fetches missing
+    `connected_apps` via the `resolve_public_keys` hook across all bindings
+    when callers pass slim `public_keys` entries that omit `connected_apps`.
+  - Connected-app calls that target the app owner account (`sender_id` equal to
+    the app owner, or inferred when only the app owner authorizes the app) now
+    return an `InvalidInput` error message instructing callers to use a normal
+    session without `clientAppId` to act as that user.
 - Rust (`chat_xdk_core::utils`), Go (`chatxdk`), Python (`chat_xdk`), and Ruby
   (`ChatXdk`): added `utf8_byte_offset_to_utf16` and
   `code_point_offset_to_utf16` (`UTF8ByteOffsetToUTF16` and
   `CodePointOffsetToUTF16` in Go) to convert UTF-8 byte offsets or Unicode
   code-point offsets into UTF-16 code-unit offsets for entities. JavaScript,
   Java/Kotlin, and .NET strings already index in UTF-16 code units.
+- Docs (`docs/API.md`, `README.md`, `examples/README.md`): documented that
+  media upload and download require the OAuth 2.0 `media.write` scope in
+  addition to the DM scopes (`dm.read`, `dm.write`).
 
 ## [0.8.1] - 2026-12-07
 

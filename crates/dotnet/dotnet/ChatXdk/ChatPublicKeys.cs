@@ -98,7 +98,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
-            if (resolve != null && parameters.PublicKeys.Count == 0)
+            if (resolve != null)
             {
                 var missing = MissingPublicKeysFor(
                     "conversation_key_change", BuildPrepareConversationKeyChangeJson(parameters));

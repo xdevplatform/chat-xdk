@@ -132,14 +132,21 @@ impl ChatCore {
 
     /// The users whose public keys `call` would be missing: the members it
     /// encrypts its key to who have no stored key with a valid identity
-    /// binding. Empty when the call passes its public keys. Fetch their
-    /// keys, add them with [`Self::add_public_keys`], then make the call.
+    /// binding, or in connected-app mode any participant whose passed
+    /// `public_keys` omitted `connected_apps` and has no stored bound key yet.
+    /// Fetch their keys, add them with [`Self::add_public_keys`], then make
+    /// the call.
     ///
     /// As with [`Self::missing_public_keys`], a user this call returned is
     /// not returned again for [`PUBLIC_KEYS_RETRY_MS`] while the store still
     /// has no key for that user.
     pub fn missing_public_keys_for(&self, call: KeyChangeCall<'_>) -> Vec<String> {
         if !call.public_keys().is_empty() {
+            if self.client_app_id().is_some() {
+                if let KeyChangeCall::ConversationKeyChange(params) = call {
+                    return self.connected_app_missing_public_keys_for_passed(params);
+                }
+            }
             return Vec::new();
         }
         let members = if self.client_app_id().is_some() {
