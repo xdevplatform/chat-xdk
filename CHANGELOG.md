@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: updated OAuth 2.0 scope references from `media.write` to `media`.
+
 ### Fixed
 
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
