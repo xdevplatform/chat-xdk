@@ -1744,8 +1744,8 @@ mod tests {
 
         // Empty range is rejected even when text is absent.
         for text in [Some("hi @bob"), None] {
-            let err = build_thrift_entities(&[EntityDescriptor::new(3, 3, "mention")], text)
-                .unwrap_err();
+            let err =
+                build_thrift_entities(&[EntityDescriptor::new(3, 3, "mention")], text).unwrap_err();
             assert_eq!(
                 err.to_string(),
                 "Invalid entity offsets 3..3: range is empty (start must be less than end)"
