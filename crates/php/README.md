@@ -25,7 +25,7 @@ composer require xdevplatform/chat-xdk
 vendor/bin/chat-xdk-install-native
 ```
 
-`chat-xdk-install-native` downloads the prebuilt shared library for the current platform (`osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, or `win-x64`) from the matching GitHub Release, verifies its SHA-256 checksum against `native-checksums.json`, and places it under `native/<rid>/`. You can also wire it into your application's `composer.json` `post-install-cmd` and `post-update-cmd` scripts:
+`chat-xdk-install-native` fetches `native-checksums.json` and the prebuilt shared library for the current platform (`osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, or `win-x64`) from the matching GitHub Release, verifies its SHA-256 checksums, and places it under `crates/php/native/<rid>/`. You can also wire it into your application's `composer.json` `post-install-cmd` and `post-update-cmd` scripts:
 
 ```json
 {
@@ -39,7 +39,7 @@ vendor/bin/chat-xdk-install-native
 ### Library resolution order
 
 1. `CHAT_XDK_LIB_PATH` environment variable (direct file path or directory)
-2. Installed `native/<rid>/<lib>` inside the package directory
+2. Installed `crates/php/native/<rid>/<lib>` inside the package directory
 3. System dynamic linker search path (`libchat_xdk_ffi.so`, `libchat_xdk_ffi.dylib`, or `chat_xdk_ffi.dll`)
 
 ## PHP-FPM and `ffi.enable=preload`
@@ -50,11 +50,11 @@ To run under PHP-FPM with the default `ffi.enable=preload`, configure OPcache pr
 
 ```ini
 opcache.enable=1
-opcache.preload=/path/to/vendor/xdevplatform/chat-xdk/preload.php
+opcache.preload=/path/to/vendor/xdevplatform/chat-xdk/crates/php/preload.php
 opcache.preload_user=www-data
 ```
 
-Or require `vendor/xdevplatform/chat-xdk/preload.php` from your application's existing preload script. The SDK loads the preloaded `chat_xdk` FFI scope automatically during web requests and falls back to `FFI::cdef()` in CLI scripts (or when `ffi.enable=true` is set).
+Or require `vendor/xdevplatform/chat-xdk/crates/php/preload.php` from your application's existing preload script. The SDK loads the preloaded `chat_xdk` FFI scope automatically during web requests and falls back to `FFI::cdef()` in CLI scripts (or when `ffi.enable=true` is set).
 
 ## Local development & tests
 
@@ -71,12 +71,11 @@ cargo build -p chat-xdk-ffi --release
 CHAT_XDK_LIB_PATH="$PWD/target/release" php -d ffi.enable=true crates/php/tests/run.php
 ```
 
-With Composer / PHPUnit installed:
+With Composer / PHPUnit installed (from the repository root):
 
 ```bash
-cd crates/php
 composer install
-CHAT_XDK_LIB_PATH=../../target/release vendor/bin/phpunit
+CHAT_XDK_LIB_PATH="$PWD/target/release" vendor/bin/phpunit -c crates/php/phpunit.xml.dist
 ```
 
 ## Quick Start

@@ -4,13 +4,16 @@
 declare(strict_types=1);
 
 $autoloadCandidates = [
+    $GLOBALS['_composer_autoload_path'] ?? null,
+    __DIR__ . '/../../../../../autoload.php',
     __DIR__ . '/../../../autoload.php',
+    __DIR__ . '/../../../vendor/autoload.php',
     __DIR__ . '/../vendor/autoload.php',
 ];
 
 $loaded = false;
 foreach ($autoloadCandidates as $candidate) {
-    if (is_file($candidate)) {
+    if (is_string($candidate) && is_file($candidate)) {
         require_once $candidate;
         $loaded = true;
         break;

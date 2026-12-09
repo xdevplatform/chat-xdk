@@ -314,6 +314,11 @@ A version already on npm is skipped. So when a release publishes
 cause, then run the workflow with `binding: js-server`, `bump: none` and
 `dry_run` off.
 
+The PHP Composer package (`xdevplatform/chat-xdk`) publishes to Packagist
+directly from this repository's `vX.Y.Z` tag via Packagist's GitHub webhook;
+the `php` release job attaches the prebuilt `chat_xdk_ffi` shared libraries and
+`native-checksums.json` to the matching GitHub Release.
+
 ## Documentation
 
 - **[docs/API.md](docs/API.md)** — full API reference for every binding

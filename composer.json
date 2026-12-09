@@ -27,19 +27,19 @@
     },
     "autoload": {
         "psr-4": {
-            "XDevPlatform\\ChatXdk\\": "src/"
+            "XDevPlatform\\ChatXdk\\": "crates/php/src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "XDevPlatform\\ChatXdk\\Tests\\": "tests/"
+            "XDevPlatform\\ChatXdk\\Tests\\": "crates/php/tests/"
         }
     },
     "bin": [
-        "bin/chat-xdk-install-native"
+        "crates/php/bin/chat-xdk-install-native"
     ],
     "scripts": {
-        "test": "phpunit",
+        "test": "phpunit -c crates/php/phpunit.xml.dist",
         "install-native": "XDevPlatform\\ChatXdk\\Internal\\NativeInstaller::composerPostInstall"
     },
     "config": {
