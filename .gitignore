@@ -43,3 +43,9 @@ crates/ruby/LICENSE
 crates/ruby/THIRD_PARTY_NOTICES.md
 crates/ruby/Gemfile.lock
 examples/ruby/Gemfile.lock
+
+# Regression suite caches and standalone Rust build target
+.regression-cache/
+regression/rust-suite/target/
+regression/**/__pycache__/
+*.pyc

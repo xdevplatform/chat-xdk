@@ -1,7 +1,7 @@
 # chat-xdk Makefile
 # Run `make help` for available targets
 
-.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
+.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci regression
 
 # Detect host platform for prebuilt target
 HOST_OS   := $(shell go env GOOS 2>/dev/null)
@@ -263,6 +263,11 @@ bindings-gate:
 license-check:
 	@command -v cargo-deny >/dev/null 2>&1 || { echo "Error: cargo-deny not installed. Run: cargo install cargo-deny"; exit 1; }
 	cargo deny check licenses
+
+# Run the hermetic version-bump regression suite against the latest release tag.
+regression:
+	@LATEST_TAG=$$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -n 1); \
+	./regression/bin/regression run --from "$$LATEST_TAG" --to WORKTREE
 
 # Help
 help:
