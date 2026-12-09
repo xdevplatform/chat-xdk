@@ -513,7 +513,7 @@ impl ChatCore {
         crate::thrift::event::MessageEventDetail::GroupChangeEvent(
             crate::thrift::event::GroupChangeEvent {
                 group_change: Some(crate::thrift::event::GroupChange::GroupCreate(group_create)),
-                for_key_rotation: Some(false),
+                for_key_rotation: None,
             },
         )
     }
@@ -554,7 +554,7 @@ impl ChatCore {
         crate::thrift::event::MessageEventDetail::GroupChangeEvent(
             crate::thrift::event::GroupChangeEvent {
                 group_change: Some(crate::thrift::event::GroupChange::GroupMemberAdd(change)),
-                for_key_rotation: Some(false),
+                for_key_rotation: None,
             },
         )
     }
