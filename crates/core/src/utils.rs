@@ -14,6 +14,32 @@ pub fn encrypted_file_size(plaintext_size: u64) -> Option<u64> {
     crate::crypto::encryption::encrypted_file_size(plaintext_size)
 }
 
+// UTF-16 Entity Offset Conversion
+
+/// Convert a UTF-8 byte offset in `text` (such as from `str::find`) to a
+/// UTF-16 code-unit offset for [`crate::EntityDescriptor`].
+///
+/// Returns `None` if `byte_offset` is past the end of `text`, does not lie
+/// on a UTF-8 character boundary, or exceeds `i32::MAX`.
+pub fn utf8_byte_offset_to_utf16(text: &str, byte_offset: usize) -> Option<i32> {
+    let prefix = text.get(..byte_offset)?;
+    i32::try_from(prefix.encode_utf16().count()).ok()
+}
+
+/// Convert a Unicode code-point (`char`) offset in `text` to a UTF-16
+/// code-unit offset for [`crate::EntityDescriptor`].
+///
+/// Returns `None` if `code_point_offset` is past the end of `text` or
+/// exceeds `i32::MAX`.
+pub fn code_point_offset_to_utf16(text: &str, code_point_offset: usize) -> Option<i32> {
+    let mut utf16 = 0usize;
+    let mut chars = text.chars();
+    for _ in 0..code_point_offset {
+        utf16 += chars.next()?.len_utf16();
+    }
+    i32::try_from(utf16).ok()
+}
+
 // Base64 Encoding/Decoding
 
 /// Encode bytes to base64 string.
@@ -893,5 +919,80 @@ mod tests {
     fn test_too_short_for_any_format() {
         assert_eq!(detect_image_dimensions(&[0x89]), None);
         assert_eq!(detect_image_dimensions(&[0xFF, 0xD8]), None);
+    }
+
+    // UTF-16 entity offset helpers
+
+    #[test]
+    fn test_utf8_byte_offset_to_utf16_ascii_bmp_emoji_and_repro() {
+        assert_eq!(utf8_byte_offset_to_utf16("", 0), Some(0));
+        assert_eq!(utf8_byte_offset_to_utf16("", 1), None);
+
+        // ASCII: UTF-8 byte offsets equal UTF-16 code-unit offsets.
+        let ascii = "hi @bob";
+        assert_eq!(utf8_byte_offset_to_utf16(ascii, 0), Some(0));
+        assert_eq!(utf8_byte_offset_to_utf16(ascii, 3), Some(3));
+        assert_eq!(utf8_byte_offset_to_utf16(ascii, 7), Some(7));
+        assert_eq!(utf8_byte_offset_to_utf16(ascii, 8), None);
+
+        // 2-byte BMP character ("é" is 2 UTF-8 bytes, 1 UTF-16 code unit).
+        let bmp = "é @bob";
+        assert_eq!(utf8_byte_offset_to_utf16(bmp, 0), Some(0));
+        assert_eq!(utf8_byte_offset_to_utf16(bmp, 1), None);
+        assert_eq!(utf8_byte_offset_to_utf16(bmp, 2), Some(1));
+        assert_eq!(utf8_byte_offset_to_utf16(bmp, 3), Some(2));
+        assert_eq!(utf8_byte_offset_to_utf16(bmp, bmp.len()), Some(6));
+
+        // 4-byte supplementary emoji ("😀" is 4 UTF-8 bytes, 2 UTF-16 code units).
+        let emoji = "😀 @bob";
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 0), Some(0));
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 1), None);
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 2), None);
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 3), None);
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 4), Some(2));
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, 5), Some(3));
+        assert_eq!(utf8_byte_offset_to_utf16(emoji, emoji.len()), Some(7));
+
+        // Multibyte CJK + URL + supplementary emoji + URL.
+        let text = "こんにちは https://x.com 😀 https://www.amazon.com";
+        let url1_b = text.find("https://x.com").unwrap();
+        let url2_b = text.find("https://www.amazon.com").unwrap();
+        assert_eq!(utf8_byte_offset_to_utf16(text, url1_b), Some(6));
+        assert_eq!(
+            utf8_byte_offset_to_utf16(text, url1_b + "https://x.com".len()),
+            Some(19)
+        );
+        assert_eq!(utf8_byte_offset_to_utf16(text, url2_b), Some(23));
+        assert_eq!(
+            utf8_byte_offset_to_utf16(text, url2_b + "https://www.amazon.com".len()),
+            Some(45)
+        );
+    }
+
+    #[test]
+    fn test_code_point_offset_to_utf16_ascii_bmp_emoji_and_repro() {
+        assert_eq!(code_point_offset_to_utf16("", 0), Some(0));
+        assert_eq!(code_point_offset_to_utf16("", 1), None);
+
+        let ascii = "hi @bob";
+        assert_eq!(code_point_offset_to_utf16(ascii, 3), Some(3));
+        assert_eq!(code_point_offset_to_utf16(ascii, 7), Some(7));
+        assert_eq!(code_point_offset_to_utf16(ascii, 8), None);
+
+        let emoji = "😀 @bob";
+        assert_eq!(code_point_offset_to_utf16(emoji, 0), Some(0));
+        assert_eq!(code_point_offset_to_utf16(emoji, 1), Some(2));
+        assert_eq!(code_point_offset_to_utf16(emoji, 2), Some(3));
+        assert_eq!(code_point_offset_to_utf16(emoji, 6), Some(7));
+        assert_eq!(code_point_offset_to_utf16(emoji, 7), None);
+
+        let text = "こんにちは https://x.com 😀 https://www.amazon.com";
+        assert_eq!(code_point_offset_to_utf16(text, 6), Some(6));
+        assert_eq!(code_point_offset_to_utf16(text, 19), Some(19));
+        assert_eq!(code_point_offset_to_utf16(text, 20), Some(20));
+        assert_eq!(code_point_offset_to_utf16(text, 21), Some(22));
+        assert_eq!(code_point_offset_to_utf16(text, 22), Some(23));
+        assert_eq!(code_point_offset_to_utf16(text, 44), Some(45));
+        assert_eq!(code_point_offset_to_utf16(text, 45), None);
     }
 }

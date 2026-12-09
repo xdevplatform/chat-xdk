@@ -606,11 +606,12 @@ export interface PreparedConversationChange {
 }
 
 /**
- * Entity descriptor tuple: [startByteOffset, endByteOffset, entityType].
- * The offsets count bytes of the text's UTF-8 encoding, not string indices
- * (`new TextEncoder().encode(text.slice(0, i)).length` converts index `i`),
- * so `0 <= start <= end <=` the text's UTF-8 length; other offsets fail the
- * call with a `ChatXdkError` of kind `invalidInput` naming them.
+ * Entity descriptor tuple: [start, end, entityType].
+ * The offsets are a non-empty half-open range `[start, end)` of UTF-16 code
+ * units in the text — the same indexing JavaScript `string.indexOf` and
+ * `string.length` use — so `0 <= start < end <= text.length` and neither
+ * offset may split a UTF-16 surrogate pair; other offsets fail the call with
+ * a `ChatXdkError` of kind `invalidInput` naming them.
  * entityType is one of: "url", "mention", "hashtag", "cashtag", "email",
  * "address", "phoneNumber" (the snake_case spelling "phone_number" is
  * accepted too). Any other entity type, an empty one included, fails the

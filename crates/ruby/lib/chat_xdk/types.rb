@@ -1108,7 +1108,10 @@ module ChatXdk
     end
   end
 
-  # Rich-text entity descriptor with UTF-8 byte offsets.
+  # Rich-text entity descriptor with half-open [start, end) UTF-16 code-unit
+  # offsets (0 <= start < end <= utf16_len, without splitting a surrogate pair).
+  # Convert Ruby character indices or UTF-8 byte offsets with
+  # {ChatXdk.code_point_offset_to_utf16} and {ChatXdk.utf8_byte_offset_to_utf16}.
   class EntityDescriptor
     attr_accessor :start, :end, :entity_type
 

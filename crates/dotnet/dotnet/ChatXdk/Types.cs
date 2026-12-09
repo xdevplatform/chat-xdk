@@ -922,17 +922,17 @@ namespace ChatXdk
 
     /// <summary>
     /// Rich-text entity (URL, mention, hashtag, etc.) descriptor.
-    /// <see cref="Start"/> and <see cref="End"/> count bytes of the text's UTF-8 encoding, not
-    /// <see cref="string"/> indices (<c>Encoding.UTF8.GetByteCount(text[..i])</c> converts index
-    /// <c>i</c>), so <c>0 &lt;= Start &lt;= End &lt;=</c> the text's UTF-8 length; other offsets fail
-    /// the call with a <see cref="ChatXdkException"/> of kind
-    /// <see cref="ChatXdkErrorKind.InvalidInput"/>.
+    /// <see cref="Start"/> and <see cref="End"/> are a non-empty half-open range <c>[Start, End)</c>
+    /// of UTF-16 code units in the text — the same indexing .NET <see cref="string"/> uses
+    /// (<c>IndexOf</c>, <c>Length</c>) — so <c>0 &lt;= Start &lt; End &lt;= text.Length</c> and
+    /// neither offset may split a UTF-16 surrogate pair; other offsets fail the call with a
+    /// <see cref="ChatXdkException"/> of kind <see cref="ChatXdkErrorKind.InvalidInput"/>.
     /// </summary>
     public sealed class EntityDescriptor
     {
         /// <summary>
-        /// Describe an entity of <paramref name="entityType"/> spanning bytes
-        /// <paramref name="start"/> to <paramref name="end"/> of the message text.
+        /// Describe an entity of <paramref name="entityType"/> spanning UTF-16 code units
+        /// <paramref name="start"/> (inclusive) to <paramref name="end"/> (exclusive) of the message text.
         /// </summary>
         public EntityDescriptor(int start, int end, string entityType)
         {
@@ -942,9 +942,9 @@ namespace ChatXdk
             EntityType = entityType;
         }
 
-        /// <summary>UTF-8 byte offset into the text where the entity begins.</summary>
+        /// <summary>UTF-16 code-unit offset into the text where the entity begins (inclusive).</summary>
         public int Start { get; }
-        /// <summary>UTF-8 byte offset into the text where the entity ends (exclusive).</summary>
+        /// <summary>UTF-16 code-unit offset into the text where the entity ends (exclusive).</summary>
         public int End { get; }
         /// <summary>
         /// One of: "url", "mention", "hashtag", "cashtag", "email", "address", "phone_number".

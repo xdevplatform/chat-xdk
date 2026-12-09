@@ -104,10 +104,12 @@ from chat_xdk._native import (
     base64_to_bytes,
     bytes_to_base64,
     bytes_to_hex,
+    code_point_offset_to_utf16,
     detect_image_dimensions,
     detect_mime_type,
     encrypted_file_size,
     hex_to_bytes,
+    utf8_byte_offset_to_utf16,
 )
 
 class ScreenCaptureChange(str, Enum):
@@ -1268,8 +1270,10 @@ __all__ = [
     "base64_to_bytes",
     "bytes_to_base64",
     "bytes_to_hex",
+    "code_point_offset_to_utf16",
     "detect_image_dimensions",
     "detect_mime_type",
     "encrypted_file_size",
     "hex_to_bytes",
+    "utf8_byte_offset_to_utf16",
 ]

@@ -4256,9 +4256,9 @@ func TestEncryptMessageRejectsAnUnknownEntityType(t *testing.T) {
 }
 
 // TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions checks the
-// core's invalid-input errors for entity offsets that aren't a range of the
-// text's UTF-8 bytes, a URL card without a url, a post without an id or URL,
-// and a negative width or height.
+// core's invalid-input errors for entity offsets that aren't a valid range of
+// the text's UTF-16 code units, a URL card without a url, a post without an id
+// or URL, and a negative width or height.
 func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T) {
 	v := loadVectors(t)
 	chat := New()
@@ -4288,9 +4288,10 @@ func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T
 		attachments []AttachmentDescriptor
 		want        string
 	}{
-		{[]EntityTuple{NewEntity(-1, 4, "mention")}, nil, "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0"},
+		{[]EntityTuple{NewEntity(-1, 4, "mention")}, nil, "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0"},
 		{[]EntityTuple{NewEntity(5, 3, "mention")}, nil, "Invalid entity offsets 5..3: end is before start"},
-		{[]EntityTuple{NewEntity(3, 8, "mention")}, nil, "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8"},
+		{[]EntityTuple{NewEntity(3, 3, "mention")}, nil, "Invalid entity offsets 3..3: range is empty (start must be less than end)"},
+		{[]EntityTuple{NewEntity(3, 8, "mention")}, nil, "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units"},
 		{nil, []AttachmentDescriptor{{AttachmentType: "url"}}, "a URL card's url is empty: pass the link the card shows"},
 		{nil, []AttachmentDescriptor{{AttachmentType: "post"}}, "a post attachment has neither rest_id nor post_url: pass the post's id or its URL"},
 		{nil, []AttachmentDescriptor{photo}, "media_hash_key 'photo' has width -1: pass the width in pixels, 0 or more"},
@@ -4303,9 +4304,55 @@ func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T
 			t.Errorf("got %v, want %q", err, c.want)
 		}
 	}
-	// Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-	if err := send("é @bob", []EntityTuple{NewEntity(3, 7, "mention")}, nil); err != nil {
-		t.Errorf("UTF-8 byte offsets: %v", err)
+	// Offsets count UTF-16 code units: "é @bob" is 6 units ("@bob" is 2..6),
+	// and "😀 @bob" is 7 units ("@bob" is 3..7).
+	if err := send("é @bob", []EntityTuple{NewEntity(2, 6, "mention")}, nil); err != nil {
+		t.Errorf("UTF-16 offsets (BMP): %v", err)
+	}
+	if err := send("😀 @bob", []EntityTuple{NewEntity(3, 7, "mention")}, nil); err != nil {
+		t.Errorf("UTF-16 offsets (emoji): %v", err)
+	}
+	err := send("😀 @bob", []EntityTuple{NewEntity(0, 1, "mention")}, nil)
+	var chatErr *Error
+	const wantSurrogate = "Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair"
+	if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput || chatErr.Message != wantSurrogate {
+		t.Errorf("surrogate split: got %v, want %q", err, wantSurrogate)
+	}
+
+	repro := "こんにちは https://x.com 😀 https://www.amazon.com"
+	b1 := strings.Index(repro, "https://x.com")
+	b2 := strings.Index(repro, "https://www.amazon.com")
+	u1Start, err := UTF8ByteOffsetToUTF16(repro, b1)
+	if err != nil || u1Start != 6 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u1Start): got %d, %v", u1Start, err)
+	}
+	u1End, err := UTF8ByteOffsetToUTF16(repro, b1+len("https://x.com"))
+	if err != nil || u1End != 19 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u1End): got %d, %v", u1End, err)
+	}
+	u2Start, err := UTF8ByteOffsetToUTF16(repro, b2)
+	if err != nil || u2Start != 23 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u2Start): got %d, %v", u2Start, err)
+	}
+	u2End, err := UTF8ByteOffsetToUTF16(repro, b2+len("https://www.amazon.com"))
+	if err != nil || u2End != 45 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u2End): got %d, %v", u2End, err)
+	}
+	if cp, err := CodePointOffsetToUTF16(repro, 22); err != nil || cp != 23 {
+		t.Fatalf("CodePointOffsetToUTF16(22): got %d, %v", cp, err)
+	}
+	if err := send(repro, []EntityTuple{NewEntity(u1Start, u1End, "url"), NewEntity(u2Start, u2End, "url")}, nil); err != nil {
+		t.Errorf("repro UTF-16 offsets: %v", err)
+	}
+	for _, badByte := range []int{-1, 1, len(repro) + 1} {
+		if _, err := UTF8ByteOffsetToUTF16(repro, badByte); err == nil {
+			t.Errorf("UTF8ByteOffsetToUTF16(%d): expected error", badByte)
+		}
+	}
+	for _, badCP := range []int{-1, 45} {
+		if _, err := CodePointOffsetToUTF16(repro, badCP); err == nil {
+			t.Errorf("CodePointOffsetToUTF16(%d): expected error", badCP)
+		}
 	}
 }
 

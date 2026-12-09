@@ -339,6 +339,41 @@ fn encrypted_file_size(plaintext_size: u64) -> PyResult<u64> {
         .ok_or_else(|| pyo3::exceptions::PyOverflowError::new_err("Encrypted file size overflow"))
 }
 
+/// Convert a UTF-8 byte offset in ``text`` to a UTF-16 code-unit offset for
+/// message entities.
+///
+/// Raises ``InvalidInputError`` if ``byte_offset`` is negative, past the end
+/// of the UTF-8 bytes, or not on a UTF-8 character boundary.
+#[pyfunction]
+fn utf8_byte_offset_to_utf16(text: &str, byte_offset: i64) -> PyResult<i32> {
+    let offset = usize::try_from(byte_offset)
+        .map_err(|_| invalid_input(format!("byte_offset {byte_offset} must be non-negative")))?;
+    chat_xdk_core::utils::utf8_byte_offset_to_utf16(text, offset).ok_or_else(|| {
+        invalid_input(format!(
+            "byte_offset {byte_offset} is out of range or not on a UTF-8 character boundary"
+        ))
+    })
+}
+
+/// Convert a Unicode code-point offset (a Python ``str`` index) in ``text``
+/// to a UTF-16 code-unit offset for message entities.
+///
+/// Raises ``InvalidInputError`` if ``code_point_offset`` is negative or past
+/// the end of ``text``.
+#[pyfunction]
+fn code_point_offset_to_utf16(text: &str, code_point_offset: i64) -> PyResult<i32> {
+    let offset = usize::try_from(code_point_offset).map_err(|_| {
+        invalid_input(format!(
+            "code_point_offset {code_point_offset} must be non-negative"
+        ))
+    })?;
+    chat_xdk_core::utils::code_point_offset_to_utf16(text, offset).ok_or_else(|| {
+        invalid_input(format!(
+            "code_point_offset {code_point_offset} is past the end of the text"
+        ))
+    })
+}
+
 /// Encode bytes to base64 string.
 #[pyfunction]
 fn bytes_to_base64(bytes: &[u8]) -> String {
@@ -587,6 +622,8 @@ fn _native(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
 
     // Utility functions
     m.add_function(wrap_pyfunction!(encrypted_file_size, m)?)?;
+    m.add_function(wrap_pyfunction!(utf8_byte_offset_to_utf16, m)?)?;
+    m.add_function(wrap_pyfunction!(code_point_offset_to_utf16, m)?)?;
     m.add_function(wrap_pyfunction!(bytes_to_base64, m)?)?;
     m.add_function(wrap_pyfunction!(base64_to_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(bytes_to_hex, m)?)?;

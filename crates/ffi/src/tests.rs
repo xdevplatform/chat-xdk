@@ -230,12 +230,13 @@ fn invalid_entities_and_attachments_fail_with_invalid_input() {
         );
     }
     for (start, end, problem) in [
-        (-1, 4, "offsets count bytes of the UTF-8 text, from 0"),
+        (-1, 4, "offsets count UTF-16 code units of the text, from 0"),
         (5, 3, "end is before start"),
+        (3, 3, "range is empty (start must be less than end)"),
         (
             3,
             8,
-            "end is past the end of the text, which is 7 bytes of UTF-8",
+            "end is past the end of the text, which is 7 UTF-16 code units",
         ),
     ] {
         assert_eq!(
@@ -243,6 +244,10 @@ fn invalid_entities_and_attachments_fail_with_invalid_input() {
             invalid_input(format!("Invalid entity offsets {start}..{end}: {problem}"))
         );
     }
+    assert_eq!(
+        encrypt(serde_json::json!({ "text": "😀 @bob", "entities": [[0, 1, "mention"]] })),
+        invalid_input("Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair".into())
+    );
     let photo = |filesize_bytes: i64, filename: &str| {
         serde_json::json!({
             "attachment_type": "media",
