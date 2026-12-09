@@ -1750,10 +1750,9 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         group_kc_params.as_ptr(),
     ));
     assert_eq!(group_kc["conversation_id"], "g999");
-    assert!(
-        group_kc["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
-            .is_object()
-    );
+    assert!(group_kc["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
     assert!(group_kc.get("connected_app_conversation_keys").is_none());
     assert!(group_kc["request_body"]
         .get("connected_app_conversation_keys")
@@ -1764,11 +1763,16 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         create.as_ptr(),
     ));
     assert_eq!(group_created["conversation_id"], "g1");
-    assert_eq!(group_created["action_signatures"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        group_created["action_signatures"].as_array().unwrap().len(),
+        2
+    );
     for sig in group_created["action_signatures"].as_array().unwrap() {
         assert!(sig["message_event_signature"]["third_party_app_signature"].is_object());
     }
-    assert!(group_created.get("connected_app_conversation_keys").is_none());
+    assert!(group_created
+        .get("connected_app_conversation_keys")
+        .is_none());
 
     let group_archive_no_sender = c(&serde_json::json!({
         "conversation_id": "g999",

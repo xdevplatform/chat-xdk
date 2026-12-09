@@ -784,7 +784,7 @@ namespace ChatXdk.Tests
                     ConversationId = Group,
                 });
             Assert.Equal(Group, groupKc.ConversationId);
-            Assert.Empty(groupKc.ConnectedAppConversationKeys);
+            Assert.True(groupKc.ConnectedAppConversationKeys == null || groupKc.ConnectedAppConversationKeys.Count == 0);
             Assert.NotNull(groupKc.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
 
             var groupLeave = await appOwner.Chat.PrepareGroupLeaveAsync(

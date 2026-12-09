@@ -3406,7 +3406,10 @@ fn connected_app_group_sends_actions_and_key_changes_round_trip() {
         .is_none());
     assert_eq!(created.action_signatures.len(), 2);
     for sig in &created.action_signatures {
-        assert!(sig.message_event_signature.third_party_app_signature.is_some());
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
         assert!(sig.message_event_signature.signature.is_empty());
     }
     let ckey = created.conversation_key.as_ref().unwrap().clone();
@@ -3429,7 +3432,10 @@ fn connected_app_group_sends_actions_and_key_changes_round_trip() {
     assert!(added.connected_app_conversation_keys.is_empty());
     assert_eq!(added.action_signatures.len(), 2);
     for sig in &added.action_signatures {
-        assert!(sig.message_event_signature.third_party_app_signature.is_some());
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
     }
 
     let removed = app_owner
@@ -3446,7 +3452,10 @@ fn connected_app_group_sends_actions_and_key_changes_round_trip() {
     assert!(removed.connected_app_conversation_keys.is_empty());
     assert_eq!(removed.action_signatures.len(), 2);
     for sig in &removed.action_signatures {
-        assert!(sig.message_event_signature.third_party_app_signature.is_some());
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
     }
 
     let rotated = app_owner
@@ -3559,8 +3568,7 @@ fn connected_app_group_sends_actions_and_key_changes_round_trip() {
         app_owner
             .core
             .prepare_message_delete(
-                &MessageDeleteParams::new(group_id, vec!["10".into()], true)
-                    .with_sender_id("5001"),
+                &MessageDeleteParams::new(group_id, vec!["10".into()], true).with_sender_id("5001"),
             )
             .unwrap(),
         app_owner
@@ -3584,7 +3592,10 @@ fn connected_app_group_sends_actions_and_key_changes_round_trip() {
     ] {
         assert_eq!(act.rest_conversation_id, group_id);
         for sig in &act.action_signatures {
-            assert!(sig.message_event_signature.third_party_app_signature.is_some());
+            assert!(sig
+                .message_event_signature
+                .third_party_app_signature
+                .is_some());
         }
     }
 

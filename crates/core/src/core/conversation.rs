@@ -685,7 +685,10 @@ impl ChatCore {
         let rest_conversation_id =
             super::conversation_key_store::rest_conversation_id(&conversation_id);
         let mut body = serde_json::Map::new();
-        body.insert("conversation_id".into(), serde_json::json!(&conversation_id));
+        body.insert(
+            "conversation_id".into(),
+            serde_json::json!(&conversation_id),
+        );
         body.insert(
             "conversation_key_version".into(),
             serde_json::json!(conversation_key_version),
@@ -839,7 +842,8 @@ impl ChatCore {
         } else {
             crate::signatures::CURRENT_SIGNATURE_VERSION
         };
-        let member_add_sig_version = signing::action_signature_version(send_version, legacy_version);
+        let member_add_sig_version =
+            signing::action_signature_version(send_version, legacy_version);
         let member_add_detail = Self::group_member_add_detail(
             &params.new_member_ids,
             &params.current_member_ids,
