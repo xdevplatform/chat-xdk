@@ -590,21 +590,83 @@ class TestPreparePublicKeys(_PublicKeysTest):
             app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
         )
 
-        for unsupported in [
-            lambda: app_owner.chat.prepare_message_delete(
+        # All 7 1:1 action prepares sign with third_party_app_signature in connected-app mode.
+        for action in [
+            app_owner.chat.prepare_message_delete(
                 chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
             ),
-            lambda: app_owner.chat.prepare_conversation_key_change(
-                chat_xdk.ConversationKeyChangeParams(
-                    public_keys=[admin.public_key, member.public_key],
-                    conversation_id=GROUP,
+            app_owner.chat.prepare_message_ttl_change(
+                chat_xdk.MessageTtlChangeParams(rotated["conversation_id"], 86_400_000)
+            ),
+            app_owner.chat.prepare_message_ttl_remove(
+                chat_xdk.MessageTtlRemoveParams(rotated["conversation_id"])
+            ),
+            app_owner.chat.prepare_conversation_mute(
+                chat_xdk.ConversationMuteParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_screen_capture(
+                chat_xdk.ScreenCaptureParams(
+                    rotated["conversation_id"],
+                    chat_xdk.ScreenCaptureChange.BlockingEnabled,
                 )
             ),
-            lambda: app_owner.chat.prepare_group_create(
-                chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+            app_owner.chat.prepare_conversation_archive(
+                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+            ),
+        ]:
+            self.assertEqual(action["rest_conversation_id"], "5001-5002")
+            self.assertIn(
+                "third_party_app_signature",
+                action["action_signatures"][0]["message_event_signature"],
+            )
+
+        direct_conv_del = admin.chat.prepare_conversation_delete(
+            chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+        )
+        self.assertEqual(direct_conv_del["rest_conversation_id"], "5001-5002")
+        self.assertNotIn(
+            "third_party_app_signature",
+            direct_conv_del["action_signatures"][0]["message_event_signature"],
+        )
+
+        group_created = app_owner.chat.prepare_group_create(
+            chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+        )
+        self.assertEqual(group_created["conversation_id"], GROUP)
+        self.assertEqual(group_created.get("connected_app_conversation_keys", []), [])
+        self.assertNotIn("connected_app_conversation_keys", group_created["request_body"])
+        self.assertIn(
+            "third_party_app_signature",
+            group_created["action_signatures"][0]["message_event_signature"],
+        )
+        group_archive = app_owner.chat.prepare_conversation_archive(
+            chat_xdk.ConversationArchiveParams(GROUP, True, sender_id=member.user_id)
+        )
+        self.assertEqual(group_archive["rest_conversation_id"], GROUP)
+        self.assertIn(
+            "third_party_app_signature",
+            group_archive["action_signatures"][0]["message_event_signature"],
+        )
+        group_leave = app_owner.chat.prepare_group_leave(
+            chat_xdk.GroupLeaveParams(GROUP, sender_id=member.user_id)
+        )
+        self.assertIn(
+            "third_party_app_signature",
+            group_leave["action_signatures"][0]["message_event_signature"],
+        )
+
+        for unsupported in [
+            lambda: app_owner.chat.prepare_message_delete(
+                chat_xdk.MessageDeleteParams(GROUP, ["10"], True)
             ),
             lambda: app_owner.chat.prepare_conversation_archive(
-                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+                chat_xdk.ConversationArchiveParams(GROUP, True)
+            ),
+            lambda: app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(GROUP)
             ),
             lambda: app_owner.chat.recover_send(
                 chat_xdk.RecoverSendParams(
@@ -615,6 +677,42 @@ class TestPreparePublicKeys(_PublicKeysTest):
         ]:
             with self.assertRaises(chat_xdk.InvalidInputError):
                 unsupported()
+
+        # Slim public_keys (without connected_apps) in connected-app mode trigger
+        # resolve_public_keys so non-Rust bindings match Rust's enrichment behavior.
+        slim_app = _Party("9001")
+        slim_app.chat.set_identity(
+            chat_xdk.SetIdentityParams(slim_app.user_id, KEY_VERSION, client_app_id="app-1")
+        )
+        slim_app_entry = {
+            "client_app_id": "app-1",
+            "owner_id": slim_app.user_id,
+            "public_key": slim_app.signing_key["identity_public_key"],
+            "public_key_version": KEY_VERSION,
+            "signing_public_key": slim_app.signing_key["public_key"],
+            "identity_public_key_signature": slim_app.signing_key["identity_public_key_signature"],
+        }
+        slim_hook_calls: list[list[str]] = []
+
+        def resolve_slim(ids):
+            slim_hook_calls.append(list(ids))
+            return {
+                admin.user_id: [_record(admin)],
+                member.user_id: [{**_record(member), "connected_apps": [slim_app_entry]}],
+            }
+
+        slim_app.chat.set_resolve_public_keys(resolve_slim)
+        slim_kc = slim_app.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                public_keys=[admin.public_key, member.public_key],
+            )
+        )
+        self.assertEqual(slim_kc["conversation_id"], "5001:5002")
+        self.assertEqual(slim_hook_calls, [["5001", "5002"]])
+        self.assertIn(
+            "third_party_app_signature",
+            slim_kc["request_body"]["action_signatures"][0]["message_event_signature"],
+        )
 
         # recover_send(RECIPIENT_KEY_CHANGED) on groups rejects up front with no hook calls or cache mutation.
         isolated = _Party("9009")

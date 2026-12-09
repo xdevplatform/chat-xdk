@@ -857,13 +857,13 @@ throw a `ChatXdkException` of kind `INVALID_INPUT` naming the value, where
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive, not the UTF-16 units of a Java string.
-  An entity whose offsets are negative, end before they start or run past
-  the end of the text fails, such as `Invalid entity offsets 3..8: end is
-  past the end of the text, which is 7 bytes of UTF-8`. A reply preview's
-  entities, which index the quoted message's text, are checked for all but
-  the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`, matching Java and Kotlin `String` indices.
+  An entity whose offsets are negative, empty (`start >= end`), split a
+  surrogate pair, or run past the end of the text fails, such as `Invalid
+  entity offsets 3..8: end is past the end of the text, which is 7 UTF-16
+  code units`. A reply preview's entities, which index the quoted message's
+  text, are checked for sign and order (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `filename`, a `filesizeBytes` of 0 or less,
   or a negative `width` or `height`, since receiving clients discard such a
@@ -874,14 +874,13 @@ throw a `ChatXdkException` of kind `INVALID_INPUT` naming the value, where
 - A URL card with an empty `url`, and a post attachment with neither
   `restId` nor `postUrl`, fail.
 
-Count an entity's offsets in bytes of UTF-8 when the text holds characters
-outside ASCII:
+Java `String` indices (`indexOf`, `length()`) are already UTF-16 code units:
 
 ```java
 // 0.7.x
-String text = "café @bob";
-int start = text.substring(0, text.indexOf("@bob")).getBytes(StandardCharsets.UTF_8).length;
-int end = start + "@bob".getBytes(StandardCharsets.UTF_8).length;
+String text = "café 😀 @bob";
+int start = text.indexOf("@bob");
+int end = start + "@bob".length();
 EncryptMessageParams mentionParams = new EncryptMessageParams(conversationId, text);
 mentionParams.entities = List.of(new EntityDescriptor(start, end, "mention"));
 SendPayload sent = chat.encryptMessage(mentionParams);

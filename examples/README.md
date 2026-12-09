@@ -52,6 +52,15 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
 | Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
 
+## Connected apps
+
+[`js-connected-app/`](js-connected-app) is a minimal connected app in
+JavaScript: it registers the app owner's keypair, receives `chat.received`
+webhooks (with the CRC and signature checks), decrypts each message with the
+app's own copy of the conversation key, and replies as the connected app on
+the user's behalf. See [Connected apps](../docs/API.md#connected-apps) for
+the SDK side.
+
 ## How they are structured
 
 Each example separates two layers so the crypto is easy to read and test:
@@ -207,7 +216,8 @@ cp .env.example .env   # set X_ACCESS_TOKEN + CHAT_CONVERSATION_ID
 ## Getting an access token
 
 `X_ACCESS_TOKEN` must be an **OAuth2 user-context access token** for your bot
-account, with the `dm.read` and `dm.write` scopes. The easiest way to mint one
+account, with the `dm.read` and `dm.write` scopes (plus `media.write` to
+upload or download encrypted media, including `CHATXDK_E2E_MEDIA=1`). The easiest way to mint one
 is [`xurl`](https://github.com/xdevplatform/xurl), the X API CLI (its OAuth2
 flow already requests the DM scopes):
 
@@ -265,6 +275,9 @@ Each example ships **two** test paths:
   marker and the TTL keeps the test conversation from accumulating history.
 
 ## Encrypted media
+
+Uploading and downloading encrypted media via `/2/chat/media/*` requires the
+OAuth 2.0 `media.write` scope in addition to `dm.read` and `dm.write`.
 
 Media never travels in the message: the message carries a `media` attachment
 descriptor naming a `media_hash_key`, and the bytes themselves are encrypted

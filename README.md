@@ -21,9 +21,9 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 
 Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.0")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.0'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.0</version></dependency>`
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.1")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.1'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.1</version></dependency>`
 
 Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
@@ -51,7 +51,7 @@ Python/Rust, PascalCase in .NET/Go):
    once per instance, where `signingKeyVersion` is the `public_key_version`
    returned when your keys were registered; every signed action defaults its
    sender and signing-key version to these values (passing `clientAppId` turns
-   on connected-app mode for 1:1 key changes, sends, and read receipts — see
+   on connected-app mode for 1:1 and group sends, actions, and key changes — see
    [Connected apps](docs/API.md#connected-apps)). Optionally `setCacheKeys(true)` and
    `setSigningKeys(signingKeys)` so the decrypt/encrypt calls below need no
    per-call key plumbing; `addSigningKeys(signingKeys)` adds more users' keys
@@ -90,7 +90,9 @@ Python/Rust, PascalCase in .NET/Go):
    send and prepare result returns `requestBody` and `restConversationId`). If a send is rejected with `ConversationKeyOutOfDate` or
    `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
    `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
-6. **Files** — a message with files is built first: start each upload, list
+6. **Files** — uploading and downloading media via `/2/chat/media/*` requires
+   the OAuth 2.0 `media.write` scope in addition to the DM scopes (`dm.read`,
+   `dm.write`). A message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's
    `eventB64` (plus `conversationKey` and `conversationKeyVersion` unless the

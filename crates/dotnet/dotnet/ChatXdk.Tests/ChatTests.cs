@@ -554,11 +554,13 @@ namespace ChatXdk.Tests
             var cases = new (EntityDescriptor[]? Entities, AttachmentDescriptor[]? Attachments, string Message)[]
             {
                 (new[] { new EntityDescriptor(-1, 4, "mention") }, null,
-                    "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0"),
+                    "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0"),
                 (new[] { new EntityDescriptor(5, 3, "mention") }, null,
                     "Invalid entity offsets 5..3: end is before start"),
+                (new[] { new EntityDescriptor(3, 3, "mention") }, null,
+                    "Invalid entity offsets 3..3: range is empty (start must be less than end)"),
                 (new[] { new EntityDescriptor(3, 8, "mention") }, null,
-                    "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8"),
+                    "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units"),
                 (null, new[] { AttachmentDescriptor.UrlCard("") },
                     "a URL card's url is empty: pass the link the card shows"),
                 (null, new[] { AttachmentDescriptor.Post() },
@@ -574,8 +576,28 @@ namespace ChatXdk.Tests
                 Assert.Equal(ChatXdkErrorKind.InvalidInput, e.Kind);
                 Assert.Equal(message, e.Message);
             }
-            // Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-            chat.EncryptMessage(Params("é @bob", new[] { new EntityDescriptor(3, 7, "mention") }, null));
+            // Offsets count UTF-16 code units (matching .NET string indices): "é @bob" is 6
+            // units ("@bob" is 2..6), and "😀 @bob" is 7 units ("@bob" is 3..7).
+            chat.EncryptMessage(Params("é @bob", new[] { new EntityDescriptor(2, 6, "mention") }, null));
+            chat.EncryptMessage(Params("😀 @bob", new[] { new EntityDescriptor(3, 7, "mention") }, null));
+            var splitErr = Assert.Throws<ChatXdkException>(
+                () => chat.EncryptMessage(Params("😀 @bob", new[] { new EntityDescriptor(0, 1, "mention") }, null)));
+            Assert.Equal(ChatXdkErrorKind.InvalidInput, splitErr.Kind);
+            Assert.Equal("Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair", splitErr.Message);
+
+            var repro = "こんにちは https://x.com 😀 https://www.amazon.com";
+            var u1 = repro.IndexOf("https://x.com", StringComparison.Ordinal);
+            var u2 = repro.IndexOf("https://www.amazon.com", StringComparison.Ordinal);
+            Assert.Equal(6, u1);
+            Assert.Equal(23, u2);
+            chat.EncryptMessage(Params(
+                repro,
+                new[]
+                {
+                    new EntityDescriptor(u1, u1 + "https://x.com".Length, "url"),
+                    new EntityDescriptor(u2, u2 + "https://www.amazon.com".Length, "url"),
+                },
+                null));
         }
 
         [Fact]

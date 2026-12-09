@@ -173,7 +173,7 @@ With a hook set:
   (connected apps on those records are handled automatically — post
   `RequestBody` using `RestConversationID` in the URL path, and set
   `ClientAppID` once on `SetIdentityParams` to enable connected-app mode for
-  1:1 key changes, sends, and read receipts; see
+  1:1 and group sends, actions, and key changes; see
   [Connected apps](../../docs/API.md#connected-apps)). The
   members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and

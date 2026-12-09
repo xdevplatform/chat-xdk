@@ -882,13 +882,13 @@ fn every_send_rejects_an_unknown_or_empty_entity_type() {
 }
 
 #[test]
-fn entity_offsets_are_a_range_of_the_texts_utf8_bytes() {
+fn entity_offsets_are_a_range_of_the_texts_utf16_code_units() {
     let core = ChatCore::new();
-    core.generate_keypairs().unwrap();
+    let reg = core.generate_keypairs().unwrap();
     core.set_identity(&SetIdentityParams::new("4001", "61"))
         .unwrap();
     let ckey = core.generate_conversation_key().unwrap();
-    // "héllo @bob" is 11 bytes of UTF-8 (10 characters); "@bob" is bytes 7..11.
+    // "héllo @bob" is 10 UTF-16 code units (11 UTF-8 bytes); "@bob" is 6..10.
     let text = "héllo @bob";
     let mention = |start: i32, end: i32| vec![EntityDescriptor::new(start, end, "mention")];
     let message = |entities| {
@@ -918,27 +918,30 @@ fn entity_offsets_are_a_range_of_the_texts_utf8_bytes() {
         edit
     };
 
-    core.encrypt_message(&message(mention(7, 11))).unwrap();
-    core.encrypt_reply(&reply(mention(7, 11))).unwrap();
-    core.encrypt_edit(&edit(mention(7, 11))).unwrap();
+    core.encrypt_message(&message(mention(6, 10))).unwrap();
+    core.encrypt_reply(&reply(mention(6, 10))).unwrap();
+    core.encrypt_edit(&edit(mention(6, 10))).unwrap();
     // A preview quotes the start of the original, whose entities may index
     // past the preview's own text.
-    core.encrypt_reply(&preview(mention(7, 40))).unwrap();
+    core.encrypt_reply(&preview(mention(6, 40))).unwrap();
 
-    let past_the_end = "Invalid entity offsets 7..12: end is past the end of the text, which is \
-                        11 bytes of UTF-8";
+    // UTF-8 byte offsets (7..11) exceed the 10 UTF-16 code units of "héllo @bob".
+    let past_the_end = "Invalid entity offsets 7..11: end is past the end of the text, which is \
+                        10 UTF-16 code units";
     for err in [
-        core.encrypt_message(&message(mention(7, 12))).unwrap_err(),
-        core.encrypt_reply(&reply(mention(7, 12))).unwrap_err(),
-        core.encrypt_edit(&edit(mention(7, 12))).unwrap_err(),
+        core.encrypt_message(&message(mention(7, 11))).unwrap_err(),
+        core.encrypt_reply(&reply(mention(7, 11))).unwrap_err(),
+        core.encrypt_edit(&edit(mention(7, 11))).unwrap_err(),
     ] {
         assert_eq!(err.kind(), crate::error::ErrorKind::InvalidInput);
         assert_eq!(err.to_string(), past_the_end);
     }
     for (start, end, problem) in [
-        (-1, 4, "offsets count bytes of the UTF-8 text, from 0"),
-        (0, -1, "offsets count bytes of the UTF-8 text, from 0"),
+        (-1, 4, "offsets count UTF-16 code units of the text, from 0"),
+        (0, -1, "offsets count UTF-16 code units of the text, from 0"),
         (5, 3, "end is before start"),
+        (3, 3, "range is empty (start must be less than end)"),
+        (0, 0, "range is empty (start must be less than end)"),
     ] {
         let expected = format!("Invalid entity offsets {start}..{end}: {problem}");
         for err in [
@@ -952,6 +955,96 @@ fn entity_offsets_are_a_range_of_the_texts_utf8_bytes() {
             assert_eq!(err.kind(), crate::error::ErrorKind::InvalidInput);
             assert_eq!(err.to_string(), expected);
         }
+    }
+
+    // ASCII offsets are unchanged.
+    let ascii_params = crate::EncryptMessageParams::new("conv-1", "hi @bob")
+        .with_conversation_key(ckey.to_bytes(), "1")
+        .with_entities(mention(3, 7));
+    core.encrypt_message(&ascii_params).unwrap();
+
+    // CJK + URL + supplementary emoji + URL round-trip and surrogate-pair edges.
+    let repro = "こんにちは https://x.com 😀 https://www.amazon.com";
+    let u1_byte = repro.find("https://x.com").unwrap();
+    let u2_byte = repro.find("https://www.amazon.com").unwrap();
+    let u1_start = crate::utils::utf8_byte_offset_to_utf16(repro, u1_byte).unwrap();
+    let u1_end =
+        crate::utils::utf8_byte_offset_to_utf16(repro, u1_byte + "https://x.com".len()).unwrap();
+    let u2_start = crate::utils::utf8_byte_offset_to_utf16(repro, u2_byte).unwrap();
+    let u2_end =
+        crate::utils::utf8_byte_offset_to_utf16(repro, u2_byte + "https://www.amazon.com".len())
+            .unwrap();
+    assert_eq!((u1_start, u1_end), (6, 19));
+    assert_eq!((u2_start, u2_end), (23, 45));
+
+    let payload = core
+        .encrypt_message(
+            &crate::EncryptMessageParams::new("conv-1", repro)
+                .with_conversation_key(ckey.to_bytes(), "1")
+                .with_entities(vec![
+                    EntityDescriptor::new(u1_start, u1_end, "url"),
+                    EntityDescriptor::new(u2_start, u2_end, "url"),
+                ]),
+        )
+        .unwrap();
+    let event_b64 = wrap_signed_payload_with_seq(&payload, "4001", "conv-1", "seq-repro");
+    let conv_keys = [("1".to_string(), ckey.clone())].into_iter().collect();
+    let signing_keys = [SigningKeyEntry::new(
+        "4001",
+        "61",
+        &reg.public_key.signing_public_key,
+        &reg.public_key.public_key,
+        &reg.public_key.identity_public_key_signature,
+    )];
+    let decrypted = core
+        .decrypt_event_with(&event_b64, &conv_keys, &signing_keys)
+        .unwrap();
+    match decrypted {
+        Event::Message(msg) => match msg.content {
+            MessageContent::Text { entities, .. } => {
+                let entities = entities.expect("entities");
+                assert_eq!(entities.len(), 2);
+                assert_eq!(
+                    (entities[0].start_index, entities[0].end_index),
+                    (Some(6), Some(19))
+                );
+                assert_eq!(
+                    (entities[1].start_index, entities[1].end_index),
+                    (Some(23), Some(45))
+                );
+            }
+            other => panic!("expected Text, got {other:?}"),
+        },
+        other => panic!("expected Message, got {other:?}"),
+    }
+
+    // Surrogate pair around 😀 (UTF-16 indices 20..22): 21 splits the pair.
+    for (start, end, expected) in [
+        (
+            20,
+            21,
+            "Invalid entity offsets 20..21: end (21) splits a UTF-16 surrogate pair",
+        ),
+        (
+            21,
+            22,
+            "Invalid entity offsets 21..22: start (21) splits a UTF-16 surrogate pair",
+        ),
+        (
+            35,
+            57,
+            "Invalid entity offsets 35..57: end is past the end of the text, which is 45 UTF-16 code units",
+        ),
+    ] {
+        let err = core
+            .encrypt_message(
+                &crate::EncryptMessageParams::new("conv-1", repro)
+                    .with_conversation_key(ckey.to_bytes(), "1")
+                    .with_entities(vec![EntityDescriptor::new(start, end, "url")]),
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::error::ErrorKind::InvalidInput);
+        assert_eq!(err.to_string(), expected);
     }
 }
 

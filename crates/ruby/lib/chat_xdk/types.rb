@@ -1108,7 +1108,10 @@ module ChatXdk
     end
   end
 
-  # Rich-text entity descriptor with UTF-8 byte offsets.
+  # Rich-text entity descriptor with half-open [start, end) UTF-16 code-unit
+  # offsets (0 <= start < end <= utf16_len, without splitting a surrogate pair).
+  # Convert Ruby character indices or UTF-8 byte offsets with
+  # {ChatXdk.code_point_offset_to_utf16} and {ChatXdk.utf8_byte_offset_to_utf16}.
   class EntityDescriptor
     attr_accessor :start, :end, :entity_type
 
@@ -2173,6 +2176,17 @@ module ChatXdk
     def initialize(conversation_id:, archived:, sender_id: nil, signing_key_version: nil)
       @conversation_id = conversation_id
       @archived = archived
+      @sender_id = sender_id
+      @signing_key_version = signing_key_version
+    end
+  end
+
+  # Parameters for {Chat#prepare_conversation_delete}.
+  class ConversationDeleteParams
+    attr_accessor :conversation_id, :sender_id, :signing_key_version
+
+    def initialize(conversation_id:, sender_id: nil, signing_key_version: nil)
+      @conversation_id = conversation_id
       @sender_id = sender_id
       @signing_key_version = signing_key_version
     end

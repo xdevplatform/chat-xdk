@@ -1,13 +1,20 @@
-//! Connected-app mode resolution for non-self 1:1 sends, read receipts, key
-//! changes, and key-rotation recovery.
+//! Connected-app mode resolution for non-self 1:1 and group sends, actions,
+//! key changes, and key-rotation recovery.
 
 use super::conversation::compare_key_versions;
 use super::*;
 use crate::params::RecoverSendParams;
 use std::borrow::Cow;
 
-/// Resolved connected-app signing context for an outgoing 1:1 event.
-pub(super) struct ResolvedConnectedApp {
+/// Whether `conversation_id` names a group conversation (`g<digits>`).
+pub(super) fn is_group_conversation_id(conversation_id: &str) -> bool {
+    conversation_id
+        .strip_prefix('g')
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Resolved connected-app signing context for an outgoing event.
+pub(crate) struct ResolvedConnectedApp {
     pub(super) client_app_id: String,
     pub(super) owner_id: String,
 }
@@ -53,7 +60,7 @@ impl ChatCore {
             if sender == owner_id {
                 return Err(SdkError::InvalidInput(format!(
                     "sender_id '{sender}' cannot be the app owner '{owner_id}' in connected-app \
-                     mode: omit sender_id to infer the user account or pass its user id"
+                     mode: use a normal session (without clientAppId) to act as that user"
                 )));
             }
         }
@@ -77,8 +84,8 @@ impl ChatCore {
                 )));
             }
             return Err(SdkError::InvalidInput(format!(
-                "Connected apps cannot {action} in group or non-1:1 conversation '{conv_id}': \
-                 connected-app mode only supports 1:1 conversations"
+                "Connected apps cannot {action} in conversation '{conv_id}': \
+                 pass a non-self 1:1 pair ('userA:userB' or 'userA-userB') or a group id ('g…')"
             )));
         };
         if p1 == p2 {
@@ -150,9 +157,10 @@ impl ChatCore {
             && self.connected_app_binding_valid(app)
     }
 
-    fn pick_authorizing_participant(
-        p1: &str,
-        p2: &str,
+    fn pick_authorizing_member(
+        candidates: &[&str],
+        scope_label: &str,
+        is_group: bool,
         client_app_id: &str,
         owner_id: &str,
         explicit_sender: Option<&str>,
@@ -169,23 +177,117 @@ impl ChatCore {
         }
 
         let mut matches: Vec<&str> = Vec::new();
-        for participant in [p1, p2] {
-            if participant != owner_id && authorizes(participant) {
-                matches.push(participant);
+        let mut owner_self_authorized = false;
+        for &participant in candidates {
+            if matches.contains(&participant) {
+                continue;
+            }
+            if authorizes(participant) {
+                if participant == owner_id {
+                    owner_self_authorized = true;
+                } else {
+                    matches.push(participant);
+                }
             }
         }
         match matches.as_slice() {
             [only] => Ok((*only).to_string()),
-            [] => Err(SdkError::InvalidInput(format!(
-                "Neither participant in conversation '{p1}:{p2}' authorizes connected app \
+            [] if owner_self_authorized => Err(SdkError::InvalidInput(format!(
+                "Cannot act as the app owner '{owner_id}' in connected-app mode for conversation \
+                 '{scope_label}': use a normal session (without clientAppId) to act as that user"
+            ))),
+            [] if is_group => Err(SdkError::InvalidInput(format!(
+                "No participant in group conversation '{scope_label}' authorizes connected app \
                  '{client_app_id}' for owner '{owner_id}'"
             ))),
-            [first, second] => Err(SdkError::InvalidInput(format!(
+            [] => Err(SdkError::InvalidInput(format!(
+                "Neither participant in conversation '{scope_label}' authorizes connected app \
+                 '{client_app_id}' for owner '{owner_id}'"
+            ))),
+            [first, second] if !is_group => Err(SdkError::InvalidInput(format!(
                 "Both participants ('{first}' and '{second}') authorize connected app \
                  '{client_app_id}': pass sender_id to choose which account to act as"
             ))),
-            _ => unreachable!(),
+            _ => Err(SdkError::InvalidInput(format!(
+                "Multiple participants in group conversation '{scope_label}' authorize connected \
+                 app '{client_app_id}': pass sender_id to choose which account to act as"
+            ))),
         }
+    }
+
+    fn pick_authorizing_participant(
+        p1: &str,
+        p2: &str,
+        client_app_id: &str,
+        owner_id: &str,
+        explicit_sender: Option<&str>,
+        authorizes: impl Fn(&str) -> bool,
+    ) -> Result<String, SdkError> {
+        Self::pick_authorizing_member(
+            &[p1, p2],
+            &format!("{p1}:{p2}"),
+            false,
+            client_app_id,
+            owner_id,
+            explicit_sender,
+            authorizes,
+        )
+    }
+
+    /// Validate that an explicit `sender_id` (used for group conversations in
+    /// connected-app mode) has a stored bound public key authorizing
+    /// `(client_app_id, owner_id)`, fetching via `resolve_public_keys` when set.
+    pub(super) fn resolve_connected_app_explicit_sender_from_store(
+        &self,
+        sender_id: &str,
+        client_app_id: &str,
+        owner_id: &str,
+    ) -> Result<String, SdkError> {
+        let needed = vec![sender_id.to_string()];
+        if let Some(resolve) = self.public_keys_hook() {
+            let (_, without) = self.stored_public_keys(&needed);
+            let missing = self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)));
+            if !missing.is_empty() {
+                self.add_public_keys(&resolve(&missing));
+            }
+        }
+        let stored = self
+            .signing_key_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let entry = stored
+            .iter()
+            .filter(|entry| {
+                entry.user_id == sender_id
+                    && self
+                        .verify_key_binding(
+                            &entry.identity_public_key,
+                            &entry.public_key,
+                            &entry.identity_public_key_signature,
+                        )
+                        .unwrap_or(false)
+            })
+            .max_by(|a, b| compare_key_versions(&a.public_key_version, &b.public_key_version))
+            .ok_or_else(|| {
+                SdkError::InvalidInput(format!(
+                    "Missing public keys for sender '{sender_id}' in connected-app mode: \
+                     load the user's public keys via add_public_keys or use an async call with \
+                     resolve_public_keys"
+                ))
+            })?;
+        let authorized = entry
+            .connected_apps
+            .iter()
+            .flatten()
+            .any(|app| self.connected_app_authorizes(app, client_app_id, owner_id));
+        if !authorized {
+            return Err(SdkError::InvalidInput(format!(
+                "sender_id '{sender_id}' does not list connected app '{client_app_id}' \
+                 with a valid key binding for owner '{owner_id}'"
+            )));
+        }
+        Ok(sender_id.to_string())
     }
 
     /// Resolve which participant a connected-app 1:1 call acts on behalf of
@@ -300,14 +402,42 @@ impl ChatCore {
     }
 
     /// Validate and canonicalize a `recover_send(RecipientKeyChanged)` target
-    /// in connected-app mode (non-self 1:1 only).
-    pub(super) fn connected_app_recovery_one_to_one(
+    /// in connected-app mode (non-self 1:1 or group).
+    pub(super) fn connected_app_recovery_target(
         &self,
         trimmed: &str,
         params: &RecoverSendParams,
     ) -> Result<(String, Vec<String>), SdkError> {
         let (_owner_id, explicit_sender) =
             self.connected_app_owner_and_sender(params.sender_id.as_deref())?;
+        if is_group_conversation_id(trimmed) {
+            let mut participants: Vec<String> = if let Some(ids) =
+                params.member_ids.as_ref().filter(|ids| !ids.is_empty())
+            {
+                ids.clone()
+            } else if let Some(records) = params.public_keys.as_ref().filter(|m| !m.is_empty()) {
+                let mut keys: Vec<String> = records.keys().cloned().collect();
+                keys.sort();
+                keys
+            } else {
+                return Err(SdkError::InvalidInput(format!(
+                    "member_ids is required to recover from recipient_key_changed in group \
+                     conversation '{trimmed}'"
+                )));
+            };
+            if let Some(sender) = explicit_sender {
+                if !participants.iter().any(|id| id == sender) {
+                    participants.push(sender.to_string());
+                }
+            }
+            let mut dedup = Vec::with_capacity(participants.len());
+            for id in participants {
+                if !id.is_empty() && !dedup.contains(&id) {
+                    dedup.push(id);
+                }
+            }
+            return Ok((trimmed.to_string(), dedup));
+        }
         let (p1, p2) =
             Self::parse_connected_app_one_to_one_id(trimmed, explicit_sender, "recover keys")?;
         if let Some(ids) = params.member_ids.as_ref().filter(|ids| !ids.is_empty()) {
@@ -316,13 +446,354 @@ impl ChatCore {
         Ok((format!("{p1}:{p2}"), vec![p1, p2]))
     }
 
-    /// Resolve participant keys, canonical 1:1 conversation id, and the acted-for
+    /// Participants of a connected-app key change whose passed `public_keys`
+    /// omitted `connected_apps` (or whose explicit `sender_id` was absent from
+    /// `public_keys`) and who have no stored bound key yet, filtered by the
+    /// negative-lookup cooldown.
+    pub(super) fn connected_app_missing_public_keys_for_passed_call(
+        &self,
+        call: KeyChangeCall<'_>,
+    ) -> Vec<String> {
+        let (passed, param_sender, group_conv_id) = match call {
+            KeyChangeCall::ConversationKeyChange(params) => {
+                if let Some(conv_id) = params
+                    .conversation_id
+                    .as_deref()
+                    .filter(|id| is_group_conversation_id(id))
+                {
+                    (
+                        params.public_keys.as_slice(),
+                        params.sender_id.as_deref(),
+                        Some(conv_id),
+                    )
+                } else {
+                    return self.connected_app_missing_public_keys_for_passed(params);
+                }
+            }
+            KeyChangeCall::GroupCreate(params) => (
+                params.public_keys.as_slice(),
+                params.sender_id.as_deref(),
+                Some(params.conversation_id.as_str()),
+            ),
+            KeyChangeCall::GroupMembersChange(params) => (
+                params.public_keys.as_slice(),
+                params.sender_id.as_deref(),
+                Some(params.conversation_id.as_str()),
+            ),
+            KeyChangeCall::GroupMembersRemove(params) => (
+                params.public_keys.as_slice(),
+                params.sender_id.as_deref(),
+                Some(params.conversation_id.as_str()),
+            ),
+        };
+        if !group_conv_id.is_some_and(is_group_conversation_id) {
+            return Vec::new();
+        }
+        let explicit_sender = param_sender.filter(|s| !s.is_empty());
+        if let Some(sender) = explicit_sender {
+            if crate::pipeline::validate_user_id("sender_id", sender).is_err() {
+                return Vec::new();
+            }
+            let owner_id = self
+                .owner_user_id
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if owner_id.as_deref() == Some(sender) {
+                return Vec::new();
+            }
+        }
+        let enriched = self.enrich_public_keys_with_stored_connected_apps(passed);
+        let best = latest_public_key_by_user(enriched.as_ref());
+        let candidates: Vec<&str> = match explicit_sender {
+            Some(sender) => vec![sender],
+            None => {
+                let mut ids = Vec::new();
+                for pk in passed {
+                    if !pk.user_id.is_empty() && !ids.contains(&pk.user_id.as_str()) {
+                        ids.push(pk.user_id.as_str());
+                    }
+                }
+                ids
+            }
+        };
+        let missing_connected_apps: Vec<String> = candidates
+            .into_iter()
+            .filter(|uid| {
+                best.get(uid)
+                    .and_then(|pk| pk.connected_apps.as_ref())
+                    .is_none()
+            })
+            .map(str::to_string)
+            .collect();
+        if missing_connected_apps.is_empty() {
+            return Vec::new();
+        }
+        let (_, without) = self.stored_public_keys(&missing_connected_apps);
+        self.users_to_look_up(without.into_iter().map(|uid| (uid, None)))
+    }
+
+    /// Resolve participant keys and the acted-for user for a group key-change
+    /// call (`prepare_conversation_key_change` on `g…`, `prepare_group_create`,
+    /// `prepare_group_members_change`, `prepare_group_members_remove`) in
+    /// connected-app mode.
+    pub(super) fn resolve_connected_app_group_key_change<'a>(
+        &self,
+        conversation_id: &str,
+        passed: &'a [PublicKeyInput],
+        call: KeyChangeCall<'a>,
+        param_sender: Option<&str>,
+        client_app_id: String,
+    ) -> Result<ResolvedKeyChange<'a>, SdkError> {
+        if !is_group_conversation_id(conversation_id) {
+            return Err(SdkError::InvalidInput(format!(
+                "Group conversation id '{conversation_id}' must start with 'g' followed by digits \
+                 in connected-app mode"
+            )));
+        }
+        let (owner_id, explicit_sender) = self.connected_app_owner_and_sender(param_sender)?;
+        for pk in passed {
+            crate::pipeline::validate_user_id("public_keys user_id", &pk.user_id)?;
+            crate::pipeline::validate_key_version(
+                "public_keys public_key_version",
+                &pk.public_key_version,
+            )?;
+        }
+
+        let (public_keys, sender_id) = if !passed.is_empty() {
+            let mut enriched = self.enrich_public_keys_with_stored_connected_apps(passed);
+            let candidates: Vec<String> = match explicit_sender {
+                Some(sender) => vec![sender.to_string()],
+                None => {
+                    let mut ids = Vec::new();
+                    for pk in passed {
+                        if !ids.contains(&pk.user_id) {
+                            ids.push(pk.user_id.clone());
+                        }
+                    }
+                    ids
+                }
+            };
+            let missing_connected_apps: Vec<String> = {
+                let best = latest_public_key_by_user(enriched.as_ref());
+                candidates
+                    .iter()
+                    .filter(|uid| {
+                        best.get(uid.as_str())
+                            .and_then(|pk| pk.connected_apps.as_ref())
+                            .is_none()
+                    })
+                    .cloned()
+                    .collect()
+            };
+            if !missing_connected_apps.is_empty() {
+                if let Some(resolve) = self.public_keys_hook() {
+                    let (_, without) = self.stored_public_keys(&missing_connected_apps);
+                    let to_fetch =
+                        self.users_to_look_up(without.into_iter().map(|uid| (uid, None)));
+                    if !to_fetch.is_empty() {
+                        self.add_public_keys(&resolve(&to_fetch));
+                        enriched = self.enrich_public_keys_with_stored_connected_apps(passed);
+                    }
+                }
+            }
+
+            let resolved_sender = if let Some(sender) = explicit_sender {
+                let in_passed = latest_public_key_by_user(enriched.as_ref())
+                    .get(sender)
+                    .and_then(|pk| pk.connected_apps.as_ref())
+                    .is_some();
+                if in_passed {
+                    let best = latest_public_key_by_user(enriched.as_ref());
+                    Self::pick_authorizing_member(
+                        &[sender],
+                        conversation_id,
+                        true,
+                        &client_app_id,
+                        &owner_id,
+                        Some(sender),
+                        |uid| {
+                            best.get(uid)
+                                .and_then(|pk| pk.connected_apps.as_ref())
+                                .is_some_and(|apps| {
+                                    apps.iter().any(|app| {
+                                        self.connected_app_authorizes(
+                                            app,
+                                            &client_app_id,
+                                            &owner_id,
+                                        )
+                                    })
+                                })
+                        },
+                    )?
+                } else {
+                    self.resolve_connected_app_explicit_sender_from_store(
+                        sender,
+                        &client_app_id,
+                        &owner_id,
+                    )?
+                }
+            } else {
+                let best = latest_public_key_by_user(enriched.as_ref());
+                let candidate_refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+                Self::pick_authorizing_member(
+                    &candidate_refs,
+                    conversation_id,
+                    true,
+                    &client_app_id,
+                    &owner_id,
+                    None,
+                    |uid| {
+                        best.get(uid)
+                            .and_then(|pk| pk.connected_apps.as_ref())
+                            .is_some_and(|apps| {
+                                apps.iter().any(|app| {
+                                    self.connected_app_authorizes(app, &client_app_id, &owner_id)
+                                })
+                            })
+                    },
+                )?
+            };
+            (enriched, resolved_sender)
+        } else {
+            let public_keys = self.key_change_public_keys(call)?;
+            if public_keys.is_empty() {
+                return Err(SdkError::InvalidInput(
+                    "public_keys or member_ids are required in connected-app mode".into(),
+                ));
+            }
+            let resolved_sender = if let Some(sender) = explicit_sender {
+                self.resolve_connected_app_explicit_sender_from_store(
+                    sender,
+                    &client_app_id,
+                    &owner_id,
+                )?
+            } else {
+                let mut candidates: Vec<&str> = Vec::new();
+                for pk in public_keys.as_ref() {
+                    if !candidates.contains(&pk.user_id.as_str()) {
+                        candidates.push(pk.user_id.as_str());
+                    }
+                }
+                let best = latest_public_key_by_user(public_keys.as_ref());
+                Self::pick_authorizing_member(
+                    &candidates,
+                    conversation_id,
+                    true,
+                    &client_app_id,
+                    &owner_id,
+                    None,
+                    |uid| {
+                        best.get(uid)
+                            .and_then(|pk| pk.connected_apps.as_ref())
+                            .is_some_and(|apps| {
+                                apps.iter().any(|app| {
+                                    self.connected_app_authorizes(app, &client_app_id, &owner_id)
+                                })
+                            })
+                    },
+                )?
+            };
+            (public_keys, resolved_sender)
+        };
+
+        Ok(ResolvedKeyChange {
+            sender_id,
+            conversation_id: conversation_id.to_string(),
+            public_keys,
+            connected_app: Some(ResolvedConnectedApp {
+                client_app_id,
+                owner_id,
+            }),
+        })
+    }
+
+    /// Participants of a connected-app 1:1 key change whose passed
+    /// `public_keys` omitted `connected_apps` and who have no stored bound key
+    /// yet, filtered by the negative-lookup cooldown.
+    pub(super) fn connected_app_missing_public_keys_for_passed(
+        &self,
+        params: &ConversationKeyChangeParams,
+    ) -> Vec<String> {
+        let explicit_sender = params.sender_id.as_deref().filter(|s| !s.is_empty());
+        if let Some(sender) = explicit_sender {
+            let owner_id = self
+                .owner_user_id
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if owner_id.as_deref() == Some(sender) {
+                return Vec::new();
+            }
+        }
+        let pair = if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            super::public_keys::resolve_one_to_one_pair(conv_id, explicit_sender)
+        } else {
+            Self::derive_one_to_one_conversation_id(&params.public_keys)
+                .ok()
+                .and_then(|derived| {
+                    super::public_keys::resolve_one_to_one_pair(&derived, explicit_sender)
+                })
+        };
+        let Some((p1, p2)) = pair.filter(|(a, b)| a != b) else {
+            return Vec::new();
+        };
+        if let Some(sender) = explicit_sender {
+            if sender != p1 && sender != p2 {
+                return Vec::new();
+            }
+        }
+        let enriched = self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
+        let best = latest_public_key_by_user(enriched.as_ref());
+        if best.len() != 2 || !best.contains_key(p1.as_str()) || !best.contains_key(p2.as_str()) {
+            return Vec::new();
+        }
+        let needed: &[&str] = match explicit_sender {
+            Some(sender) => &[sender],
+            None => &[p1.as_str(), p2.as_str()],
+        };
+        let missing_connected_apps: Vec<String> = needed
+            .iter()
+            .copied()
+            .filter(|uid| {
+                best.get(uid)
+                    .and_then(|pk| pk.connected_apps.as_ref())
+                    .is_none()
+            })
+            .map(str::to_string)
+            .collect();
+        if missing_connected_apps.is_empty() {
+            return Vec::new();
+        }
+        let (_, without) = self.stored_public_keys(&missing_connected_apps);
+        self.users_to_look_up(without.into_iter().map(|uid| (uid, None)))
+    }
+
+    /// Resolve participant keys, canonical conversation id, and the acted-for
     /// user for `prepare_conversation_key_change` in connected-app mode.
     pub(super) fn resolve_connected_app_key_change<'a>(
         &self,
         params: &'a ConversationKeyChangeParams,
         client_app_id: String,
     ) -> Result<ResolvedKeyChange<'a>, SdkError> {
+        if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| is_group_conversation_id(id))
+        {
+            return self.resolve_connected_app_group_key_change(
+                conv_id,
+                &params.public_keys,
+                KeyChangeCall::ConversationKeyChange(params),
+                params.sender_id.as_deref(),
+                client_app_id,
+            );
+        }
+
         let (owner_id, explicit_sender) =
             self.connected_app_owner_and_sender(params.sender_id.as_deref())?;
 
@@ -379,27 +850,6 @@ impl ChatCore {
         let (public_keys, sender_id) = if !params.public_keys.is_empty() {
             let mut enriched =
                 self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
-
-            fn latest_public_key_by_user<'b>(
-                keys: &'b [PublicKeyInput],
-            ) -> HashMap<&'b str, &'b PublicKeyInput> {
-                let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();
-                for pk in keys {
-                    let is_newer = match best.get(pk.user_id.as_str()) {
-                        None => true,
-                        Some(current) => {
-                            compare_key_versions(
-                                &pk.public_key_version,
-                                &current.public_key_version,
-                            ) == std::cmp::Ordering::Greater
-                        }
-                    };
-                    if is_newer {
-                        best.insert(pk.user_id.as_str(), pk);
-                    }
-                }
-                best
-            }
 
             let missing_connected_apps: Vec<String> = {
                 let best = latest_public_key_by_user(enriched.as_ref());
@@ -487,4 +937,23 @@ impl ChatCore {
             }),
         })
     }
+}
+
+fn latest_public_key_by_user<'b>(
+    keys: &'b [PublicKeyInput],
+) -> HashMap<&'b str, &'b PublicKeyInput> {
+    let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();
+    for pk in keys {
+        let is_newer = match best.get(pk.user_id.as_str()) {
+            None => true,
+            Some(current) => {
+                compare_key_versions(&pk.public_key_version, &current.public_key_version)
+                    == std::cmp::Ordering::Greater
+            }
+        };
+        if is_newer {
+            best.insert(pk.user_id.as_str(), pk);
+        }
+    }
+    best
 }

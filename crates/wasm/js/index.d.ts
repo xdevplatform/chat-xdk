@@ -606,11 +606,12 @@ export interface PreparedConversationChange {
 }
 
 /**
- * Entity descriptor tuple: [startByteOffset, endByteOffset, entityType].
- * The offsets count bytes of the text's UTF-8 encoding, not string indices
- * (`new TextEncoder().encode(text.slice(0, i)).length` converts index `i`),
- * so `0 <= start <= end <=` the text's UTF-8 length; other offsets fail the
- * call with a `ChatXdkError` of kind `invalidInput` naming them.
+ * Entity descriptor tuple: [start, end, entityType].
+ * The offsets are a non-empty half-open range `[start, end)` of UTF-16 code
+ * units in the text — the same indexing JavaScript `string.indexOf` and
+ * `string.length` use — so `0 <= start < end <= text.length` and neither
+ * offset may split a UTF-16 surrogate pair; other offsets fail the call with
+ * a `ChatXdkError` of kind `invalidInput` naming them.
  * entityType is one of: "url", "mention", "hashtag", "cashtag", "email",
  * "address", "phoneNumber" (the snake_case spelling "phone_number" is
  * accepted too). Any other entity type, an empty one included, fails the
@@ -1217,6 +1218,18 @@ export interface ConversationArchiveParams {
   /** User ID of the sender signing the action; resolves from the session identity (setIdentity) when omitted. */
   senderId?: string | null;
   /** Version of the signing key used to sign the action; resolves from the session identity when omitted. */
+  signingKeyVersion?: string | null;
+}
+
+/**
+ * Parameters for prepareConversationDelete.
+ */
+export interface ConversationDeleteParams {
+  /** ID of the conversation: a group id or a one-to-one id, in either `A:B` or `A-B` form. */
+  conversationId: string;
+  /** User ID of the sender signing the delete; resolves from the session identity (setIdentity) when omitted. */
+  senderId?: string | null;
+  /** Version of the signing key used to sign the delete; resolves from the session identity when omitted. */
   signingKeyVersion?: string | null;
 }
 
@@ -2284,6 +2297,9 @@ interface ChatCrypto {
 
   /** Sign archiving or unarchiving a conversation, group or one-to-one. */
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+
+  /** Sign deleting a conversation, group or one-to-one, for the signer alone. */
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 }
 
 /** Internal crypto engine wrapped by ChatWithJuicebox. Not part of the public API. */
@@ -2346,6 +2362,7 @@ declare class Chat implements ChatCrypto {
   prepareConversationMute(params: ConversationMuteParams): PreparedAction;
   prepareScreenCapture(params: ScreenCaptureParams): PreparedAction;
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 }
 
 /**
@@ -2460,10 +2477,52 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   encryptEditAsync(params: EncryptEditParams): Promise<SendPayload>;
 
   /**
+   * `prepareMessageDelete`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageDeleteAsync(params: MessageDeleteParams): Promise<PreparedAction>;
+
+  /**
    * `prepareMarkConversationRead`, fetching missing participant public keys
    * through `resolvePublicKeys` when in connected-app mode.
    */
   prepareMarkConversationReadAsync(params: MarkConversationReadParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareMessageTtlChange`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageTtlChangeAsync(params: MessageTtlChangeParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareMessageTtlRemove`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareMessageTtlRemoveAsync(params: MessageTtlRemoveParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationMute`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationMuteAsync(params: ConversationMuteParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareScreenCapture`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareScreenCaptureAsync(params: ScreenCaptureParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationArchive`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationArchiveAsync(params: ConversationArchiveParams): Promise<PreparedAction>;
+
+  /**
+   * `prepareConversationDelete`, fetching missing participant public keys
+   * through `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareConversationDeleteAsync(params: ConversationDeleteParams): Promise<PreparedAction>;
 
   /**
    * `encryptFile`, fetching the message's conversation key through
@@ -2478,8 +2537,15 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
 
   /**
+   * `prepareGroupLeave`, fetching missing sender public keys through
+   * `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareGroupLeaveAsync(params: GroupLeaveParams): Promise<PreparedAction>;
+
+  /**
    * `prepareGroupTitleChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupTitleChangeAsync(
     params: GroupTitleChangeParams,
@@ -2487,7 +2553,8 @@ export declare class ChatWithJuicebox implements ChatCrypto {
 
   /**
    * `prepareGroupDescriptionChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupDescriptionChangeAsync(
     params: GroupDescriptionChangeParams,
@@ -2495,9 +2562,28 @@ export declare class ChatWithJuicebox implements ChatCrypto {
 
   /**
    * `prepareGroupAvatarChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted.
+   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
+
+  /** `prepareGroupAdminsAdd`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupAdminsAddAsync(params: GroupAdminsAddParams): Promise<PreparedAction>;
+
+  /** `prepareGroupAdminsRemove`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupAdminsRemoveAsync(params: GroupAdminsRemoveParams): Promise<PreparedAction>;
+
+  /** `prepareGroupInviteEnable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupInviteEnableAsync(params: GroupInviteEnableParams): Promise<PreparedAction>;
+
+  /** `prepareGroupInviteDisable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupInviteDisableAsync(params: GroupInviteDisableParams): Promise<PreparedAction>;
+
+  /** `prepareGroupJoinRequest`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupJoinRequestAsync(params: GroupJoinRequestParams): Promise<PreparedAction>;
+
+  /** `prepareGroupJoinReject`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupJoinRejectAsync(params: GroupJoinRejectParams): Promise<PreparedAction>;
 
   addConversationKeys(records: ConversationKeyRecord[]): void;
   recoverSend(params: RecoverSendParams): SendRecovery;
@@ -2603,6 +2689,7 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   prepareConversationMute(params: ConversationMuteParams): PreparedAction;
   prepareScreenCapture(params: ScreenCaptureParams): PreparedAction;
   prepareConversationArchive(params: ConversationArchiveParams): PreparedAction;
+  prepareConversationDelete(params: ConversationDeleteParams): PreparedAction;
 
   /**
    * Release the WASM-side crypto engine: clears key material (`lock()`) and

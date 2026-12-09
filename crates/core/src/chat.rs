@@ -82,16 +82,16 @@ use crate::error::{JuiceboxError, KeyError, SdkError};
 use crate::keys::juicebox::{JuiceboxApi, JuiceboxClient, JuiceboxConfig, RegisterResult};
 #[cfg(feature = "juicebox")]
 use crate::params::{
-    ConversationArchiveParams, ConversationKeyChangeParams, ConversationMuteParams,
-    DecryptEventParams, DecryptEventsParams, DecryptFileParams, DecryptFileWithKeyParams,
-    EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams, EncryptForwardParams,
-    EncryptMessageParams, EncryptReactionParams, EncryptReplyParams, FileDecryptorParams,
-    FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
-    GroupCreateParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
-    GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams,
-    GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams,
-    MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
+    ConversationArchiveParams, ConversationDeleteParams, ConversationKeyChangeParams,
+    ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
+    DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
+    EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,
+    FileDecryptorParams, FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams,
+    GroupAvatarChangeParams, GroupCreateParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams, GroupMembersRemoveParams,
+    GroupTitleChangeParams, ImportKeysParams, MarkConversationReadParams, MessageDeleteParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
 };
 #[cfg(feature = "juicebox")]
 use crate::types::*;
@@ -713,6 +713,13 @@ impl Chat {
         params: &ConversationArchiveParams,
     ) -> Result<crate::PreparedAction, SdkError> {
         self.inner.prepare_conversation_archive(params)
+    }
+    /// Sign deleting a conversation for the signer alone.
+    pub fn prepare_conversation_delete(
+        &self,
+        params: &ConversationDeleteParams,
+    ) -> Result<crate::PreparedAction, SdkError> {
+        self.inner.prepare_conversation_delete(params)
     }
     /// Sign application data; see [`crate::ChatCore::sign`] for the data it
     /// refuses.
@@ -1832,7 +1839,7 @@ mod tests {
         let ckey = chat.inner.generate_conversation_key().unwrap();
         let sig = chat
             .inner
-            .sign_key_change(
+            .sign_key_change_with_connected_app(
                 "1",
                 "910003",
                 "conv-1",
@@ -1841,6 +1848,7 @@ mod tests {
                 &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
+                None,
             )
             .unwrap();
 

@@ -6,11 +6,12 @@ use super::key_change_signers::{message_texts, recipient, Group, ENFORCED_SEQUEN
 use super::*;
 use crate::core::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use crate::params::{
-    ConversationArchiveParams, ConversationMuteParams, GroupAdminsAddParams,
-    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
-    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
-    GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams, GroupTitleChangeParams,
-    MessageTtlChangeParams, MessageTtlRemoveParams, RecoverSendParams, ScreenCaptureParams,
+    ConversationArchiveParams, ConversationDeleteParams, ConversationMuteParams,
+    GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
+    GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
+    GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams, GroupMembersRemoveParams,
+    GroupTitleChangeParams, MessageTtlChangeParams, MessageTtlRemoveParams, RecoverSendParams,
+    ScreenCaptureParams,
 };
 use std::sync::{Arc, Mutex};
 
@@ -1748,7 +1749,7 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
     assert!(err.to_string().contains("app owner"), "{err}");
 
-    // 6. Group conversation is rejected in connected-app mode (both send and read receipt).
+    // 6. Group conversation requires explicit sender_id in connected-app mode.
     let err = app_owner
         .core
         .encrypt_message(
@@ -1757,7 +1758,7 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         )
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
-    assert!(err.to_string().contains("group"), "{err}");
+    assert!(err.to_string().contains("sender_id is required"), "{err}");
 
     let err = app_owner
         .core
@@ -1767,6 +1768,7 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         ))
         .unwrap_err();
     assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    assert!(err.to_string().contains("sender_id is required"), "{err}");
 
     // 7. Self-DM is rejected in connected-app mode.
     let err = app_owner
@@ -1847,86 +1849,25 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
         "{err}"
     );
 
-    for (label, params) in [
-        (
-            "prepare_conversation_key_change (group)",
-            ConversationKeyChangeParams::new(vec![recipient(&customer), recipient(&business)])
-                .with_conversation_id("g999"),
-        ),
-        (
-            "prepare_conversation_key_change (self-DM)",
-            ConversationKeyChangeParams::new(vec![recipient(&business)])
+    let err = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&business)])
                 .with_conversation_id("5001:5001"),
-        ),
-    ] {
-        let err = app_owner
-            .core
-            .prepare_conversation_key_change_with_version(&params, "4701")
-            .unwrap_err();
-        assert!(
-            matches!(err, SdkError::InvalidInput(_))
-                && err.to_string().contains("only supports 1:1 conversations"),
-            "{label}: got {err:?}"
-        );
-    }
+            "4701",
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, SdkError::InvalidInput(_))
+            && err.to_string().contains("only supports 1:1 conversations"),
+        "prepare_conversation_key_change (self-DM): got {err:?}"
+    );
 
-    // 11. Unsupported actions in connected-app mode throw InvalidInput instead of
-    //     falling back to signing as the app owner.
+    // 11. Group actions in connected-app mode require explicit sender_id (and
+    //     group key changes require sender_id when multiple members authorize
+    //     the app) rather than falling back to the app owner.
     let ckey_vec = ckey.to_bytes().to_vec();
-    let unsupported: Vec<(&str, SdkError)> = vec![
-        (
-            "prepare_message_delete",
-            app_owner
-                .core
-                .prepare_message_delete(&MessageDeleteParams::new(&cid, vec!["10".into()], true))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_group_create",
-            app_owner
-                .core
-                .prepare_group_create_with_version(
-                    &GroupCreateParams::new(
-                        vec![recipient(&customer), recipient(&business)],
-                        "g999",
-                        vec!["5001".into(), "5002".into()],
-                        vec!["5001".into()],
-                    ),
-                    "4702",
-                )
-                .unwrap_err(),
-        ),
-        (
-            "prepare_group_members_change",
-            app_owner
-                .core
-                .prepare_group_members_change_with_version(
-                    &GroupMembersChangeParams::new(
-                        vec![recipient(&customer), recipient(&business)],
-                        "g999",
-                        vec!["5002".into()],
-                        vec!["5001".into()],
-                        vec!["5001".into()],
-                        vec![],
-                    ),
-                    "4703",
-                )
-                .unwrap_err(),
-        ),
-        (
-            "prepare_group_members_remove",
-            app_owner
-                .core
-                .prepare_group_members_remove_with_version(
-                    &GroupMembersRemoveParams::new(
-                        vec![recipient(&business)],
-                        "g999",
-                        vec!["5002".into()],
-                    ),
-                    "4704",
-                )
-                .unwrap_err(),
-        ),
+    let needs_sender: Vec<(&str, SdkError)> = vec![
         (
             "prepare_group_leave",
             app_owner
@@ -2013,53 +1954,80 @@ fn connected_app_mode_validation_misuse_cases_and_hook_resolution() {
                 .prepare_group_join_reject(&GroupJoinRejectParams::new("g999", vec!["5002".into()]))
                 .unwrap_err(),
         ),
-        (
-            "prepare_message_ttl_change",
-            app_owner
-                .core
-                .prepare_message_ttl_change(&MessageTtlChangeParams::new("g999", 60_000))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_message_ttl_remove",
-            app_owner
-                .core
-                .prepare_message_ttl_remove(&MessageTtlRemoveParams::new("g999"))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_conversation_mute",
-            app_owner
-                .core
-                .prepare_conversation_mute(&ConversationMuteParams::new(&cid, true))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_screen_capture",
-            app_owner
-                .core
-                .prepare_screen_capture(&ScreenCaptureParams::new(
-                    "g999",
-                    ScreenCaptureChange::BlockingEnabled,
-                ))
-                .unwrap_err(),
-        ),
-        (
-            "prepare_conversation_archive",
-            app_owner
-                .core
-                .prepare_conversation_archive(&ConversationArchiveParams::new(&cid, true))
-                .unwrap_err(),
-        ),
     ];
-    for (name, err) in unsupported {
+    for (name, err) in needs_sender {
         assert!(
             matches!(err, SdkError::InvalidInput(_))
-                && err
-                    .to_string()
-                    .contains("not supported in connected-app mode"),
+                && err.to_string().contains("sender_id is required"),
             "{name}: got {err:?}"
         );
+    }
+
+    // 12. Action prepares reject self-DMs, bare ids, and groups without sender_id up front.
+    for bad_conv in ["g999", "5001:5001", "5002"] {
+        for (name, err) in [
+            (
+                "prepare_message_delete",
+                app_owner
+                    .core
+                    .prepare_message_delete(&MessageDeleteParams::new(
+                        bad_conv,
+                        vec!["10".into()],
+                        true,
+                    ))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_message_ttl_change",
+                app_owner
+                    .core
+                    .prepare_message_ttl_change(&MessageTtlChangeParams::new(bad_conv, 60_000))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_message_ttl_remove",
+                app_owner
+                    .core
+                    .prepare_message_ttl_remove(&MessageTtlRemoveParams::new(bad_conv))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_conversation_mute",
+                app_owner
+                    .core
+                    .prepare_conversation_mute(&ConversationMuteParams::new(bad_conv, true))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_screen_capture",
+                app_owner
+                    .core
+                    .prepare_screen_capture(&ScreenCaptureParams::new(
+                        bad_conv,
+                        ScreenCaptureChange::BlockingEnabled,
+                    ))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_conversation_archive",
+                app_owner
+                    .core
+                    .prepare_conversation_archive(&ConversationArchiveParams::new(bad_conv, true))
+                    .unwrap_err(),
+            ),
+            (
+                "prepare_conversation_delete",
+                app_owner
+                    .core
+                    .prepare_conversation_delete(&ConversationDeleteParams::new(bad_conv))
+                    .unwrap_err(),
+            ),
+        ] {
+            assert!(
+                matches!(err, SdkError::InvalidInput(_)),
+                "{name}({bad_conv}): got {err:?}"
+            );
+        }
     }
 }
 
@@ -2305,6 +2273,13 @@ fn request_body_and_rest_conversation_id_populated_on_all_prepare_and_send_resul
         .unwrap();
     assert_eq!(sc.request_body["blocking"], true);
     assert!(sc.request_body["blocking_action_signatures"].is_array());
+
+    let conv_del = admin
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new("5001:5002"))
+        .unwrap();
+    assert_eq!(conv_del.rest_conversation_id, "5001-5002");
+    assert!(conv_del.request_body["action_signatures"].is_array());
 }
 
 #[test]
@@ -2582,9 +2557,9 @@ fn connected_app_recover_send_rejects_non_one_to_one_up_front_without_side_effec
         "key cache must remain disabled"
     );
 
-    // 2. ConversationKeyOutOfDate rejects groups, self-DMs, and bare ids up front
+    // 2. ConversationKeyOutOfDate rejects self-DMs and bare ids up front
     //    with zero hook calls and no cache mutation.
-    for bad_conv in ["g999", "5001:5001", "5002"] {
+    for bad_conv in ["5001:5001", "5002"] {
         assert_eq!(app_owner.core.needs_conversation_key(bad_conv, None), None);
         let out_of_date = RecoverSendParams::new(bad_conv, SendProblem::ConversationKeyOutOfDate);
         let err = app_owner
@@ -2726,6 +2701,930 @@ fn connected_app_key_change_with_mixed_passed_and_hook_connected_apps() {
         "cached participant should not trigger a repeat hook call"
     );
     assert!(prepared.action_signatures[0]
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
+}
+
+#[test]
+fn missing_public_keys_for_conversation_key_records_handles_app_signed_ckce() {
+    let user = with_identity("5001");
+    let peer = with_identity("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let user_rec = record(&user).with_connected_apps(vec![app.clone()]);
+    let peer_rec = record(&peer);
+    app_owner.core.add_public_keys(&HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]));
+
+    let prep = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![]).with_conversation_id("5001:5002"),
+            "7300",
+        )
+        .expect("app prepares 1:1 key change");
+    let ckce_event_b64 = read_receipt_event_b64(
+        &user.user_id,
+        &prep.conversation_id,
+        &prep.action_signatures[0],
+        ENFORCED_SEQUENCE,
+    );
+    let ck_record = ConversationKeyRecord {
+        conversation_id: prep.conversation_id.clone(),
+        key_version: prep.conversation_key_version.clone(),
+        encoded_event: ckce_event_b64,
+    };
+
+    // 1. Peer already holds the sender's key with the valid connected app:
+    //    no missing public keys and no spurious resolve_public_keys call.
+    peer.core.add_public_keys(&HashMap::from([(
+        user.user_id.clone(),
+        vec![user_rec.clone()],
+    )]));
+    let (resolve, calls) = hook(HashMap::from([(
+        user.user_id.clone(),
+        vec![user_rec.clone()],
+    )]));
+    peer.core.set_resolve_public_keys(Some(resolve));
+    assert!(
+        peer.core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record))
+            .is_empty(),
+        "app-signed CKCE with stored connected app key must not look missing"
+    );
+    peer.core
+        .add_conversation_keys(std::slice::from_ref(&ck_record))
+        .expect("peer accepts app-signed CKCE with stored key");
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "resolve_public_keys must not be called when app key is already stored"
+    );
+
+    // 2. Rejected connected-app key binding is not reported as missing.
+    let peer_rejected = with_identity("5002");
+    let mut bad_app = app;
+    bad_app.identity_public_key_signature = "AAAA".to_string();
+    let bad_user_rec = record(&user).with_connected_apps(vec![bad_app]);
+    peer_rejected
+        .core
+        .add_public_keys(&HashMap::from([(user.user_id.clone(), vec![bad_user_rec])]));
+    assert!(
+        peer_rejected
+            .core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record))
+            .is_empty(),
+        "rejected connected-app key binding must not be refetched"
+    );
+
+    // 3. Fresh peer without sender's keys reports sender as missing and
+    //    add_conversation_keys fetches and verifies via the hook.
+    let peer_fresh = Party::new("5002");
+    peer_fresh
+        .core
+        .import_keys(&ImportKeysParams::new(peer.core.export_keys().unwrap()))
+        .unwrap();
+    peer_fresh
+        .core
+        .set_identity(&SetIdentityParams::new("5002", SIGNING_KEY_VERSION))
+        .unwrap();
+    assert_eq!(
+        peer_fresh
+            .core
+            .missing_public_keys_for_conversation_key_records(std::slice::from_ref(&ck_record)),
+        vec![user.user_id.clone()]
+    );
+    // Use a separate fresh handle (no cooldown) to verify add_conversation_keys fetches once.
+    let peer_hook = Party::new("5002");
+    peer_hook
+        .core
+        .import_keys(&ImportKeysParams::new(peer.core.export_keys().unwrap()))
+        .unwrap();
+    peer_hook
+        .core
+        .set_identity(&SetIdentityParams::new("5002", SIGNING_KEY_VERSION))
+        .unwrap();
+    let (resolve_fresh, calls_fresh) =
+        hook(HashMap::from([(user.user_id.clone(), vec![user_rec])]));
+    peer_hook.core.set_resolve_public_keys(Some(resolve_fresh));
+    peer_hook
+        .core
+        .add_conversation_keys(&[ck_record])
+        .expect("fresh peer fetches sender keys and verifies app-signed CKCE");
+    assert_eq!(*calls_fresh.lock().unwrap(), vec![vec![user.user_id]]);
+}
+
+#[test]
+fn missing_public_keys_for_connected_app_slim_public_keys() {
+    let user_a = Party::new("5001");
+    let user_b = Party::new("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let slim_a = PublicKeyInput::new(
+        &user_a.user_id,
+        &user_a.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+    let slim_b = PublicKeyInput::new(
+        &user_b.user_id,
+        &user_b.entry.identity_public_key,
+        SIGNING_KEY_VERSION,
+    );
+
+    let params = ConversationKeyChangeParams::new(vec![slim_a.clone(), slim_b.clone()]);
+    assert_eq!(
+        app_owner
+            .core
+            .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params)),
+        vec![user_a.user_id.clone(), user_b.user_id.clone()]
+    );
+    // Cooldown suppresses immediate repeat lookups.
+    assert!(app_owner
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params))
+        .is_empty());
+
+    // With explicit sender_id on a fresh instance, only that sender is reported.
+    let app_owner_explicit = Party::new("9001");
+    app_owner_explicit
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner_explicit.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    let explicit_params = ConversationKeyChangeParams::new(vec![slim_a.clone(), slim_b.clone()])
+        .with_identity(&user_a.user_id, SIGNING_KEY_VERSION);
+    assert_eq!(
+        app_owner_explicit
+            .core
+            .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&explicit_params)),
+        vec![user_a.user_id.clone()]
+    );
+
+    // Once keys are added (or connected_apps are already on the passed inputs),
+    // missing_public_keys_for returns empty.
+    app_owner_explicit.core.add_public_keys(&HashMap::from([
+        (
+            user_a.user_id.clone(),
+            vec![record(&user_a).with_connected_apps(vec![app.clone()])],
+        ),
+        (user_b.user_id.clone(), vec![record(&user_b)]),
+    ]));
+    assert!(app_owner_explicit
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&params))
+        .is_empty());
+
+    let full_a = slim_a.with_connected_apps(vec![app]);
+    let full_b = slim_b.with_connected_apps(vec![]);
+    let full_params = ConversationKeyChangeParams::new(vec![full_a, full_b]);
+    let app_owner_full = Party::new("9001");
+    app_owner_full
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner_full.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    assert!(app_owner_full
+        .core
+        .missing_public_keys_for(KeyChangeCall::ConversationKeyChange(&full_params))
+        .is_empty());
+}
+
+#[test]
+fn connected_app_self_owned_error_guides_normal_session() {
+    let app_owner = Party::new("9001");
+    let peer = Party::new("5002");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    app_owner.core.add_public_keys(&HashMap::from([
+        (
+            app_owner.user_id.clone(),
+            vec![record(&app_owner).with_connected_apps(vec![app])],
+        ),
+        (peer.user_id.clone(), vec![record(&peer)]),
+    ]));
+
+    // 1. Explicit sender_id == owner_id.
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(
+            &MarkConversationReadParams::new("5002:9001", ENFORCED_SEQUENCE)
+                .with_sender_id(&app_owner.user_id),
+        )
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("app owner"), "{msg}");
+    assert!(msg.contains("without clientAppId"), "{msg}");
+
+    // 2. Omitted sender_id where only the app owner authorizes the app.
+    let err = app_owner
+        .core
+        .prepare_mark_conversation_read(&MarkConversationReadParams::new(
+            "5002:9001",
+            ENFORCED_SEQUENCE,
+        ))
+        .unwrap_err();
+    assert!(matches!(err, SdkError::InvalidInput(_)), "got: {err:?}");
+    let msg = err.to_string();
+    assert!(msg.contains("app owner"), "{msg}");
+    assert!(msg.contains("without clientAppId"), "{msg}");
+}
+
+#[test]
+fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
+    use crate::types::{Event, SettingsChange};
+
+    let user = with_identity("5001");
+    let peer = with_identity("5002");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    let user_rec = record(&user).with_connected_apps(vec![app.clone()]);
+    let peer_rec = record(&peer);
+
+    // 1. Direct prepare_conversation_delete on 1:1 (A-B, A:B, bare id) and group.
+    peer.core.add_public_keys(&HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]));
+    user.core.add_public_keys(&HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]));
+
+    let direct_del = user
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new("5001-5002"))
+        .expect("direct prepare_conversation_delete on 1:1");
+    assert_eq!(direct_del.rest_conversation_id, "5001-5002");
+    assert_eq!(direct_del.action_signatures.len(), 1);
+    let direct_sig = &direct_del.action_signatures[0];
+    assert!(direct_sig
+        .message_event_signature
+        .third_party_app_signature
+        .is_none());
+    let direct_event = read_receipt_event_b64("5001", "5001:5002", direct_sig, ENFORCED_SEQUENCE);
+    let dec = peer
+        .core
+        .decrypt_event(&DecryptEventParams::new(direct_event, HashMap::new()))
+        .expect("peer verifies direct ConversationDeleteEvent");
+    assert!(matches!(
+        dec,
+        Event::ConversationDeleted(ref d) if d.verified && !d.clear_all_messages
+    ));
+
+    let group_del = user
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new("g999"))
+        .expect("direct prepare_conversation_delete on group");
+    assert_eq!(group_del.rest_conversation_id, "g999");
+
+    let empty_err = user
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new(""))
+        .unwrap_err();
+    assert!(matches!(empty_err, SdkError::InvalidInput(_)));
+
+    // 2. Connected-app mode: all 7 1:1 action prepares resolve sender via hook,
+    //    emit third_party_app_signature with the four outer fields omitted, and
+    //    verify end-to-end when decrypted by participants.
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+    let (resolve, calls) = hook(HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+    ]));
+    app_owner.core.set_resolve_public_keys(Some(resolve));
+
+    let assert_app_sig = |action: &PreparedAction, body_sig_field: &str| {
+        assert_eq!(action.rest_conversation_id, "5001-5002");
+        assert_eq!(action.action_signatures.len(), 1);
+        let sig = &action.action_signatures[0].message_event_signature;
+        assert!(sig.signature.is_empty());
+        assert!(sig.signature_version.is_empty());
+        assert!(sig.public_key_version.is_empty());
+        assert!(sig.signing_public_key.is_empty());
+        let tp = sig
+            .third_party_app_signature
+            .as_ref()
+            .expect("third_party_app_signature present");
+        assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
+        assert_eq!(tp.owner_user_id.as_deref(), Some("9001"));
+        assert_eq!(tp.public_key_version, SIGNING_KEY_VERSION);
+        assert!(!tp.signature.is_empty());
+        let body_sig = action.request_body[body_sig_field][0]["message_event_signature"]
+            .as_object()
+            .expect("request_body signature object");
+        assert_eq!(
+            body_sig.keys().cloned().collect::<Vec<_>>(),
+            vec!["third_party_app_signature".to_string()]
+        );
+        assert!(body_sig["third_party_app_signature"]
+            .get("signing_public_key")
+            .is_none());
+    };
+
+    // 2a. Message delete (for self and for all)
+    for delete_for_all in [false, true] {
+        let act = app_owner
+            .core
+            .prepare_message_delete(&MessageDeleteParams::new(
+                "5001-5002",
+                vec!["101".into(), "102".into()],
+                delete_for_all,
+            ))
+            .expect("connected-app prepare_message_delete");
+        assert_app_sig(&act, "action_signatures");
+        let ev = read_receipt_event_b64(
+            "5001",
+            "5001:5002",
+            &act.action_signatures[0],
+            ENFORCED_SEQUENCE,
+        );
+        let dec = peer
+            .core
+            .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+            .expect("peer verifies app-signed MessageDeleteEvent");
+        assert!(matches!(
+            dec,
+            Event::MessageDeleted(ref d)
+                if d.verified
+                    && d.delete_for_all == delete_for_all
+                    && d.meta.sender_id.as_deref() == Some("5001")
+                    && d.sequence_ids == vec!["101".to_string(), "102".to_string()]
+        ));
+    }
+    assert_eq!(calls.lock().unwrap().len(), 1);
+
+    // 2b. Message TTL change and remove
+    let ttl_set = app_owner
+        .core
+        .prepare_message_ttl_change(&MessageTtlChangeParams::new("5001:5002", 86_400_000))
+        .expect("connected-app prepare_message_ttl_change");
+    assert_app_sig(&ttl_set, "action_signatures");
+    let ev = read_receipt_event_b64(
+        "5001",
+        "5001:5002",
+        &ttl_set.action_signatures[0],
+        ENFORCED_SEQUENCE,
+    );
+    let dec = peer
+        .core
+        .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+        .expect("peer verifies app-signed MessageDurationChange");
+    assert!(matches!(
+        dec,
+        Event::SettingsChange(ref s)
+            if s.verified && matches!(s.change, SettingsChange::MessageDuration { ttl_msec: 86_400_000, .. })
+    ));
+
+    let ttl_rm = app_owner
+        .core
+        .prepare_message_ttl_remove(&MessageTtlRemoveParams::new("5001:5002"))
+        .expect("connected-app prepare_message_ttl_remove");
+    assert_app_sig(&ttl_rm, "action_signatures");
+    let ev = read_receipt_event_b64(
+        "5001",
+        "5001:5002",
+        &ttl_rm.action_signatures[0],
+        ENFORCED_SEQUENCE,
+    );
+    let dec = peer
+        .core
+        .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+        .expect("peer verifies app-signed MessageDurationRemove");
+    assert!(matches!(
+        dec,
+        Event::SettingsChange(ref s)
+            if s.verified && matches!(s.change, SettingsChange::MessageDurationRemoved)
+    ));
+
+    // 2c. Mute and unmute (signed on acted-for user's self conversation 5001:5001)
+    for muted in [true, false] {
+        let act = app_owner
+            .core
+            .prepare_conversation_mute(&ConversationMuteParams::new("5001-5002", muted))
+            .expect("connected-app prepare_conversation_mute");
+        assert_app_sig(&act, "action_signatures");
+        let ev = read_receipt_event_b64(
+            "5001",
+            "5001:5001",
+            &act.action_signatures[0],
+            ENFORCED_SEQUENCE,
+        );
+        let dec = user
+            .core
+            .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+            .expect("user verifies app-signed Mute/UnmuteConversation");
+        let expected_match = if muted {
+            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Muted))
+        } else {
+            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Unmuted))
+        };
+        assert!(expected_match, "unexpected mute decrypt: {dec:?}");
+    }
+
+    // 2d. Screen capture (blocking + detection enable/disable)
+    for (change, field) in [
+        (
+            ScreenCaptureChange::BlockingEnabled,
+            "blocking_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::BlockingDisabled,
+            "blocking_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::DetectionEnabled,
+            "detection_action_signatures",
+        ),
+        (
+            ScreenCaptureChange::DetectionDisabled,
+            "detection_action_signatures",
+        ),
+    ] {
+        let act = app_owner
+            .core
+            .prepare_screen_capture(&ScreenCaptureParams::new("5001:5002", change))
+            .expect("connected-app prepare_screen_capture");
+        assert_app_sig(&act, field);
+        let ev = read_receipt_event_b64(
+            "5001",
+            "5001:5002",
+            &act.action_signatures[0],
+            ENFORCED_SEQUENCE,
+        );
+        let dec = peer
+            .core
+            .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+            .expect("peer verifies app-signed ScreenCapture change");
+        assert!(matches!(dec, Event::SettingsChange(ref s) if s.verified));
+    }
+
+    // 2e. Archive and unarchive
+    for archived in [true, false] {
+        let act = app_owner
+            .core
+            .prepare_conversation_archive(&ConversationArchiveParams::new("5001:5002", archived))
+            .expect("connected-app prepare_conversation_archive");
+        assert_app_sig(&act, "action_signatures");
+        let ev = read_receipt_event_b64(
+            "5001",
+            "5001:5002",
+            &act.action_signatures[0],
+            ENFORCED_SEQUENCE,
+        );
+        let dec = peer
+            .core
+            .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+            .expect("peer verifies app-signed Archive/Unarchive");
+        let expected_match = if archived {
+            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Archived))
+        } else {
+            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Unarchived))
+        };
+        assert!(expected_match, "unexpected archive decrypt: {dec:?}");
+    }
+
+    // 2f. Conversation delete
+    let conv_del = app_owner
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new("5001-5002"))
+        .expect("connected-app prepare_conversation_delete");
+    assert_app_sig(&conv_del, "action_signatures");
+    let ev = read_receipt_event_b64(
+        "5001",
+        "5001:5002",
+        &conv_del.action_signatures[0],
+        ENFORCED_SEQUENCE,
+    );
+    let dec = peer
+        .core
+        .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
+        .expect("peer verifies app-signed ConversationDeleteEvent");
+    assert!(matches!(
+        dec,
+        Event::ConversationDeleted(ref d)
+            if d.verified && !d.clear_all_messages && d.meta.sender_id.as_deref() == Some("5001")
+    ));
+
+    // 3. Explicit with_sender_id disambiguates when both participants authorize the app.
+    let both_peer_rec = record(&peer).with_connected_apps(vec![app]);
+    app_owner.core.add_public_keys(&HashMap::from([(
+        peer.user_id.clone(),
+        vec![both_peer_rec],
+    )]));
+    let ambig = app_owner
+        .core
+        .prepare_conversation_delete(&ConversationDeleteParams::new("5001:5002"))
+        .unwrap_err();
+    assert!(matches!(ambig, SdkError::InvalidInput(_)));
+    assert!(ambig.to_string().contains("Both participants"), "{ambig}");
+
+    let disambig = app_owner
+        .core
+        .prepare_conversation_delete(
+            &ConversationDeleteParams::new("5001:5002").with_sender_id("5002"),
+        )
+        .expect("with_sender_id disambiguates");
+    assert_app_sig(&disambig, "action_signatures");
+    let del_disambig = app_owner
+        .core
+        .prepare_message_delete(
+            &MessageDeleteParams::new("5001:5002", vec!["10".into()], false).with_sender_id("5002"),
+        )
+        .expect("MessageDeleteParams::with_sender_id disambiguates");
+    assert_app_sig(&del_disambig, "action_signatures");
+    let _ = app_owner
+        .core
+        .prepare_message_ttl_change(
+            &MessageTtlChangeParams::new("5001:5002", 60_000).with_sender_id("5002"),
+        )
+        .unwrap();
+    let _ = app_owner
+        .core
+        .prepare_message_ttl_remove(
+            &MessageTtlRemoveParams::new("5001:5002").with_sender_id("5002"),
+        )
+        .unwrap();
+    let _ = app_owner
+        .core
+        .prepare_conversation_mute(
+            &ConversationMuteParams::new("5001:5002", true).with_sender_id("5002"),
+        )
+        .unwrap();
+    let _ = app_owner
+        .core
+        .prepare_screen_capture(
+            &ScreenCaptureParams::new("5001:5002", ScreenCaptureChange::BlockingEnabled)
+                .with_sender_id("5002"),
+        )
+        .unwrap();
+    let _ = app_owner
+        .core
+        .prepare_conversation_archive(
+            &ConversationArchiveParams::new("5001:5002", true).with_sender_id("5002"),
+        )
+        .unwrap();
+
+    // 4. Groups, self-DMs, and bare ids are rejected up front without calling the hook.
+    let isolated = Party::new("9002");
+    isolated
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&isolated.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-2"),
+        )
+        .unwrap();
+    let (iso_resolve, iso_calls) = hook(HashMap::new());
+    isolated.core.set_resolve_public_keys(Some(iso_resolve));
+    for bad in ["g999", "5001:5001", "5002"] {
+        assert!(isolated
+            .core
+            .prepare_message_delete(&MessageDeleteParams::new(bad, vec!["1".into()], true))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_message_ttl_change(&MessageTtlChangeParams::new(bad, 60_000))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_message_ttl_remove(&MessageTtlRemoveParams::new(bad))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_conversation_mute(&ConversationMuteParams::new(bad, true))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_screen_capture(&ScreenCaptureParams::new(
+                bad,
+                ScreenCaptureChange::BlockingEnabled,
+            ))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_conversation_archive(&ConversationArchiveParams::new(bad, true))
+            .is_err());
+        assert!(isolated
+            .core
+            .prepare_conversation_delete(&ConversationDeleteParams::new(bad))
+            .is_err());
+    }
+    assert!(
+        iso_calls.lock().unwrap().is_empty(),
+        "rejected non-1:1 targets must not call resolve_public_keys"
+    );
+}
+
+#[test]
+fn connected_app_group_sends_actions_and_key_changes_round_trip() {
+    let user = Party::new("5001");
+    let peer = Party::new("5002");
+    let third = Party::new("5003");
+    let app_owner = Party::new("9001");
+    let app = connected_app_for(&app_owner, "app-1");
+
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new(&app_owner.user_id, SIGNING_KEY_VERSION)
+                .with_client_app_id("app-1"),
+        )
+        .unwrap();
+
+    let user_rec = record(&user).with_connected_apps(vec![app.clone()]);
+    let peer_rec = record(&peer);
+    let third_rec = record(&third);
+    let all_records = HashMap::from([
+        (user.user_id.clone(), vec![user_rec.clone()]),
+        (peer.user_id.clone(), vec![peer_rec.clone()]),
+        (third.user_id.clone(), vec![third_rec.clone()]),
+    ]);
+    app_owner.core.add_public_keys(&all_records);
+    peer.core.add_public_keys(&all_records);
+
+    let group_id = "g999";
+
+    // 1. Group create, members add, members remove, and group key rotation
+    //    infer the unique authorizing member when unambiguous, sign every
+    //    action with third_party_app_signature, and omit connected_app_conversation_keys.
+    let created = app_owner
+        .core
+        .prepare_group_create_with_version(
+            &GroupCreateParams::new(
+                vec![recipient(&user), recipient(&peer)],
+                group_id,
+                vec!["5001".into(), "5002".into()],
+                vec!["5001".into()],
+            )
+            .with_title("Team Chat"),
+            "4701",
+        )
+        .expect("connected-app prepare_group_create");
+    assert_eq!(created.conversation_id, group_id);
+    assert!(created.connected_app_conversation_keys.is_empty());
+    assert!(created
+        .request_body
+        .get("connected_app_conversation_keys")
+        .is_none());
+    assert_eq!(created.action_signatures.len(), 2);
+    for sig in &created.action_signatures {
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
+        assert!(sig.message_event_signature.signature.is_empty());
+    }
+    let ckey = created.conversation_key.as_ref().unwrap().clone();
+    let ckey_bytes = ckey.to_bytes().to_vec();
+
+    let added = app_owner
+        .core
+        .prepare_group_members_change_with_version(
+            &GroupMembersChangeParams::new(
+                vec![recipient(&user), recipient(&peer), recipient(&third)],
+                group_id,
+                vec!["5003".into()],
+                vec!["5001".into(), "5002".into()],
+                vec!["5001".into()],
+                vec![],
+            ),
+            "4702",
+        )
+        .expect("connected-app prepare_group_members_change");
+    assert!(added.connected_app_conversation_keys.is_empty());
+    assert_eq!(added.action_signatures.len(), 2);
+    for sig in &added.action_signatures {
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
+    }
+
+    let removed = app_owner
+        .core
+        .prepare_group_members_remove_with_version(
+            &GroupMembersRemoveParams::new(
+                vec![recipient(&user), recipient(&peer)],
+                group_id,
+                vec!["5003".into()],
+            ),
+            "4703",
+        )
+        .expect("connected-app prepare_group_members_remove");
+    assert!(removed.connected_app_conversation_keys.is_empty());
+    assert_eq!(removed.action_signatures.len(), 2);
+    for sig in &removed.action_signatures {
+        assert!(sig
+            .message_event_signature
+            .third_party_app_signature
+            .is_some());
+    }
+
+    let rotated = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&user), recipient(&peer)])
+                .with_conversation_id(group_id),
+            "4704",
+        )
+        .expect("connected-app group key rotation");
+    assert!(rotated.connected_app_conversation_keys.is_empty());
+    assert!(rotated
+        .request_body
+        .get("connected_app_conversation_keys")
+        .is_none());
+    assert!(rotated.action_signatures[0]
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
+
+    // 2. Group sends and group actions require explicit sender_id and verify on recipient.
+    let sent = app_owner
+        .core
+        .encrypt_message(
+            &EncryptMessageParams::new(group_id, "hello group")
+                .with_sender_id("5001")
+                .with_conversation_key(ckey_bytes.clone(), "4701"),
+        )
+        .expect("connected-app group encrypt_message");
+    let dec = peer
+        .core
+        .decrypt_event(&DecryptEventParams::new(
+            sent.event_b64,
+            HashMap::from([("4701".to_string(), ckey)]),
+        ))
+        .expect("peer decrypts app-signed group message");
+    assert!(matches!(
+        dec,
+        Event::Message(ref m)
+            if m.verified
+                && m.meta.sender_id.as_deref() == Some("5001")
+                && matches!(m.content, MessageContent::Text { ref text, .. } if text == "hello group")
+    ));
+
+    let title_change = app_owner
+        .core
+        .prepare_group_title_change(
+            &GroupTitleChangeParams::new(group_id, "Renamed")
+                .with_sender_id("5001")
+                .with_conversation_key(ckey_bytes.clone(), "4701"),
+        )
+        .expect("connected-app prepare_group_title_change");
+    assert!(title_change.action_signatures[0]
+        .message_event_signature
+        .third_party_app_signature
+        .is_some());
+
+    for act in [
+        app_owner
+            .core
+            .prepare_group_leave(&GroupLeaveParams::new(group_id).with_sender_id("5001"))
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_admins_add(
+                &GroupAdminsAddParams::new(group_id, vec!["5002".into()]).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_admins_remove(
+                &GroupAdminsRemoveParams::new(group_id, vec!["5002".into()]).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_avatar_change(
+                &GroupAvatarChangeParams::new(group_id, "https://example.com/a.png", "4701")
+                    .with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_invite_enable(
+                &GroupInviteEnableParams::new(
+                    group_id,
+                    "https://x.com/i/chat/group_join/g999/abcdefghij",
+                )
+                .with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_invite_disable(
+                &GroupInviteDisableParams::new(group_id).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_join_request(
+                &GroupJoinRequestParams::new(group_id).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_group_join_reject(
+                &GroupJoinRejectParams::new(group_id, vec!["5003".into()]).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_message_delete(
+                &MessageDeleteParams::new(group_id, vec!["10".into()], true).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_conversation_archive(
+                &ConversationArchiveParams::new(group_id, true).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_conversation_delete(
+                &ConversationDeleteParams::new(group_id).with_sender_id("5001"),
+            )
+            .unwrap(),
+        app_owner
+            .core
+            .prepare_conversation_mute(
+                &ConversationMuteParams::new(group_id, true).with_sender_id("5001"),
+            )
+            .unwrap(),
+    ] {
+        assert_eq!(act.rest_conversation_id, group_id);
+        for sig in &act.action_signatures {
+            assert!(sig
+                .message_event_signature
+                .third_party_app_signature
+                .is_some());
+        }
+    }
+
+    // 3. When multiple group members authorize the app, key-change calls require
+    //    explicit sender_id to disambiguate.
+    app_owner.core.add_public_keys(&HashMap::from([(
+        peer.user_id.clone(),
+        vec![record(&peer).with_connected_apps(vec![app])],
+    )]));
+    let ambig = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&user), recipient(&peer)])
+                .with_conversation_id(group_id),
+            "4705",
+        )
+        .unwrap_err();
+    assert!(matches!(ambig, SdkError::InvalidInput(_)));
+    let disambig = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![recipient(&user), recipient(&peer)])
+                .with_conversation_id(group_id)
+                .with_sender_id("5002"),
+            "4705",
+        )
+        .expect("explicit sender_id disambiguates group key change");
+    assert!(disambig.connected_app_conversation_keys.is_empty());
+    assert!(disambig.action_signatures[0]
         .message_event_signature
         .third_party_app_signature
         .is_some());

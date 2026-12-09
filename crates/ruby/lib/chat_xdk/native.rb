@@ -147,6 +147,7 @@ module ChatXdk
     attach_function :chat_xdk_prepare_conversation_mute, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_prepare_screen_capture, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_prepare_conversation_archive, [:pointer, :pointer], FfiResult.by_value
+    attach_function :chat_xdk_prepare_conversation_delete, [:pointer, :pointer], FfiResult.by_value
     attach_function :chat_xdk_prepare_mark_conversation_read, [:pointer, :pointer], FfiResult.by_value
 
     attach_function :chat_xdk_encrypt_message, [:pointer, :pointer], FfiResult.by_value

@@ -184,7 +184,7 @@ secret `conversationKey`; any broken connected-app entries are skipped into
 To act as a connected app, pass `clientAppId` once on `setIdentity`. The SDK
 automatically infers which 1:1 participant authorized your app (using the
 `resolvePublicKeys` hook on `*Async` calls, or stored keys on sync calls) and
-signs 1:1 key changes, messages, and read receipts on their behalf:
+signs 1:1 key changes, messages, and signed 1:1 actions on their behalf:
 
 ```js
 appOwnerChat.setIdentity({
@@ -227,6 +227,11 @@ See [Connected apps](../../docs/API.md#connected-apps) for the full
 walkthrough (including `resolvePublicKeys` vs `addPublicKeys`, sync vs async,
 handling `skippedConnectedApps`, and overriding `senderId` if both participants
 authorize the same app).
+
+For a runnable connected app — app keypair registration, a `chat.received`
+webhook receiver with CRC and signature checks, decrypting with the app's key
+copy, and replying as the app — see
+[`../js-connected-app/`](../js-connected-app).
 
 ## Key generation in the browser
 

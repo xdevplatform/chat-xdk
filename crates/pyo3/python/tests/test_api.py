@@ -230,6 +230,7 @@ class TestParams(unittest.TestCase):
             "ScreenCaptureChange",
             "ScreenCaptureParams",
             "ConversationArchiveParams",
+            "ConversationDeleteParams",
             "MarkConversationReadParams",
             "SetIdentityParams",
             "ImportKeysParams",
@@ -1931,13 +1932,17 @@ class TestApiShapes(unittest.TestCase):
         cases = [
             (
                 {"entities": [(-1, 4, "mention")]},
-                "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0",
+                "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0",
             ),
             ({"entities": [(5, 3, "mention")]}, "Invalid entity offsets 5..3: end is before start"),
             (
+                {"entities": [(3, 3, "mention")]},
+                "Invalid entity offsets 3..3: range is empty (start must be less than end)",
+            ),
+            (
                 {"entities": [(3, 8, "mention")]},
-                "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes "
-                "of UTF-8",
+                "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 "
+                "code units",
             ),
             (
                 {"attachments": [{"attachment_type": "url", "url": ""}]},
@@ -1968,8 +1973,70 @@ class TestApiShapes(unittest.TestCase):
             with self.assertRaises(InvalidInputError) as ctx:
                 send(**fields)
             self.assertEqual(str(ctx.exception), message)
-        # Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-        send(text="é @bob", entities=[(3, 7, "mention")])
+        # Offsets count UTF-16 code units: "é @bob" is 6 units ("@bob" is 2..6),
+        # and "😀 @bob" is 7 units ("@bob" is 3..7).
+        send(text="é @bob", entities=[(2, 6, "mention")])
+        send(text="😀 @bob", entities=[(3, 7, "mention")])
+        with self.assertRaises(InvalidInputError) as ctx:
+            send(text="😀 @bob", entities=[(0, 1, "mention")])
+        self.assertEqual(
+            str(ctx.exception),
+            "Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair",
+        )
+
+    def test_utf16_offset_helpers(self):
+        from chat_xdk import (
+            Chat,
+            EncryptMessageParams,
+            ImportKeysParams,
+            InvalidInputError,
+            code_point_offset_to_utf16,
+            utf8_byte_offset_to_utf16,
+        )
+
+        text = "こんにちは https://x.com 😀 https://www.amazon.com"
+        cp1 = text.index("https://x.com")
+        cp2 = text.index("https://www.amazon.com")
+        u1 = (
+            code_point_offset_to_utf16(text, cp1),
+            code_point_offset_to_utf16(text, cp1 + len("https://x.com")),
+        )
+        u2 = (
+            code_point_offset_to_utf16(text, cp2),
+            code_point_offset_to_utf16(text, cp2 + len("https://www.amazon.com")),
+        )
+        self.assertEqual(u1, (6, 19))
+        self.assertEqual(u2, (23, 45))
+
+        raw = text.encode("utf-8")
+        b1 = raw.index(b"https://x.com")
+        b2 = raw.index(b"https://www.amazon.com")
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b1), 6)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b1 + len(b"https://x.com")), 19)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b2), 23)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b2 + len(b"https://www.amazon.com")), 45)
+
+        for bad_cp in (-1, len(text) + 1):
+            with self.assertRaises(InvalidInputError):
+                code_point_offset_to_utf16(text, bad_cp)
+        for bad_b in (-1, 1, len(raw) + 1):
+            with self.assertRaises(InvalidInputError):
+                utf8_byte_offset_to_utf16(text, bad_b)
+
+        v = _load_vectors()
+        chat = Chat()
+        chat.import_keys(ImportKeysParams(base64.b64decode(v["private_keys_concat_b64"])))
+        chat.encrypt_message(
+            EncryptMessageParams(
+                "123:456",
+                text,
+                sender_id="123",
+                signing_key_version="1",
+                conversation_key=bytes(32),
+                conversation_key_version="1",
+                entities=[(*u1, "url"), (*u2, "url")],
+            )
+        )
 
     def test_an_empty_juicebox_config_fails_with_the_no_config_error(self):
         from chat_xdk import Chat, InvalidStateError

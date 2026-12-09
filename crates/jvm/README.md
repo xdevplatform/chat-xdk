@@ -33,7 +33,7 @@ Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.
   <dependency>
     <groupId>com.x</groupId>
     <artifactId>chatxdk</artifactId>
-    <version>0.8.0</version>
+    <version>0.8.1</version>
   </dependency>
 </dependencies>
 ```
@@ -47,7 +47,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.x:chatxdk:0.8.0")
+    implementation("com.x:chatxdk:0.8.1")
 }
 ```
 
@@ -60,7 +60,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.x:chatxdk:0.8.0'
+    implementation 'com.x:chatxdk:0.8.1'
 }
 ```
 
@@ -202,7 +202,7 @@ PreparedConversationChange created =
   apps on those records are handled automatically — post `requestBody` using
   `restConversationId` in the URL path, and call
   `new SetIdentityParams(...).withClientAppId(...)` once to enable
-  connected-app mode for 1:1 key changes, sends, and read receipts (see
+  connected-app mode for 1:1 and group sends, actions, and key changes (see
   [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.

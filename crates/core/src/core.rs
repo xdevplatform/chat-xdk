@@ -309,18 +309,6 @@ impl ChatCore {
             .clone()
     }
 
-    /// Reject actions that connected-app sessions do not support so a session
-    /// with `client_app_id` never falls back to signing directly as the app owner.
-    pub(super) fn reject_if_connected_app_mode(&self, action: &str) -> Result<(), SdkError> {
-        if self.client_app_id().is_some() {
-            return Err(SdkError::InvalidInput(format!(
-                "{action} is not supported in connected-app mode: \
-                 use a separate Chat session without client_app_id for direct actions"
-            )));
-        }
-        Ok(())
-    }
-
     /// Enable or disable the conversation-key cache (off by default).
     ///
     /// While enabled, the cache keeps, per conversation, the key of every
