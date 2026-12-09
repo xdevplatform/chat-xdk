@@ -661,7 +661,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.ok(groupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
   // Cold-cache prepareGroup*Async fetches missing sender public keys via resolvePublicKeys.
-  const coldGroupApp = await party("9001");
+  const coldGroupApp = await party(newChat, "9001");
   coldGroupApp.chat.setIdentity({
     userId: coldGroupApp.userId,
     signingKeyVersion: KEY_VERSION,
@@ -670,10 +670,10 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   const coldAppEntry = {
     client_app_id: "app-1",
     owner_id: coldGroupApp.userId,
-    public_key: coldGroupApp.publicKey.identityPublicKey,
-    public_key_version: coldGroupApp.publicKey.publicKeyVersion,
-    signing_public_key: coldGroupApp.signing.publicKey,
-    identity_public_key_signature: coldGroupApp.signing.identityPublicKeySignature,
+    public_key: coldGroupApp.signingKey.identityPublicKey,
+    public_key_version: KEY_VERSION,
+    signing_public_key: coldGroupApp.signingKey.publicKey,
+    identity_public_key_signature: coldGroupApp.signingKey.identityPublicKeySignature,
   };
   const coldHookCalls = [];
   coldGroupApp.chat.setResolvePublicKeys(async (ids) => {
