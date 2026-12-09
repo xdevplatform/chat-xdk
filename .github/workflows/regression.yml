@@ -131,8 +131,8 @@ jobs:
             regression-bundles \
             target/release/libchat_xdk_ffi.so \
             "crates/pyo3/python/chat_xdk/_native${EXT_SUFFIX}" \
-            crates/wasm/js/pkg \
-            crates/wasm/js-server/pkg \
+            crates/wasm/js \
+            crates/wasm/js-server \
             go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a \
             regression/rust-suite/target/debug/interop_tool \
             regression/rust-suite/target/debug/rust_live_worker
