@@ -22,6 +22,7 @@ test-go: ## Go (uses the committed libchat_xdk_ffi.a)
 
 test-js: ## JavaScript / WASM (needs crates/wasm/pkg — build with `cd js && npm run build:wasm`)
 	@echo "== js ==" && cd js && node --test
+	@echo "== js-connected-app ==" && cd js-connected-app && node --test
 
 test-python: ## Python (needs the chat_xdk extension; run `make build-python` first)
 	@echo "== python ==" && cd python && PYTHONPATH=$(PYO3_PKG):. python3 -m unittest discover -s tests
