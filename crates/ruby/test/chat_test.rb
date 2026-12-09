@@ -52,7 +52,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  # --- Lifecycle & Juicebox config ---
+  # Lifecycle & Juicebox config
 
   def test_lifecycle_close_and_juicebox_errors
     chat = ChatXdk::Chat.new
@@ -85,7 +85,7 @@ class ChatTest < Minitest::Test
     assert_raises(ChatXdk::InvalidStateError) { chat.unlocked? }
   end
 
-  # --- Keys, signing, verification, redaction ---
+  # Keys, signing, verification, redaction
 
   def test_key_generation_export_import_lock_and_signing
     ChatXdk::Chat.open do |chat|
@@ -142,7 +142,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  # --- Deterministic cross-binding vectors (sdk_vectors.json) ---
+  # Deterministic cross-binding vectors (sdk_vectors.json)
 
   def test_sdk_vectors_keys_and_events
     v = vectors
@@ -473,7 +473,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  # --- Message encrypt, forward, reply, reaction, edit, quick reply, files ---
+  # Message encrypt, forward, reply, reaction, edit, quick reply, files
 
   def test_encrypt_message_entities_attachments_quick_reply_round_trip
     alice = Party.new("1001", set_identity: true, cache_keys: true)
@@ -797,7 +797,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  # --- All prepare_* action signatures ---
+  # All prepare_* action signatures
 
   def test_all_prepare_methods
     alice = Party.new("1001", set_identity: true, cache_keys: true)
@@ -979,7 +979,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  # --- Utilities ---
+  # Utilities
 
   def test_utilities
     assert_equal 24, ChatXdk.encrypted_file_size(0)

@@ -1,4 +1,4 @@
-//! The signature version of every signed action: the legacy one while sends
+//! The signature version of every signed action: the v0 one while sends
 //! are v0, and the version v1 sends sign at while they are v1; a key change
 //! never signs below one the chat signed or verified in its conversation.
 //!

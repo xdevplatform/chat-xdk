@@ -17,7 +17,8 @@ reply (a simple echo), encrypts the reply, and sends it back.
 The bots deliberately stop at that messaging core. The rest of the SDK surface
 — group management (`prepareGroupCreate` / `prepareGroupMembersChange` /
 `prepareGroupMembersRemove`), archiving and unarchiving a conversation
-(`prepareConversationArchive`),
+(`prepareConversationArchive`), deleting a conversation
+(`prepareConversationDelete`),
 forwards (`encryptForward`),
 reactions (`encryptAddReaction` / `encryptRemoveReaction`), muting and
 unmuting a conversation (`prepareConversationMute`), media files
@@ -39,7 +40,7 @@ every native binding exposes `setup`/`unlock` for it. The **Python bot** is the
 reference implementation of that path: set `CHAT_PIN` in its `.env` and it
 fetches the Juicebox config from the X API and unlocks (or registers) the keys
 via PIN — see [`python/run.py`](python/run.py) and
-[`python/chat_core.py`](python/chat_core.py). The other five bots use only the
+[`python/chat_core.py`](python/chat_core.py). The other bots use only the
 local-blob path; port the Python flow if you need PIN storage elsewhere.
 
 | Language | Directory | Binding it imports | Toolchain |
@@ -159,6 +160,7 @@ server rejects a send with `ConversationKeyOutOfDate` or
 | Go | `chat.SetResolveConversationKeys(hook)` | `chat.EncryptMessage(...)`, …, `chat.RecoverSend(...)` |
 | JVM | `chat.setResolveConversationKeys(resolver)` | `chat.encryptMessage(...)`, …, `chat.recoverSend(...)` |
 | Ruby | `chat.set_resolve_conversation_keys(&hook)` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
+| PHP | `$chat->setResolveConversationKeys($hook)` | `$chat->encryptMessage(...)`, …, `$chat->recoverSend(...)` |
 | Rust | `chat.set_resolve_conversation_keys(Some(hook))` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
 
 Each example's HTTP client wraps `GET /2/chat/conversations/{id}/keys`, its
@@ -217,7 +219,7 @@ cp .env.example .env   # set X_ACCESS_TOKEN + CHAT_CONVERSATION_ID
 ## Getting an access token
 
 `X_ACCESS_TOKEN` must be an **OAuth2 user-context access token** for your bot
-account, with the `dm.read` and `dm.write` scopes (plus `media.write` to
+account, with the `dm.read` and `dm.write` scopes (plus `media` to
 upload or download encrypted media, including `CHATXDK_E2E_MEDIA=1`). The easiest way to mint one
 is [`xurl`](https://github.com/xdevplatform/xurl), the X API CLI (its OAuth2
 flow already requests the DM scopes):
@@ -278,7 +280,7 @@ Each example ships **two** test paths:
 ## Encrypted media
 
 Uploading and downloading encrypted media via `/2/chat/media/*` requires the
-OAuth 2.0 `media.write` scope in addition to `dm.read` and `dm.write`.
+OAuth 2.0 `media` scope in addition to `dm.read` and `dm.write`.
 
 Media never travels in the message: the message carries a `media` attachment
 descriptor naming a `media_hash_key`, and the bytes themselves are encrypted

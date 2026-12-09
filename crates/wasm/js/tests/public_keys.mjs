@@ -575,7 +575,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   ]);
 
   // Misuse cases in connected-app mode: non-participant, participant who doesn't
-  // list the app, owner as senderId, group, self-DM, unsupported prepare actions.
+  // list the app, owner as senderId, group without senderId, self-DM.
   for (const badParams of [
     { conversationId: rotated.conversationId, text: "bad", senderId: "8888" },
     { conversationId: rotated.conversationId, text: "bad", senderId: admin.userId },
@@ -743,7 +743,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.ok(slimKc.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
   // recoverSend(recipientKeyChanged) works for non-self 1:1 in connected-app mode
-  // and rejects groups/self-DMs up front without calling hooks or flipping cache.
+  // and rejects groups without participantIds and self-DMs up front without calling hooks or flipping cache.
   const pkHookCalls = [];
   const ckHookCalls = [];
   const isolatedApp = await party(newChat, "9009");

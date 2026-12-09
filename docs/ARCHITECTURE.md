@@ -176,7 +176,7 @@ crates/
 ├── pyo3/                         # Python bindings via PyO3
 │   └── src/lib.rs                # Thin wrapper: delegates to core Chat
 │
-├── ffi/                          # C ABI shared by Go, .NET and the JVM
+├── ffi/                          # C ABI shared by Go, .NET, the JVM, Ruby, and PHP
 │   └── src/lib.rs                # `chat_xdk.h` (cbindgen) and NativeMethods.g.cs (csbindgen)
 │
 ├── wasm/                         # JavaScript/WASM bindings via wasm-bindgen

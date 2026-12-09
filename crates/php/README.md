@@ -12,7 +12,7 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 
 ## Prerequisites
 
-- **PHP 8.1+** with `ext-ffi` and `ext-json` enabled
+- **PHP 8.1+** with `ext-ffi` and `ext-json` enabled (Linux prebuilts require glibc 2.17 or later)
 - Recommended: `ext-apcu` (shared-memory feature-switch cache across PHP-FPM workers), `ext-curl`, `ext-zlib`
 - **Rust** (stable) only if building `chat_xdk_ffi` from source
 

@@ -1459,7 +1459,7 @@ module ChatXdk
     end
   end
 
-  # --- Params classes ---
+  # Params classes
 
   # Parameters for {Chat#set_identity}.
   class SetIdentityParams

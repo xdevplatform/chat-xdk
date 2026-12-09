@@ -728,7 +728,7 @@ namespace ChatXdk.Tests
             Assert.Equal(new[] { "third_party_app_signature" }, propNames);
             Assert.False(bodySig.GetProperty("third_party_app_signature").TryGetProperty("signing_public_key", out _));
 
-            // Misuse cases: participant who doesn't list app, group, unsupported prepare actions,
+            // Misuse cases: participant who doesn't list app, group without SenderId,
             // wrong sender on business path.
             var unauthErr = Assert.Throws<ChatXdkException>(() => appOwner.Chat.EncryptMessage(
                 new EncryptMessageParams(rotated.ConversationId, "bad")
