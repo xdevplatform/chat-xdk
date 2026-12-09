@@ -643,6 +643,22 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.equal(directConvDel.restConversationId, "5001-5002");
   assert.equal(directConvDel.actionSignatures[0].messageEventSignature.thirdPartyAppSignature, undefined);
 
+  const groupCreated = await appOwner.chat.prepareGroupCreateAsync({
+    conversationId: GROUP,
+    memberIds: ["5001", "5002"],
+    adminIds: ["5001"],
+  });
+  assert.equal(groupCreated.conversationId, GROUP);
+  assert.deepEqual(groupCreated.connectedAppConversationKeys, []);
+  assert.ok(groupCreated.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+
+  const groupLeave = await appOwner.chat.prepareGroupLeaveAsync({
+    conversationId: GROUP,
+    senderId: member.userId,
+  });
+  assert.equal(groupLeave.restConversationId, GROUP);
+  assert.ok(groupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+
   for (const fn of [
     () =>
       appOwner.chat.prepareMessageDelete({
@@ -652,19 +668,8 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
       }),
     () =>
       appOwner.chat.prepareConversationKeyChange({
-        conversationId: GROUP,
-        publicKeys: [admin.publicKey, member.publicKey],
-      }),
-    () =>
-      appOwner.chat.prepareConversationKeyChange({
         conversationId: `${member.userId}:${member.userId}`,
         publicKeys: [member.publicKey],
-      }),
-    () =>
-      appOwner.chat.prepareGroupCreate({
-        conversationId: GROUP,
-        memberIds: ["5001", "5002"],
-        adminIds: ["5001"],
       }),
     () =>
       appOwner.chat.prepareConversationArchive({

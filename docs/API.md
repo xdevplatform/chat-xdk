@@ -2702,30 +2702,42 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 
 ### Connected apps
 
-A connected app lets a user manage their 1:1 X Chat conversations through a
-third-party platform without sharing their private keys. Once the user
+A connected app lets a user manage their encrypted X Chat conversations through
+a third-party platform without sharing their private keys. Once the user
 authorizes the app via OAuth with DM access, X automatically includes the app
 in `GET /2/users/{id}/public_keys`. Pass that response straight to the SDK as
 usual — the SDK verifies the app's keys and signatures for you.
 
-Only **non-self 1:1** encrypted conversations support connected apps; group
-conversations, self-DMs, and unencrypted messages never do. In connected-app
-mode, this SDK supports starting or rotating non-self 1:1 conversation keys
-(`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
-signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
-edits), and signing 1:1 actions (read receipts, message deletes, conversation
-archive/unarchive, conversation delete, message TTL, screen capture, and
-mute/unmute), while rejecting groups, self-DMs, bare user IDs, and group-only
-prepares (`prepareGroup*`) so a connected-app session never falls back to
-signing as the app owner.
+In connected-app mode, this SDK supports **non-self 1:1** conversations and
+**group** conversations (`g…`), while rejecting self-DMs and bare user IDs so a
+connected-app session never falls back to signing as the app owner:
+
+- **Non-self 1:1 conversations:** supports starting or rotating conversation
+  keys (`prepareConversationKeyChange` and `recoverSend` with
+  `recipientKeyChanged`), signing encrypted messages (messages, replies,
+  forwards, reactions, and edits), and signing actions (read receipts, message
+  deletes, conversation archive/unarchive, conversation delete, message TTL,
+  screen capture, and mute/unmute). The SDK infers `senderId` from the two
+  participants' public keys (requiring `senderId` only when both participants
+  authorize the app).
+- **Group conversations (`g…`):** supports encrypted messages, conversation
+  actions, group actions (`prepareGroup*`), and group key changes
+  (`prepareGroupCreate`, `prepareGroupMembersChange`,
+  `prepareGroupMembersRemove`, `prepareConversationKeyChange`, and
+  `recoverSend` with `recipientKeyChanged`). For group sends and actions on a
+  `g…` conversation ID, pass `senderId` explicitly so the SDK knows which
+  connected user to act on behalf of (validated against that user's
+  `connected_apps` and never equal to the app owner). Group key-change calls
+  infer `senderId` when a single member authorizes the app, or accept
+  `senderId` explicitly when multiple members do.
 
 #### 1. Set up the connected app's session once
 
 Use a dedicated `Chat` session with the **app owner's** own keys and pass
 `clientAppId` to `setIdentity` to turn on connected-app mode (no user private
 keys are ever loaded or shared). Connected-app mode applies to the whole `Chat`
-session, so if the app owner also sends its own direct DMs or runs group
-actions, use a separate `Chat` instance without `clientAppId`:
+session, so if the app owner also sends its own direct messages, use a separate
+`Chat` instance without `clientAppId`:
 
 ```typescript
 import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";

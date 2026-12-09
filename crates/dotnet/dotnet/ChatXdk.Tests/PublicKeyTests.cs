@@ -778,17 +778,24 @@ namespace ChatXdk.Tests
             Assert.Equal("5001-5002", directConvDel.RestConversationId);
             Assert.Null(directConvDel.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
 
+            var groupKc = appOwner.Chat.PrepareConversationKeyChange(
+                new ConversationKeyChangeParams(new[] { admin.PublicKey, member.PublicKey })
+                {
+                    ConversationId = Group,
+                });
+            Assert.Equal(Group, groupKc.ConversationId);
+            Assert.Empty(groupKc.ConnectedAppConversationKeys);
+            Assert.NotNull(groupKc.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
+
+            var groupLeave = await appOwner.Chat.PrepareGroupLeaveAsync(
+                new GroupLeaveParams(Group) { SenderId = member.UserId });
+            Assert.Equal(Group, groupLeave.RestConversationId);
+            Assert.NotNull(groupLeave.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature);
+
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareMessageDelete(
                     new MessageDeleteParams(Group, new[] { "10" }, true))).Kind);
-            Assert.Equal(
-                ChatXdkErrorKind.InvalidInput,
-                Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationKeyChange(
-                    new ConversationKeyChangeParams(new[] { admin.PublicKey, member.PublicKey })
-                    {
-                        ConversationId = Group,
-                    })).Kind);
             Assert.Equal(
                 ChatXdkErrorKind.InvalidInput,
                 Assert.Throws<ChatXdkException>(() => appOwner.Chat.PrepareConversationArchive(

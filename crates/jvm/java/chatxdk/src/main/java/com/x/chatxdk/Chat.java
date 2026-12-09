@@ -395,7 +395,7 @@ public final class Chat implements AutoCloseable {
     private void resolvePublicKeysFor(String call, List<PublicKeyInput> publicKeys, String paramsJson)
             throws Exception {
         PublicKeyResolver resolver = publicKeyResolver;
-        if (resolver == null || (!"conversation_key_change".equals(call) && publicKeys != null && !publicKeys.isEmpty())) {
+        if (resolver == null) {
             return;
         }
         List<String> missing = missingPublicKeysFor(call, paramsJson);
@@ -1200,6 +1200,7 @@ public final class Chat implements AutoCloseable {
     /** Sign leaving a group. Does not rotate the conversation key. */
     public PreparedAction prepareGroupLeave(GroupLeaveParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupLeaveJson(parameters), ChatNative.INSTANCE::chat_xdk_prepare_group_leave);
     }
@@ -1208,6 +1209,7 @@ public final class Chat implements AutoCloseable {
     public PreparedGroupMetadataChange prepareGroupTitleChange(GroupTitleChangeParams parameters)
             throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
@@ -1230,6 +1232,7 @@ public final class Chat implements AutoCloseable {
     public PreparedAction prepareGroupAvatarChange(GroupAvatarChangeParams parameters)
             throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty()) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
         }
@@ -1242,6 +1245,7 @@ public final class Chat implements AutoCloseable {
     public PreparedGroupMetadataChange prepareGroupDescriptionChange(
             GroupDescriptionChangeParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         if (parameters.conversationKey == null
                 && (parameters.conversationKeyVersion == null || parameters.conversationKeyVersion.isEmpty())) {
             resolveConversationKeyFor(parameters.conversationId, parameters.senderId);
@@ -1254,6 +1258,7 @@ public final class Chat implements AutoCloseable {
     /** Sign adding group admins. */
     public PreparedAction prepareGroupAdminsAdd(GroupAdminsAddParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupAdminsAddJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_admins_add);
@@ -1262,6 +1267,7 @@ public final class Chat implements AutoCloseable {
     /** Sign removing group admins. */
     public PreparedAction prepareGroupAdminsRemove(GroupAdminsRemoveParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupAdminsRemoveJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_admins_remove);
@@ -1270,6 +1276,7 @@ public final class Chat implements AutoCloseable {
     /** Sign enabling a group invite. */
     public PreparedAction prepareGroupInviteEnable(GroupInviteEnableParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupInviteEnableJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_invite_enable);
@@ -1278,6 +1285,7 @@ public final class Chat implements AutoCloseable {
     /** Sign disabling a group invite. */
     public PreparedAction prepareGroupInviteDisable(GroupInviteDisableParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupInviteDisableJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_invite_disable);
@@ -1286,6 +1294,7 @@ public final class Chat implements AutoCloseable {
     /** Sign a request to join a group. */
     public PreparedAction prepareGroupJoinRequest(GroupJoinRequestParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupJoinRequestJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_join_request);
@@ -1294,6 +1303,7 @@ public final class Chat implements AutoCloseable {
     /** Sign rejecting group join requests. */
     public PreparedAction prepareGroupJoinReject(GroupJoinRejectParams parameters) throws Exception {
         throwIfDisposed();
+        resolvePublicKeysForSend(parameters.conversationId, null, parameters.senderId);
         return callAction(
                 buildPrepareGroupJoinRejectJson(parameters),
                 ChatNative.INSTANCE::chat_xdk_prepare_group_join_reject);

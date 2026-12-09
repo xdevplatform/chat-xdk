@@ -18,8 +18,26 @@
     (`prepare_conversation_archive`), conversation delete
     (`prepare_conversation_delete`), message TTL (`prepare_message_ttl_change`,
     `prepare_message_ttl_remove`), screen capture (`prepare_screen_capture`),
-    and mute/unmute (`prepare_conversation_mute`). Groups, self-DMs, bare user
-    IDs, and group-only actions remain rejected in connected-app mode.
+    and mute/unmute (`prepare_conversation_mute`). Self-DMs and bare user IDs
+    without `sender_id` remain rejected in connected-app mode.
+  - Connected-app mode (`client_app_id` on `set_identity`) now also supports
+    group (`g…`) sends, conversation actions, group actions (`prepare_group_*`),
+    and group key changes (`prepare_group_create`,
+    `prepare_group_members_change`, `prepare_group_members_remove`,
+    `prepare_conversation_key_change`, and `recover_send` with
+    `recipient_key_changed`). Group sends and actions require an explicit
+    `sender_id` (validated against the user's `connected_apps` and never equal
+    to the app owner); group key-change calls infer `sender_id` when
+    unambiguous or accept it explicitly, and keep
+    `connected_app_conversation_keys` empty and omitted from `request_body`.
+  - Added async connected-app public-key hook variants for group actions in JS
+    (`prepareGroupLeaveAsync`, `prepareGroupAdminsAddAsync`,
+    `prepareGroupAdminsRemoveAsync`, `prepareGroupInviteEnableAsync`,
+    `prepareGroupInviteDisableAsync`, `prepareGroupJoinRequestAsync`,
+    `prepareGroupJoinRejectAsync`) and .NET (`PrepareGroupLeaveAsync`,
+    `PrepareGroupAdminsAddAsync`, `PrepareGroupAdminsRemoveAsync`,
+    `PrepareGroupInviteEnableAsync`, `PrepareGroupInviteDisableAsync`,
+    `PrepareGroupJoinRequestAsync`, `PrepareGroupJoinRejectAsync`).
   - Added async connected-app public-key hook variants in JS
     (`prepareMessageDeleteAsync`, `prepareMessageTtlChangeAsync`,
     `prepareMessageTtlRemoveAsync`, `prepareConversationMuteAsync`,

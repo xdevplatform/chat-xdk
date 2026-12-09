@@ -38,6 +38,26 @@ impl ChatCore {
         };
 
         let (owner_id, explicit_sender) = self.connected_app_owner_and_sender(param_sender)?;
+        if super::connected_app::is_group_conversation_id(conversation_id) {
+            let sender = explicit_sender.ok_or_else(|| {
+                SdkError::InvalidInput(format!(
+                    "sender_id is required for group conversation '{conversation_id}' in \
+                     connected-app mode"
+                ))
+            })?;
+            let resolved_sender = self.resolve_connected_app_explicit_sender_from_store(
+                sender,
+                &client_app_id,
+                &owner_id,
+            )?;
+            return Ok((
+                resolved_sender,
+                Some(ResolvedConnectedApp {
+                    client_app_id,
+                    owner_id,
+                }),
+            ));
+        }
         let (p1, p2) =
             Self::parse_connected_app_one_to_one_id(conversation_id, explicit_sender, "send")?;
         let resolved_sender = self.resolve_connected_app_sender_from_store(

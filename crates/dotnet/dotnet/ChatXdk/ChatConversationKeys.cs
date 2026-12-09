@@ -321,13 +321,25 @@ namespace ChatXdk
         }
 
         /// <summary>
+        /// <see cref="PrepareGroupLeave"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupLeaveAsync(GroupLeaveParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupLeave(parameters);
+        }
+
+        /// <summary>
         /// <see cref="PrepareGroupTitleChange"/>, fetching the group's latest conversation key
-        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// and missing sender public keys through the configured hooks.
         /// </summary>
         public async Task<PreparedGroupMetadataChange> PrepareGroupTitleChangeAsync(
             GroupTitleChangeParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
                 await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return PrepareGroupTitleChange(parameters);
@@ -335,12 +347,13 @@ namespace ChatXdk
 
         /// <summary>
         /// <see cref="PrepareGroupDescriptionChange"/>, fetching the group's latest conversation key
-        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// and missing sender public keys through the configured hooks.
         /// </summary>
         public async Task<PreparedGroupMetadataChange> PrepareGroupDescriptionChangeAsync(
             GroupDescriptionChangeParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (parameters.ConversationKey == null && string.IsNullOrEmpty(parameters.ConversationKeyVersion))
                 await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return PrepareGroupDescriptionChange(parameters);
@@ -348,14 +361,81 @@ namespace ChatXdk
 
         /// <summary>
         /// <see cref="PrepareGroupAvatarChange"/>, fetching the group's latest conversation key
-        /// through <see cref="ResolveConversationKeys"/> when the key cache is cold.
+        /// and missing sender public keys through the configured hooks.
         /// </summary>
         public async Task<PreparedAction> PrepareGroupAvatarChangeAsync(GroupAvatarChangeParams parameters)
         {
             Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
             if (string.IsNullOrEmpty(parameters.ConversationKeyVersion))
                 await ResolveConversationKeyForAsync(parameters.ConversationId, parameters.SenderId).ConfigureAwait(false);
             return PrepareGroupAvatarChange(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupAdminsAdd"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupAdminsAddAsync(GroupAdminsAddParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupAdminsAdd(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupAdminsRemove"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupAdminsRemoveAsync(GroupAdminsRemoveParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupAdminsRemove(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupInviteEnable"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupInviteEnableAsync(GroupInviteEnableParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupInviteEnable(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupInviteDisable"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupInviteDisableAsync(GroupInviteDisableParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupInviteDisable(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupJoinRequest"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupJoinRequestAsync(GroupJoinRequestParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupJoinRequest(parameters);
+        }
+
+        /// <summary>
+        /// <see cref="PrepareGroupJoinReject"/>, fetching missing sender public keys through
+        /// <see cref="ResolvePublicKeys"/> when in connected-app mode.
+        /// </summary>
+        public async Task<PreparedAction> PrepareGroupJoinRejectAsync(GroupJoinRejectParams parameters)
+        {
+            Compat.ThrowIfNull(parameters);
+            await ResolvePublicKeysForSendAsync(parameters.ConversationId, null, parameters.SenderId).ConfigureAwait(false);
+            return PrepareGroupJoinReject(parameters);
         }
     }
 }
