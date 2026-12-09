@@ -75,11 +75,11 @@ impl ChatCore {
     /// Sign muting or unmuting a conversation, group or one-to-one, for the
     /// signer alone.
     ///
-    /// Mute state is the signer's own, so the event is sent in the signer's
-    /// self conversation (`{sender_id}:{sender_id}`) and names the muted
-    /// conversation as its one id, in canonical form. The mute request must
-    /// name the conversation in that same form: the event the backend builds
-    /// from the request's ids has to equal the signed one.
+    /// Mute state is the signer's own, so in direct mode the event is sent in
+    /// the signer's self conversation (`{sender_id}:{sender_id}`) and names the
+    /// muted conversation as its one id, in canonical form. In connected-app
+    /// mode, the call validates the non-self 1:1 target and connected user and
+    /// returns an unsigned request (`action_signatures: []`, `request_body: {}`).
     pub fn prepare_conversation_mute(
         &self,
         params: &ConversationMuteParams,
@@ -94,6 +94,15 @@ impl ChatCore {
         let target =
             crate::pipeline::canonical_conversation_id(&params.conversation_id, &sender_id)
                 .into_owned();
+        if connected_app.is_some() {
+            return Ok(PreparedAction {
+                action_signatures: Vec::new(),
+                rest_conversation_id: crate::core::conversation_key_store::rest_conversation_id(
+                    &target,
+                ),
+                request_body: serde_json::json!({}),
+            });
+        }
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         let signing_key = self.get_signing_private_key()?;
@@ -108,7 +117,7 @@ impl ChatCore {
                 send_version,
                 crate::signatures::CURRENT_SIGNATURE_VERSION,
             ),
-            connected_app,
+            connected_app: None,
         };
         let change = if params.muted {
             ConversationMetadataChange::MuteConversation(MuteConversation {

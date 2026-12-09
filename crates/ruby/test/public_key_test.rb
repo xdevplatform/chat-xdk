@@ -533,9 +533,6 @@ class PublicKeyTest < Minitest::Test
         app_owner.chat.prepare_message_ttl_remove(
           ChatXdk::MessageTtlRemoveParams.new(conversation_id: rotated.conversation_id)
         ),
-        app_owner.chat.prepare_conversation_mute(
-          ChatXdk::ConversationMuteParams.new(conversation_id: rotated.conversation_id, muted: true)
-        ),
         app_owner.chat.prepare_screen_capture(
           ChatXdk::ScreenCaptureParams.new(conversation_id: rotated.conversation_id, change: ChatXdk::ScreenCaptureChange::BLOCKING_ENABLED)
         ),
@@ -548,6 +545,15 @@ class PublicKeyTest < Minitest::Test
       ].each do |action|
         assert_equal "5001-5002", action.rest_conversation_id
         refute_nil action.action_signatures.first.message_event_signature.third_party_app_signature
+      end
+
+      [true, false].each do |muted|
+        mute_action = app_owner.chat.prepare_conversation_mute(
+          ChatXdk::ConversationMuteParams.new(conversation_id: rotated.conversation_id, muted: muted)
+        )
+        assert_equal "5001-5002", mute_action.rest_conversation_id
+        assert_empty mute_action.action_signatures
+        assert_equal({}, mute_action.request_body)
       end
 
       direct_conv_del = admin.chat.prepare_conversation_delete(

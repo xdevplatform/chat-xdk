@@ -13,12 +13,14 @@
     for the signer alone in both direct sessions (groups and 1:1s) and
     connected-app mode (non-self 1:1s).
   - Connected-app mode (`client_app_id` on `set_identity`) now supports all
-    signed 1:1 actions on behalf of a connected user: message delete
+    1:1 actions on behalf of a connected user: signed message delete
     (`prepare_message_delete`), conversation archive/unarchive
     (`prepare_conversation_archive`), conversation delete
     (`prepare_conversation_delete`), message TTL (`prepare_message_ttl_change`,
-    `prepare_message_ttl_remove`), screen capture (`prepare_screen_capture`),
-    and mute/unmute (`prepare_conversation_mute`). Groups, self-DMs, bare user
+    `prepare_message_ttl_remove`), and screen capture (`prepare_screen_capture`),
+    plus unsigned mute/unmute (`prepare_conversation_mute`, which validates the
+    non-self 1:1 target and connected user and returns empty
+    `action_signatures: []` and `request_body: {}`). Groups, self-DMs, bare user
     IDs, and group-only actions remain rejected in connected-app mode.
   - Added async connected-app public-key hook variants in JS
     (`prepareMessageDeleteAsync`, `prepareMessageTtlChangeAsync`,

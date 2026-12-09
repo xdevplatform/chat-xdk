@@ -823,7 +823,8 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if appRecov.Action != SendRecoveryActionRotateKey || appRecov.KeyChange == nil || appRecov.KeyChange.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
 		t.Fatalf("expected app-signed RotateKey recovery, got %+v", appRecov)
 	}
-	// All 7 1:1 action prepares work in connected-app mode.
+	// Connected-app 1:1 action prepares: signed actions carry
+	// ThirdPartyAppSignature; mute/unmute return an unsigned request.
 	for _, tc := range []struct {
 		name string
 		call func() (*PreparedAction, error)
@@ -836,9 +837,6 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		}},
 		{"PrepareMessageTtlRemove", func() (*PreparedAction, error) {
 			return appOwner.chat.PrepareMessageTtlRemove(MessageTtlRemoveParams{ConversationID: rotated.ConversationID})
-		}},
-		{"PrepareConversationMute", func() (*PreparedAction, error) {
-			return appOwner.chat.PrepareConversationMute(ConversationMuteParams{ConversationID: rotated.ConversationID, Muted: true})
 		}},
 		{"PrepareScreenCapture", func() (*PreparedAction, error) {
 			return appOwner.chat.PrepareScreenCapture(ScreenCaptureParams{ConversationID: rotated.ConversationID, Change: BlockingEnabled})
@@ -856,6 +854,15 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		}
 		if act.RestConversationID != "5001-5002" || act.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
 			t.Fatalf("unexpected connected-app %s result: %+v", tc.name, act)
+		}
+	}
+	for _, muted := range []bool{true, false} {
+		muteAct, err := appOwner.chat.PrepareConversationMute(ConversationMuteParams{ConversationID: rotated.ConversationID, Muted: muted})
+		if err != nil {
+			t.Fatalf("connected-app PrepareConversationMute(%v) failed: %v", muted, err)
+		}
+		if muteAct.RestConversationID != "5001-5002" || len(muteAct.ActionSignatures) != 0 || string(muteAct.RequestBody) != "{}" {
+			t.Fatalf("expected unsigned connected-app PrepareConversationMute(%v), got %+v (body=%s)", muted, muteAct, string(muteAct.RequestBody))
 		}
 	}
 	directConvDel, err := admin.chat.PrepareConversationDelete(ConversationDeleteParams{ConversationID: rotated.ConversationID})

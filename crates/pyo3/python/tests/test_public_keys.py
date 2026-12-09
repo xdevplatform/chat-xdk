@@ -590,7 +590,8 @@ class TestPreparePublicKeys(_PublicKeysTest):
             app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
         )
 
-        # All 7 1:1 action prepares sign with third_party_app_signature in connected-app mode.
+        # Connected-app 1:1 action prepares: signed actions carry
+        # third_party_app_signature; mute/unmute return an unsigned request.
         for action in [
             app_owner.chat.prepare_message_delete(
                 chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
@@ -600,9 +601,6 @@ class TestPreparePublicKeys(_PublicKeysTest):
             ),
             app_owner.chat.prepare_message_ttl_remove(
                 chat_xdk.MessageTtlRemoveParams(rotated["conversation_id"])
-            ),
-            app_owner.chat.prepare_conversation_mute(
-                chat_xdk.ConversationMuteParams(rotated["conversation_id"], True)
             ),
             app_owner.chat.prepare_screen_capture(
                 chat_xdk.ScreenCaptureParams(
@@ -622,6 +620,14 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 "third_party_app_signature",
                 action["action_signatures"][0]["message_event_signature"],
             )
+
+        for muted in (True, False):
+            mute_action = app_owner.chat.prepare_conversation_mute(
+                chat_xdk.ConversationMuteParams(rotated["conversation_id"], muted)
+            )
+            self.assertEqual(mute_action["rest_conversation_id"], "5001-5002")
+            self.assertEqual(mute_action["action_signatures"], [])
+            self.assertEqual(mute_action["request_body"], {})
 
         direct_conv_del = admin.chat.prepare_conversation_delete(
             chat_xdk.ConversationDeleteParams(rotated["conversation_id"])

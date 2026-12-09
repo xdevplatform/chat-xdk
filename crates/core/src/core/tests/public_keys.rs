@@ -3190,29 +3190,17 @@ fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
             if s.verified && matches!(s.change, SettingsChange::MessageDurationRemoved)
     ));
 
-    // 2c. Mute and unmute (signed on acted-for user's self conversation 5001:5001)
+    // 2c. Mute and unmute in connected-app mode return an unsigned request
+    //     (empty action_signatures, empty request_body) after validating the
+    //     non-self 1:1 target and connected user.
     for muted in [true, false] {
         let act = app_owner
             .core
             .prepare_conversation_mute(&ConversationMuteParams::new("5001-5002", muted))
             .expect("connected-app prepare_conversation_mute");
-        assert_app_sig(&act, "action_signatures");
-        let ev = read_receipt_event_b64(
-            "5001",
-            "5001:5001",
-            &act.action_signatures[0],
-            ENFORCED_SEQUENCE,
-        );
-        let dec = user
-            .core
-            .decrypt_event(&DecryptEventParams::new(ev, HashMap::new()))
-            .expect("user verifies app-signed Mute/UnmuteConversation");
-        let expected_match = if muted {
-            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Muted))
-        } else {
-            matches!(dec, Event::SettingsChange(ref s) if s.verified && matches!(s.change, SettingsChange::Unmuted))
-        };
-        assert!(expected_match, "unexpected mute decrypt: {dec:?}");
+        assert_eq!(act.rest_conversation_id, "5001-5002");
+        assert!(act.action_signatures.is_empty());
+        assert_eq!(act.request_body, serde_json::json!({}));
     }
 
     // 2d. Screen capture (blocking + detection enable/disable)
@@ -3338,12 +3326,24 @@ fn prepare_conversation_delete_direct_and_connected_app_one_to_one_actions() {
             &MessageTtlRemoveParams::new("5001:5002").with_sender_id("5002"),
         )
         .unwrap();
-    let _ = app_owner
+    let mute_ambig = app_owner
+        .core
+        .prepare_conversation_mute(&ConversationMuteParams::new("5001:5002", true))
+        .unwrap_err();
+    assert!(matches!(mute_ambig, SdkError::InvalidInput(_)));
+    assert!(
+        mute_ambig.to_string().contains("Both participants"),
+        "{mute_ambig}"
+    );
+    let mute_disambig = app_owner
         .core
         .prepare_conversation_mute(
             &ConversationMuteParams::new("5001:5002", true).with_sender_id("5002"),
         )
         .unwrap();
+    assert_eq!(mute_disambig.rest_conversation_id, "5001-5002");
+    assert!(mute_disambig.action_signatures.is_empty());
+    assert_eq!(mute_disambig.request_body, serde_json::json!({}));
     let _ = app_owner
         .core
         .prepare_screen_capture(
