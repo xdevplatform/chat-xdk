@@ -8,13 +8,15 @@ declare(strict_types=1);
  *
  * Configure in php.ini:
  *   opcache.enable=1
- *   opcache.preload=/path/to/vendor/xdevplatform/chat-xdk/preload.php
+ *   opcache.preload=/path/to/vendor/xdevplatform/chat-xdk/crates/php/preload.php
  *   opcache.preload_user=www-data
  *
  * Or require this file from your application's existing preload script.
  */
 
 $autoloadCandidates = [
+    __DIR__ . '/../../../../autoload.php',
+    __DIR__ . '/../../vendor/autoload.php',
     __DIR__ . '/../../autoload.php',
     __DIR__ . '/vendor/autoload.php',
 ];

@@ -3882,7 +3882,7 @@ make jvm-test
 
 ### PHP
 
-`xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk` namespace — [`crates/php/README.md`](../crates/php/README.md)) — PHP 8.1+ `ext-ffi` over the same `chat_xdk_ffi` shared library. Always call `$chat->close()` (typically in `finally`) to release native resources and wipe keys from memory. For PHP-FPM under the default `ffi.enable=preload`, preload `vendor/xdevplatform/chat-xdk/preload.php` via `opcache.preload`. Stateless helpers live on **`ChatXdkUtilities`**.
+`xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk` namespace — [`crates/php/README.md`](../crates/php/README.md)) — PHP 8.1+ `ext-ffi` over the same `chat_xdk_ffi` shared library. Always call `$chat->close()` (typically in `finally`) to release native resources and wipe keys from memory. For PHP-FPM under the default `ffi.enable=preload`, preload `vendor/xdevplatform/chat-xdk/crates/php/preload.php` via `opcache.preload`. Stateless helpers live on **`ChatXdkUtilities`**.
 
 ```php
 <?php
