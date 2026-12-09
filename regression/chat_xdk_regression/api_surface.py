@@ -954,7 +954,7 @@ def _extract_ruby(reader: GitTreeReader) -> dict[str, Any]:
 
 
 def _extract_php(reader: GitTreeReader) -> dict[str, Any]:
-    composer_raw = reader.read_text("crates/php/composer.json")
+    composer_raw = reader.read_text("composer.json") or reader.read_text("crates/php/composer.json")
     ver_php = reader.read_text("crates/php/src/Version.php") or ""
     ver_m = re.search(r"public\s+const\s+VERSION\s*=\s*'([^']+)'", ver_php)
     version = ver_m.group(1) if ver_m else ""
