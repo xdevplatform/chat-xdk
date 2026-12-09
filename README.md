@@ -2,7 +2,7 @@
 
 Encryption SDK for **X Chat** (encrypted Direct Messages). A single Rust core
 (`chat-xdk-core`) handles key management, message encryption, signing, and the
-Thrift wire protocol, exposed through idiomatic bindings for seven languages.
+Thrift wire protocol, exposed through idiomatic bindings for eight languages.
 
 ## Bindings
 
@@ -16,6 +16,7 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
 | JVM | `com.x:chatxdk` (`https://maven.x.com` for `0.8.0+`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
 | Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
+| PHP | `xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk`) | PHP ext-ffi | [crates/php/README.md](crates/php/README.md) |
 
 ### Installing JVM (`com.x:chatxdk` `0.8.0+`)
 
@@ -258,10 +259,11 @@ chat-xdk/
 │   ├── core/     # chat-xdk-core: ChatCore engine, crypto, keys, Thrift types
 │   ├── pyo3/     # Python binding (chat_xdk)
 │   ├── wasm/     # JS/WASM binding (+ js/ wrapper and tests, js-server/ server package)
-│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's and Ruby's shared library
+│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's, Ruby's and PHP's shared library
 │   ├── dotnet/   # .NET binding (P/Invoke)
 │   ├── jvm/      # JVM binding (JNA)
-│   └── ruby/     # Ruby binding (Ruby FFI)
+│   ├── ruby/     # Ruby binding (Ruby FFI)
+│   └── php/      # PHP binding (ext-ffi)
 ├── go/chatxdk/   # Go binding (cgo + prebuilt static archives)
 ├── examples/     # one clone-and-run bot per binding (+ Makefile, CI)
 ├── docs/         # API.md, ARCHITECTURE.md, CRYPTO.md
@@ -280,6 +282,7 @@ make test-go            # Go: build staticlib + go test
 make dotnet-test        # .NET: native cdylib + xUnit
 make jvm-test           # JVM: native cdylib + mvn test (JDK 8+)
 make ruby-test          # Ruby: native cdylib + rake test (Ruby 3.0+)
+make php-test           # PHP: native cdylib + PHP test suite (PHP 8.1+ with ext-ffi)
 ```
 
 The repo depends on the [Juicebox SDK](https://github.com/juicebox-systems/juicebox-sdk)
@@ -295,7 +298,7 @@ version, so one run bumps it, tags `vX.Y.Z` and publishes to each registry.
 
 | Input | Meaning |
 |---|---|
-| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
+| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`, `php`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
 | `bump` | `patch`, `minor`, `major` or `beta`. `none` releases the version already in the manifests, or republishes it if its tag exists. |
 | `dry_run` | On by default: builds and checks everything, publishes and pushes nothing. |
 

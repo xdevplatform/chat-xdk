@@ -30,6 +30,8 @@
 #   - RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY   chat-xdk-release GitHub App (ruleset bypass; pushes to protected main)
 #   - PREBUILT_SYNC_PAT           fallback push credential if the App secrets are absent
 #   - CARGO_REGISTRY_TOKEN        crates.io (unused while publishing is gated on thrift 0.24 — see the rust job; crates.io also supports trusted publishing when ungated)
+#   - PHP_SPLIT_REPO_TOKEN        PAT / deploy token with contents:write on the PHP split repo (e.g. xdevplatform/chat-xdk-php); publish gated on vars.PHP_SPLIT_REPO_PUBLISH == 'true'
+#   - PACKAGIST_USERNAME / PACKAGIST_TOKEN   (optional) trigger Packagist API update after pushing the split-repo tag (unneeded if GitHub webhook is configured on Packagist)
 
 name: Release
 
@@ -40,7 +42,7 @@ on:
         description: "Binding to release (js-server: republish only @xdevplatform/chat-xdk-server)"
         required: true
         type: choice
-        options: [rust, python, js, js-server, go, dotnet, java, ruby, all]
+        options: [rust, python, js, js-server, go, dotnet, java, ruby, php, all]
       bump:
         description: "Version bump (none = republish the current version)"
         required: true
@@ -480,12 +482,12 @@ jobs:
         run: ls -la fresh-libs/*/libchat_xdk_ffi.a
 
   # ---------------------------------------------------------------------------
-  # Also runs for `java` and `ruby`: the JVM and Ruby bindings load the same
-  # chat_xdk_ffi cdylib, so both jobs reuse these per-platform artifacts.
+  # Also runs for `java`, `ruby`, and `php`: the JVM, Ruby, and PHP bindings load
+  # the same chat_xdk_ffi cdylib, so all three reuse these per-platform artifacts.
   dotnet-build:
     name: Build .NET native (${{ matrix.rid }})
     needs: prepare
-    if: ${{ contains(fromJSON('["dotnet","java","ruby","all"]'), inputs.binding) }}
+    if: ${{ contains(fromJSON('["dotnet","java","ruby","php","all"]'), inputs.binding) }}
     runs-on: ${{ matrix.runs_on }}
     strategy:
       fail-fast: false
@@ -827,3 +829,152 @@ jobs:
           for gem_file in dist-gems/*.gem; do
             gem push "$gem_file"
           done
+
+  # ---------------------------------------------------------------------------
+  php:
+    name: Publish PHP (Packagist / split repo)
+    needs: [prepare, dotnet-build, tag]
+    # `tag` is skipped on dry runs, so success is only required on real ones.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["php","all"]'), inputs.binding) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.dry_run && github.ref || format('v{0}', needs.prepare.outputs.version) }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+          tools: composer:v2
+      - name: Stamp release version
+        run: ./scripts/version.sh set "${{ needs.prepare.outputs.version }}"
+      - name: Download native artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: dotnet-native-*
+      - name: Package prebuilt native libraries and generate checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-php
+          python3 - "$VERSION" <<'PY'
+          import gzip, hashlib, json, pathlib, shutil, sys
+
+          version = sys.argv[1]
+          platforms = [
+              ("osx-arm64", "libchat_xdk_ffi.dylib", "dylib"),
+              ("osx-x64", "libchat_xdk_ffi.dylib", "dylib"),
+              ("linux-x64", "libchat_xdk_ffi.so", "so"),
+              ("linux-arm64", "libchat_xdk_ffi.so", "so"),
+              ("win-x64", "chat_xdk_ffi.dll", "dll"),
+          ]
+          dist = pathlib.Path("dist-php")
+          assets = {}
+          for rid, lib_name, ext in platforms:
+              src = pathlib.Path("artifacts") / f"dotnet-native-{rid}" / lib_name
+              raw = src.read_bytes()
+              sha = hashlib.sha256(raw).hexdigest()
+              asset_name = f"chat-xdk-ffi-v{version}-{rid}.{ext}.gz"
+              gz_path = dist / asset_name
+              with gzip.GzipFile(filename=str(gz_path), mode="wb", compresslevel=9, mtime=0) as gz:
+                  gz.write(raw)
+              gz_sha = hashlib.sha256(gz_path.read_bytes()).hexdigest()
+              assets[rid] = {
+                  "file": lib_name,
+                  "asset": asset_name,
+                  "sha256": sha,
+                  "gz_sha256": gz_sha,
+              }
+          manifest = {"version": version, "assets": assets}
+          manifest_json = json.dumps(manifest, indent=2) + "\n"
+          (dist / "native-checksums.json").write_text(manifest_json, encoding="utf-8")
+          pathlib.Path("crates/php/native-checksums.json").write_text(manifest_json, encoding="utf-8")
+          print("Generated native-checksums.json for", list(assets.keys()))
+          PY
+          ls -lh dist-php/
+      - name: Verify NativeInstaller download + checksum + PHP test suite
+        run: |
+          set -euo pipefail
+          php crates/php/bin/chat-xdk-install-native \
+            --rid=linux-x64 \
+            --force \
+            --base-url="file://$PWD/dist-php"
+          # Run the full PHP test suite WITHOUT CHAT_XDK_LIB_PATH to prove the
+          # installed native/<rid>/ library resolves and passes cleanly.
+          unset CHAT_XDK_LIB_PATH
+          php -d ffi.enable=true -d apc.enable_cli=1 crates/php/tests/run.php
+          rm -rf crates/php/native
+      - name: Stage and validate Composer split-repo package
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/chat-xdk-php-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp -R crates/php/. "$stage/"
+          rm -rf "$stage/native" "$stage/vendor" "$stage/.phpunit.result.cache" "$stage/composer.lock"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
+          (cd "$stage" && composer validate --strict)
+          test -s "$stage/native-checksums.json"
+          test -s "$stage/preload.php"
+          test -s "$stage/LICENSE"
+          test -s "$stage/THIRD_PARTY_NOTICES.md"
+          echo "Verified Composer split-repo package in $stage"
+      - name: Upload PHP release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-native-assets-${{ needs.prepare.outputs.version }}
+          path: dist-php/
+          retention-days: 30
+      - name: Attach PHP prebuilt native assets to GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist-php/* --clobber
+          else
+            gh release create "$tag" dist-php/* \
+              --verify-tag \
+              --title "$tag" \
+              --generate-notes
+          fi
+      - name: Publish PHP split repo tag (for Packagist)
+        if: ${{ !inputs.dry_run && vars.PHP_SPLIT_REPO_PUBLISH == 'true' }}
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SPLIT_REPO: ${{ vars.PHP_SPLIT_REPO || 'xdevplatform/chat-xdk-php' }}
+          SPLIT_TOKEN: ${{ secrets.PHP_SPLIT_REPO_TOKEN }}
+          PACKAGIST_USERNAME: ${{ secrets.PACKAGIST_USERNAME }}
+          PACKAGIST_TOKEN: ${{ secrets.PACKAGIST_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SPLIT_TOKEN}" ]; then
+            echo "::error::PHP split-repo publish enabled (PHP_SPLIT_REPO_PUBLISH=true) but PHP_SPLIT_REPO_TOKEN secret is not configured."
+            exit 1
+          fi
+          stage="$RUNNER_TEMP/chat-xdk-php-stage"
+          cd "$stage"
+          git init -b main
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${SPLIT_TOKEN}@github.com/${SPLIT_REPO}.git"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "::notice::tag v${VERSION} already exists in ${SPLIT_REPO}; skipping push"
+          else
+            git add -A
+            git commit -m "chore(release): v${VERSION}"
+            git tag "v${VERSION}"
+            git push origin HEAD:main "refs/tags/v${VERSION}"
+          fi
+          if [ -n "${PACKAGIST_USERNAME}" ] && [ -n "${PACKAGIST_TOKEN}" ]; then
+            curl -fsS -X POST \
+              -H "Content-Type: application/json" \
+              -d "{\"repository\":{\"url\":\"https://github.com/${SPLIT_REPO}\"}}" \
+              "https://packagist.org/api/update-package?username=${PACKAGIST_USERNAME}&apiToken=${PACKAGIST_TOKEN}"
+          fi
