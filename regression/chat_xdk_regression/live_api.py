@@ -1,19 +1,18 @@
-"""Live non-production regression layer (direct mode AND connected-app mode).
+"""Live X API regression layer (direct mode AND connected-app mode).
 
-Safety & design rules:
-- Refuses to run against production (`--live prod` / missing non-prod routing config).
-- Reads environment-specific routing headers, proxy, handles, and key paths from a
-  local config file (`CHAT_XDK_LIVE_CONFIG`, default
-  `~/.config/chat-xdk-regression/<env>.json`) or `CHAT_XDK_LIVE_*` env vars —
-  keeping the public repo free of internal hostnames, handles, and secret paths.
-- Evaluates every live API call and recipient-side verification against an explicit
-  declarative expected-behavior table (`LiveCaseSpec`):
-  - A deliberate backend rejection (e.g. expected 400) is PASS when it returns
-    the expected status, and FAIL on unexpected status (e.g. 503 or 200).
-  - A recipient dropping a key or failing signature verification is ALWAYS FAIL,
-    even when the originating HTTP call returned 200/201.
-  - Every failure includes its exact trace ID (`x-transaction-id`).
-- Never prints or logs tokens, refresh tokens, or private key material.
+Drives real test accounts against the X API (defaulting to https://api.x.com,
+overrideable via CHAT_XDK_API_BASE_URL) with optional extra HTTP headers via
+`--header 'Name: value'` or `CHAT_XDK_REGRESSION_EXTRA_HEADERS`.
+
+Credentials come from generic environment variables (for CI or direct invocation)
+or an optional local JSON file (`CHAT_XDK_LIVE_CONFIG`, defaulting to
+`~/.config/chat-xdk-regression/live.json`). Never prints or logs tokens or keys.
+
+Every API call and recipient-side cryptographic verification is evaluated against
+the declarative expected-behavior table (`build_expected_behavior_table`).
+Deliberate protocol rejections (e.g. expected 400) pass when the expected status
+is returned; real backend failures and recipient-side key/signature drops always
+report as FAIL with their trace ID.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ from typing import Any
 
 from .models import Finding, Verdict
 
-FORBIDDEN_ENVS = {"prod", "production", "live", "main"}
+DEFAULT_API_BASE = "https://api.x.com"
 
 
 @dataclass(frozen=True)
@@ -53,12 +52,12 @@ class LiveCaseSpec:
 def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSpec]:
     """Build the explicit expected-behavior table for all direct & connected-app live checks.
 
-    When `app_allowlisted` is False (the test app is not yet in the backend's
-    connected-app allowlist / no registered app-owner key is configured),
-    connected-app 1:1 backend-verified writes are expected to be rejected with
-    400 (or 403 on read receipt) — while a 503 or unexpected status still FAILS.
-    Connected-app group operations and direct-mode operations are always expected
-    to succeed AND pass recipient-side cryptographic verification.
+    When `app_allowlisted` is False (the test app is not allowlisted for
+    connected-app 1:1 writes), connected-app 1:1 backend-verified writes are
+    expected to return 400 (or 403 on read receipt) — while a 503 or unexpected
+    status reports as FAIL. Direct-mode operations and connected-app group
+    operations are expected to succeed and pass recipient-side cryptographic
+    verification.
     """
     app_1on1_verified_status = (200, 201) if app_allowlisted else (400,)
     app_1on1_read_status = (200, 201) if app_allowlisted else (400, 403)
@@ -119,7 +118,7 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.1on1.mark_read", "connected_app", "1on1", app_1on1_read_status, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.ckce_rotate", "connected_app", "1on1", app_1on1_verified_status, require_recipient_verify=app_allowlisted, deliberate_rejection=app_1on1_is_rejection),
         LiveCaseSpec("connected_app.1on1.self_dm_archive_rejected", "connected_app", "1on1", (400,), deliberate_rejection=True),
-        # Connected-app mode — groups (recipient verification required on every key change!)
+        # Connected-app mode — groups (recipient verification required on every key change)
         LiveCaseSpec("connected_app.group.create", "connected_app", "group", (200, 201), require_recipient_verify=True),
         LiveCaseSpec("connected_app.group.send_message", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.edit_title", "connected_app", "group", (200, 201)),
@@ -151,13 +150,7 @@ def evaluate_live_observations(
     observations: list[dict[str, Any]],
     table: dict[str, LiveCaseSpec],
 ) -> tuple[list[Finding], list[dict[str, Any]]]:
-    """Evaluate observed live results against the declarative expected-behavior table.
-
-    Deliberate protocol rejections (e.g. expected 400) pass when the backend
-    returns the expected rejection status and fail on any other status (e.g. 503
-    or 200). Real backend failures and recipient-side key/signature drops always
-    report as FAIL with their trace ID.
-    """
+    """Evaluate observed live results against the declarative expected-behavior table."""
     findings: list[Finding] = []
     evaluated: list[dict[str, Any]] = []
 
@@ -235,17 +228,62 @@ def evaluate_live_observations(
     return findings, evaluated
 
 
-def _load_live_config(target_env: str) -> dict[str, Any]:
+def parse_extra_headers(cli_headers: list[str] | None = None, env_raw: str | None = None) -> dict[str, str]:
+    """Parse extra HTTP headers from CHAT_XDK_REGRESSION_EXTRA_HEADERS and --header flags."""
+    headers: dict[str, str] = {}
+    raw = env_raw if env_raw is not None else os.environ.get("CHAT_XDK_REGRESSION_EXTRA_HEADERS", "")
+    raw = raw.strip()
+    if raw:
+        if raw.startswith("{"):
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("CHAT_XDK_REGRESSION_EXTRA_HEADERS JSON must be an object")
+            for k, v in parsed.items():
+                headers[str(k).strip()] = str(v).strip()
+        else:
+            for item in re.split(r"[\n;]+", raw):
+                item = item.strip()
+                if not item:
+                    continue
+                if ":" not in item:
+                    raise ValueError(f"Invalid header entry '{item}': expected 'Name: value'")
+                k, v = item.split(":", 1)
+                headers[k.strip()] = v.strip()
+
+    for entry in cli_headers or []:
+        if ":" not in entry:
+            raise ValueError(f"Invalid --header '{entry}': expected 'Name: value'")
+        k, v = entry.split(":", 1)
+        headers[k.strip()] = v.strip()
+
+    return headers
+
+
+def _load_live_config() -> dict[str, Any]:
     cfg_path_env = os.environ.get("CHAT_XDK_LIVE_CONFIG", "").strip()
     cfg_path = (
         Path(cfg_path_env).expanduser()
         if cfg_path_env
-        else Path.home() / ".config" / "chat-xdk-regression" / f"{target_env}.json"
+        else Path.home() / ".config" / "chat-xdk-regression" / "live.json"
     )
     cfg: dict[str, Any] = {}
     if cfg_path.is_file():
         cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    cfg.setdefault("api_base", "https://api.x.com")
+
+    if os.environ.get("CHAT_XDK_API_BASE_URL"):
+        cfg["api_base"] = os.environ["CHAT_XDK_API_BASE_URL"].strip()
+    cfg.setdefault("api_base", DEFAULT_API_BASE)
+    if os.environ.get("CHAT_XDK_LIVE_PROXY"):
+        cfg["proxy"] = os.environ["CHAT_XDK_LIVE_PROXY"].strip()
+    if os.environ.get("CHAT_XDK_LIVE_CLIENT_APP_ID"):
+        cfg["client_app_id"] = os.environ["CHAT_XDK_LIVE_CLIENT_APP_ID"].strip()
+    if os.environ.get("CHAT_XDK_LIVE_APP_ALLOWLISTED"):
+        cfg["app_allowlisted"] = os.environ["CHAT_XDK_LIVE_APP_ALLOWLISTED"].strip().lower() in ("1", "true", "yes")
+    if os.environ.get("CHAT_XDK_LIVE_APP_OWNER_JSON"):
+        cfg["app_owner"] = json.loads(os.environ["CHAT_XDK_LIVE_APP_OWNER_JSON"])
+    if os.environ.get("CHAT_XDK_LIVE_CONNECTED_APPS_PROBE_USER_ID"):
+        cfg["connected_apps_probe_user_id"] = os.environ["CHAT_XDK_LIVE_CONNECTED_APPS_PROBE_USER_ID"].strip()
+
     return cfg
 
 
@@ -311,18 +349,24 @@ def _refresh_token(
     return tok["access_token"]
 
 
-def _resolve_user_auth_and_keys(
+def _resolve_user(
+    role: str,
     opener: urllib.request.OpenerDirector,
     api_base: str,
     extra_headers: dict[str, str],
-    cred_dir: Path,
-    xurl_auth: Path,
-    oauth_app: str,
-    user_cfg: dict[str, Any],
+    cfg: dict[str, Any],
 ) -> dict[str, str]:
-    handle = user_cfg["handle"]
-    tok_path = cred_dir / f"{handle}.token"
-    tok = tok_path.read_text(encoding="utf-8").strip() if tok_path.is_file() else ""
+    """Resolve token, user id, and pre-registered X Chat keys for a role (peer|grp|enr)."""
+    prefix = f"CHAT_XDK_LIVE_{role.upper()}"
+    env_tok = os.environ.get(f"{prefix}_TOKEN", "").strip()
+    env_keys = os.environ.get(f"{prefix}_KEYS_B64", "").strip()
+    env_ver = os.environ.get(f"{prefix}_KEY_VERSION", "").strip()
+
+    users_cfg = cfg.get("users") or {}
+    ucfg = users_cfg.get(role) or {}
+    cred_dir = Path(cfg["cred_dir"]).expanduser() if cfg.get("cred_dir") else Path()
+    xurl_auth = Path(cfg.get("xurl_auth_path", str(Path.home() / ".xurl" / "auth.yml"))).expanduser()
+    oauth_app = cfg.get("oauth_app", "")
 
     def users_me(t: str) -> tuple[int, dict[str, Any]]:
         req = urllib.request.Request(
@@ -335,25 +379,37 @@ def _resolve_user_auth_and_keys(
         except urllib.error.HTTPError as exc:
             return exc.code, {}
 
-    st, me = users_me(tok) if tok else (401, {})
-    if st != 200:
+    tok = env_tok
+    handle = ucfg.get("handle", role)
+    if not tok and ucfg.get("handle") and cred_dir != Path():
+        tok_path = cred_dir / f"{handle}.token"
+        tok = tok_path.read_text(encoding="utf-8").strip() if tok_path.is_file() else ""
+
+    if not tok:
+        raise RuntimeError(f"Missing bearer token for live user '{role}' (set {prefix}_TOKEN or CHAT_XDK_LIVE_CONFIG)")
+
+    st, me = users_me(tok)
+    if st != 200 and not env_tok and ucfg.get("handle") and cred_dir != Path():
         tok = _refresh_token(opener, api_base, cred_dir, xurl_auth, oauth_app, handle)
         st, me = users_me(tok)
     if st != 200 or not me.get("data", {}).get("id"):
-        raise RuntimeError(f"Failed authenticating live test user '{handle}' (HTTP {st})")
+        raise RuntimeError(f"Failed authenticating live user '{role}' via GET /2/users/me (HTTP {st})")
 
-    # Load pre-registered X Chat keypair from either standalone keys_path or shared keys_cache_path
-    if user_cfg.get("keys_path"):
-        doc = json.loads(Path(user_cfg["keys_path"]).expanduser().read_text(encoding="utf-8"))
-        priv_b64 = doc["private_keys_b64"]
-        key_ver = str(doc["version"])
-    elif user_cfg.get("keys_cache_path") and user_cfg.get("keys_cache_key"):
-        cache_doc = json.loads(Path(user_cfg["keys_cache_path"]).expanduser().read_text(encoding="utf-8"))
-        entry = cache_doc[user_cfg["keys_cache_key"]]
+    if env_keys and env_ver:
+        priv_b64, key_ver = env_keys, env_ver
+    elif ucfg.get("keys_path"):
+        doc = json.loads(Path(ucfg["keys_path"]).expanduser().read_text(encoding="utf-8"))
+        priv_b64, key_ver = doc["private_keys_b64"], str(doc["version"])
+    elif ucfg.get("keys_cache_path") and ucfg.get("keys_cache_key"):
+        cache_doc = json.loads(Path(ucfg["keys_cache_path"]).expanduser().read_text(encoding="utf-8"))
+        entry = cache_doc[ucfg["keys_cache_key"]]
         priv_b64 = entry.get("privateKeysB64") or entry["private_keys_b64"]
         key_ver = str(entry["version"])
     else:
-        raise RuntimeError(f"Missing keys_path or keys_cache_path for user '{handle}'")
+        raise RuntimeError(
+            f"Missing key material for live user '{role}' "
+            f"(set {prefix}_KEYS_B64 and {prefix}_KEY_VERSION, or configure CHAT_XDK_LIVE_CONFIG)"
+        )
 
     return {
         "handle": handle,
@@ -364,66 +420,37 @@ def _resolve_user_auth_and_keys(
     }
 
 
-def run_live_staging1(
+def run_live_suite(
     repo_root: Path,
-    target_env: str,
+    cli_headers: list[str] | None = None,
+    base_url_override: str | None = None,
 ) -> tuple[list[Finding], dict[str, Any]]:
-    """Run full live direct + connected-app 1:1 & group suite against a non-prod environment."""
+    """Run full live direct + connected-app 1:1 & group suite against the X API."""
     findings: list[Finding] = []
-    if target_env.lower() in FORBIDDEN_ENVS:
+    cfg = _load_live_config()
+    api_base = (base_url_override or cfg["api_base"]).rstrip("/")
+
+    # Merge config headers (if any) with env & CLI --header overrides (CLI wins).
+    extra_headers: dict[str, str] = dict(cfg.get("headers") or {})
+    try:
+        extra_headers.update(parse_extra_headers(cli_headers))
+    except ValueError as exc:
         findings.append(
             Finding(
                 severity=Verdict.FAIL,
                 category="live",
                 binding="live",
-                code="FORBIDDEN_LIVE_ENV",
-                message=f"Refusing to run live writes against '{target_env}': production writes are forbidden",
+                code="INVALID_EXTRA_HEADER",
+                message=str(exc),
             )
         )
-        return findings, {"status": "refused"}
+        return findings, {"status": "config_error"}
 
-    cfg = _load_live_config(target_env)
-    api_base = cfg["api_base"]
-    extra_headers: dict[str, str] = dict(cfg.get("headers", {}))
-    if "api.x.com" in api_base and not extra_headers:
-        findings.append(
-            Finding(
-                severity=Verdict.FAIL,
-                category="live",
-                binding="live",
-                code="MISSING_STAGING_ROUTING_CONFIG",
-                message=(
-                    f"No non-production routing config found for '{target_env}'. "
-                    f"Create ~/.config/chat-xdk-regression/{target_env}.json or set CHAT_XDK_LIVE_CONFIG."
-                ),
-            )
-        )
-        return findings, {"status": "unconfigured"}
-
-    users_cfg = cfg.get("users") or {}
-    for role in ("peer", "grp", "enr"):
-        if role not in users_cfg:
-            findings.append(
-                Finding(
-                    severity=Verdict.FAIL,
-                    category="live",
-                    binding="live",
-                    code="INCOMPLETE_LIVE_CONFIG",
-                    message=f"Missing users.{role} in live config for '{target_env}'",
-                )
-            )
-            return findings, {"status": "unconfigured"}
-
-    cred_dir = Path(cfg["cred_dir"]).expanduser()
-    xurl_auth = Path(cfg.get("xurl_auth_path", str(Path.home() / ".xurl" / "auth.yml"))).expanduser()
-    oauth_app = cfg.get("oauth_app", "")
     opener = _build_opener(cfg.get("proxy", ""))
 
     try:
         resolved_users = {
-            role: _resolve_user_auth_and_keys(
-                opener, api_base, extra_headers, cred_dir, xurl_auth, oauth_app, users_cfg[role]
-            )
+            role: _resolve_user(role, opener, api_base, extra_headers, cfg)
             for role in ("peer", "grp", "enr")
         }
     except Exception as exc:
@@ -496,7 +523,7 @@ def run_live_staging1(
 
     return findings, {
         "status": "passed" if not findings else "failed",
-        "environment": target_env,
+        "api_base": api_base,
         "app_allowlisted": app_allowlisted,
         "cases_total": len(evaluated),
         "cases_passed": passed_count,

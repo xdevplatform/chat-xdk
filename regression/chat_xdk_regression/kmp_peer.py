@@ -1,7 +1,7 @@
 """Headless JVM peer running real x-android KMP shared DM/XChat crypto code.
 
 Compiles the unmodified Kotlin Multiplatform sources from a local x-android
-checkout (`subsystem/dm/crypto`) on JVM 11+ using cached Maven/Artifactory jars
+checkout (`subsystem/dm/crypto`) on JVM 11+ using cached Maven repository jars
 (no Android SDK or emulator required), verifies chat-xdk's ECIES, XSalsa20-Poly1305,
 secretstream media, HKDF message/attachment keys, and ECDSA P-256 signatures,
 and verifies chat-xdk decrypts & verifies payloads encrypted/signed by x-android KMP.

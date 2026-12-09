@@ -41,10 +41,11 @@ Runs with fixed keys, frozen vectors, and no network access:
   KMP shared crypto checkout headless on JVM 11+ for bidirectional ECIES,
   secretbox, secretstream, HKDF, and ECDSA verification.
 
-### 2. Live non-production layer (`--live <env>`, optional)
+### 2. Live X API layer (`--live`, optional)
 
-Runs end-to-end against a configured non-production API environment using real
-test accounts in **both direct mode and connected-app mode**:
+Runs end-to-end against the X API (default base URL `https://api.x.com`,
+overrideable via `CHAT_XDK_API_BASE_URL` or `--api-base-url`) using real test
+accounts in **both direct mode and connected-app mode**:
 
 - Covers 1:1 and group lifecycle, key changes and rotations, text/UTF-16/media/
   reply/reaction/edit sends, all 1:1 and group actions, and expected-400 negative
@@ -52,9 +53,22 @@ test accounts in **both direct mode and connected-app mode**:
 - **Recipient-side cryptographic verification**: HTTP 200/201 is not enough for
   key changes or sends — a cold-start direct-mode recipient fetches `/keys` and
   `/events` and strictly verifies signatures with `reject_unverified = true`. A
-  dropped key or unverifiable signature is always `FAIL`.
-- Refuses production writes (`--live prod` or missing non-production routing
-  config is rejected before any HTTP call).
+  dropped key or unverifiable signature always reports as `FAIL` with its trace ID.
+- **Extra headers hook**: Pass repeatable `--header 'Name: value'` flags or set
+  `CHAT_XDK_REGRESSION_EXTRA_HEADERS` (JSON object or newline/semicolon-separated
+  `Name: value` lines) to attach custom HTTP headers to every live API call.
+
+### Live credentials
+
+Provide credentials via generic environment variables (or a local JSON file via
+`CHAT_XDK_LIVE_CONFIG`, defaulting to `~/.config/chat-xdk-regression/live.json`):
+
+- `CHAT_XDK_LIVE_PEER_TOKEN`, `CHAT_XDK_LIVE_PEER_KEYS_B64`, `CHAT_XDK_LIVE_PEER_KEY_VERSION`
+- `CHAT_XDK_LIVE_GRP_TOKEN`, `CHAT_XDK_LIVE_GRP_KEYS_B64`, `CHAT_XDK_LIVE_GRP_KEY_VERSION`
+- `CHAT_XDK_LIVE_ENR_TOKEN`, `CHAT_XDK_LIVE_ENR_KEYS_B64`, `CHAT_XDK_LIVE_ENR_KEY_VERSION`
+- Optional: `CHAT_XDK_LIVE_CLIENT_APP_ID`, `CHAT_XDK_LIVE_APP_ALLOWLISTED`,
+  `CHAT_XDK_LIVE_APP_OWNER_JSON`, `CHAT_XDK_LIVE_PROXY`, `CHAT_XDK_API_BASE_URL`,
+  `CHAT_XDK_REGRESSION_EXTRA_HEADERS`
 
 ### How `PASS` / `WARN` / `FAIL` is decided
 
@@ -72,12 +86,10 @@ test accounts in **both direct mode and connected-app mode**:
   `regression/fixtures/synthetic_api_diffs.json`
 - **Declarative live expected-behavior table**:
   `build_expected_behavior_table()` in
-  `regression/chat_xdk_regression/live_staging1.py` (declares expected HTTP
-  statuses, deliberate protocol rejections, and recipient-verification
-  requirements for every 1:1 and group case in both modes; real backend failures
-  always report as `FAIL` with their trace ID).
-- **Local environment config** (never committed):
-  `~/.config/chat-xdk-regression/<env>.json` (or `CHAT_XDK_LIVE_CONFIG`).
+  `regression/chat_xdk_regression/live_api.py` (declares expected HTTP statuses,
+  deliberate protocol rejections, and recipient-verification requirements for
+  every 1:1 and group case in both modes; real backend failures always report as
+  `FAIL` with their trace ID).
 
 ## Quick start
 
@@ -88,8 +100,8 @@ test accounts in **both direct mode and connected-app mode**:
 # Check working tree against the latest release tag:
 ./regression/bin/regression run --from v0.8.1 --to WORKTREE
 
-# Run with optional headless KMP JVM peer and live non-production layer:
-./regression/bin/regression run --from v0.8.1 --to WORKTREE --kmp-peer --live staging1
+# Run with optional headless KMP JVM peer and live X API layer:
+./regression/bin/regression run --from v0.8.1 --to WORKTREE --kmp-peer --live
 
 # Self-test proving PASS / WARN / FAIL classification on synthetic, historical, and live-table fixtures:
 ./regression/bin/regression self-test

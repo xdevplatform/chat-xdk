@@ -103,3 +103,104 @@ jobs:
           LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
           echo "Comparing baseline tag ${LATEST_TAG} -> WORKTREE"
           ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE
+
+  live-api-regression:
+    name: live X API regression
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check live API secrets
+        id: check_secrets
+        shell: bash
+        env:
+          CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
+          CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
+          CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
+          CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
+          CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
+          CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in \
+            CHAT_XDK_LIVE_PEER_TOKEN CHAT_XDK_LIVE_PEER_KEYS_B64 CHAT_XDK_LIVE_PEER_KEY_VERSION \
+            CHAT_XDK_LIVE_GRP_TOKEN CHAT_XDK_LIVE_GRP_KEYS_B64 CHAT_XDK_LIVE_GRP_KEY_VERSION \
+            CHAT_XDK_LIVE_ENR_TOKEN CHAT_XDK_LIVE_ENR_KEYS_B64 CHAT_XDK_LIVE_ENR_KEY_VERSION; do
+            if [[ -z "${!var:-}" ]]; then
+              missing+=("$var")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Skipping live X API regression: missing GitHub Actions secrets (${missing[*]})."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout chat-xdk
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+          fetch-depth: 0
+
+      - name: Checkout juicebox-sdk (sibling path dependency)
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: juicebox-systems/juicebox-sdk
+          ref: "0.3.4"
+          path: juicebox-sdk
+          submodules: false
+
+      - name: Rust toolchain
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: dtolnay/rust-toolchain@1.91.1
+
+      - name: Rust cache
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            chat-xdk -> target
+
+      - name: Setup Python
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Python extension
+        if: steps.check_secrets.outputs.enabled == 'true'
+        working-directory: chat-xdk
+        env:
+          PYO3_PYTHON: python
+        run: |
+          set -euo pipefail
+          cargo build -p chat-xdk-python
+          EXT_SUFFIX="$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')"
+          cp -f target/debug/libchat_xdk.so "crates/pyo3/python/chat_xdk/_native${EXT_SUFFIX}"
+
+      - name: Run live X API regression
+        if: steps.check_secrets.outputs.enabled == 'true'
+        working-directory: chat-xdk
+        env:
+          CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
+          CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
+          CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
+          CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
+          CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
+          CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
+          CHAT_XDK_LIVE_CLIENT_APP_ID: ${{ secrets.CHAT_XDK_LIVE_CLIENT_APP_ID }}
+          CHAT_XDK_LIVE_APP_ALLOWLISTED: ${{ secrets.CHAT_XDK_LIVE_APP_ALLOWLISTED }}
+          CHAT_XDK_LIVE_APP_OWNER_JSON: ${{ secrets.CHAT_XDK_LIVE_APP_OWNER_JSON }}
+        run: |
+          set -euo pipefail
+          LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --api-only --live

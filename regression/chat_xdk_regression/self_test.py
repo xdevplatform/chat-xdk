@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .api_surface import diff_snapshots, extract_snapshot
-from .live_staging1 import build_expected_behavior_table, evaluate_live_observations
+from .live_api import build_expected_behavior_table, evaluate_live_observations, parse_extra_headers
 from .models import Finding, Verdict, verdict_from_findings
 
 

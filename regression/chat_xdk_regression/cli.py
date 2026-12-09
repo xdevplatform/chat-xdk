@@ -23,7 +23,7 @@ from .binding_parity import check_binding_parity
 from .cross_version import run_cross_version_interop
 from .doc_lint import lint_docs
 from .kmp_peer import run_kmp_peer
-from .live_staging1 import run_live_staging1
+from .live_api import run_live_suite
 from .models import CheckResult, Finding, RegressionReport, Verdict, verdict_from_findings
 from .self_test import run_self_tests
 
@@ -214,13 +214,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
         )
 
-    # 8. Live staging1 layer (optional)
+    # 8. Live X API layer (optional)
     if args.live:
         t0 = time.monotonic()
-        live_findings, live_meta = run_live_staging1(repo_root, args.live)
+        live_findings, live_meta = run_live_suite(
+            repo_root,
+            cli_headers=args.headers,
+            base_url_override=args.api_base_url,
+        )
         checks.append(
             CheckResult(
-                name=f"live_{args.live}",
+                name="live_api",
                 verdict=verdict_from_findings(live_findings),
                 duration_ms=int((time.monotonic() - t0) * 1000),
                 summary=(
@@ -289,7 +293,9 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="Run the regression test suite between two refs")
     p_run.add_argument("--from", dest="from_ref", required=True, help="Baseline git tag or ref (e.g. v0.8.0)")
     p_run.add_argument("--to", dest="to_ref", default="WORKTREE", help="Target git ref or WORKTREE (default: WORKTREE)")
-    p_run.add_argument("--live", default=None, help="Run live layer against target environment (only non-prod allowed)")
+    p_run.add_argument("--live", action="store_true", help="Run live E2E layer against the X API")
+    p_run.add_argument("--header", dest="headers", action="append", default=[], help="Extra HTTP header ('Name: value') sent on every live API call (repeatable)")
+    p_run.add_argument("--api-base-url", default=None, help="Optional base URL override for live API calls (default: CHAT_XDK_API_BASE_URL or https://api.x.com)")
     p_run.add_argument("--kmp-peer", action="store_true", help="Run headless x-android KMP JVM peer interop")
     p_run.add_argument("--x-android-path", default=None, help="Path to local x-android checkout (default: ../x-android)")
     p_run.add_argument("--bindings", default=None, help="Comma-separated subset of bindings to execute (rust,python,js,go,jvm,dotnet,ruby)")

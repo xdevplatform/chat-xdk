@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live non-production E2E runner driving the real chat_xdk Python binding.
+"""Live X API E2E runner driving the real chat_xdk Python binding.
 
 Reads its run configuration (API base, routing headers, tokens, user keys) from
 stdin JSON (never printing secrets) and outputs a structured JSON list of
@@ -788,7 +788,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
 
         # C3. Connected-app group operations on direct_gid (which has a valid direct-mode signed key)
         if direct_gid and direct_gkey and direct_gkey_ver:
-            # Connected-app group send message (expected to succeed; staging1 currently returns 403!)
+            # Connected-app group send message
             p_gsend = app_chat.encrypt_message(
                 EncryptMessageParams(
                     direct_gid,
@@ -830,7 +830,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 rr = api.call(tok_peer, meth, url, body)
                 obs(cid, rr["status"], rr["trace_id"], _has_api_errors(rr), note=_err_snippet(rr))
 
-            # Connected-app group remove_members (staging1 currently returns 400!)
+            # Connected-app group remove_members
             p_arm = app_chat.prepare_group_members_remove(
                 GroupMembersRemoveParams(
                     conversation_id=direct_gid,
@@ -886,7 +886,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 note=f"kv={p_aam['conversation_key_version']} | recip({aam_r['trace_id']}): {aam_note}",
             )
 
-            # Connected-app group key rotation (staging1 currently returns 400!)
+            # Connected-app group key rotation
             p_grot = app_chat.prepare_conversation_key_change(
                 ConversationKeyChangeParams(
                     conversation_id=direct_gid,
