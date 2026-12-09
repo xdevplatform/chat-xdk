@@ -515,10 +515,16 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     if ev_mobj and raw_m and r_dl.get("ok"):
                         kr_m = api.call(tok_enr, "GET", f"/2/chat/conversations/{dm_pe}/keys")
                         kevs = [x["encoded_event"] for x in (kr_m.get("json") or {}).get("data", []) if x.get("encoded_event")]
+                        meta_kevs = (ev_m.get("json") or {}).get("meta", {}).get("conversation_key_events", [])
+                        kevs.extend(k for k in meta_kevs if k)
                         ckm = enr.decrypt_events(DecryptEventsParams(kevs))["conversation_keys"]["keys"]
-                        dec_m = enr.decrypt_file(DecryptFileParams(r_dl["bytes"], raw_m, ckm, mhk))
-                        media_ok = dec_m == media_pt and bool(ev_mobj.get("verified"))
-                        media_note = f"dl={r_dl['status']} verified={ev_mobj.get('verified')} match={dec_m == media_pt}"
+                        try:
+                            dec_m = enr.decrypt_file(DecryptFileParams(r_dl["bytes"], raw_m, ckm, mhk))
+                            media_ok = dec_m == media_pt and bool(ev_mobj.get("verified"))
+                            media_note = f"dl={r_dl['status']} verified={ev_mobj.get('verified')} match={dec_m == media_pt}"
+                        except Exception as exc:
+                            media_ok = False
+                            media_note = f"dl={r_dl['status']} decrypt_file failed: {exc}"
                     else:
                         media_note = f"dl={r_dl.get('status')} ev_found={bool(ev_mobj)}"
                 else:
