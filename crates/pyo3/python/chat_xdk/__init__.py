@@ -927,10 +927,18 @@ class Chat(_native.Chat):
         if plan["fetch_public_keys"]:
             hook = self._resolve_public_keys
             if hook is None:
-                raise InvalidStateError(
-                    "no public_keys provided and no resolve_public_keys hook is set"
-                )
-            public_keys = hook(plan["fetch_public_keys"]) or {}
+                if public_keys is None:
+                    raise InvalidStateError(
+                        "no public_keys provided and no resolve_public_keys hook is set"
+                    )
+            else:
+                fetched = hook(plan["fetch_public_keys"]) or {}
+                if public_keys is not None:
+                    merged = dict(fetched)
+                    merged.update(public_keys)
+                    public_keys = merged
+                else:
+                    public_keys = fetched
         next_params = RecoverSendParams(
             params.conversation_id,
             params.problem,

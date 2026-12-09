@@ -87,9 +87,17 @@
     public keys (or ignore rejected connected-app key bindings) for
     connected-app signed `ConversationKeyChangeEvent` records when the sender's
     public keys are already stored.
-  - `prepare_conversation_key_change` in connected-app mode now fetches missing
-    `connected_apps` via the `resolve_public_keys` hook across all bindings
-    when callers pass slim `public_keys` entries that omit `connected_apps`.
+  - `prepare_conversation_key_change` now fetches missing `connected_apps` via
+    the `resolve_public_keys` hook in both direct and connected-app modes
+    across all bindings when callers pass slim `public_keys` entries that omit
+    `connected_apps` (`None`) for uncached 1:1 participants (explicit
+    `connected_apps: Some(vec![])` remains authoritative and makes no hook
+    call; without a hook, passed keys are used as given).
+  - `recover_send(RecipientKeyChanged)` in direct mode now fetches any missing
+    participant (including `sender_id` when partial `public_keys` omit the
+    sender) via the `resolve_public_keys` hook before falling back to the local
+    identity key, so the sender's `connected_apps` are preserved on 1:1 key
+    rotations.
   - Connected-app calls that target the app owner account (`sender_id` equal to
     the app owner, or inferred when only the app owner authorizes the app) now
     return an `InvalidInput` error message instructing callers to use a normal
