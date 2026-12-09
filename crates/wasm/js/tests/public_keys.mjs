@@ -604,7 +604,6 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     Object.keys(appKc.requestBody.action_signatures[0].message_event_signature),
     ["third_party_app_signature"],
   );
-  for (const fn of [
   // All 7 1:1 action prepares (and their *Async variants) work in connected-app mode.
   for (const action of [
     await appOwner.chat.prepareMessageDeleteAsync({
