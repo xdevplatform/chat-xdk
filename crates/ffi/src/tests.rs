@@ -1740,26 +1740,41 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         app_kc["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
             .is_object()
     );
-    let group_kc = c(&serde_json::json!({
+    let group_kc_params = c(&serde_json::json!({
         "conversation_id": "g999",
         "member_ids": ["5001", "5002"],
     })
     .to_string());
+    let group_kc = document(chat_xdk_prepare_conversation_key_change(
+        app_owner,
+        group_kc_params.as_ptr(),
+    ));
+    assert_eq!(group_kc["conversation_id"], "g999");
+    assert!(group_kc["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
+    assert!(group_kc.get("connected_app_conversation_keys").is_none());
+    assert!(group_kc["request_body"]
+        .get("connected_app_conversation_keys")
+        .is_none());
+
+    let group_created = document(prepare::chat_xdk_prepare_group_create(
+        app_owner,
+        create.as_ptr(),
+    ));
+    assert_eq!(group_created["conversation_id"], "g1");
     assert_eq!(
-        error(chat_xdk_prepare_conversation_key_change(
-            app_owner,
-            group_kc.as_ptr(),
-        ))["kind"],
-        "invalid_input"
+        group_created["action_signatures"].as_array().unwrap().len(),
+        2
     );
-    assert_eq!(
-        error(prepare::chat_xdk_prepare_group_create(
-            app_owner,
-            create.as_ptr(),
-        ))["kind"],
-        "invalid_input"
-    );
-    let group_archive = c(&serde_json::json!({
+    for sig in group_created["action_signatures"].as_array().unwrap() {
+        assert!(sig["message_event_signature"]["third_party_app_signature"].is_object());
+    }
+    assert!(group_created
+        .get("connected_app_conversation_keys")
+        .is_none());
+
+    let group_archive_no_sender = c(&serde_json::json!({
         "conversation_id": "g999",
         "archived": true,
     })
@@ -1767,22 +1782,44 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     assert_eq!(
         error(prepare::chat_xdk_prepare_conversation_archive(
             app_owner,
-            group_archive.as_ptr(),
+            group_archive_no_sender.as_ptr(),
         ))["kind"],
         "invalid_input"
     );
-    let group_conv_del = c(&serde_json::json!({
+    let group_archive = c(&serde_json::json!({
         "conversation_id": "g999",
+        "archived": true,
+        "sender_id": "5002",
     })
     .to_string());
-    assert_eq!(
-        error(prepare::chat_xdk_prepare_conversation_delete(
-            app_owner,
-            group_conv_del.as_ptr(),
-        ))["kind"],
-        "invalid_input"
+    let group_archive_doc = document(prepare::chat_xdk_prepare_conversation_archive(
+        app_owner,
+        group_archive.as_ptr(),
+    ));
+    assert_eq!(group_archive_doc["rest_conversation_id"], "g999");
+    assert!(
+        group_archive_doc["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
     );
-    let recover_group_params = c(&serde_json::json!({
+
+    let group_conv_del = c(&serde_json::json!({
+        "conversation_id": "g999",
+        "sender_id": "5002",
+    })
+    .to_string());
+    let group_conv_del_doc = document(prepare::chat_xdk_prepare_conversation_delete(
+        app_owner,
+        group_conv_del.as_ptr(),
+    ));
+    assert_eq!(group_conv_del_doc["rest_conversation_id"], "g999");
+    assert!(
+        group_conv_del_doc["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let recover_group_no_members = c(&serde_json::json!({
         "conversation_id": "g999",
         "problem": "recipient_key_changed",
     })
@@ -1790,7 +1827,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     assert_eq!(
         error(chat_xdk_recover_send(
             app_owner,
-            recover_group_params.as_ptr(),
+            recover_group_no_members.as_ptr(),
         ))["kind"],
         "invalid_input"
     );
@@ -1799,16 +1836,15 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         "params": {
             "conversation_id": "g999",
             "problem": "recipient_key_changed",
+            "member_ids": ["5001", "5002"],
         },
     })
     .to_string());
-    assert_eq!(
-        error(chat_xdk_conversation_key_fetch_plan(
-            app_owner,
-            recover_group_plan.as_ptr(),
-        ))["kind"],
-        "invalid_input"
-    );
+    let group_plan_doc = document(chat_xdk_conversation_key_fetch_plan(
+        app_owner,
+        recover_group_plan.as_ptr(),
+    ));
+    assert_eq!(group_plan_doc["conversation_id"], "g999");
     let recover_one_to_one_plan = c(&serde_json::json!({
         "kind": "for_recovery",
         "params": {

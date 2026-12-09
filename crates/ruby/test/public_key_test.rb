@@ -556,9 +556,21 @@ class PublicKeyTest < Minitest::Test
       assert_equal "5001-5002", direct_conv_del.rest_conversation_id
       assert_nil direct_conv_del.action_signatures.first.message_event_signature.third_party_app_signature
 
+      group_kc = app_owner.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])
+      )
+      assert_equal GROUP, group_kc.conversation_id
+      assert_empty(group_kc.connected_app_conversation_keys || [])
+      refute_nil group_kc.action_signatures.first.message_event_signature.third_party_app_signature
+
+      group_leave = app_owner.chat.prepare_group_leave(
+        ChatXdk::GroupLeaveParams.new(conversation_id: GROUP, sender_id: member.user_id)
+      )
+      assert_equal GROUP, group_leave.rest_conversation_id
+      refute_nil group_leave.action_signatures.first.message_event_signature.third_party_app_signature
+
       [
         -> { app_owner.chat.prepare_message_delete(ChatXdk::MessageDeleteParams.new(conversation_id: GROUP, sequence_ids: ["10"], delete_for_all: true)) },
-        -> { app_owner.chat.prepare_conversation_key_change(ChatXdk::ConversationKeyChangeParams.new(conversation_id: GROUP, public_keys: [admin.public_key, member.public_key])) },
         -> { app_owner.chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: GROUP, archived: true)) },
         -> { app_owner.chat.prepare_conversation_delete(ChatXdk::ConversationDeleteParams.new(conversation_id: GROUP)) }
       ].each do |call|

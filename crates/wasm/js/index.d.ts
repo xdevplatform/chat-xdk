@@ -2537,8 +2537,15 @@ export declare class ChatWithJuicebox implements ChatCrypto {
   fileEncryptorAsync(params: FileEncryptorParams): Promise<FileEncryptor>;
 
   /**
+   * `prepareGroupLeave`, fetching missing sender public keys through
+   * `resolvePublicKeys` when in connected-app mode.
+   */
+  prepareGroupLeaveAsync(params: GroupLeaveParams): Promise<PreparedAction>;
+
+  /**
    * `prepareGroupTitleChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupTitleChangeAsync(
     params: GroupTitleChangeParams,
@@ -2546,7 +2553,8 @@ export declare class ChatWithJuicebox implements ChatCrypto {
 
   /**
    * `prepareGroupDescriptionChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when no explicit key is passed.
+   * through `resolveConversationKeys` on a cold cache when no explicit key is passed,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupDescriptionChangeAsync(
     params: GroupDescriptionChangeParams,
@@ -2554,9 +2562,28 @@ export declare class ChatWithJuicebox implements ChatCrypto {
 
   /**
    * `prepareGroupAvatarChange`, fetching the group's latest conversation key
-   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted.
+   * through `resolveConversationKeys` on a cold cache when `conversationKeyVersion` is omitted,
+   * and missing sender public keys through `resolvePublicKeys` in connected-app mode.
    */
   prepareGroupAvatarChangeAsync(params: GroupAvatarChangeParams): Promise<PreparedAction>;
+
+  /** `prepareGroupAdminsAdd`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupAdminsAddAsync(params: GroupAdminsAddParams): Promise<PreparedAction>;
+
+  /** `prepareGroupAdminsRemove`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupAdminsRemoveAsync(params: GroupAdminsRemoveParams): Promise<PreparedAction>;
+
+  /** `prepareGroupInviteEnable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupInviteEnableAsync(params: GroupInviteEnableParams): Promise<PreparedAction>;
+
+  /** `prepareGroupInviteDisable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupInviteDisableAsync(params: GroupInviteDisableParams): Promise<PreparedAction>;
+
+  /** `prepareGroupJoinRequest`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupJoinRequestAsync(params: GroupJoinRequestParams): Promise<PreparedAction>;
+
+  /** `prepareGroupJoinReject`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  prepareGroupJoinRejectAsync(params: GroupJoinRejectParams): Promise<PreparedAction>;
 
   addConversationKeys(records: ConversationKeyRecord[]): void;
   recoverSend(params: RecoverSendParams): SendRecovery;

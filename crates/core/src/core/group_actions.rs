@@ -77,30 +77,7 @@ impl ChatCore {
         sender_id: Option<&str>,
         signing_key_version: Option<&str>,
     ) -> Result<ActionCtx, SdkError> {
-        self.reject_if_connected_app_mode("This prepare action")?;
-        if conversation_id.is_empty() {
-            return Err(SdkError::InvalidInput(
-                "conversation_id is empty: pass the conversation this action belongs to".into(),
-            ));
-        }
-        let sender_id = self.resolve_sender_id(sender_id)?;
-        let signing_key_version = self.resolve_signing_key_version(signing_key_version)?;
-        let conversation_id =
-            crate::pipeline::canonical_conversation_id(conversation_id, &sender_id).into_owned();
-        let signing_key = self.get_signing_private_key()?;
-        let send_version = self.send_version();
-        Ok(ActionCtx {
-            sender_id,
-            signing_key_version,
-            conversation_id,
-            signing_key,
-            send_version,
-            signature_version: super::signing::action_signature_version(
-                send_version,
-                CURRENT_SIGNATURE_VERSION,
-            ),
-            connected_app: None,
-        })
+        self.conversation_action_ctx(conversation_id, sender_id, signing_key_version)
     }
 
     fn conversation_action_ctx(

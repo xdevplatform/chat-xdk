@@ -1136,32 +1136,37 @@ key map is empty. Its guardrails:
   passed-in and stored/hook paths and reported in `skipped_connected_apps`
   instead of aborting the 1:1 key change.
   Connected-app mode is enabled once via `set_identity` with `client_app_id`.
-  App-signed events are valid only in **non-self 1:1** conversations (groups,
-  self-DMs, bare user ids, and unencrypted messages are rejected). In
-  connected-app mode, this SDK signs non-self 1:1 conversation key changes
-  (`ConversationKeyChangeEvent`, both directly via
-  `prepare_conversation_key_change` and through `recover_send` with
-  `recipient_key_changed`), encrypted messages (`MessageCreateEvent`), read
-  receipts (`MarkConversationReadEvent`), message deletes
-  (`MessageDeleteEvent` for self and for all), conversation deletes
-  (`ConversationDeleteEvent`), and conversation settings changes
-  (`ConversationMetadataChangeEvent`: `ArchiveConversation`,
+  Self-DMs, bare user ids without `sender_id`, and unencrypted messages are
+  rejected. In connected-app mode, this SDK signs events for both **non-self
+  1:1** conversations and **group** conversations (`g…`): conversation key
+  changes (`ConversationKeyChangeEvent`, directly via
+  `prepare_conversation_key_change`, through `recover_send` with
+  `recipient_key_changed`, and paired inside `prepare_group_create`,
+  `prepare_group_members_change`, and `prepare_group_members_remove`),
+  encrypted messages (`MessageCreateEvent`), read receipts
+  (`MarkConversationReadEvent`), message deletes (`MessageDeleteEvent` for self
+  and for all), conversation deletes (`ConversationDeleteEvent`), conversation
+  settings changes (`ConversationMetadataChangeEvent`: `ArchiveConversation`,
   `UnarchiveConversation`, `MessageDurationChange`, `MessageDurationRemove`,
   `EnableScreenCaptureBlocking`, `DisableScreenCaptureBlocking`,
   `EnableScreenCaptureDetection`, `DisableScreenCaptureDetection`,
   `MuteConversation`, and `UnmuteConversation` — where mute/unmute targets the
-  non-self 1:1 conversation in `muted_conversation_ids` /
-  `unmuted_conversation_ids` while signing on the acted-for user's self
-  conversation `{sender_id}:{sender_id}`), while rejecting group/self-DM key
-  changes and group-only prepares (`prepare_group_*`) so the session never
-  falls back to signing directly as the app owner. On each 1:1 key change,
-  send, or signed action, the SDK loads both participants' public keys and
-  infers the event's `sender_id` from the participant whose verified
-  `connected_apps` authorizes `client_app_id` for the session's `owner_id`
-  (requiring an explicit `sender_id` only if both participants authorize it,
-  and rejecting groups, self-DMs, non-participants, and the app owner). On
-  encrypted messages (Thrift `MessageEventSignature` field 6) and prepared
-  actions (`PreparedConversationChange` and `PreparedAction`, JSON
+  conversation in `muted_conversation_ids` / `unmuted_conversation_ids` while
+  signing on the acted-for user's self conversation `{sender_id}:{sender_id}`),
+  and group actions (`GroupChangeEvent`: create, member add/remove, leave,
+  title/avatar/description changes, admin add/remove, invite enable/disable,
+  join request/reject). On non-self 1:1 calls, the SDK loads both participants'
+  public keys and infers the event's `sender_id` from the participant whose
+  verified `connected_apps` authorizes `client_app_id` for the session's
+  `owner_id` (requiring an explicit `sender_id` only if both participants
+  authorize it, and rejecting self-DMs, non-participants, and the app owner). On
+  group (`g…`) sends and actions, an explicit `sender_id` is required (validated
+  against that user's verified `connected_apps` and never equal to `owner_id`);
+  group key-change calls infer `sender_id` when a single member authorizes the
+  app or accept `sender_id` explicitly. Group key changes keep
+  `connected_app_conversation_keys` empty and omit the field from
+  `request_body`. On encrypted messages (Thrift `MessageEventSignature` field 6)
+  and prepared actions (`PreparedConversationChange` and `PreparedAction`, JSON
   `action_signatures[].message_event_signature`), all four outer signature
   fields (`signature`, `public_key_version`, `signature_version`,
   `signing_public_key`) are omitted and `third_party_app_signature`

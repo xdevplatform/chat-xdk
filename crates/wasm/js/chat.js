@@ -760,28 +760,73 @@ export class ChatWithJuicebox {
     return this.fileEncryptor(params);
   }
 
-  /** `prepareGroupTitleChange`, fetching the group's latest key through the hook on a cold cache. */
+  /** `prepareGroupLeave`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupLeaveAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupLeave(params);
+  }
+
+  /** `prepareGroupTitleChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupTitleChangeAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
     return this.prepareGroupTitleChange(params);
   }
 
-  /** `prepareGroupDescriptionChange`, fetching the group's latest key through the hook on a cold cache. */
+  /** `prepareGroupDescriptionChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupDescriptionChangeAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
     return this.prepareGroupDescriptionChange(params);
   }
 
-  /** `prepareGroupAvatarChange`, fetching the group's latest key through the hook on a cold cache. */
+  /** `prepareGroupAvatarChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupAvatarChangeAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
     return this.prepareGroupAvatarChange(params);
+  }
+
+  /** `prepareGroupAdminsAdd`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupAdminsAddAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupAdminsAdd(params);
+  }
+
+  /** `prepareGroupAdminsRemove`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupAdminsRemoveAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupAdminsRemove(params);
+  }
+
+  /** `prepareGroupInviteEnable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupInviteEnableAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupInviteEnable(params);
+  }
+
+  /** `prepareGroupInviteDisable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupInviteDisableAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupInviteDisable(params);
+  }
+
+  /** `prepareGroupJoinRequest`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupJoinRequestAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupJoinRequest(params);
+  }
+
+  /** `prepareGroupJoinReject`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
+  async prepareGroupJoinRejectAsync(params) {
+    await this.#resolvePublicKeysForSend(params);
+    return this.prepareGroupJoinReject(params);
   }
 
   /**
@@ -843,7 +888,6 @@ export class ChatWithJuicebox {
   async #resolvePublicKeysFor(call, params) {
     const resolvePublicKeys = this.#resolvePublicKeys;
     if (!resolvePublicKeys) return;
-    if (call !== "conversationKeyChange" && !passesNone(params?.publicKeys)) return;
     const missing = this.#inner.missingPublicKeysFor(call, params);
     if (missing.length > 0) this.#inner.addPublicKeys(await resolvePublicKeys(missing));
   }

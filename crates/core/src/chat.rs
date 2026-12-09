@@ -1839,7 +1839,7 @@ mod tests {
         let ckey = chat.inner.generate_conversation_key().unwrap();
         let sig = chat
             .inner
-            .sign_key_change(
+            .sign_key_change_with_connected_app(
                 "1",
                 "910003",
                 "conv-1",
@@ -1848,6 +1848,7 @@ mod tests {
                 &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
+                None,
             )
             .unwrap();
 

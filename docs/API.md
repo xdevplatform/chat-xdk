@@ -216,16 +216,16 @@ document's `guesses_remaining`. The message reads
 | 19 | **prepare_group_members_change** | `prepare_group_members_change(&GroupMembersChangeParams) → PreparedConversationChange` | `prepareGroupMembersChange(params: GroupMembersChangeParams) → PreparedConversationChange` | `prepare_group_members_change(GroupMembersChangeParams) → dict` | `PrepareGroupMembersChange(GroupMembersChangeParams) (*PreparedConversationChange, error)` | `prepareGroupMembersChange(GroupMembersChangeParams)` | `PrepareGroupMembersChange(GroupMembersChangeParams)` | `prepare_group_members_change(GroupMembersChangeParams)` → `PreparedConversationChange` |
 | 20 | **prepare_group_create** | `prepare_group_create(&GroupCreateParams) → PreparedConversationChange` | `prepareGroupCreate(params: GroupCreateParams) → PreparedConversationChange` | `prepare_group_create(GroupCreateParams) → dict` | `PrepareGroupCreate(GroupCreateParams) (*PreparedConversationChange, error)` | `prepareGroupCreate(GroupCreateParams)` | `PrepareGroupCreate(GroupCreateParams)` | `prepare_group_create(GroupCreateParams)` → `PreparedConversationChange` |
 | 49 | **prepare_group_members_remove** | `prepare_group_members_remove(&GroupMembersRemoveParams) → PreparedConversationChange` | `prepareGroupMembersRemove(params) → PreparedConversationChange` | `prepare_group_members_remove(GroupMembersRemoveParams) → dict` | `PrepareGroupMembersRemove(GroupMembersRemoveParams) (*PreparedConversationChange, error)` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` | `PrepareGroupMembersRemove(GroupMembersRemoveParams)` | `prepare_group_members_remove(GroupMembersRemoveParams)` → `PreparedConversationChange` |
-| 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params) → PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` |
+| 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params)` / `prepareGroupLeaveAsync(params)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` / `PrepareGroupLeaveAsync(…)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` |
 | 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params)` / `prepareGroupTitleChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` / `PrepareGroupTitleChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
 | 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params)` / `prepareGroupAvatarChangeAsync(params)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` / `PrepareGroupAvatarChangeAsync(…)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
 | 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params)` / `prepareGroupDescriptionChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` / `PrepareGroupDescriptionChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
-| 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params) → PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` |
-| 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params) → PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` |
-| 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params) → PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` |
-| 57 | **prepare_group_invite_disable** | `prepare_group_invite_disable(&GroupInviteDisableParams) → PreparedAction` | `prepareGroupInviteDisable(params) → PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams) → dict` | `PrepareGroupInviteDisable(GroupInviteDisableParams) (*PreparedAction, error)` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `PrepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams)` → `PreparedAction` |
-| 58 | **prepare_group_join_request** | `prepare_group_join_request(&GroupJoinRequestParams) → PreparedAction` | `prepareGroupJoinRequest(params) → PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams) → dict` | `PrepareGroupJoinRequest(GroupJoinRequestParams) (*PreparedAction, error)` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `PrepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams)` → `PreparedAction` |
-| 59 | **prepare_group_join_reject** | `prepare_group_join_reject(&GroupJoinRejectParams) → PreparedAction` | `prepareGroupJoinReject(params) → PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams) → dict` | `PrepareGroupJoinReject(GroupJoinRejectParams) (*PreparedAction, error)` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `PrepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams)` → `PreparedAction` |
+| 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params)` / `prepareGroupAdminsAddAsync(params)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` / `PrepareGroupAdminsAddAsync(…)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` |
+| 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params)` / `prepareGroupAdminsRemoveAsync(params)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` / `PrepareGroupAdminsRemoveAsync(…)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` |
+| 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params)` / `prepareGroupInviteEnableAsync(params)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` / `PrepareGroupInviteEnableAsync(…)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` |
+| 57 | **prepare_group_invite_disable** | `prepare_group_invite_disable(&GroupInviteDisableParams) → PreparedAction` | `prepareGroupInviteDisable(params)` / `prepareGroupInviteDisableAsync(params)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams) → dict` | `PrepareGroupInviteDisable(GroupInviteDisableParams) (*PreparedAction, error)` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `PrepareGroupInviteDisable(GroupInviteDisableParams)` / `PrepareGroupInviteDisableAsync(…)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams)` → `PreparedAction` |
+| 58 | **prepare_group_join_request** | `prepare_group_join_request(&GroupJoinRequestParams) → PreparedAction` | `prepareGroupJoinRequest(params)` / `prepareGroupJoinRequestAsync(params)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams) → dict` | `PrepareGroupJoinRequest(GroupJoinRequestParams) (*PreparedAction, error)` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `PrepareGroupJoinRequest(GroupJoinRequestParams)` / `PrepareGroupJoinRequestAsync(…)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams)` → `PreparedAction` |
+| 59 | **prepare_group_join_reject** | `prepare_group_join_reject(&GroupJoinRejectParams) → PreparedAction` | `prepareGroupJoinReject(params)` / `prepareGroupJoinRejectAsync(params)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams) → dict` | `PrepareGroupJoinReject(GroupJoinRejectParams) (*PreparedAction, error)` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `PrepareGroupJoinReject(GroupJoinRejectParams)` / `PrepareGroupJoinRejectAsync(…)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams)` → `PreparedAction` |
 | 60 | **prepare_message_ttl_change** | `prepare_message_ttl_change(&MessageTtlChangeParams) → PreparedAction` | `prepareMessageTtlChange(params)` / `prepareMessageTtlChangeAsync(params)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams) → dict` | `PrepareMessageTtlChange(MessageTtlChangeParams) (*PreparedAction, error)` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `PrepareMessageTtlChange(MessageTtlChangeParams)` / `PrepareMessageTtlChangeAsync(…)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams)` → `PreparedAction` |
 | 61 | **prepare_message_ttl_remove** | `prepare_message_ttl_remove(&MessageTtlRemoveParams) → PreparedAction` | `prepareMessageTtlRemove(params)` / `prepareMessageTtlRemoveAsync(params)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams) → dict` | `PrepareMessageTtlRemove(MessageTtlRemoveParams) (*PreparedAction, error)` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `PrepareMessageTtlRemove(MessageTtlRemoveParams)` / `PrepareMessageTtlRemoveAsync(…)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams)` → `PreparedAction` |
 | 66 | **prepare_conversation_mute** | `prepare_conversation_mute(&ConversationMuteParams) → PreparedAction` | `prepareConversationMute(params)` / `prepareConversationMuteAsync(params)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams) → dict` | `PrepareConversationMute(ConversationMuteParams) (*PreparedAction, error)` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `PrepareConversationMute(ConversationMuteParams)` / `PrepareConversationMuteAsync(…)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams)` → `PreparedAction` |
@@ -2702,30 +2702,51 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 
 ### Connected apps
 
-A connected app lets a user manage their 1:1 X Chat conversations through a
-third-party platform without sharing their private keys. Once the user
+A connected app lets a user manage their encrypted X Chat conversations through
+a third-party platform without sharing their private keys. Once the user
 authorizes the app via OAuth with DM access, X automatically includes the app
 in `GET /2/users/{id}/public_keys`. Pass that response straight to the SDK as
 usual — the SDK verifies the app's keys and signatures for you.
 
-Only **non-self 1:1** encrypted conversations support connected apps; group
-conversations, self-DMs, and unencrypted messages never do. In connected-app
-mode, this SDK supports starting or rotating non-self 1:1 conversation keys
-(`prepareConversationKeyChange` and `recoverSend` with `recipientKeyChanged`),
-signing 1:1 encrypted messages (messages, replies, forwards, reactions, and
-edits), and signing 1:1 actions (read receipts, message deletes, conversation
-archive/unarchive, conversation delete, message TTL, screen capture, and
-mute/unmute), while rejecting groups, self-DMs, bare user IDs, and group-only
-prepares (`prepareGroup*`) so a connected-app session never falls back to
-signing as the app owner.
+In connected-app mode, this SDK supports **non-self 1:1** conversations and
+**group** conversations (`g…`), while rejecting self-DMs and bare user IDs so a
+connected-app session never falls back to signing as the app owner:
+
+- **Non-self 1:1 conversations:** supports starting or rotating conversation
+  keys (`prepareConversationKeyChange` and `recoverSend` with
+  `recipientKeyChanged`), signing encrypted messages (messages, replies,
+  forwards, reactions, and edits), and signing actions (read receipts, message
+  deletes, conversation archive/unarchive, conversation delete, message TTL,
+  screen capture, and mute/unmute). The SDK infers `senderId` from the two
+  participants' public keys (requiring `senderId` only when both participants
+  authorize the app).
+- **Group conversations (`g…`):** supports encrypted messages, conversation
+  actions, group actions (`prepareGroup*`), and group key changes
+  (`prepareGroupCreate`, `prepareGroupMembersChange`,
+  `prepareGroupMembersRemove`, `prepareConversationKeyChange`, and
+  `recoverSend` with `recipientKeyChanged`). For group sends and actions on a
+  `g…` conversation ID, pass `senderId` explicitly so the SDK knows which
+  connected user to act on behalf of (validated against that user's
+  `connected_apps` and never equal to the app owner). Group key-change calls
+  infer `senderId` when a single member authorizes the app, or accept
+  `senderId` explicitly when multiple members do.
+
+  **Current X API limits for connected apps in groups:** the SDK signs all group
+  sends, actions, and key changes uniformly, but the X API currently rejects
+  connected-app group message deletes with `deleteForAll: true` (delete-for-self
+  in groups and both delete modes in non-self 1:1s work) and does not yet
+  support connected-app group key creation, key rotation, or member add/remove
+  (group key changes also omit `connected_app_conversation_keys`). Use a
+  direct-account session without `clientAppId` for those operations until the
+  X API enables them.
 
 #### 1. Set up the connected app's session once
 
 Use a dedicated `Chat` session with the **app owner's** own keys and pass
 `clientAppId` to `setIdentity` to turn on connected-app mode (no user private
 keys are ever loaded or shared). Connected-app mode applies to the whole `Chat`
-session, so if the app owner also sends its own direct DMs or runs group
-actions, use a separate `Chat` instance without `clientAppId`:
+session, so if the app owner also sends its own direct messages, use a separate
+`Chat` instance without `clientAppId`:
 
 ```typescript
 import { createChat, type PublicKeyRecords } from "@xdevplatform/chat-xdk-server";
@@ -2882,30 +2903,32 @@ await xApiAsUser.post(
   `prepareMessageDeleteAsync`, `prepareConversationArchiveAsync`,
   `prepareConversationDeleteAsync`, `prepareMessageTtlChangeAsync`,
   `prepareMessageTtlRemoveAsync`, `prepareScreenCaptureAsync`,
-  `prepareConversationMuteAsync` in JS and .NET):**
-  automatically calls your `resolvePublicKeys` hook if either participant's
-  public keys aren't loaded yet.
+  `prepareConversationMuteAsync`, and `prepareGroup*Async` in JS and .NET):**
+  automatically calls your `resolvePublicKeys` hook if required public keys
+  aren't loaded yet.
 - **Sync (`prepareConversationKeyChange`, `recoverSend`, `encrypt*`,
   `prepareMarkConversationRead`, `prepareMessageDelete`,
   `prepareConversationArchive`, `prepareConversationDelete`,
   `prepareMessageTtlChange`, `prepareMessageTtlRemove`,
-  `prepareScreenCapture`, `prepareConversationMute` in JS and .NET):** uses
-  only public keys already stored via `addPublicKeys` (or earlier
-  `decryptEvents*` calls) and throws a clear error if either participant's keys
-  are missing. In Rust, Python, Go, JVM, and Ruby, the synchronous methods call
-  the `resolve_public_keys` hook directly when one is set.
+  `prepareScreenCapture`, `prepareConversationMute`, and `prepareGroup*` in JS
+  and .NET):** uses only public keys already stored via `addPublicKeys` (or
+  earlier `decryptEvents*` calls) and throws a clear error if required keys are
+  missing. In Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
+  `resolve_public_keys` hook directly when one is set.
 
 **When to pass `senderId`:**
 - Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
   whose `connected_apps` lists your `clientAppId`.
-- Pass `senderId: userId` only if **both** participants in a 1:1 happen to
-  authorize the same connected app (otherwise the SDK throws and asks you to
-  choose). Any explicit `senderId` must still be a participant of the 1:1,
-  must authorize your `clientAppId`, and cannot be the app owner. In
-  connected-app mode, the SDK never falls back to sending as the app owner,
-  rejects groups, self-DMs, and bare user IDs, and rejects group-only prepares
-  (`prepareGroup*`). Use a separate `Chat` instance without `clientAppId` for
-  the app owner's own DMs and actions.
+- Pass `senderId: userId` in a 1:1 if **both** participants happen to authorize
+  the same connected app (otherwise the SDK throws and asks you to choose).
+- Pass `senderId: userId` on every group (`g…`) send or action (group key-change
+  calls infer `senderId` when a single member authorizes the app, or accept
+  `senderId` explicitly when multiple members do).
+- Any explicit `senderId` must authorize your `clientAppId` (and be a
+  participant of any 1:1) and cannot be the app owner. In connected-app mode,
+  the SDK never falls back to sending as the app owner and rejects self-DMs and
+  bare user IDs without `senderId`. Use a separate `Chat` instance without
+  `clientAppId` for the app owner's own direct messages and self-DMs.
 
 #### 5. Recipients decrypt and verify with no extra code
 

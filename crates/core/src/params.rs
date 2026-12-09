@@ -1253,6 +1253,13 @@ impl ConversationKeyChangeParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_members_change`].
@@ -1372,6 +1379,13 @@ impl GroupMembersChangeParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_create`].
@@ -1449,6 +1463,13 @@ impl GroupCreateParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1545,6 +1566,13 @@ impl GroupMembersRemoveParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_leave`].
@@ -1608,6 +1636,13 @@ impl GroupLeaveParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1679,6 +1714,13 @@ impl GroupTitleChangeParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1759,6 +1801,13 @@ impl GroupAvatarChangeParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_description_change`].
@@ -1830,6 +1879,13 @@ impl GroupDescriptionChangeParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 impl Drop for GroupDescriptionChangeParams {
@@ -1891,6 +1947,13 @@ impl GroupAdminsAddParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_admins_remove`].
@@ -1928,6 +1991,13 @@ impl GroupAdminsRemoveParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -1990,6 +2060,13 @@ impl GroupInviteEnableParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_invite_disable`].
@@ -2035,6 +2112,13 @@ impl GroupInviteDisableParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -2096,6 +2180,13 @@ impl GroupJoinRequestParams {
         self.signing_key_version = non_empty(signing_key_version);
         self
     }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
+        self
+    }
 }
 
 /// Parameters for [`crate::ChatCore::prepare_group_join_reject`].
@@ -2133,6 +2224,13 @@ impl GroupJoinRejectParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }
@@ -2866,6 +2964,13 @@ impl RecoverSendParams {
     ) -> Self {
         self.sender_id = non_empty(sender_id);
         self.signing_key_version = non_empty(signing_key_version);
+        self
+    }
+
+    /// Override `sender_id` (required for group sends/actions in connected-app
+    /// mode, and when multiple members authorize the app on key changes).
+    pub fn with_sender_id(mut self, sender_id: impl Into<String>) -> Self {
+        self.sender_id = non_empty(sender_id);
         self
     }
 }

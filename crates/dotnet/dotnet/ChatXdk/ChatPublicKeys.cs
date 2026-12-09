@@ -122,7 +122,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
-            if (resolve != null && parameters.PublicKeys.Count == 0)
+            if (resolve != null)
             {
                 var missing = MissingPublicKeysFor("group_create", BuildPrepareGroupCreateJson(parameters));
                 await ResolveAsync(resolve, missing).ConfigureAwait(false);
@@ -146,7 +146,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
-            if (resolve != null && parameters.PublicKeys.Count == 0)
+            if (resolve != null)
             {
                 var missing = MissingPublicKeysFor(
                     "group_members_change", BuildPrepareGroupMembersChangeJson(parameters));
@@ -172,7 +172,7 @@ namespace ChatXdk
         {
             Compat.ThrowIfNull(parameters);
             var resolve = _resolvePublicKeys;
-            if (resolve != null && parameters.PublicKeys.Count == 0)
+            if (resolve != null)
             {
                 var missing = MissingPublicKeysFor(
                     "group_members_remove", BuildPrepareGroupMembersRemoveJson(parameters));

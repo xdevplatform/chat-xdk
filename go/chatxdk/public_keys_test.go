@@ -863,17 +863,21 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 		t.Fatalf("direct PrepareConversationDelete unexpected result: %+v, err=%v", directConvDel, err)
 	}
 
+	groupCreated, err := appOwner.chat.PrepareGroupCreate(groupOfTwo())
+	if err != nil {
+		t.Fatalf("connected-app PrepareGroupCreate failed: %v", err)
+	}
+	if len(groupCreated.ConnectedAppConversationKeys) != 0 || groupCreated.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("unexpected connected-app PrepareGroupCreate result: %+v", groupCreated)
+	}
+	groupLeave, err := appOwner.chat.PrepareGroupLeave(GroupLeaveParams{ConversationID: signerGroup, SenderID: member.userID})
+	if err != nil || groupLeave.ActionSignatures[0].MessageEventSignature.ThirdPartyAppSignature == nil {
+		t.Fatalf("connected-app PrepareGroupLeave failed: %+v, err=%v", groupLeave, err)
+	}
+
 	for _, fn := range []func() error{
 		func() error {
 			_, e := appOwner.chat.PrepareMessageDelete(MessageDeleteParams{ConversationID: signerGroup, SequenceIDs: []string{"10"}, DeleteForAll: true})
-			return e
-		},
-		func() error {
-			_, e := appOwner.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{ConversationID: signerGroup, PublicKeys: []PublicKeyInput{admin.publicKey, member.publicKey}})
-			return e
-		},
-		func() error {
-			_, e := appOwner.chat.PrepareGroupCreate(groupOfTwo())
 			return e
 		},
 		func() error {
