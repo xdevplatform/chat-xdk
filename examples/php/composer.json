@@ -12,7 +12,7 @@
     "repositories": [
         {
             "type": "path",
-            "url": "../../crates/php"
+            "url": "../.."
         }
     ],
     "autoload": {

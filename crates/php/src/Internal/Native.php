@@ -65,7 +65,7 @@ final class Native
                     if (str_contains($e->getMessage(), 'restricted by "ffi.enable"')) {
                         throw new ChatXdkException(
                             'FFI::cdef is disabled by php.ini (ffi.enable=preload). '
-                            . 'Configure opcache.preload with vendor/xdevplatform/chat-xdk/preload.php '
+                            . 'Configure opcache.preload with vendor/xdevplatform/chat-xdk/crates/php/preload.php '
                             . 'or set ffi.enable=true.',
                             ErrorKind::Internal,
                             null,

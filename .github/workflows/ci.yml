@@ -295,11 +295,10 @@ jobs:
 
       - name: Validate composer.json and run PHPUnit (PHP 8.3)
         if: runner.os == 'Linux'
-        working-directory: chat-xdk/crates/php
         run: |
           composer validate --strict
           composer install --no-interaction --prefer-dist
-          vendor/bin/phpunit
+          vendor/bin/phpunit -c crates/php/phpunit.xml.dist
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 
@@ -328,7 +327,7 @@ jobs:
 
       - name: Clear PHP 8.3 vendor before PHP 8.1 floor
         if: runner.os == 'Linux'
-        run: rm -rf crates/php/vendor crates/php/composer.lock
+        run: rm -rf vendor composer.lock
 
       - name: Setup PHP 8.1 (PHP floor)
         if: runner.os == 'Linux'
@@ -341,11 +340,10 @@ jobs:
 
       - name: Test (PHP / ext-ffi bindings on PHP 8.1 floor)
         if: runner.os == 'Linux'
-        working-directory: chat-xdk/crates/php
         run: |
           composer install --no-interaction --prefer-dist
-          vendor/bin/phpunit
-          php -d ffi.enable=true -d apc.enable_cli=1 tests/run.php
+          vendor/bin/phpunit -c crates/php/phpunit.xml.dist
+          php -d ffi.enable=true -d apc.enable_cli=1 crates/php/tests/run.php
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 

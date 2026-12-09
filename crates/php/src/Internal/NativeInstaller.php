@@ -15,10 +15,11 @@ use XDevPlatform\ChatXdk\Version;
 final class NativeInstaller
 {
     public const DEFAULT_RELEASE_REPO = 'xdevplatform/chat-xdk';
+    public const MANIFEST_FILENAME = 'native-checksums.json';
 
     public static function checksumManifestPath(): string
     {
-        return NativeLoader::packageRoot() . \DIRECTORY_SEPARATOR . 'native-checksums.json';
+        return NativeLoader::packageRoot() . \DIRECTORY_SEPARATOR . self::MANIFEST_FILENAME;
     }
 
     /**
@@ -31,9 +32,6 @@ final class NativeInstaller
         }
         $libPathEnv = getenv('CHAT_XDK_LIB_PATH');
         if (is_string($libPathEnv) && $libPathEnv !== '') {
-            return;
-        }
-        if (!is_file(self::checksumManifestPath())) {
             return;
         }
 
@@ -53,24 +51,67 @@ final class NativeInstaller
         ?string $targetDir = null,
         ?string $manifestPath = null,
     ): array {
-        $manifestFile = $manifestPath ?? self::checksumManifestPath();
-        if (!is_file($manifestFile)) {
-            throw new \RuntimeException(
-                "Native checksum manifest not found at {$manifestFile}. "
-                . 'In a source checkout, build the library with `cargo build -p chat-xdk-ffi --release` '
-                . 'and set CHAT_XDK_LIB_PATH=target/release.'
-            );
+        $destRoot = $targetDir ?? (NativeLoader::packageRoot() . \DIRECTORY_SEPARATOR . 'native');
+        $cachedManifestPath = rtrim($destRoot, '/\\') . \DIRECTORY_SEPARATOR . self::MANIFEST_FILENAME;
+
+        $manifestRaw = null;
+        $manifestFromRemote = false;
+
+        if ($manifestPath !== null) {
+            if (!is_file($manifestPath)) {
+                throw new \RuntimeException("Native checksum manifest not found at {$manifestPath}");
+            }
+            $manifestRaw = file_get_contents($manifestPath);
+            if ($manifestRaw === false) {
+                throw new \RuntimeException("Unable to read {$manifestPath}");
+            }
+        } elseif (is_file(self::checksumManifestPath())) {
+            $localManifest = self::checksumManifestPath();
+            $manifestRaw = file_get_contents($localManifest);
+            if ($manifestRaw === false) {
+                throw new \RuntimeException("Unable to read {$localManifest}");
+            }
+        } elseif (!$force && is_file($cachedManifestPath)) {
+            $cachedRaw = file_get_contents($cachedManifestPath);
+            if ($cachedRaw !== false) {
+                try {
+                    /** @var mixed $cached */
+                    $cached = json_decode($cachedRaw, true, 512, \JSON_THROW_ON_ERROR);
+                    if (
+                        is_array($cached)
+                        && isset($cached['assets'])
+                        && is_array($cached['assets'])
+                        && ($cached['version'] ?? null) === Version::VERSION
+                    ) {
+                        $manifestRaw = $cachedRaw;
+                    }
+                } catch (\JsonException) {
+                    $manifestRaw = null;
+                }
+            }
         }
 
-        $raw = file_get_contents($manifestFile);
-        if ($raw === false) {
-            throw new \RuntimeException("Unable to read {$manifestFile}");
+        if ($manifestRaw === null) {
+            $manifestBaseUrl = self::resolveBaseUrl($baseUrl, Version::VERSION);
+            $manifestUrl = $manifestBaseUrl . '/' . self::MANIFEST_FILENAME;
+            try {
+                $manifestRaw = self::download($manifestUrl);
+            } catch (\RuntimeException $e) {
+                throw new \RuntimeException(
+                    "Failed to fetch native checksum manifest from {$manifestUrl}: {$e->getMessage()}. "
+                    . 'In a source checkout, build the library with `cargo build -p chat-xdk-ffi --release` '
+                    . 'and set CHAT_XDK_LIB_PATH=target/release.',
+                    0,
+                    $e,
+                );
+            }
+            $manifestFromRemote = true;
         }
 
         /** @var mixed $manifest */
-        $manifest = json_decode($raw, true, 512, \JSON_THROW_ON_ERROR);
+        $manifest = json_decode($manifestRaw, true, 512, \JSON_THROW_ON_ERROR);
         if (!is_array($manifest) || !isset($manifest['assets']) || !is_array($manifest['assets'])) {
-            throw new \RuntimeException("Invalid native checksum manifest: {$manifestFile}");
+            throw new \RuntimeException('Invalid native checksum manifest');
         }
 
         $version = isset($manifest['version']) && is_string($manifest['version'])
@@ -91,22 +132,7 @@ final class NativeInstaller
             $rids = [$detected];
         }
 
-        $resolvedBaseUrl = $baseUrl;
-        if ($resolvedBaseUrl === null || $resolvedBaseUrl === '') {
-            $envBase = getenv('CHAT_XDK_RELEASE_BASE_URL');
-            if (is_string($envBase) && $envBase !== '') {
-                $resolvedBaseUrl = $envBase;
-            } else {
-                $resolvedBaseUrl = sprintf(
-                    'https://github.com/%s/releases/download/v%s',
-                    self::DEFAULT_RELEASE_REPO,
-                    $version,
-                );
-            }
-        }
-        $resolvedBaseUrl = rtrim($resolvedBaseUrl, '/');
-
-        $destRoot = $targetDir ?? (NativeLoader::packageRoot() . \DIRECTORY_SEPARATOR . 'native');
+        $resolvedBaseUrl = self::resolveBaseUrl($baseUrl, $version);
         $installed = [];
 
         foreach ($rids as $targetRid) {
@@ -174,7 +200,37 @@ final class NativeInstaller
             $installed[$targetRid] = $destPath;
         }
 
+        if ($manifestFromRemote && (is_dir($destRoot) || @mkdir($destRoot, 0755, true))) {
+            $tmpManifest = $cachedManifestPath . '.' . getmypid() . '.tmp';
+            if (@file_put_contents($tmpManifest, $manifestRaw) !== false) {
+                if (!@rename($tmpManifest, $cachedManifestPath)) {
+                    @unlink($tmpManifest);
+                }
+            } else {
+                @unlink($tmpManifest);
+            }
+        }
+
         return $installed;
+    }
+
+    private static function resolveBaseUrl(?string $baseUrl, string $version): string
+    {
+        $resolved = $baseUrl;
+        if ($resolved === null || $resolved === '') {
+            $envBase = getenv('CHAT_XDK_RELEASE_BASE_URL');
+            if (is_string($envBase) && $envBase !== '') {
+                $resolved = $envBase;
+            } else {
+                $resolved = sprintf(
+                    'https://github.com/%s/releases/download/v%s',
+                    self::DEFAULT_RELEASE_REPO,
+                    $version,
+                );
+            }
+        }
+
+        return rtrim($resolved, '/');
     }
 
     private static function gunzip(string $compressed, string $assetName): string

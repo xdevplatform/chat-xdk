@@ -1,0 +1,21 @@
+# Keep Composer dist archives minimal (PHP runtime files + license/README only).
+/* export-ignore
+/.* export-ignore
+/.cargo export-ignore
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.mailmap export-ignore
+
+/composer.json -export-ignore
+/LICENSE -export-ignore
+/THIRD_PARTY_NOTICES.md -export-ignore
+/README.md -export-ignore
+/crates -export-ignore
+
+/crates/* export-ignore
+/crates/.* export-ignore
+/crates/php -export-ignore
+
+/crates/php/phpunit.xml.dist export-ignore
+/crates/php/tests export-ignore
