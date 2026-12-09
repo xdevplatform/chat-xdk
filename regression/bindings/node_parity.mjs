@@ -316,7 +316,7 @@ async function verifyBundle(inPath) {
   );
 
   const texts = res.events
-    .filter((e) => e.event.type === "Message" && e.event.verified)
+    .filter((e) => e.event.type === "message" && e.event.verified)
     .map((e) => e.event.content?.text);
   assert.ok(texts.includes(b.direct_expected_text), `Missing direct text in ${JSON.stringify(texts)}`);
   assert.ok(texts.includes(b.connected_app_expected_text), `Missing connected-app text in ${JSON.stringify(texts)}`);
@@ -339,7 +339,7 @@ async function verifyBundle(inPath) {
   const gres = bob.decryptEvents({ events: b.group_events });
   assert.equal(Object.keys(gres.errors).length, 0, `JS group errors: ${JSON.stringify(gres.errors)}`);
   const gtexts = gres.events
-    .filter((e) => e.event.type === "Message" && e.event.verified)
+    .filter((e) => e.event.type === "message" && e.event.verified)
     .map((e) => e.event.content?.text);
   assert.ok(gtexts.includes(b.group_expected_text));
 
