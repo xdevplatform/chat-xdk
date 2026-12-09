@@ -118,8 +118,8 @@ Setting a resolver turns the key cache on (`set_cache_keys(true)`). Without a
 resolver, use `chat.missing_public_keys(page)` and `chat.add_public_keys(records)`.
 Connected apps on those records are handled automatically — post `request_body`
 using `rest_conversation_id` in the URL path, and pass `client_app_id:` once on
-`ChatXdk::SetIdentityParams.new(...)` to enable connected-app mode for 1:1 key
-changes, sends, and signed 1:1 actions (see [Connected apps](../../docs/API.md#connected-apps)).
+`ChatXdk::SetIdentityParams.new(...)` to enable connected-app mode for 1:1 and
+group sends, actions, and key changes (see [Connected apps](../../docs/API.md#connected-apps)).
 
 ## Conversation keys and send recovery
 

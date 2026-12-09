@@ -40,8 +40,9 @@ The SDK calls are the ones in [Connected apps](../../docs/API.md#connected-apps)
   signingKeyVersion, clientAppId })`), so a reply is signed by the app for the
   user who authorized it, and recipients verify it as that user's.
 
-Only non-self 1:1 encrypted conversations have connected apps; groups and
-self-DMs do not, so the subscription asks for direct conversations only.
+Connected-app key copies (`connected_app_conversation_keys`) are wrapped for
+non-self 1:1 encrypted conversations only (not groups or self-DMs), so the
+subscription asks for direct conversations only.
 
 ## Prerequisites
 

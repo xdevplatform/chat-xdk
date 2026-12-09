@@ -84,8 +84,8 @@ impl ChatCore {
                 )));
             }
             return Err(SdkError::InvalidInput(format!(
-                "Connected apps cannot {action} in group or non-1:1 conversation '{conv_id}': \
-                 connected-app mode only supports 1:1 conversations"
+                "Connected apps cannot {action} in conversation '{conv_id}': \
+                 pass a non-self 1:1 pair ('userA:userB' or 'userA-userB') or a group id ('g…')"
             )));
         };
         if p1 == p2 {

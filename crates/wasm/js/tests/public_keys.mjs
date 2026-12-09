@@ -660,6 +660,34 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.equal(groupLeave.restConversationId, GROUP);
   assert.ok(groupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
+  // Cold-cache prepareGroup*Async fetches missing sender public keys via resolvePublicKeys.
+  const coldGroupApp = await party("9001");
+  coldGroupApp.chat.setIdentity({
+    userId: coldGroupApp.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  const coldAppEntry = {
+    client_app_id: "app-1",
+    owner_id: coldGroupApp.userId,
+    public_key: coldGroupApp.publicKey.identityPublicKey,
+    public_key_version: coldGroupApp.publicKey.publicKeyVersion,
+    signing_public_key: coldGroupApp.signing.publicKey,
+    identity_public_key_signature: coldGroupApp.signing.identityPublicKeySignature,
+  };
+  const coldHookCalls = [];
+  coldGroupApp.chat.setResolvePublicKeys(async (ids) => {
+    coldHookCalls.push([...ids]);
+    return { [member.userId]: [{ ...record(member), connected_apps: [coldAppEntry] }] };
+  });
+  const coldGroupLeave = await coldGroupApp.chat.prepareGroupLeaveAsync({
+    conversationId: GROUP,
+    senderId: member.userId,
+  });
+  assert.deepEqual(coldHookCalls, [[member.userId]]);
+  assert.ok(coldGroupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+  coldGroupApp.chat.free();
+
   for (const fn of [
     () =>
       appOwner.chat.prepareMessageDelete({

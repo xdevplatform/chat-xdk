@@ -762,13 +762,13 @@ export class ChatWithJuicebox {
 
   /** `prepareGroupLeave`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupLeaveAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupLeave(params);
   }
 
   /** `prepareGroupTitleChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupTitleChangeAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
@@ -777,7 +777,7 @@ export class ChatWithJuicebox {
 
   /** `prepareGroupDescriptionChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupDescriptionChangeAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKey && !params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
@@ -786,7 +786,7 @@ export class ChatWithJuicebox {
 
   /** `prepareGroupAvatarChange`, fetching the group's latest key and missing sender public keys through the hooks. */
   async prepareGroupAvatarChangeAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     if (!params?.conversationKeyVersion) {
       await this.#ensureConversationKey(params?.conversationId ?? "", params?.senderId);
     }
@@ -795,37 +795,37 @@ export class ChatWithJuicebox {
 
   /** `prepareGroupAdminsAdd`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupAdminsAddAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupAdminsAdd(params);
   }
 
   /** `prepareGroupAdminsRemove`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupAdminsRemoveAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupAdminsRemove(params);
   }
 
   /** `prepareGroupInviteEnable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupInviteEnableAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupInviteEnable(params);
   }
 
   /** `prepareGroupInviteDisable`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupInviteDisableAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupInviteDisable(params);
   }
 
   /** `prepareGroupJoinRequest`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupJoinRequestAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupJoinRequest(params);
   }
 
   /** `prepareGroupJoinReject`, fetching missing sender public keys through `resolvePublicKeys` in connected-app mode. */
   async prepareGroupJoinRejectAsync(params) {
-    await this.#resolvePublicKeysForSend(params?.conversationId, null, params?.senderId);
+    await this.#resolvePublicKeysForSend(params);
     return this.prepareGroupJoinReject(params);
   }
 
