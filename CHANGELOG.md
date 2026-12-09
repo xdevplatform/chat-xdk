@@ -2,25 +2,25 @@
 
 ## [Unreleased]
 
-<<<<<<< HEAD
-### Changed
-
-- .NET, JVM and Ruby: the bundled Linux native library
-  (`libchat_xdk_ffi.so`, x86_64 and ARM64) now runs on glibc 2.17 and later,
-  the same floor as the Python manylinux2014 wheels, instead of glibc 2.34.
-  Releases build it with cargo-zigbuild against glibc 2.17; CI checks its
-  glibc symbol versions and loads it on Amazon Linux 2 (glibc 2.26).
-=======
 ### Added
 
-- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+- **PHP binding** (`xdevplatform/chat-xdk` on Packagist, namespace
+  `XDevPlatform\ChatXdk`, PHP 8.1+ with `ext-ffi`): full API parity with the
+  other bindings (identity setup/unlock/export, 1:1 and group messaging,
+  actions, media, connected-app mode, public-key hooks, and UTF-16 entity
+  offset helpers), OPcache preload (`preload.php`) and CLI support, prebuilt
+  native library installer (`vendor/bin/chat-xdk-install-native`), APCu and
+  file-backed feature-switch cache, and a runnable key-custody example under
+  `examples/php/`. Install with `composer require xdevplatform/chat-xdk`.
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
   - Added `prepare_conversation_delete` (`prepareConversationDelete` /
     `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
     `PrepareConversationDeleteAsync` in .NET, `prepareConversationDelete` in
-    Java, `PrepareConversationDelete` in Go, `chat_xdk_prepare_conversation_delete`
-    in C ABI) with `ConversationDeleteParams` to sign deleting a conversation
-    for the signer alone in both direct sessions (groups and 1:1s) and
-    connected-app mode (non-self 1:1s).
+    Java and PHP, `PrepareConversationDelete` in Go,
+    `chat_xdk_prepare_conversation_delete` in C ABI) with
+    `ConversationDeleteParams` to sign deleting a conversation for the signer
+    alone in both direct sessions (groups and 1:1s) and connected-app mode
+    (non-self 1:1s).
   - Connected-app mode (`client_app_id` on `set_identity`) now supports all
     signed 1:1 actions on behalf of a connected user: message delete
     (`prepare_message_delete`), conversation archive/unarchive
@@ -56,11 +56,22 @@
     `PrepareConversationMuteAsync`, `PrepareScreenCaptureAsync`,
     `PrepareConversationArchiveAsync`, `PrepareConversationDeleteAsync`), plus
     `with_sender_id` builders on the corresponding Rust params structs.
->>>>>>> origin/main
+
+### Changed
+
+- .NET, JVM, Ruby, and PHP: the bundled Linux native library
+  (`libchat_xdk_ffi.so`, x86_64 and ARM64) now runs on glibc 2.17 and later,
+  the same floor as the Python manylinux2014 wheels, instead of glibc 2.34.
+  Releases build it with cargo-zigbuild against glibc 2.17; CI checks its
+  glibc symbol versions and loads it on Amazon Linux 2 (glibc 2.26).
 
 ### Fixed
 
-- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  - `prepare_group_members_change` now includes `encrypted_description` in
+    `request_body`, so adding members no longer drops the group description.
+  - Non-metadata group change payloads (such as group invite enable and
+    disable) now omit `for_key_rotation` instead of sending an unexpected field.
   - Message entity offsets (mentions, hashtags, cashtags, URLs, etc.) are now
     validated and documented as **UTF-16 code units**, half-open `[start, end)`,
     matching receiving clients and decrypted output. Offsets that are negative,
@@ -78,12 +89,14 @@
     the app owner, or inferred when only the app owner authorizes the app) now
     return an `InvalidInput` error message instructing callers to use a normal
     session without `clientAppId` to act as that user.
-- Rust (`chat_xdk_core::utils`), Go (`chatxdk`), Python (`chat_xdk`), and Ruby
-  (`ChatXdk`): added `utf8_byte_offset_to_utf16` and
-  `code_point_offset_to_utf16` (`UTF8ByteOffsetToUTF16` and
-  `CodePointOffsetToUTF16` in Go) to convert UTF-8 byte offsets or Unicode
-  code-point offsets into UTF-16 code-unit offsets for entities. JavaScript,
-  Java/Kotlin, and .NET strings already index in UTF-16 code units.
+- Rust (`chat_xdk_core::utils`), Go (`chatxdk`), Python (`chat_xdk`), Ruby
+  (`ChatXdk`), and PHP (`XDevPlatform\ChatXdk\ChatXdkUtilities`): added
+  `utf8_byte_offset_to_utf16` and `code_point_offset_to_utf16`
+  (`UTF8ByteOffsetToUTF16` and `CodePointOffsetToUTF16` in Go;
+  `utf8ByteOffsetToUtf16` and `codePointOffsetToUtf16` in PHP) to convert
+  UTF-8 byte offsets or Unicode code-point offsets into UTF-16 code-unit
+  offsets for entities. JavaScript, Java/Kotlin, and .NET strings already index
+  in UTF-16 code units.
 - Docs (`docs/API.md`, `README.md`, `examples/README.md`): documented that
   media upload and download require the OAuth 2.0 `media.write` scope in
   addition to the DM scopes (`dm.read`, `dm.write`).
