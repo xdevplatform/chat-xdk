@@ -234,7 +234,10 @@ fn sign_change(ctx: &ActionCtx, detail: MessageEventDetail) -> Result<ActionSign
 }
 
 fn group_detail(change: GroupChange) -> MessageEventDetail {
-    group_event_detail(change, false)
+    MessageEventDetail::GroupChangeEvent(GroupChangeEvent {
+        group_change: Some(change),
+        for_key_rotation: None,
+    })
 }
 
 fn group_event_detail(change: GroupChange, for_key_rotation: bool) -> MessageEventDetail {
