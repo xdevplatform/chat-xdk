@@ -10,6 +10,7 @@ Usage: python3 scripts/smoke_load_ffi.py <path/to/libchat_xdk_ffi.so>
 
 import ctypes
 import json
+import os
 import platform
 import sys
 
@@ -31,7 +32,7 @@ def take(lib, res):
 
 
 def main(path):
-    print("glibc:", " ".join(platform.libc_ver()))
+    print("running on", os.confstr("CS_GNU_LIBC_VERSION"), platform.machine())
     lib = ctypes.CDLL(path)
 
     lib.chat_xdk_abi_version.restype = ctypes.c_uint32
