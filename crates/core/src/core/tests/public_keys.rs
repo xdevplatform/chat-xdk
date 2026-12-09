@@ -2802,10 +2802,9 @@ fn missing_public_keys_for_conversation_key_records_handles_app_signed_ckce() {
     let mut bad_app = app;
     bad_app.identity_public_key_signature = "AAAA".to_string();
     let bad_user_rec = record(&user).with_connected_apps(vec![bad_app]);
-    peer_rejected.core.add_public_keys(&HashMap::from([(
-        user.user_id.clone(),
-        vec![bad_user_rec],
-    )]));
+    peer_rejected
+        .core
+        .add_public_keys(&HashMap::from([(user.user_id.clone(), vec![bad_user_rec])]));
     assert!(
         peer_rejected
             .core
