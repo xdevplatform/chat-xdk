@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from .api_surface import diff_snapshots, extract_snapshot
-from .binding_exec import run_binding_parity_execution
+from .binding_exec import (
+    run_binding_parity_execution,
+    verify_binding_against_bundles,
+    write_binding_bundles,
+)
 from .binding_parity import check_binding_parity
 from .cross_version import run_cross_version_interop
 from .doc_lint import lint_docs
@@ -294,6 +298,23 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_write_bundles(args: argparse.Namespace) -> int:
+    repo_root = _repo_root()
+    requested = [b.strip() for b in args.bindings.split(",") if b.strip()] if args.bindings else None
+    findings, meta = write_binding_bundles(repo_root, Path(args.out), requested)
+    verdict = verdict_from_findings(findings)
+    print(json.dumps({"verdict": verdict.value, **meta, "findings": [f.to_dict() for f in findings]}, indent=2))
+    return verdict.exit_code
+
+
+def _cmd_verify_binding(args: argparse.Namespace) -> int:
+    repo_root = _repo_root()
+    findings, meta = verify_binding_against_bundles(repo_root, args.binding, Path(args.bundles_dir))
+    verdict = verdict_from_findings(findings)
+    print(json.dumps({"verdict": verdict.value, **meta, "findings": [f.to_dict() for f in findings]}, indent=2))
+    return verdict.exit_code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="regression",
@@ -324,6 +345,16 @@ def main(argv: list[str] | None = None) -> int:
     p_snap = sub.add_parser("snapshot", help="Dump extracted API surface JSON for a git ref")
     p_snap.add_argument("--ref", default="WORKTREE", help="Git ref or WORKTREE")
     p_snap.set_defaults(func=_cmd_snapshot)
+
+    p_wb = sub.add_parser("write-bundles", help="Produce one interop bundle per binding into a directory")
+    p_wb.add_argument("--out", required=True, help="Output directory for bundle_<binding>.json files")
+    p_wb.add_argument("--bindings", default=None, help="Optional comma-separated binding list")
+    p_wb.set_defaults(func=_cmd_write_bundles)
+
+    p_vb = sub.add_parser("verify-binding", help="Verify all interop bundles in a directory with one binding and run its native suite")
+    p_vb.add_argument("--binding", required=True, help="Binding name (rust,python,js,go,php,jvm,dotnet,ruby)")
+    p_vb.add_argument("--bundles-dir", required=True, help="Directory containing bundle_*.json files")
+    p_vb.set_defaults(func=_cmd_verify_binding)
 
     args = parser.parse_args(argv)
     return args.func(args)

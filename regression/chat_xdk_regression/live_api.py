@@ -573,6 +573,9 @@ def run_live_suite(
         shared_features: dict[str, Any] | None = None
         shared_pks: dict[str, Any] | None = None
         helper_drv = drivers.get("rust") or drivers.get("python") or drivers.get("go")
+        if "js_browser" in wanted and helper_drv is None:
+            helper_drivers, _, _ = prepare_binding_drivers(repo_root, ["rust"], tmp_path, for_live=True)
+            helper_drv = helper_drivers.get("rust")
 
         for b in wanted:
             drv = drivers.get(b)

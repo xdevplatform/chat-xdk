@@ -61,9 +61,11 @@ every binding (`rust`, `python`, `js_node`, `js_browser`, `go`, `php`, `jvm`,
   real live events.
 - **Rate-limit hygiene & deterministic teardown**: Pre-flight metadata
   (`/2/chat/features`, batch `/2/users/public_keys`) is shared across bindings
-  in a run, live CI jobs are serialized via `concurrency`, each binding uses one
-  conversation set and restores 1:1 state / deletes its temporary group in
-  teardown.
+  in a local multi-binding run, each binding uses one conversation set and
+  restores 1:1 state / deletes its temporary group in teardown, and GitHub
+  Actions reports **one check per binding** (`hermetic parity (<binding>)` in
+  parallel for all 8 bindings; `live X API (<binding>)` serialized via
+  `max-parallel: 1` for all 9 bindings).
 - **Recipient-side cryptographic verification**: HTTP 200/201 is not enough for
   key changes or sends — a cold-start direct-mode recipient fetches `/keys` and
   `/events` and strictly verifies signatures with `reject_unverified = true`,
