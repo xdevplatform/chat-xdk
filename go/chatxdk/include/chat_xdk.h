@@ -241,8 +241,8 @@ struct FfiResult chat_xdk_set_reject_unverified(const struct ChatHandle *handle,
 /**
  * Set the session identity from a params JSON document:
  * `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
- * `client_app_id` is optional; when set, turns on connected-app mode for 1:1
- * sends and read receipts.
+ * `client_app_id` is optional; when set, turns on connected-app mode for this
+ * session.
  */
 struct FfiResult chat_xdk_set_identity(const struct ChatHandle *handle, const char *params_json);
 
