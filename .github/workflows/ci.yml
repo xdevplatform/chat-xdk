@@ -326,6 +326,10 @@ jobs:
           path: ${{ runner.temp }}/interop/bundle-php.json
           if-no-files-found: error
 
+      - name: Clear PHP 8.3 vendor before PHP 8.1 floor
+        if: runner.os == 'Linux'
+        run: rm -rf crates/php/vendor crates/php/composer.lock
+
       - name: Setup PHP 8.1 (PHP floor)
         if: runner.os == 'Linux'
         uses: shivammathur/setup-php@v2
@@ -333,10 +337,15 @@ jobs:
           php-version: "8.1"
           extensions: ffi, apcu, curl, json, zlib
           ini-values: ffi.enable=true, apc.enable_cli=1
+          tools: composer:v2
 
       - name: Test (PHP / ext-ffi bindings on PHP 8.1 floor)
         if: runner.os == 'Linux'
-        run: php -d ffi.enable=true -d apc.enable_cli=1 crates/php/tests/run.php
+        working-directory: chat-xdk/crates/php
+        run: |
+          composer install --no-interaction --prefer-dist
+          vendor/bin/phpunit
+          php -d ffi.enable=true -d apc.enable_cli=1 tests/run.php
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+define('CHAT_XDK_STANDALONE_TEST_RUNNER', true);
 require_once __DIR__ . '/bootstrap.php';
 
 use XDevPlatform\ChatXdk\Tests\TestCase;

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 $vendorAutoload = dirname(__DIR__) . '/vendor/autoload.php';
-if (is_file($vendorAutoload)) {
+if (!defined('CHAT_XDK_STANDALONE_TEST_RUNNER') && is_file($vendorAutoload)) {
     require_once $vendorAutoload;
 } else {
     spl_autoload_register(static function (string $class): void {
