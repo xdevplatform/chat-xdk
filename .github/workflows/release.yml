@@ -499,14 +499,19 @@ jobs:
             rust_target: x86_64-apple-darwin
             rid: osx-x64
             lib: libchat_xdk_ffi.dylib
+          # `glibc` is the oldest glibc the .so runs on. cargo-zigbuild links
+          # against that version's symbols instead of the runner's (2.39), so
+          # the library loads on distros as old as the manylinux2014 wheels.
           - runs_on: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
             rid: linux-x64
             lib: libchat_xdk_ffi.so
+            glibc: "2.17"
           - runs_on: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
             rid: linux-arm64
             lib: libchat_xdk_ffi.so
+            glibc: "2.17"
           - runs_on: windows-latest
             rust_target: x86_64-pc-windows-msvc
             rid: win-x64
@@ -536,8 +541,33 @@ jobs:
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential
+      - uses: actions/setup-python@v5
+        if: matrix.glibc
+        with:
+          python-version: "3.12"
+      - name: Install zig and cargo-zigbuild
+        if: matrix.glibc
+        run: |
+          python -m pip install ziglang==0.13.0
+          cargo install --locked cargo-zigbuild --version 0.24.1
+      - name: Build cdylib (chat-xdk-ffi, glibc ${{ matrix.glibc }})
+        if: matrix.glibc
+        run: cargo zigbuild -p chat-xdk-ffi --release --target ${{ matrix.rust_target }}.${{ matrix.glibc }}
       - name: Build cdylib (chat-xdk-ffi)
+        if: ${{ !matrix.glibc }}
         run: cargo build -p chat-xdk-ffi --release --target ${{ matrix.rust_target }}
+      - name: Check glibc floor
+        if: matrix.glibc
+        run: scripts/check-glibc-floor.sh target/${{ matrix.rust_target }}/release/${{ matrix.lib }} ${{ matrix.glibc }}
+      # Amazon Linux 2 ships glibc 2.26, older than any runner image.
+      - name: Smoke-load on Amazon Linux 2 (glibc 2.26)
+        if: matrix.glibc
+        run: |
+          docker run --rm \
+            -v "$PWD/target/${{ matrix.rust_target }}/release:/native:ro" \
+            -v "$PWD/scripts:/scripts:ro" \
+            amazonlinux:2 \
+            sh -c 'yum install -y -q python3 >/dev/null && python3 /scripts/smoke_load_ffi.py /native/${{ matrix.lib }}'
       - name: Upload native library
         uses: actions/upload-artifact@v4
         with:
