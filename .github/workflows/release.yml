@@ -75,12 +75,28 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      source_ref: ${{ steps.source_ref.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
       - name: Bump version across all bindings
         run: ./scripts/version.sh bump "${{ inputs.bump }}"
       - id: v
         run: echo "version=$(./scripts/version.sh get)" >> "$GITHUB_OUTPUT"
+      - name: Resolve build ref
+        id: source_ref
+        run: |
+          set -euo pipefail
+          V="${{ steps.v.outputs.version }}"
+          # Republish mode: when the release tag already exists on a real run,
+          # native build jobs check out that exact tag instead of main HEAD so
+          # published binaries match the tagged source commit.
+          if [ "${{ inputs.dry_run }}" != "true" ] && git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null; then
+            echo "ref=v$V" >> "$GITHUB_OUTPUT"
+            echo "Republish mode: tag v$V exists; native builds will check out v$V"
+          else
+            echo "ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
+            echo "Fresh release / dry-run: native builds will check out ${{ github.ref }}"
+          fi
       - name: Verify CHANGELOG.md entry for release version
         run: ./scripts/check-changelog.sh "${{ steps.v.outputs.version }}"
       - name: Summary
@@ -190,6 +206,7 @@ jobs:
       - name: Checkout chat-xdk
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
           path: chat-xdk
       - name: Checkout juicebox-sdk
         uses: actions/checkout@v4
@@ -531,6 +548,7 @@ jobs:
       - name: Checkout chat-xdk
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare.outputs.source_ref }}
           path: chat-xdk
       - name: Checkout juicebox-sdk (sibling path dependency)
         uses: actions/checkout@v4
@@ -539,9 +557,16 @@ jobs:
           ref: "0.3.4"
           path: juicebox-sdk
           submodules: false
+      - name: Clear preinstalled conflicting rustup components (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          rm -f "$HOME/.cargo/bin/cargo-fmt" "$HOME/.cargo/bin/rustfmt" \
+                "$HOME/.cargo/bin/cargo-clippy" "$HOME/.cargo/bin/clippy-driver"
+          rustup toolchain uninstall 1.91.1 2>/dev/null || true
       - uses: dtolnay/rust-toolchain@1.91.1
         with:
           targets: ${{ matrix.rust_target }}
+          components: rustfmt, clippy
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential
