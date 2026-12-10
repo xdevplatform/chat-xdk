@@ -497,7 +497,14 @@ def _resolve_pool_account(
     tok = str(entry["token"]).strip()
     priv_b64 = str(entry["private_keys_b64"]).strip()
     key_ver = str(entry["key_version"]).strip()
-    me = _http_json(opener, "GET", f"{api_base}/2/users/me", headers={"Authorization": f"Bearer {tok}", **extra_headers})
+    req = urllib.request.Request(
+        f"{api_base}/2/users/me",
+        headers={"Authorization": f"Bearer {tok}", "Accept": "application/json", **extra_headers},
+    )
+    with opener.open(req, timeout=20) as resp:
+        me = json.loads(resp.read().decode("utf-8"))
+    if not me.get("data", {}).get("id"):
+        raise RuntimeError("Failed resolving pool account via GET /2/users/me")
     return {
         "id": str(me["data"]["id"]),
         "token": tok,
