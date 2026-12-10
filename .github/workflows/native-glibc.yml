@@ -64,9 +64,15 @@ jobs:
           ref: "0.3.4"
           path: juicebox-sdk
           submodules: false
+      - name: Clear preinstalled conflicting rustup components (Linux)
+        run: |
+          rm -f "$HOME/.cargo/bin/cargo-fmt" "$HOME/.cargo/bin/rustfmt" \
+                "$HOME/.cargo/bin/cargo-clippy" "$HOME/.cargo/bin/clippy-driver"
+          rustup toolchain uninstall 1.91.1 2>/dev/null || true
       - uses: dtolnay/rust-toolchain@1.91.1
         with:
           targets: ${{ matrix.rust_target }}
+          components: rustfmt, clippy
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
