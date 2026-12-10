@@ -59,13 +59,13 @@ every binding (`rust`, `python`, `js_node`, `js_browser`, `go`, `php`, `jvm`,
   verifies that invariant, runs the connected-app 1:1 and group cases using
   ephemeral `generateKeypairs()`, and proves `reject_unverified = true` against
   real live events.
-- **Rate-limit hygiene & deterministic teardown**: Pre-flight metadata
-  (`/2/chat/features`, batch `/2/users/public_keys`) is shared across bindings
-  in a local multi-binding run, each binding uses one conversation set and
-  restores 1:1 state / deletes its temporary group in teardown, and GitHub
-  Actions reports **one check per binding** (`hermetic parity (<binding>)` in
-  parallel for all 8 bindings; `live X API (<binding>)` serialized via
-  `max-parallel: 1` for all 9 bindings).
+- **Rate-limit hygiene & deterministic teardown**: Each binding uses one
+  dedicated 1:1 conversation and deletes its temporary group in teardown. With
+  the optional 5-account pool (`CHAT_XDK_LIVE_BOT_POOL_JSON`), all 9 bindings
+  receive pairwise-disjoint 1:1 conversations (5 accounts yield 10 unique pairs
+  for 9 bindings) so GitHub Actions runs **one check per binding in parallel**
+  (`hermetic parity (<binding>)` for all 8 bindings; `live X API (<binding>)`
+  for all 9 bindings).
 - **Recipient-side cryptographic verification**: HTTP 200/201 is not enough for
   key changes or sends — a cold-start direct-mode recipient fetches `/keys` and
   `/events` and strictly verifies signatures with `reject_unverified = true`,

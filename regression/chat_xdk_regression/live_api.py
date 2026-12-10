@@ -473,6 +473,39 @@ def _resolve_user(
     }
 
 
+# 9 pairwise edge-disjoint (peer, enr, grp) triples over a 5-account pool (K_5 has 10 edges)
+# so every binding owns an isolated 1:1 conversation {peer, enr} when live CI jobs run in parallel.
+_K5_BINDING_SLOTS: dict[str, tuple[int, int, int]] = {
+    "rust": (0, 1, 2),
+    "python": (0, 2, 3),
+    "js_node": (0, 3, 4),
+    "js_browser": (0, 4, 1),
+    "go": (1, 2, 3),
+    "php": (1, 3, 4),
+    "jvm": (1, 4, 0),
+    "dotnet": (2, 3, 4),
+    "ruby": (2, 4, 0),
+}
+
+
+def _resolve_pool_account(
+    entry: dict[str, Any],
+    opener: urllib.request.OpenerDirector,
+    api_base: str,
+    extra_headers: dict[str, str],
+) -> dict[str, str]:
+    tok = str(entry["token"]).strip()
+    priv_b64 = str(entry["private_keys_b64"]).strip()
+    key_ver = str(entry["key_version"]).strip()
+    me = _http_json(opener, "GET", f"{api_base}/2/users/me", headers={"Authorization": f"Bearer {tok}", **extra_headers})
+    return {
+        "id": str(me["data"]["id"]),
+        "token": tok,
+        "private_keys_b64": priv_b64,
+        "key_version": key_ver,
+    }
+
+
 def run_live_suite(
     repo_root: Path,
     cli_headers: list[str] | None = None,
@@ -503,11 +536,25 @@ def run_live_suite(
     opener = _build_opener(cfg.get("proxy", ""))
     rotated_out: dict[str, str] = {}
 
+    explicit = bool(requested_bindings)
+    wanted = list(requested_bindings) if requested_bindings else list(ALL_LIVE_BINDINGS)
+
+    raw_pool = os.environ.get("CHAT_XDK_LIVE_BOT_POOL_JSON", "").strip()
+    pool_entries: list[dict[str, Any]] = json.loads(raw_pool) if raw_pool else list(cfg.get("bot_pool") or [])
+    use_pool = len(pool_entries) >= 5 and all(b in _K5_BINDING_SLOTS for b in wanted)
+
+    resolved_pool: dict[int, dict[str, str]] = {}
+    resolved_users: dict[str, dict[str, str]] = {}
     try:
-        resolved_users = {
-            role: _resolve_user(role, opener, api_base, extra_headers, cfg, rotated_out)
-            for role in ("peer", "grp", "enr")
-        }
+        if use_pool:
+            needed_indices = sorted({idx for b in wanted for idx in _K5_BINDING_SLOTS[b]})
+            for idx in needed_indices:
+                resolved_pool[idx] = _resolve_pool_account(pool_entries[idx], opener, api_base, extra_headers)
+        else:
+            resolved_users = {
+                role: _resolve_user(role, opener, api_base, extra_headers, cfg, rotated_out)
+                for role in ("peer", "grp", "enr")
+            }
     except Exception as exc:
         findings.append(
             Finding(
@@ -529,9 +576,6 @@ def run_live_suite(
             fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(rotated_out, fh)
-
-    explicit = bool(requested_bindings)
-    wanted = list(requested_bindings) if requested_bindings else list(ALL_LIVE_BINDINGS)
 
     py_exe = shutil.which("python3.12") or shutil.which("python3.10") or sys.executable
     app_allowlisted = bool(cfg.get("app_allowlisted", False))
@@ -589,6 +633,16 @@ def run_live_suite(
             else:
                 worker_cmd = [*drv.cmd_prefix, "live-worker"]
 
+            if use_pool:
+                p_idx, e_idx, g_idx = _K5_BINDING_SLOTS[b]
+                binding_users = {
+                    "peer": resolved_pool[p_idx],
+                    "enr": resolved_pool[e_idx],
+                    "grp": resolved_pool[g_idx],
+                }
+            else:
+                binding_users = resolved_users
+
             runner_input: dict[str, Any] = {
                 "binding": b,
                 "browser_mode": is_browser,
@@ -599,11 +653,11 @@ def run_live_suite(
                 "proxy": cfg.get("proxy", ""),
                 "headers": extra_headers,
                 "client_app_id": str(cfg.get("client_app_id", "900001")),
-                "users": resolved_users,
+                "users": binding_users,
                 "app_owner": cfg.get("app_owner"),
                 "connected_apps_probe_user_id": cfg.get("connected_apps_probe_user_id"),
                 "shared_features": shared_features,
-                "shared_public_keys": shared_pks,
+                "shared_public_keys": None if use_pool else shared_pks,
             }
             if is_browser and helper_drv is not None:
                 runner_input["helper_worker_cmd"] = (

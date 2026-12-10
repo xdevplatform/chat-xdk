@@ -236,7 +236,6 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         binding: [rust, python, js_node, js_browser, go, php, jvm, dotnet, ruby]
     concurrency:
@@ -372,6 +371,7 @@ jobs:
         working-directory: chat-xdk
         env:
           CHAT_XDK_REGRESSION_USE_PREBUILT: "1"
+          CHAT_XDK_LIVE_BOT_POOL_JSON: ${{ secrets.CHAT_XDK_LIVE_BOT_POOL_JSON }}
           CHAT_XDK_LIVE_OAUTH2_CLIENT_ID: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_ID }}
           CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET }}
           CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}

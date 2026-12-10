@@ -685,7 +685,6 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 ("direct.1on1.mark_read", "POST", f"/2/chat/conversations/{dm_pe}/read", worker.call("prepare_mark_conversation_read", chat_id=peer_cid, conversation_id=dm_pe_canon, seen_until_sequence_id=dm_pe_seq or "1")["request_body"]),
                 ("direct.1on1.mark_unread", "POST", f"/2/chat/conversations/{dm_pe}/unread", {"seen_until_sequence_id": dm_pe_seq or "1"}),
                 ("direct.1on1.typing", "POST", f"/2/chat/conversations/{dm_pe}/typing", {}),
-                ("direct.1on1.delete_conversation", "POST", f"/2/chat/conversations/{dm_pg}/delete", worker.call("prepare_conversation_delete", chat_id=peer_cid, conversation_id=dm_pg_canon)["request_body"]),
             ]
             for cid, meth, url, body in direct_1on1_steps:
                 rr = api.call(tok_peer, meth, url, body)
@@ -805,29 +804,16 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     note=f"kv={direct_gkey_ver} | recip({ak_r['trace_id']}): {ak_note}",
                 )
         else:
-            # Browser mode: fetch an existing real live 1:1 event to prove browser reject_unverified=True!
+            # Use a direct-mode helper worker (if supplied) to ensure dm_pe has at least one live event
+            # for reject_unverified and to create 1 fresh temporary group + seed 2 messages so js_browser
+            # genuinely runs all 23 connected-app group cases.
+            helper_cmd = cfg.get("helper_worker_cmd")
+            live_ev_b64: str | None = None
             eres_b = api.call(tok_enr, "GET", f"/2/chat/conversations/{dm_pe}/events?max_results=5")
             live_ev_b64 = next(
                 (row["encoded_event"] for row in (eres_b.get("json") or {}).get("data", []) if row.get("encoded_event")),
                 None,
             )
-            if live_ev_b64:
-                strict_b = worker.call("decrypt_event_strict", event_b64=live_ev_b64, conversation_keys={})
-                obs(
-                    "connected_app.browser.reject_unverified",
-                    200,
-                    eres_b["trace_id"],
-                    not bool(strict_b.get("rejected")),
-                    recipient_verified=bool(strict_b.get("rejected")),
-                    note=f"rejected={strict_b.get('rejected')} err={str(strict_b.get('error'))[:120]}",
-                )
-            else:
-                obs("connected_app.browser.reject_unverified", 0, "-", True, recipient_verified=False, note="no live event found")
-
-            # Use a direct-mode helper worker (if supplied) to create 1 fresh temporary group
-            # + seed 2 messages so js_browser genuinely runs all 23 connected-app group cases,
-            # then delete that temporary group in deterministic teardown.
-            helper_cmd = cfg.get("helper_worker_cmd")
             if helper_cmd:
                 helper = BindingWorker("helper", helper_cmd, cfg["helper_worker_cwd"], cfg["helper_worker_env"])
                 try:
@@ -839,6 +825,25 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                         public_keys=pks_by_user,
                         reject_unverified=True,
                     )["chat_id"]
+                    if not live_ev_b64:
+                        h_ck = helper.call(
+                            "prepare_conversation_key_change",
+                            chat_id=h_peer,
+                            conversation_id=dm_pe_canon,
+                            member_ids=[peer_id, enr_id],
+                        )
+                        api.call(tok_peer, "POST", f"/2/chat/conversations/{dm_pe}/keys", h_ck["request_body"])
+                        h_msg = helper.call("encrypt_message", chat_id=h_peer, conversation_id=dm_pe_canon, text=f"reg-browser-seed-{run_id}")
+                        api.call(tok_peer, "POST", f"/2/chat/conversations/{dm_pe}/messages", h_msg["request_body"])
+                        for _ in range(5):
+                            eres_b = api.call(tok_enr, "GET", f"/2/chat/conversations/{dm_pe}/events?max_results=5")
+                            live_ev_b64 = next(
+                                (row["encoded_event"] for row in (eres_b.get("json") or {}).get("data", []) if row.get("encoded_event")),
+                                None,
+                            )
+                            if live_ev_b64:
+                                break
+                            time.sleep(0.6)
                     r_hginit = api.call(tok_peer, "POST", "/2/chat/conversations/group/initialize", {})
                     h_gid = (r_hginit.get("json") or {}).get("data", {}).get("conversation_id")
                     if h_gid:
@@ -855,7 +860,6 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                             direct_gid = h_gid
                             direct_gkey_b64 = h_gc["conversation_key_b64"]
                             direct_gkey_ver = h_gc["conversation_key_version"]
-                            # Seed 2 group messages so delete_for_self / delete_for_all target real sequence IDs.
                             b_dself = f"reg-br-delself-{run_id}"
                             b_dall = f"reg-br-delall-{run_id}"
                             api.call(tok_peer, "POST", f"/2/chat/conversations/{h_gid}/messages", helper.call("encrypt_message", chat_id=h_peer, conversation_id=h_gid, text=b_dself)["request_body"])
@@ -871,6 +875,19 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                             }
                 finally:
                     helper.close()
+
+            if live_ev_b64:
+                strict_b = worker.call("decrypt_event_strict", event_b64=live_ev_b64, conversation_keys={})
+                obs(
+                    "connected_app.browser.reject_unverified",
+                    200,
+                    eres_b["trace_id"],
+                    not bool(strict_b.get("rejected")),
+                    recipient_verified=bool(strict_b.get("rejected")),
+                    note=f"rejected={strict_b.get('rejected')} err={str(strict_b.get('error'))[:120]}",
+                )
+            else:
+                obs("connected_app.browser.reject_unverified", 0, "-", True, recipient_verified=False, note="no live event found")
 
         # =====================================================================
         # SUITE C: CONNECTED-APP MODE — 1:1 AND GROUPS
@@ -954,6 +971,13 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
         p_self = worker.call("prepare_conversation_archive", chat_id=app_cid, conversation_id=dm_pe_canon, archived=True, sender_id=peer_id)
         r_self = api.call(tok_peer, "POST", f"/2/chat/conversations/{self_conv}/archive", p_self["request_body"])
         obs("connected_app.1on1.self_dm_archive_rejected", r_self["status"], r_self["trace_id"], _has_api_errors(r_self), note=_err_snippet(r_self))
+
+        # Run direct 1:1 delete_conversation on this binding's dedicated dm_pe conversation
+        # after connected_app.1on1 finishes so parallel bindings never touch a shared second 1:1 edge.
+        if peer_cid:
+            p_d1del = worker.call("prepare_conversation_delete", chat_id=peer_cid, conversation_id=dm_pe_canon)
+            r_d1del = api.call(tok_peer, "POST", f"/2/chat/conversations/{dm_pe}/delete", p_d1del["request_body"])
+            obs("direct.1on1.delete_conversation", r_d1del["status"], r_d1del["trace_id"], _has_api_errors(r_d1del), note=_err_snippet(r_d1del))
 
         # C2. Connected-app group create (expected 400 rejection)
         r_ag_init = api.call(tok_peer, "POST", "/2/chat/conversations/group/initialize", {})
