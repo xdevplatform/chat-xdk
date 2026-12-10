@@ -145,7 +145,7 @@ impl ChatCore {
             if self.client_app_id().is_some() {
                 return self.connected_app_missing_public_keys_for_passed_call(call);
             }
-            return Vec::new();
+            return self.direct_missing_public_keys_for_passed_call(call);
         }
         let members = if self.client_app_id().is_some() {
             match call {
@@ -234,6 +234,12 @@ impl ChatCore {
     ) -> Result<Cow<'a, [PublicKeyInput]>, SdkError> {
         let passed = call.public_keys();
         if !passed.is_empty() {
+            if let Some(resolve) = self.public_keys_hook() {
+                let missing = self.missing_public_keys_for(call);
+                if !missing.is_empty() {
+                    self.add_public_keys(&resolve(&missing));
+                }
+            }
             return Ok(self.enrich_public_keys_with_stored_connected_apps(passed));
         }
         let members = self.key_change_members(call);
@@ -316,6 +322,52 @@ impl ChatCore {
         };
         let (_, without) = self.stored_public_keys(&needed);
         self.users_to_look_up(without.into_iter().map(|user_id| (user_id, None)))
+    }
+
+    /// Participants of a direct-mode non-self 1:1 key change whose passed
+    /// `public_keys` omitted `connected_apps` (`None`) and who have no stored
+    /// bound key yet, filtered by the negative-lookup cooldown.
+    ///
+    /// Explicit `connected_apps: Some(_)` (including `Some(vec![])`) is treated
+    /// as authoritative and never triggers a lookup.
+    fn direct_missing_public_keys_for_passed_call(&self, call: KeyChangeCall<'_>) -> Vec<String> {
+        let KeyChangeCall::ConversationKeyChange(params) = call else {
+            return Vec::new();
+        };
+        if params
+            .conversation_id
+            .as_deref()
+            .is_some_and(super::connected_app::is_group_conversation_id)
+        {
+            return Vec::new();
+        }
+        let sender_id = self.resolve_sender_id(params.sender_id.as_deref()).ok();
+        let pair = if let Some(conv_id) = params
+            .conversation_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            resolve_one_to_one_pair(conv_id, sender_id.as_deref())
+        } else {
+            Self::derive_one_to_one_conversation_id(&params.public_keys)
+                .ok()
+                .and_then(|derived| resolve_one_to_one_pair(&derived, sender_id.as_deref()))
+        };
+        let Some((p1, p2)) = pair.filter(|(a, b)| a != b) else {
+            return Vec::new();
+        };
+        let enriched = self.enrich_public_keys_with_stored_connected_apps(&params.public_keys);
+        let best = super::connected_app::latest_public_key_by_user(enriched.as_ref());
+        let missing_connected_apps: Vec<String> = [p1.as_str(), p2.as_str()]
+            .into_iter()
+            .filter(|uid| best.get(uid).is_some_and(|pk| pk.connected_apps.is_none()))
+            .map(str::to_string)
+            .collect();
+        if missing_connected_apps.is_empty() {
+            return Vec::new();
+        }
+        let (_, without) = self.stored_public_keys(&missing_connected_apps);
+        self.users_to_look_up(without.into_iter().map(|uid| (uid, None)))
     }
 
     /// Fill in `connected_apps` on slim [`PublicKeyInput`] entries that omit

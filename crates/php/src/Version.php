@@ -6,5 +6,5 @@ namespace XDevPlatform\ChatXdk;
 
 final class Version
 {
-    public const VERSION = '0.8.1';
+    public const VERSION = '0.8.2';
 }

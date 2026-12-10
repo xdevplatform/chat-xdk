@@ -926,6 +926,82 @@ func TestConnectedAppsAreKeptAndEncryptedOnConversationKeyChange(t *testing.T) {
 	if hookCalled {
 		t.Fatalf("RecoverSend(RecipientKeyChanged) called ResolvePublicKeys before rejecting")
 	}
+
+	// Direct-mode slim PublicKeyInputs fetch connected_apps via hook, and
+	// RecoverSend with partial PublicKeys omitting sender fetches sender via hook.
+	directAlice := newSignerParty(t, "5401")
+	directBob := newSignerParty(t, "5402")
+	if err := directAlice.chat.SetIdentity(SetIdentityParams{UserID: directAlice.userID, SigningKeyVersion: signerKeyVersion}); err != nil {
+		t.Fatalf("SetIdentity directAlice: %v", err)
+	}
+	directAliceRec := PublicKeyRecord{
+		PublicKeyVersion:           directAlice.signingKey.PublicKeyVersion,
+		PublicKey:                  directAlice.signingKey.IdentityPublicKey,
+		SigningPublicKey:           directAlice.signingKey.PublicKey,
+		IdentityPublicKeySignature: directAlice.signingKey.IdentityPublicKeySignature,
+		ConnectedApps:              resp.Data[0].ConnectedApps,
+	}
+	directBobRec := PublicKeyRecord{
+		PublicKeyVersion:           directBob.signingKey.PublicKeyVersion,
+		PublicKey:                  directBob.signingKey.IdentityPublicKey,
+		SigningPublicKey:           directBob.signingKey.PublicKey,
+		IdentityPublicKeySignature: directBob.signingKey.IdentityPublicKeySignature,
+	}
+	var directCalls [][]string
+	directAlice.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
+		directCalls = append(directCalls, append([]string(nil), ids...))
+		out := map[string][]PublicKeyRecord{}
+		for _, id := range ids {
+			if id == directAlice.userID {
+				out[id] = []PublicKeyRecord{directAliceRec}
+			} else if id == directBob.userID {
+				out[id] = []PublicKeyRecord{directBobRec}
+			}
+		}
+		return out, nil
+	})
+	directSlimKC, err := directAlice.chat.PrepareConversationKeyChange(ConversationKeyChangeParams{
+		PublicKeys: []PublicKeyInput{directAlice.publicKey, directBob.publicKey},
+	})
+	if err != nil {
+		t.Fatalf("direct slim PrepareConversationKeyChange: %v", err)
+	}
+	if len(directCalls) != 1 || len(directCalls[0]) != 2 {
+		t.Fatalf("expected one hook call for both direct slim participants, got %v", directCalls)
+	}
+	if len(directSlimKC.ConnectedAppConversationKeys) != 1 || directSlimKC.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected connected app copy for %s, got %#v", appOwner.userID, directSlimKC.ConnectedAppConversationKeys)
+	}
+
+	partialAlice := newSignerParty(t, "5401")
+	if err := partialAlice.chat.SetIdentity(SetIdentityParams{UserID: partialAlice.userID, SigningKeyVersion: signerKeyVersion}); err != nil {
+		t.Fatalf("SetIdentity partialAlice: %v", err)
+	}
+	var partialCalls [][]string
+	partialAlice.chat.SetResolvePublicKeys(func(ids []string) (map[string][]PublicKeyRecord, error) {
+		partialCalls = append(partialCalls, append([]string(nil), ids...))
+		out := map[string][]PublicKeyRecord{}
+		for _, id := range ids {
+			if id == partialAlice.userID {
+				out[id] = []PublicKeyRecord{directAliceRec}
+			}
+		}
+		return out, nil
+	})
+	partialRecov, err := partialAlice.chat.RecoverSend(RecoverSendParams{
+		ConversationID: directAlice.userID + ":" + directBob.userID,
+		Problem:        SendProblemRecipientKeyChanged,
+		PublicKeys:     map[string][]PublicKeyRecord{directBob.userID: {directBobRec}},
+	})
+	if err != nil {
+		t.Fatalf("direct partial RecoverSend: %v", err)
+	}
+	if len(partialCalls) != 1 || len(partialCalls[0]) != 1 || partialCalls[0][0] != partialAlice.userID {
+		t.Fatalf("expected hook call for missing sender, got %v", partialCalls)
+	}
+	if len(partialRecov.KeyChange.ConnectedAppConversationKeys) != 1 || partialRecov.KeyChange.ConnectedAppConversationKeys[0].UserID != appOwner.userID {
+		t.Fatalf("expected sender connected app copy for %s, got %#v", appOwner.userID, partialRecov.KeyChange.ConnectedAppConversationKeys)
+	}
 	joinReq, err := admin.chat.PrepareGroupJoinRequest(GroupJoinRequestParams{ConversationID: "g123", Token: "AbCdEf1234"})
 	if err != nil {
 		t.Fatalf("PrepareGroupJoinRequest failed: %v", err)

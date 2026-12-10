@@ -51,13 +51,32 @@ namespace ChatXdk
                 var pkResolve = _resolvePublicKeys;
                 if (pkResolve == null)
                 {
-                    throw new ChatXdkException(
-                        ChatXdkErrorKind.InvalidState,
-                        "cannot recover from recipient_key_changed without PublicKeys or a ResolvePublicKeys hook");
+                    if (parameters.PublicKeys == null)
+                    {
+                        throw new ChatXdkException(
+                            ChatXdkErrorKind.InvalidState,
+                            "cannot recover from recipient_key_changed without PublicKeys or a ResolvePublicKeys hook");
+                    }
                 }
-                var pending = pkResolve(needPk);
-                resolvedPublicKeys = (pending == null ? null : await pending.ConfigureAwait(false))
-                    ?? new Dictionary<string, IReadOnlyList<PublicKeyRecord>>();
+                else
+                {
+                    var pending = pkResolve(needPk);
+                    var fetched = (pending == null ? null : await pending.ConfigureAwait(false))
+                        ?? new Dictionary<string, IReadOnlyList<PublicKeyRecord>>();
+                    if (parameters.PublicKeys != null)
+                    {
+                        var merged = new Dictionary<string, IReadOnlyList<PublicKeyRecord>>();
+                        foreach (var kv in fetched)
+                            merged[kv.Key] = kv.Value;
+                        foreach (var kv in parameters.PublicKeys)
+                            merged[kv.Key] = kv.Value;
+                        resolvedPublicKeys = merged;
+                    }
+                    else
+                    {
+                        resolvedPublicKeys = fetched;
+                    }
+                }
             }
 
             var payload = BuildRecoverSendPayload(parameters, resolvedKeys, resolvedPublicKeys);

@@ -2,16 +2,24 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-09
+
 ### Added
 
-- **PHP binding** (`xdevplatform/chat-xdk` on Packagist, namespace
-  `XDevPlatform\ChatXdk`, PHP 8.1+ with `ext-ffi`): full API parity with the
-  other bindings (identity setup/unlock/export, 1:1 and group messaging,
-  actions, media, connected-app mode, public-key hooks, and UTF-16 entity
-  offset helpers), OPcache preload (`preload.php`) and CLI support, prebuilt
-  native library installer (`vendor/bin/chat-xdk-install-native`), APCu and
-  file-backed feature-switch cache, and a runnable key-custody example under
-  `examples/php/`. Install with `composer require xdevplatform/chat-xdk`.
+- **PHP binding** (`xdevplatform/chat-xdk`, published directly to Packagist
+  from the monorepo; namespace `XDevPlatform\ChatXdk`, PHP 8.1+ with
+  `ext-ffi`): full API parity with the other bindings (identity
+  setup/unlock/export, 1:1 and group messaging, actions, media, connected-app
+  mode, public-key hooks, and UTF-16 entity offset helpers), OPcache preload
+  (`preload.php`) and CLI support, prebuilt native library installer
+  (`vendor/bin/chat-xdk-install-native`), APCu and file-backed feature-switch
+  cache, and a runnable key-custody example under `examples/php/`. Install with
+  `composer require xdevplatform/chat-xdk`.
+- Examples (`examples/{js,python,rust,go,dotnet,jvm,ruby,php}`): added
+  `SharedPublicKeys.invalidate(userIds)` across all eight language examples and
+  documented evicting participants from any caller-side public-key TTL cache
+  before calling `recover_send` with `RecipientKeyChanged` (including when a
+  participant's `connected_apps` changed on the same `public_key_version`).
 - All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
   - Added `prepare_conversation_delete` (`prepareConversationDelete` /
     `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
@@ -20,7 +28,7 @@
     `chat_xdk_prepare_conversation_delete` in C ABI) with
     `ConversationDeleteParams` to sign deleting a conversation for the signer
     alone in both direct sessions (groups and 1:1s) and connected-app mode
-    (non-self 1:1s).
+    (non-self 1:1s and groups).
   - Connected-app mode (`client_app_id` on `set_identity`) now supports all
     signed 1:1 actions on behalf of a connected user: message delete
     (`prepare_message_delete`), conversation archive/unarchive
@@ -82,9 +90,17 @@
     public keys (or ignore rejected connected-app key bindings) for
     connected-app signed `ConversationKeyChangeEvent` records when the sender's
     public keys are already stored.
-  - `prepare_conversation_key_change` in connected-app mode now fetches missing
-    `connected_apps` via the `resolve_public_keys` hook across all bindings
-    when callers pass slim `public_keys` entries that omit `connected_apps`.
+  - `prepare_conversation_key_change` now fetches missing `connected_apps` via
+    the `resolve_public_keys` hook in both direct and connected-app modes
+    across all bindings when callers pass slim `public_keys` entries that omit
+    `connected_apps` (`None`) for uncached 1:1 participants (explicit
+    `connected_apps: Some(vec![])` remains authoritative and makes no hook
+    call; without a hook, passed keys are used as given).
+  - `recover_send(RecipientKeyChanged)` in direct mode now fetches any missing
+    participant (including `sender_id` when partial `public_keys` omit the
+    sender) via the `resolve_public_keys` hook before falling back to the local
+    identity key, so the sender's `connected_apps` are preserved on 1:1 key
+    rotations.
   - Connected-app calls that target the app owner account (`sender_id` equal to
     the app owner, or inferred when only the app owner authorizes the app) now
     return an `InvalidInput` error message instructing callers to use a normal
@@ -97,9 +113,11 @@
   UTF-8 byte offsets or Unicode code-point offsets into UTF-16 code-unit
   offsets for entities. JavaScript, Java/Kotlin, and .NET strings already index
   in UTF-16 code units.
-- Docs (`docs/API.md`, `README.md`, `examples/README.md`): documented that
-  media upload and download require the OAuth 2.0 `media.write` scope in
-  addition to the DM scopes (`dm.read`, `dm.write`).
+- Docs (`docs/API.md`, `README.md`, `examples/README.md`,
+  `docs/ARCHITECTURE.md`, and binding READMEs): refreshed Ruby and PHP binding
+  coverage, updated connected-app group and action notes, and documented that
+  media upload and download require the OAuth 2.0 `media` scope in addition to
+  the DM scopes (`dm.read`, `dm.write`).
 
 ## [0.8.1] - 2026-12-07
 
@@ -1638,7 +1656,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
 [0.7.13]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.12...v0.7.13

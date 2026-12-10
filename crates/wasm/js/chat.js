@@ -568,12 +568,17 @@ export class ChatWithJuicebox {
     if (plan.fetchPublicKeys.length > 0) {
       const resolvePublicKeys = this.#resolvePublicKeys;
       if (!resolvePublicKeys) {
-        throw new ChatXdkError(
-          "invalidState",
-          "no publicKeys provided and no resolvePublicKeys hook is set",
-        );
+        if (params.publicKeys == null) {
+          throw new ChatXdkError(
+            "invalidState",
+            "no publicKeys provided and no resolvePublicKeys hook is set",
+          );
+        }
+      } else {
+        const fetched = (await resolvePublicKeys(plan.fetchPublicKeys)) ?? {};
+        nextParams.publicKeys =
+          params.publicKeys != null ? { ...fetched, ...params.publicKeys } : fetched;
       }
-      nextParams.publicKeys = await resolvePublicKeys(plan.fetchPublicKeys);
     }
     return this.recoverSend(nextParams);
   }

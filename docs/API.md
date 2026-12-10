@@ -1744,13 +1744,19 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     re-encrypt and retry the send.
   - `SendProblem::RecipientKeyChanged` (`"recipient_key_changed"`, JS
     `"recipientKeyChanged"`): clears public-key lookup cooldowns, fetches (or
-    uses supplied `public_keys`) for all participants, prepares and caches a
-    rotated conversation key change, and returns
+    uses supplied `public_keys`) for all participants (overwriting stored
+    `connected_apps` even when `public_key_version` did not change), prepares
+    and caches a rotated conversation key change (wrapping every valid
+    connected app in `connected_app_conversation_keys`), and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
     `key_change` to publish before retrying. In connected-app mode, supports
-    non-self 1:1 conversations and groups (when `participant_ids` is supplied)
-    and rejects self-DMs, groups without `participant_ids`, and bare recipient
-    IDs up front without fetching keys or mutating cache state.
+    non-self 1:1 conversations and groups (when `member_ids` is supplied) and
+    rejects self-DMs, groups without `member_ids`, and bare recipient IDs up
+    front without fetching keys or mutating cache state. **If your
+    `resolve_public_keys` hook sits in front of a TTL cache (such as
+    `SharedPublicKeys`), evict the conversation's participants from that cache
+    (e.g. `shared.invalidate(participantIds)`) before calling `recover_send`**,
+    and cap recovery to one retry per attempt so a persistent error cannot loop.
 
 ```typescript
 const chat = await createChat({
@@ -1771,12 +1777,15 @@ const chat = await createChat({
 const payload = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
 
 // On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+// For `recipientKeyChanged`, evict participants from any TTL cache first:
+//   resolvePublicKeys.invalidate(["100", "200"]);
 const recovery = await chat.recoverSendAsync({
   conversationId: "100:200",
-  problem: "conversationKeyOutOfDate",
+  problem: "recipientKeyChanged",
 });
 if (recovery.action === "rotateKey") {
-  // POST recovery.keyChange to /2/chat/conversations/{id}/keys first.
+  // POST recovery.keyChange.requestBody to
+  // /2/chat/conversations/${recovery.keyChange.restConversationId}/keys first.
 }
 const retried = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
 ```
@@ -1796,8 +1805,16 @@ empty, the keys come from the stored set, for the members the params name:
 Only a stored key whose identity binding verifies is encrypted to. A member
 with none fails the call with an invalid-input error that names the user
 (`public_keys is empty and no public keys are stored for user(s) …`). With
-`public_keys` passed, the call uses them as before and reads neither the
-store nor the hook.
+`public_keys` passed, the call uses those keys directly; on a non-self 1:1
+`prepare_conversation_key_change`, any passed entry with `connected_apps`
+omitted (`None`) is enriched from stored keys and, when a `resolve_public_keys`
+hook is set and the user has no stored record yet, fetched through the hook so
+neither participant's connected apps are dropped (passing an explicit
+`connected_apps` list — including `[]` — or having no hook uses the passed
+entries as given). Similarly, on `recover_send(RecipientKeyChanged)` with
+partial `public_keys` that omit a participant (such as `sender_id` in direct
+mode), the SDK fetches missing participants through `resolve_public_keys` when
+set before falling back to the local identity key.
 
 The call encrypts to the newest key version the chat has stored for each
 member, and asks the hook only for members it has no key for. A chat that
@@ -2814,12 +2831,15 @@ if (prep.skippedConnectedApps?.length) {
 await xApiAsUser.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
 ```
 
-When a send fails with `recipient-key-changed` on a 1:1 in connected-app mode,
-call `recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to
-re-fetch both participants' public keys and prepare a rotated key change signed
-by the connected app, then post `recovery.keyChange.requestBody` to
+When a 1:1 send fails with `recipient-key-changed` (including when a
+participant rotated keys or a participant's `connected_apps` changed) or a
+1:1 key change fails with stale participant or connected-app keys, evict both
+participants from any caller-side public-key TTL cache (for example
+`shared.invalidate([peerId, userId])`), call
+`recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })`, and
+post `recovery.keyChange.requestBody` to
 `/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` before
-re-encrypting and retrying.
+re-encrypting and retrying (cap to one retry per attempt).
 
 **`requestBody` vs individual fields:**
 - **Prefer `requestBody` + `restConversationId`** when calling the X API
