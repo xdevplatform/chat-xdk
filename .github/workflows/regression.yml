@@ -1,0 +1,421 @@
+name: Regression Suite
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  hermetic-core:
+    name: hermetic core & interop bundles
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: chat-xdk
+
+    steps:
+      - name: Checkout chat-xdk (full tags for --from comparison)
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+          fetch-depth: 0
+
+      - name: Checkout juicebox-sdk (sibling path dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: juicebox-systems/juicebox-sdk
+          ref: "0.3.4"
+          path: juicebox-sdk
+          submodules: false
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            chat-xdk -> target
+            chat-xdk/regression/rust-suite -> regression/rust-suite/target
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chat-xdk/go/chatxdk/go.mod
+          cache: false
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: chat-xdk/crates/jvm/java/chatxdk/pom.xml
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+
+      - name: Build Python, WASM, Go, FFI, and Rust worker artifacts
+        env:
+          PYO3_PYTHON: python
+        run: |
+          set -euo pipefail
+          make wasm
+          make prebuilt
+          cargo build -p chat-xdk-python
+          cargo build -p chat-xdk-ffi --release
+          cargo build --manifest-path regression/rust-suite/Cargo.toml --bins
+          EXT_SUFFIX="$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')"
+          cp -f target/debug/libchat_xdk.so "crates/pyo3/python/chat_xdk/_native${EXT_SUFFIX}"
+
+      - name: Run regression self-test (PASS / WARN / FAIL proof fixtures)
+        run: ./regression/bin/regression self-test
+
+      - name: Run core hermetic checks (API surface, parity, doc lint, golden crypto, cross-version interop)
+        run: |
+          set -euo pipefail
+          LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          echo "Comparing baseline tag ${LATEST_TAG} -> WORKTREE"
+          ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --skip-binding-exec
+
+      - name: Produce interop bundles from all 8 bindings
+        env:
+          CHAT_XDK_REGRESSION_USE_PREBUILT: "1"
+        run: |
+          set -euo pipefail
+          ./regression/bin/regression write-bundles \
+            --out regression-bundles \
+            --bindings rust,python,js,go,php,jvm,dotnet,ruby
+
+      - name: Pack artifacts & interop bundles for per-binding jobs
+        run: |
+          set -euo pipefail
+          EXT_SUFFIX="$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')"
+          tar -czf "${RUNNER_TEMP}/regression-artifacts.tar.gz" \
+            regression-bundles \
+            target/release/libchat_xdk_ffi.so \
+            "crates/pyo3/python/chat_xdk/_native${EXT_SUFFIX}" \
+            crates/wasm/js \
+            crates/wasm/js-server \
+            go/chatxdk/libs/linux_amd64/libchat_xdk_ffi.a \
+            regression/rust-suite/target/debug/interop_tool \
+            regression/rust-suite/target/debug/rust_live_worker
+
+      - name: Upload regression artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-artifacts
+          path: ${{ runner.temp }}/regression-artifacts.tar.gz
+          retention-days: 1
+
+  hermetic-parity:
+    name: hermetic parity (${{ matrix.binding }})
+    needs: hermetic-core
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        binding: [rust, python, js, go, php, jvm, dotnet, ruby]
+
+    defaults:
+      run:
+        working-directory: chat-xdk
+
+    steps:
+      - name: Checkout chat-xdk
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+
+      - name: Download pre-built regression artifacts & all 8 interop bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: regression-artifacts
+          path: ${{ runner.temp }}
+
+      - name: Extract artifacts
+        run: tar -xzf "${RUNNER_TEMP}/regression-artifacts.tar.gz" -C .
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node
+        if: matrix.binding == 'js'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        if: matrix.binding == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chat-xdk/go/chatxdk/go.mod
+          cache: false
+
+      - name: Setup Java
+        if: matrix.binding == 'jvm'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: chat-xdk/crates/jvm/java/chatxdk/pom.xml
+
+      - name: Setup .NET
+        if: matrix.binding == 'dotnet'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Ruby
+        if: matrix.binding == 'ruby'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Setup PHP
+        if: matrix.binding == 'php'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+
+      - name: Verify all 8 interop bundles with ${{ matrix.binding }}
+        env:
+          CHAT_XDK_REGRESSION_USE_PREBUILT: "1"
+        run: |
+          set -euo pipefail
+          ./regression/bin/regression verify-binding \
+            --binding "${{ matrix.binding }}" \
+            --bundles-dir regression-bundles
+
+  live-api:
+    name: live X API (${{ matrix.binding }})
+    needs: hermetic-core
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        binding: [rust, python, js_node, js_browser, go, php, jvm, dotnet, ruby]
+    concurrency:
+      group: live-api-${{ matrix.binding }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Check live API secrets
+        id: check_secrets
+        shell: bash
+        env:
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_ID: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_ID }}
+          CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
+          CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
+          CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
+          CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
+          CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
+          CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
+          CHAT_XDK_LIVE_SECRET_SYNC_TOKEN: ${{ secrets.CHAT_XDK_LIVE_SECRET_SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in \
+            CHAT_XDK_LIVE_PEER_KEYS_B64 CHAT_XDK_LIVE_PEER_KEY_VERSION \
+            CHAT_XDK_LIVE_GRP_KEYS_B64 CHAT_XDK_LIVE_GRP_KEY_VERSION \
+            CHAT_XDK_LIVE_ENR_KEYS_B64 CHAT_XDK_LIVE_ENR_KEY_VERSION; do
+            if [[ -z "${!var:-}" ]]; then
+              missing+=("$var")
+            fi
+          done
+          has_static=true
+          for var in CHAT_XDK_LIVE_PEER_TOKEN CHAT_XDK_LIVE_GRP_TOKEN CHAT_XDK_LIVE_ENR_TOKEN; do
+            if [[ -z "${!var:-}" ]]; then
+              has_static=false
+            fi
+          done
+          has_refresh=true
+          for var in CHAT_XDK_LIVE_OAUTH2_CLIENT_ID CHAT_XDK_LIVE_PEER_REFRESH_TOKEN CHAT_XDK_LIVE_GRP_REFRESH_TOKEN CHAT_XDK_LIVE_ENR_REFRESH_TOKEN; do
+            if [[ -z "${!var:-}" ]]; then
+              has_refresh=false
+            fi
+          done
+          if [[ "$has_static" == "false" && "$has_refresh" == "false" ]]; then
+            missing+=("CHAT_XDK_LIVE_{PEER,GRP,ENR}_TOKEN (or OAuth2 refresh secrets)")
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            echo "Live X API secrets not configured (missing ${#missing[@]} secret(s)); skipping live job."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$has_static" == "false" && -z "${CHAT_XDK_LIVE_SECRET_SYNC_TOKEN:-}" ]]; then
+              echo "::warning::CHAT_XDK_LIVE_SECRET_SYNC_TOKEN is not set; rotated OAuth 2.0 refresh tokens will not be persisted back to repository secrets."
+            fi
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout chat-xdk
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: chat-xdk
+          fetch-depth: 0
+
+      - name: Download pre-built regression artifacts
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: regression-artifacts
+          path: ${{ runner.temp }}
+
+      - name: Extract artifacts
+        if: steps.check_secrets.outputs.enabled == 'true'
+        working-directory: chat-xdk
+        run: tar -xzf "${RUNNER_TEMP}/regression-artifacts.tar.gz" -C .
+
+      - name: Setup Python
+        if: steps.check_secrets.outputs.enabled == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node
+        if: steps.check_secrets.outputs.enabled == 'true' && (matrix.binding == 'js_node' || matrix.binding == 'js_browser')
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Go
+        if: steps.check_secrets.outputs.enabled == 'true' && matrix.binding == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chat-xdk/go/chatxdk/go.mod
+          cache: false
+
+      - name: Setup Java
+        if: steps.check_secrets.outputs.enabled == 'true' && matrix.binding == 'jvm'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: chat-xdk/crates/jvm/java/chatxdk/pom.xml
+
+      - name: Setup .NET
+        if: steps.check_secrets.outputs.enabled == 'true' && matrix.binding == 'dotnet'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Ruby
+        if: steps.check_secrets.outputs.enabled == 'true' && matrix.binding == 'ruby'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: chat-xdk/crates/ruby
+
+      - name: Setup PHP
+        if: steps.check_secrets.outputs.enabled == 'true' && matrix.binding == 'php'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+
+      - name: Run live X API regression (${{ matrix.binding }})
+        if: steps.check_secrets.outputs.enabled == 'true'
+        working-directory: chat-xdk
+        env:
+          CHAT_XDK_REGRESSION_USE_PREBUILT: "1"
+          CHAT_XDK_LIVE_BOT_POOL_JSON: ${{ secrets.CHAT_XDK_LIVE_BOT_POOL_JSON }}
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_ID: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_ID }}
+          CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET: ${{ secrets.CHAT_XDK_LIVE_OAUTH2_CLIENT_SECRET }}
+          CHAT_XDK_LIVE_PEER_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_TOKEN }}
+          CHAT_XDK_LIVE_PEER_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_PEER_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_PEER_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_PEER_KEYS_B64 }}
+          CHAT_XDK_LIVE_PEER_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_PEER_KEY_VERSION }}
+          CHAT_XDK_LIVE_GRP_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_TOKEN }}
+          CHAT_XDK_LIVE_GRP_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_GRP_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_GRP_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_GRP_KEYS_B64 }}
+          CHAT_XDK_LIVE_GRP_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_GRP_KEY_VERSION }}
+          CHAT_XDK_LIVE_ENR_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_TOKEN }}
+          CHAT_XDK_LIVE_ENR_REFRESH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_ENR_REFRESH_TOKEN }}
+          CHAT_XDK_LIVE_ENR_KEYS_B64: ${{ secrets.CHAT_XDK_LIVE_ENR_KEYS_B64 }}
+          CHAT_XDK_LIVE_ENR_KEY_VERSION: ${{ secrets.CHAT_XDK_LIVE_ENR_KEY_VERSION }}
+          CHAT_XDK_LIVE_CLIENT_APP_ID: ${{ secrets.CHAT_XDK_LIVE_CLIENT_APP_ID }}
+          CHAT_XDK_LIVE_APP_ALLOWLISTED: ${{ secrets.CHAT_XDK_LIVE_APP_ALLOWLISTED }}
+          CHAT_XDK_LIVE_APP_OWNER_JSON: ${{ secrets.CHAT_XDK_LIVE_APP_OWNER_JSON }}
+          CHAT_XDK_LIVE_ROTATED_REFRESH_OUT: ${{ runner.temp }}/rotated-refresh-tokens.json
+        run: |
+          set -euo pipefail
+          LATEST_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          ./regression/bin/regression run --from "${LATEST_TAG}" --to WORKTREE --api-only --live \
+            --live-bindings "${{ matrix.binding }}"
+
+      - name: Persist rotated OAuth 2.0 refresh tokens
+        if: always() && steps.check_secrets.outputs.enabled == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.CHAT_XDK_LIVE_SECRET_SYNC_TOKEN }}
+          ROTATED_FILE: ${{ runner.temp }}/rotated-refresh-tokens.json
+        run: |
+          set -euo pipefail
+          if [[ -n "${GH_TOKEN:-}" && -f "$ROTATED_FILE" ]]; then
+            python3 - <<'PY'
+          import json, os, subprocess
+          data = json.load(open(os.environ["ROTATED_FILE"], encoding="utf-8"))
+          for name, val in data.items():
+              if name.startswith("CHAT_XDK_LIVE_") and name.endswith("_REFRESH_TOKEN") and val:
+                  subprocess.run(
+                      ["gh", "secret", "set", name, "--repo", os.environ["GITHUB_REPOSITORY"]],
+                      input=val,
+                      text=True,
+                      check=True,
+                  )
+          os.remove(os.environ["ROTATED_FILE"])
+          PY
+          fi
