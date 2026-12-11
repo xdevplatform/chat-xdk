@@ -329,7 +329,7 @@ namespace DotnetParity
             var bundle = new Dictionary<string, object?>
             {
                 ["producer"] = "dotnet-ffi",
-                ["v1_send"] = false,
+                ["v1_send"] = true,
                 ["alice_id"] = "1111",
                 ["bob_id"] = "2222",
                 ["app_owner_id"] = "9999",
@@ -797,6 +797,7 @@ namespace DotnetParity
             {
                 RemainingMemberIds = StrList(req, "remaining_member_ids"),
                 Title = OptStr(req, "title"),
+                Description = OptStr(req, "description"),
                 SenderId = OptStr(req, "sender_id"),
             });
             return new Dictionary<string, object>
@@ -817,6 +818,7 @@ namespace DotnetParity
                 StrList(req, "current_pending_member_ids"))
             {
                 CurrentTitle = OptStr(req, "current_title"),
+                CurrentDescription = OptStr(req, "current_description"),
                 SenderId = OptStr(req, "sender_id"),
             });
             return new Dictionary<string, object>

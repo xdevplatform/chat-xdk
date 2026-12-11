@@ -210,7 +210,7 @@ Stateless helpers (base64/hex, MIME sniff, image dimensions, `encryptedFileSize`
 
 ## Network access & PHP-FPM caching
 
-Each chat performs one anonymous `GET https://api.x.com/2/chat/features` read to fetch the X API's feature switches that pick the send format. Because PHP-FPM has no background threads, answers (and retry backoff windows after failures) are cached across requests in **APCu** when `ext-apcu` is enabled, or in atomic per-URL files under `sys_get_temp_dir()` otherwise. The request carries no credentials or cookies, follows no redirects, enforces a 2 s total timeout and 64 KiB body cap, honors `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` and `CHAT_XDK_API_BASE_URL`, never throws or fails an SDK call, and stays fail-closed (every switch remains off until a valid 200 response arrives).
+Each chat performs one anonymous `GET https://api.x.com/2/chat/features` read to fetch the X API's feature switches that pick the send format. Because PHP-FPM has no background threads, answers (and retry backoff windows after failures) are cached across requests in **APCu** when `ext-apcu` is enabled, or in atomic per-URL files under `sys_get_temp_dir()` otherwise. The request carries no credentials or cookies, follows no redirects, enforces a 2 s total timeout and 64 KiB body cap, honors `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` and `CHAT_XDK_API_BASE_URL`, never throws or fails an SDK call, and keeps default switch values (`v1_send` defaults to on, so sends use v1 unless an answer explicitly returns `false`) on any failure.
 
 ## Security limitations
 

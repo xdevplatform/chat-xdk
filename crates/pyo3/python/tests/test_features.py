@@ -142,11 +142,11 @@ class TestFeatureSwitches(unittest.TestCase):
         chat = self._chat()
         self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 1), self.server.queries)
         self.assertEqual(self.server.queries[0], "", "no identity: no bucket")
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         chat.set_identity(SetIdentityParams("1234561001", "1"))
         self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 2), self.server.queries)
         self.assertEqual(self.server.queries[1], "bucket=1001", "the user id's last four digits")
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         chat.set_identity(SetIdentityParams("9991001", "1"))
         for _ in range(5):
             self._send(chat)
@@ -158,17 +158,17 @@ class TestFeatureSwitches(unittest.TestCase):
         first = self._chat(user_id="1001")
         second = self._chat(user_id="51001")
         other = self._chat(user_id="2002")
-        self.assertTrue(self._wait_for(lambda: all(self._send(c) == "10" for c in (first, second, other))))
+        self.assertTrue(self._wait_for(lambda: all(self._send(c) == "7" for c in (first, second, other))))
         bucketed = sorted(query for query in self.server.queries if query)
         self.assertEqual(bucketed, ["bucket=1001", "bucket=2002"], self.server.queries)
 
     def test_a_refresh_reaches_a_running_chat(self):
         chat = self._chat(refresh=0.3)
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         self.server.body = '{"features":{}}'
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"), "the refresh turned v1 off")
-        self.server.body = '{"features":{"v1_send":true}}'
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"), "and on again")
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"), "the refresh restored default v1")
+        self.server.body = '{"features":{"v1_send":false}}'
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"), "and off again")
 
     def test_the_public_constructor_reads_the_default_endpoint(self):
         import chat_xdk
@@ -181,7 +181,7 @@ class TestFeatureSwitches(unittest.TestCase):
             self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 1))
             chat.import_keys(ImportKeysParams(base64.b64decode(self.vectors["private_keys_concat_b64"])))
             chat.set_identity(SetIdentityParams("1001", "1"))
-            self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+            self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         finally:
             keep_offline()
 
@@ -193,7 +193,7 @@ class TestFeatureSwitches(unittest.TestCase):
             chat_xdk._native._feature_set_default_endpoint(None)
             chat = keyed(chat_xdk.Chat())
             chat.set_identity(chat_xdk.SetIdentityParams("1234561001", "1"))
-            print(wait_for(lambda: send(chat) == "10", 5.0))
+            print(wait_for(lambda: send(chat) == "7", 5.0))
             """
         environment = {
             "CHAT_XDK_API_BASE_URL": self.server.url[: -len("/2/chat/features")] + "/",
@@ -207,17 +207,17 @@ class TestFeatureSwitches(unittest.TestCase):
         self.server.delay = 2.0
         chat = self._chat(timeout=3.0)
         started = time.monotonic()
-        self.assertEqual(self._send(chat), "7")
+        self.assertEqual(self._send(chat), "10")
         self.assertLess(time.monotonic() - started, 1.0)
 
     def test_chats_created_while_a_request_is_in_flight_share_it(self):
         self.server.delay = 0.8
         chats = [self._chat() for _ in range(4)]
-        self.assertTrue(self._wait_for(lambda: all(self._send(c) == "10" for c in chats)))
+        self.assertTrue(self._wait_for(lambda: all(self._send(c) == "7" for c in chats)))
         self.assertEqual(len(self.server.queries), 1, self.server.queries)
 
         later = self._chat()
-        self.assertEqual(self._send(later), "10", "a later chat takes the latest answer at once")
+        self.assertEqual(self._send(later), "7", "a later chat takes the latest answer at once")
         time.sleep(0.2)
         self.assertEqual(len(self.server.queries), 1, self.server.queries)
 
@@ -233,31 +233,31 @@ class TestFeatureSwitches(unittest.TestCase):
 
         with mock.patch.object(chat_xdk, "_threading", types.SimpleNamespace(Thread=Unstartable)):
             stranded = self._chat()
-        self.assertEqual(self._send(stranded), "7", "a read that never started leaves sends on v0")
+        self.assertEqual(self._send(stranded), "10", "a read that never started keeps default v1")
         later = self._chat()
-        self.assertTrue(self._wait_for(lambda: self._send(later) == "10"), "the next chat reads for itself")
+        self.assertTrue(self._wait_for(lambda: self._send(later) == "7"), "the next chat reads for itself")
         self.assertEqual(len(self.server.queries), 1, self.server.queries)
-        self.assertEqual(self._send(stranded), "10", "the next chat's read answers the stranded chat")
+        self.assertEqual(self._send(stranded), "7", "the next chat's read answers the stranded chat")
 
     def test_the_answer_holds_until_the_next_refresh(self):
         chat = self._chat()
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         self.server.body = '{"features":{}}'
         other = self._chat()
         time.sleep(0.3)
         self.assertEqual(len(self.server.queries), 1, self.server.queries)
-        self.assertEqual(self._send(other), "10", "the later chat takes the latest answer")
-        self.assertEqual(self._send(chat), "10", "the answer holds until the refresh")
+        self.assertEqual(self._send(other), "7", "the later chat takes the latest answer")
+        self.assertEqual(self._send(chat), "7", "the answer holds until the refresh")
 
-    def test_any_failure_leaves_sends_on_v0(self):
+    def test_any_failure_leaves_sends_on_v1(self):
         cases = [
-            (404, '{"features":{"v1_send":true}}', 0.0),
-            (500, '{"features":{"v1_send":true}}', 0.0),
+            (404, '{"features":{"v1_send":false}}', 0.0),
+            (500, '{"features":{"v1_send":false}}', 0.0),
             (200, "not json", 0.0),
-            (200, '{"v1_send":true}', 0.0),
-            (200, '{"features":{"v1_send":"true"}}', 0.0),
-            (200, '{"features":{"v1_send":true}}' + " " * (64 * 1024), 0.0),
-            (200, '{"features":{"v1_send":true}}', 1.0),
+            (200, '{"v1_send":false}', 0.0),
+            (200, '{"features":{"v1_send":"false"}}', 0.0),
+            (200, '{"features":{"v1_send":false}}' + " " * (64 * 1024), 0.0),
+            (200, '{"features":{"v1_send":false}}', 1.0),
         ]
         from features_support import FeatureServer
 
@@ -269,21 +269,21 @@ class TestFeatureSwitches(unittest.TestCase):
                 chat = self._chat(timeout=0.5)
                 self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 1))
                 time.sleep(delay + 0.2)
-                self.assertEqual(self._send(chat), "7")
+                self.assertEqual(self._send(chat), "10")
 
-    def test_a_failed_read_is_retried_and_the_retrys_answer_turns_v1_on(self):
+    def test_a_failed_read_is_retried_and_the_retrys_answer_applies(self):
         self.server.status = 503
         chat = self._chat()
         self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 1))
         self.server.status = 200
-        self.assertEqual(self._send(chat), "7", "the failed read leaves sends on v0")
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"), "the retry's answer turns v1 on")
+        self.assertEqual(self._send(chat), "10", "the failed read keeps default v1")
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"), "the retry's answer switches to v0")
         self.assertEqual(len(self.server.queries), 2, self.server.queries)
 
     def test_the_read_sends_no_cookies_or_credentials(self):
         self.server.set_cookie = "session=from-the-first-answer; Path=/"
         chat = self._chat(refresh=0.2)
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"))
         self.assertTrue(self._wait_for(lambda: len(self.server.queries) >= 2), "a refresh after the cookie")
         for headers in self.server.headers:
             names = {name.lower() for name in headers}
@@ -297,15 +297,15 @@ class TestFeatureSwitches(unittest.TestCase):
         chat = self._chat(timeout=0.5)
         self.assertTrue(self._wait_for(lambda: len(self.server.queries) == 1))
         time.sleep(0.7)
-        self.assertEqual(self._send(chat), "7", "a redirect is a failed read")
+        self.assertEqual(self._send(chat), "10", "a redirect is a failed read")
         self.assertEqual(self.server.followed, 0, "the redirect is not followed")
 
-    def test_an_unreachable_endpoint_leaves_sends_on_v0(self):
+    def test_an_unreachable_endpoint_leaves_sends_on_v1(self):
         url = self.server.url
         self.server.close()
         chat = self._chat(timeout=0.5, url=url)
         time.sleep(0.7)
-        self.assertEqual(self._send(chat), "7")
+        self.assertEqual(self._send(chat), "10")
         from features_support import FeatureServer
 
         self.server = FeatureServer()
@@ -314,7 +314,7 @@ class TestFeatureSwitches(unittest.TestCase):
         self.server.delay = 3.0
         chat = self._chat(timeout=0.3)
         time.sleep(1.0)
-        self.assertEqual(self._send(chat), "7")
+        self.assertEqual(self._send(chat), "10")
         self.assertEqual(len(self.server.queries), 1)
 
     def test_a_request_ends_safely_for_a_collected_chat(self):
@@ -322,7 +322,7 @@ class TestFeatureSwitches(unittest.TestCase):
         self._chat()
         gc.collect()
         kept = self._chat()
-        self.assertTrue(self._wait_for(lambda: self._send(kept) == "10"))
+        self.assertTrue(self._wait_for(lambda: self._send(kept) == "7"))
         self.assertEqual(len(self.server.queries), 1)
 
     def test_exit_cuts_short_a_request_under_way(self):
@@ -343,13 +343,13 @@ class TestFeatureSwitches(unittest.TestCase):
     def test_a_chat_created_after_the_last_one_is_gone_takes_its_answer(self):
         self.server.delay = 1.0
         first = self._chat()
-        self.assertEqual(self._send(first), "7", "sent before the answer")
+        self.assertEqual(self._send(first), "10", "sent before the answer")
         del first
         gc.collect()
         time.sleep(1.5)
         for _ in range(5):
             chat = self._chat()
-            self.assertEqual(self._send(chat), "10", "the first send of a chat created after the answer")
+            self.assertEqual(self._send(chat), "7", "the first send of a chat created after the answer")
             del chat
             gc.collect()
         time.sleep(0.2)
@@ -361,10 +361,10 @@ class TestFeatureSwitches(unittest.TestCase):
         gc.collect()
         time.sleep(0.6)
         chat = self._chat(refresh=2.0)
-        self.assertEqual(self._send(chat), "10")
+        self.assertEqual(self._send(chat), "7")
         self.assertEqual(len(self.server.queries), 1, "no request before the refresh is due")
         self.server.body = '{"features":{}}'
-        self.assertTrue(self._wait_for(lambda: self._send(chat) == "7"), "the refresh reached it")
+        self.assertTrue(self._wait_for(lambda: self._send(chat) == "10"), "the refresh reached it")
         self.assertEqual(len(self.server.queries), 2, self.server.queries)
 
     def test_a_kept_answer_ages_out_at_the_refresh_interval(self):
@@ -374,8 +374,8 @@ class TestFeatureSwitches(unittest.TestCase):
         time.sleep(2.0)
         self.assertEqual(len(self.server.queries), 1, "no chat, no refresh")
         late = self._chat(refresh=0.5)
-        self.assertEqual(self._send(late), "7", "an answer older than the refresh interval is none")
-        self.assertTrue(self._wait_for(lambda: self._send(late) == "10"), "its own read answers")
+        self.assertEqual(self._send(late), "10", "an answer older than the refresh interval is none")
+        self.assertTrue(self._wait_for(lambda: self._send(late) == "7"), "its own read answers")
         self.assertEqual(len(self.server.queries), 2, self.server.queries)
 
     def test_many_waiting_reads_hold_one_thread(self):
@@ -386,7 +386,7 @@ class TestFeatureSwitches(unittest.TestCase):
         servers = [FeatureServer() for _ in range(8)]
         try:
             chats = [self._chat(url=server.url) for server in servers]
-            self.assertTrue(self._wait_for(lambda: all(self._send(chat) == "10" for chat in chats)))
+            self.assertTrue(self._wait_for(lambda: all(self._send(chat) == "7" for chat in chats)))
             time.sleep(0.2)
             waiting = [thread.name for thread in threading.enumerate() if thread.name.startswith("chat-xdk-features")]
             self.assertEqual(waiting, ["chat-xdk-features-timer"], "one thread waits for every refresh")
@@ -402,7 +402,7 @@ class TestFeatureSwitches(unittest.TestCase):
         url = "http://%s%s" % (PROXY_ONLY_HOST, self.server.path)
         script = """
             chat = keyed(reading(sys.argv[1], 2.0))
-            print(wait_for(lambda: send(chat) == "10", float(sys.argv[2])))
+            print(wait_for(lambda: send(chat) == "7", float(sys.argv[2])))
             """
         self.assertEqual(self._run(script, url, "1.0"), "False", "no proxy, no route to the endpoint")
         self.assertEqual(proxy.requests, [])
@@ -424,7 +424,7 @@ class TestFeatureSwitches(unittest.TestCase):
         self.addCleanup(proxy.close)
         script = """
             chat = keyed(reading(sys.argv[1], 2.0))
-            print(wait_for(lambda: send(chat) == "10", float(sys.argv[2])))
+            print(wait_for(lambda: send(chat) == "7", float(sys.argv[2])))
             """
         exempt = {"HTTP_PROXY": proxy.url, "NO_PROXY": "example.com,127.0.0.1"}
         self.assertEqual(self._run(script, self.server.url, "5.0", env=exempt), "True")
@@ -449,7 +449,7 @@ class TestFeatureSwitches(unittest.TestCase):
             self.addCleanup(proxy.close)
             script = """
                 chat = keyed(reading(sys.argv[1], 2.0))
-                print(wait_for(lambda: send(chat) == "10", 5.0))
+                print(wait_for(lambda: send(chat) == "7", 5.0))
                 """
             url = "https://%s%s" % (PROXY_ONLY_HOST, server.path)
             tunnelled = {"HTTPS_PROXY": "http://user:secret@" + proxy.address, "SSL_CERT_FILE": tls[0]}
@@ -461,7 +461,7 @@ class TestFeatureSwitches(unittest.TestCase):
         names = {name.lower() for name in server.headers[0]}
         self.assertFalse({"authorization", "proxy-authorization", "cookie"} & names, names)
 
-    def test_a_proxy_that_refuses_leaves_sends_on_v0(self):
+    def test_a_proxy_that_refuses_leaves_sends_on_v1(self):
         from features_support import PROXY_ONLY_HOST, RecordingProxy
 
         proxy = RecordingProxy(refuse=403)
@@ -475,7 +475,7 @@ class TestFeatureSwitches(unittest.TestCase):
         for scheme in ("http", "https"):
             with self.subTest(scheme=scheme):
                 url = "%s://%s%s" % (scheme, PROXY_ONLY_HOST, self.server.path)
-                self.assertEqual(self._run(script, url, env=refused), "7")
+                self.assertEqual(self._run(script, url, env=refused), "10")
         self.assertEqual([request.split(" ")[0] for request in proxy.requests], ["GET", "CONNECT"])
         self.assertEqual(self.server.queries, [])
 
@@ -485,7 +485,7 @@ class TestFeatureSwitches(unittest.TestCase):
         script = """
             imported = set(sys.modules)
             chat = keyed(reading(sys.argv[1], 2.0))
-            assert wait_for(lambda: send(chat) == "10")
+            assert wait_for(lambda: send(chat) == "7")
             print("encodings.idna" in imported, sorted(set(sys.modules) - imported))
             """
         self.assertEqual(self._run(script, self.server.url.replace("127.0.0.1", "localhost")), "True []")
@@ -497,17 +497,17 @@ class TestFeatureSwitches(unittest.TestCase):
         self.server.delay = 0.8
         script = """
             chat = keyed(reading(sys.argv[1], 3.0))
-            assert send(chat) == "7"
+            assert send(chat) == "10"
             time.sleep(0.2)
             started = time.monotonic()
             pid = os.fork()
             if pid == 0:
-                os._exit(0 if send(chat) == "10" and not chat_xdk._requests else 1)
+                os._exit(0 if send(chat) == "7" and not chat_xdk._requests else 1)
             waited = time.monotonic() - started
             _, status = os.waitpid(pid, 0)
             print(os.waitstatus_to_exitcode(status), 0.3 < waited < 2.0, send(chat))
             """
-        self.assertEqual(self._run(script, self.server.url), "0 True 10")
+        self.assertEqual(self._run(script, self.server.url), "0 True 7")
         self.assertEqual(len(self.server.queries), 1, "the child inherits the answer and reads at its refresh")
 
     @unittest.skipUnless(hasattr(os, "fork"), "needs os.fork")
@@ -519,9 +519,9 @@ class TestFeatureSwitches(unittest.TestCase):
             time.sleep(0.3)
             pid = os.fork()
             if pid == 0:
-                os._exit(0 if wait_for(lambda: send(chat) == "10", 5.0) else 1)
+                os._exit(0 if wait_for(lambda: send(chat) == "7", 5.0) else 1)
             _, status = os.waitpid(pid, 0)
-            print(os.waitstatus_to_exitcode(status), wait_for(lambda: send(chat) == "10", 5.0))
+            print(os.waitstatus_to_exitcode(status), wait_for(lambda: send(chat) == "7", 5.0))
             """
         self.assertEqual(self._run(script, self.server.url), "0 True")
         self.assertEqual(len(self.server.queries), 2, "the parent's read, and the child's of its own")
@@ -531,13 +531,13 @@ class TestFeatureSwitches(unittest.TestCase):
         script = """
             server = FeatureServer()
             chat = keyed(reading(server.url, 2.0, 0.5))
-            assert wait_for(lambda: send(chat) == "10")
+            assert wait_for(lambda: send(chat) == "7")
             pid = os.fork()
             if pid == 0:
-                os._exit(0 if wait_for(lambda: send(chat) == "7", 5.0) else 1)
+                os._exit(0 if wait_for(lambda: send(chat) == "10", 5.0) else 1)
             server.body = '{"features":{}}'
             _, status = os.waitpid(pid, 0)
-            print(os.waitstatus_to_exitcode(status), wait_for(lambda: send(chat) == "7", 5.0))
+            print(os.waitstatus_to_exitcode(status), wait_for(lambda: send(chat) == "10", 5.0))
             """
         self.assertEqual(self._run(script), "0 True")
 

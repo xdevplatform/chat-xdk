@@ -12,7 +12,7 @@ import init, {
   encryptedFileSize,
 } from "../pkg/chat_xdk_wasm.js";
 import { createChat } from "../index.js";
-import { featureServer, keepOffline, reading, v1Chat, waitForV1 } from "./feature_server.mjs";
+import { featureServer, keepOffline, reading, v0Chat, v1Chat, waitForV0, waitForV1 } from "./feature_server.mjs";
 import { keyCacheTests } from "./key_cache.mjs";
 import { keyChangeSignerTests } from "./key_change_signers.mjs";
 import { publicKeyTests } from "./public_keys.mjs";
@@ -283,7 +283,7 @@ async function main() {
   const groupCreate = groupPrep.actionSignatures[1];
   assert.ok(signs(chat, groupCreate,
     `GroupChangeEvent.GroupCreate,${groupCreate.messageId},910002,${groupPrep.conversationKeyVersion},` +
-    `910002,910005,null,${groupPrep.encryptedTitle},null`));
+    `910002,910005,null,${groupPrep.encryptedTitle},null,null,null,signature_version=10`));
   assert.equal(chat.decrypt(groupPrep.encryptedTitle, groupPrep.conversationKey), "My Group");
   assert.equal("encryptedDescription" in groupPrep, false);
   const commaPrep = chat.prepareGroupCreate({
@@ -313,7 +313,7 @@ async function main() {
     assert.ok(
       signs(chat, create,
         `GroupChangeEvent.GroupCreate,${create.messageId},910002,${p.conversationKeyVersion},` +
-        "910002,910005,null,null,null"),
+        "910002,910005,null,null,null,null,null,signature_version=10"),
       "the title and avatar must sign as the null sentinel",
     );
     assert.equal("encryptedTitle" in p, false);
@@ -379,8 +379,15 @@ async function main() {
   assert.equal(fileCt1.length, encryptedFileSize(plaintext.length));
   assert.deepEqual(chat.decryptFile({ ...fileParams, encrypted: fileCt1 }), plaintext);
 
-  // A v0 message, the default, takes a random id, as 0.5.x did.
-  assert.notEqual(sendPhotos("a photo", [mediaHashKey]).messageId, photoPayload.messageId);
+  // A v0 message takes a random id, as 0.5.x did.
+  const v0Sender = await v0Chat();
+  v0Sender.importKeys({ keys: b64ToBytes(v.private_keys_concat_b64), signingKeyVersion: v.event_recipient_key_version });
+  v0Sender.setIdentity({ userId: "111", signingKeyVersion: "1" });
+  const sendV0Photos = photosFrom(v0Sender);
+  await waitForV0(() => sendV0Photos("turn v1 off", ["turn-v1-off"]));
+  const v0PhotoPayload = sendV0Photos("a photo", [mediaHashKey]);
+  assert.notEqual(sendV0Photos("a photo", [mediaHashKey]).messageId, v0PhotoPayload.messageId);
+  v0Sender.free();
 
   // A v1 message with files takes the id its files derive: building it again
   // gives the same id, so files already encrypted stay valid.
@@ -509,8 +516,8 @@ async function main() {
     keyed.free();
   }
 
-  // 4. encryptMessage returns a SendPayload with signatureVersion === "7"
-  //    (v0) until the v1_send feature switch is on.
+  // 4. encryptMessage returns a SendPayload with signatureVersion === "10"
+  //    (v1) by default.
   const payload = chat.encryptMessage({
     senderId: "111",
     conversationId: "conv-1",
@@ -527,7 +534,7 @@ async function main() {
   assert.ok(payload.encodedMessageEventSignature.length > 0);
   assert.equal(typeof payload.signature, "string");
   assert.ok(payload.signatureInfo);
-  assert.equal(payload.signatureInfo.signatureVersion, "7");
+  assert.equal(payload.signatureInfo.signatureVersion, "10");
   assert.equal(payload.conversationKeyVersion, "1");
   assert.equal(typeof payload.xdkVersion, "string");
   assert.ok(payload.xdkVersion.length > 0);
@@ -547,12 +554,12 @@ async function main() {
   assert.ok(replyPayload.encodedMessageCreateEvent.length > 0);
   assert.ok(replyPayload.signature.length > 0);
   assert.ok(replyPayload.encodedMessageEventSignature.length > 0);
-  assert.equal(replyPayload.signatureInfo.signatureVersion, "7");
+  assert.equal(replyPayload.signatureInfo.signatureVersion, "10");
   assert.equal(replyPayload.conversationKeyVersion, "1");
 
-  // 4c. Once the feature switches turn v1_send on, sends switch to v1
-  //     (signature version 10). A chat of its own, so `chat` keeps sending v0;
-  //     its answer comes late, so its first send is v0.
+  // 4c. When the feature switches explicitly set v1_send to false, sends
+  //     switch to v0 (signature version 7). Its answer comes late, so its
+  //     first send is v1.
   const lateAnswer = await featureServer();
   lateAnswer.delayMs = 500;
   const switching = reading(lateAnswer.endpoint);
@@ -572,9 +579,6 @@ async function main() {
     signingKeyVersion: "1",
     conversationId: "g100",
   }).actionSignatures;
-  assert.equal(sendHello().signatureInfo.signatureVersion, "7");
-  assert.deepEqual(leaveGroup().map((s) => s.messageEventSignature.signatureVersion), ["7", "7"]);
-  await waitForV1(sendHello);
   assert.equal(sendHello().signatureInfo.signatureVersion, "10");
   const [v1Removal, v1Delete] = leaveGroup();
   assert.equal(v1Removal.messageEventSignature.signatureVersion, "10");
@@ -583,6 +587,9 @@ async function main() {
   assert.equal(v1Delete.messageEventSignature.signatureVersion, "10");
   assert.ok(signs(switching, v1Delete,
     `ConversationDeleteEvent,${v1Delete.messageId},111,g100,signature_version=10`));
+  await waitForV0(sendHello);
+  assert.equal(sendHello().signatureInfo.signatureVersion, "7");
+  assert.deepEqual(leaveGroup().map((s) => s.messageEventSignature.signatureVersion), ["7", "7"]);
   switching.free();
   await lateAnswer.close();
 
@@ -840,10 +847,10 @@ async function main() {
     "signingPublicKey",
   ]);
   assert.ok(deleteSig.messageEventSignature.signature.length > 0);
-  assert.equal(deleteSig.messageEventSignature.signatureVersion, "7");
+  assert.equal(deleteSig.messageEventSignature.signatureVersion, "10");
   assert.equal(deleteSig.messageEventSignature.publicKeyVersion, "1");
   assert.equal(deleteSig.messageEventSignature.signingPublicKey, chat.getPublicKeys().signing);
-  assert.ok(signs(chat, deleteSig, `MessageDeleteEvent,${deleteSig.messageId},111,111:222,2,seq-10,seq-11`));
+  assert.ok(signs(chat, deleteSig, `MessageDeleteEvent,${deleteSig.messageId},111,111:222,2,seq-10,seq-11,signature_version=10`));
   const deleteForSelfSig = onlyAction(chat.prepareMessageDelete({
     senderId: "111",
     signingKeyVersion: "1",
@@ -851,12 +858,12 @@ async function main() {
     sequenceIds: ["seq-1"],
     deleteForAll: false,
   }));
-  assert.ok(signs(chat, deleteForSelfSig, `MessageDeleteEvent,${deleteForSelfSig.messageId},111,g999,1,seq-1`));
+  assert.ok(signs(chat, deleteForSelfSig, `MessageDeleteEvent,${deleteForSelfSig.messageId},111,g999,1,seq-1,signature_version=10`));
 
   // 4c5. Group actions: a removal rotates the key for the members who stay,
   // the title and description changes sign the value encrypted under the
   // conversation key, the avatar change signs the media URL as is, and every
-  // action signs a version-7 payload.
+  // action signs a version-10 payload.
   const identity = { senderId: "111", signingKeyVersion: "1" };
   const keys = chat.getPublicKeys();
   const remaining = [{ userId: "111", identityPublicKey: keys.identity, publicKeyVersion: "1" }];
@@ -870,10 +877,10 @@ async function main() {
   assert.equal(rotated.conversationKey.length, 32);
   assert.equal(rotated.conversationParticipantKeys.length, 1);
   assert.equal(rotated.actionSignatures.length, 2);
-  assert.equal(rotated.actionSignatures[0].messageEventSignature.signatureVersion, "7");
+  assert.equal(rotated.actionSignatures[0].messageEventSignature.signatureVersion, "10");
   const removal = rotated.actionSignatures[0];
   assert.ok(signs(chat, removal,
-    `GroupChangeEvent.GroupMemberRemoveChange,${removal.messageId},111,g100,910007`));
+    `GroupChangeEvent.GroupMemberRemoveChange,${removal.messageId},111,g100,910007,signature_version=10`));
   assert.throws(
     () => chat.prepareGroupMembersRemove({
       senderId: "111",
@@ -894,11 +901,11 @@ async function main() {
   });
   assert.equal(left.actionSignatures.length, 3);
   const [leaving, promoting, deleting] = left.actionSignatures;
-  assert.equal(leaving.messageEventSignature.signatureVersion, "7");
+  assert.equal(leaving.messageEventSignature.signatureVersion, "10");
   assert.ok(signs(chat, leaving,
-    `GroupChangeEvent.GroupMemberRemoveChange,${leaving.messageId},111,g100,111`));
-  assert.ok(signs(chat, promoting, `GroupChangeEvent.GroupAdminAddChange,${promoting.messageId},111,g100,910008`));
-  assert.ok(signs(chat, deleting, `ConversationDeleteEvent,${deleting.messageId},111,g100`));
+    `GroupChangeEvent.GroupMemberRemoveChange,${leaving.messageId},111,g100,111,signature_version=10`));
+  assert.ok(signs(chat, promoting, `GroupChangeEvent.GroupAdminAddChange,${promoting.messageId},111,g100,910008,signature_version=10`));
+  assert.ok(signs(chat, deleting, `ConversationDeleteEvent,${deleting.messageId},111,g100,signature_version=10`));
 
   const metadataKey = { conversationKey: rotated.conversationKey, conversationKeyVersion: rotated.conversationKeyVersion };
   const metadata = [
@@ -916,7 +923,7 @@ async function main() {
     assert.equal(prepared.actionSignatures.length, 1);
     const sig = prepared.actionSignatures[0];
     assert.ok(signs(chat, sig,
-      `${prefix}${sig.messageId},111,g100,${prepared.conversationKeyVersion},${prepared.encryptedValue}`));
+      `${prefix}${sig.messageId},111,g100,${prepared.conversationKeyVersion},${prepared.encryptedValue},signature_version=10`));
     assert.equal(chat.decrypt(prepared.encryptedValue, rotated.conversationKey), plaintext);
   }
   const groupAvatarUrl = "https://ton.x.com/xchat_media/g100/avatar";
@@ -929,7 +936,7 @@ async function main() {
   const avatarSig = onlyAction(avatarPrep);
   assert.ok(signs(chat, avatarSig,
     `GroupChangeEvent.GroupAvatarUrlChange,${avatarSig.messageId},111,g100,` +
-    `${rotated.conversationKeyVersion},${groupAvatarUrl}`));
+    `${rotated.conversationKeyVersion},${groupAvatarUrl},signature_version=10`));
   assert.throws(
     () => chat.prepareGroupTitleChange({ ...identity, conversationId: "g100", newTitle: "Board" }),
     /no cached conversation key for 'g100'/,
@@ -944,8 +951,8 @@ async function main() {
   assert.equal(withTitle.actionSignatures.length, 3);
   const [titledRemoval, titleChange] = withTitle.actionSignatures;
   assert.ok(signs(chat, titledRemoval,
-    `GroupChangeEvent.GroupMemberRemoveChange,${titledRemoval.messageId},111,g100,910007`));
-  assert.equal(titleChange.messageEventSignature.signatureVersion, "7");
+    `GroupChangeEvent.GroupMemberRemoveChange,${titledRemoval.messageId},111,g100,910007,signature_version=10`));
+  assert.equal(titleChange.messageEventSignature.signatureVersion, "10");
   assert.ok(titleChange.encodedMessageEventDetail.length > 0);
   const blocking = onlyAction(chat.prepareScreenCapture({
     senderId: "111",
@@ -954,7 +961,7 @@ async function main() {
     change: "blockingEnabled",
   }));
   assert.ok(signs(chat, blocking,
-    `ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,${blocking.messageId},111,g100`));
+    `ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,${blocking.messageId},111,g100,signature_version=10`));
   const detection = onlyAction(chat.prepareScreenCapture({
     senderId: "111",
     signingKeyVersion: "1",
@@ -962,7 +969,7 @@ async function main() {
     change: "detectionDisabled",
   }));
   assert.ok(signs(chat, detection,
-    `ConversationMetadataChangeEvent.DisableScreenCaptureDetection,${detection.messageId},111,g100`));
+    `ConversationMetadataChangeEvent.DisableScreenCaptureDetection,${detection.messageId},111,g100,signature_version=10`));
   assert.throws(
     () => chat.prepareScreenCapture({
       senderId: "111",
@@ -1016,9 +1023,9 @@ async function main() {
       assert.equal(result.actionSignatures.length, 1, event);
       const [action] = result.actionSignatures;
       const sig = action.messageEventSignature;
-      assert.equal(sig.signatureVersion, "7", event);
+      assert.equal(sig.signatureVersion, "10", event);
       assert.equal(sig.signingPublicKey, signingKey, event);
-      const payload = `${event},${action.messageId},111${signedFields(result)}`;
+      const payload = `${event},${action.messageId},111${signedFields(result)},signature_version=10`;
       assert.ok(signs(chat, action, payload), payload);
     }
     assert.throws(
@@ -1047,7 +1054,7 @@ async function main() {
       assert.equal(archiveSig.messageEventSignature.publicKeyVersion, "1");
       assert.equal(archiveSig.messageEventSignature.signingPublicKey, v.signing_public_b64);
       assert.ok(signs(chat, archiveSig,
-        `ConversationMetadataChangeEvent.${event},${archiveSig.messageId},111,${signed}`));
+        `ConversationMetadataChangeEvent.${event},${archiveSig.messageId},111,${signed},signature_version=10`));
     }
   }
   assert.throws(
@@ -1074,7 +1081,7 @@ async function main() {
   assert.equal(readSig.messageEventSignature.signingPublicKey, chat.getPublicKeys().signing);
   assert.equal(readSig.messageEventSignature.signingPublicKey, v.signing_public_b64);
   assert.ok(signs(chat, readSig,
-    `MarkConversationReadEvent,${readSig.messageId},111,111:222,2011626338877079553,1700000000123`));
+    `MarkConversationReadEvent,${readSig.messageId},111,111:222,2011626338877079553,1700000000123,signature_version=10`));
 
   // An omitted seenAtMsec signs the JavaScript clock's current time.
   const beforeRead = Date.now();
@@ -1088,7 +1095,7 @@ async function main() {
   const readNowPrefix = `MarkConversationReadEvent,${readNowSig.messageId},111,g999,seq-1,`;
   let readNowSigned = false;
   for (let at = beforeRead; at <= afterRead && !readNowSigned; at++) {
-    readNowSigned = signs(chat, readNowSig, `${readNowPrefix}${at}`);
+    readNowSigned = signs(chat, readNowSig, `${readNowPrefix}${at},signature_version=10`);
   }
   assert.ok(readNowSigned);
 
@@ -1144,7 +1151,7 @@ async function main() {
     /got -Infinity$/,
   );
   const ttlPayload = (sig, ttl) =>
-    `ConversationMetadataChangeEvent.MessageDurationChange,${sig.messageId},111,g999,${ttl}`;
+    `ConversationMetadataChangeEvent.MessageDurationChange,${sig.messageId},111,g999,${ttl},signature_version=10`;
   const fractionalTtl = onlyAction(chat.prepareMessageTtlChange({ ...identity, conversationId: "g999", ttlMsec: 86400000.9 }));
   assert.ok(signs(chat, fractionalTtl, ttlPayload(fractionalTtl, 86400000)));
   const largestTtl = onlyAction(chat.prepareMessageTtlChange({ ...identity, conversationId: "g999", ttlMsec: 2 ** 53 - 1 }));
@@ -1172,11 +1179,10 @@ async function main() {
   const membersAdd = membersPrep.actionSignatures[1];
   assert.ok(signs(chat, membersAdd,
     `GroupChangeEvent.GroupMemberAddChange,${membersAdd.messageId},910002,g-1,910005,910002,910002,` +
-    `null,null,null,${membersPrep.conversationKeyVersion},null`));
+    `null,null,null,${membersPrep.conversationKeyVersion},null,null,signature_version=10`));
 
   // 4d1. The current title and description go out encrypted under the key
-  // the add generates, as the result returns them; the description is
-  // signed at version 8, after the screen-capture slot, and the avatar URL
+  // the add generates, as the result returns them; the avatar URL is signed
   // as passed.
   const avatarUrl = "https://ton.x.com/xchat_media/g-1/avatar";
   const describedPrep = chat.prepareGroupMembersChange({
@@ -1198,13 +1204,13 @@ async function main() {
     chat.decrypt(describedPrep.encryptedDescription, describedPrep.conversationKey),
     "Ships the app",
   );
-  assert.equal(describedAdd.messageEventSignature.signatureVersion, "8");
+  assert.equal(describedAdd.messageEventSignature.signatureVersion, "10");
   assert.ok(signs(chat, describedAdd,
     `GroupChangeEvent.GroupMemberAddChange,${describedAdd.messageId},910002,g-1,910005,910002,910002,` +
     `${describedPrep.encryptedTitle},${avatarUrl},null,${describedPrep.conversationKeyVersion},null,` +
-    describedPrep.encryptedDescription));
+    `${describedPrep.encryptedDescription},signature_version=10`));
   assert.equal("encryptedTitle" in membersPrep, false);
-  assert.equal(membersPrep.actionSignatures[1].messageEventSignature.signatureVersion, "7");
+  assert.equal(membersPrep.actionSignatures[1].messageEventSignature.signatureVersion, "10");
 
   // 4d2. The group's screen-capture-blocking state fills the trailing signed slot.
   const membersPrepScb = chat.prepareGroupMembersChange({
@@ -1221,7 +1227,7 @@ async function main() {
   const scbAdd = membersPrepScb.actionSignatures[1];
   assert.ok(signs(chat, scbAdd,
     `GroupChangeEvent.GroupMemberAddChange,${scbAdd.messageId},910002,g-1,910005,910002,910002,` +
-    `null,null,null,${membersPrepScb.conversationKeyVersion},true`));
+    `null,null,null,${membersPrepScb.conversationKeyVersion},true,null,signature_version=10`));
 
   // 4d3. Omitting conversationId derives the canonical numeric-sorted
   // one-to-one id from the two participants.

@@ -235,7 +235,7 @@ namespace ChatXdk.Tests
             {
                 var signed = Assert.Single(admin.Chat.PrepareGroupAvatarChange(parameters).ActionSignatures);
                 return Signs(admin.Chat, signed,
-                    $"GroupChangeEvent.GroupAvatarUrlChange,{signed.MessageId},{admin.UserId},{Group},{version},{avatarUrl}");
+                    $"GroupChangeEvent.GroupAvatarUrlChange,{signed.MessageId},{admin.UserId},{Group},{version},{avatarUrl},signature_version=10");
             }
 
             // With no key cached there is no version to sign.

@@ -1362,7 +1362,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     assert_eq!(tp.client_application_id.as_deref(), Some("app-1"));
     assert_eq!(tp.owner_user_id.as_deref(), Some("9001"));
     assert_eq!(tp.public_key_version.as_deref(), Some(SIGNING_KEY_VERSION));
-    assert_eq!(tp.signature_version.as_deref(), Some("7"));
+    assert_eq!(tp.signature_version.as_deref(), Some("10"));
     assert!(!tp.signature.as_deref().unwrap_or("").is_empty());
     assert!(tp.signing_public_key.is_none());
 
@@ -1486,7 +1486,7 @@ fn connected_app_send_round_trips_messages_actions_and_read_receipts() {
     assert_eq!(app_read_sig.client_application_id.as_deref(), Some("app-1"));
     assert_eq!(app_read_sig.owner_user_id.as_deref(), Some("9001"));
     assert_eq!(app_read_sig.public_key_version, SIGNING_KEY_VERSION);
-    assert_eq!(app_read_sig.signature_version, "7");
+    assert_eq!(app_read_sig.signature_version, "10");
     assert!(!app_read_sig.signature.is_empty());
     // All four outer fields must be empty on the struct and omitted in JSON.
     assert!(read_sig.message_event_signature.signature.is_empty());

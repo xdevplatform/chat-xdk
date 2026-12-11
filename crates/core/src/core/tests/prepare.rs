@@ -237,7 +237,7 @@ fn prepare_group_members_change_emits_two_signatures_with_details() {
         .starts_with("GroupChangeEvent.GroupMemberAddChange,"));
     assert!(!add.signature_payload.contains("Team"));
     assert!(!add.signature_payload.contains("Ships the app"));
-    assert_eq!(add.message_event_signature.signature_version, "8");
+    assert_eq!(add.message_event_signature.signature_version, "10");
     match decode_detail(&add.encoded_message_event_detail) {
         MessageEventDetail::GroupChangeEvent(gce) => match gce.group_change.unwrap() {
             GenGC::GroupMemberAdd(c) => {
@@ -419,12 +419,12 @@ fn group_signatures_verify_against_own_reconstruction() {
     .with_current_screen_capture_blocking_enabled(true);
     let blocked = core.prepare_group_members_change(&blocked_params).unwrap();
     let blocked_add = &blocked.action_signatures[1];
-    assert!(blocked_add.signature_payload.ends_with(",true"));
-    // An add without a description signs at the current version, which
-    // every reader verifies.
+    assert!(blocked_add
+        .signature_payload
+        .ends_with(",true,null,signature_version=10"));
     assert_eq!(
         blocked_add.message_event_signature.signature_version,
-        crate::signatures::SIGNATURE_VERSION
+        crate::signatures::MESSAGE_SIGNATURE_VERSION.to_string()
     );
     match decode_detail(&blocked_add.encoded_message_event_detail) {
         MessageEventDetail::GroupChangeEvent(gce) => match gce.group_change.unwrap() {
@@ -456,7 +456,7 @@ fn message_delete_signature_verifies_against_own_reconstruction() {
     assert_eq!(
         sig.signature_payload,
         format!(
-            "MessageDeleteEvent,{},111,111:222,2,seq-10,seq-11",
+            "MessageDeleteEvent,{},111,111:222,2,seq-10,seq-11,signature_version=10",
             sig.message_id
         )
     );
@@ -489,7 +489,10 @@ fn message_delete_for_self_signs_action_one() {
 
     assert_eq!(
         sig.signature_payload,
-        format!("MessageDeleteEvent,{},111,g999,1,seq-1", sig.message_id)
+        format!(
+            "MessageDeleteEvent,{},111,g999,1,seq-1,signature_version=10",
+            sig.message_id
+        )
     );
     assert_action_signature_round_trips(&core, &sig, "111", "g999", None);
 }
@@ -548,7 +551,7 @@ fn mark_conversation_read_decrypts_as_a_verified_read_receipt() {
     assert_eq!(
         sig.signature_payload,
         format!(
-            "MarkConversationReadEvent,{},111,111:222,2011626338877079553,1700000000123",
+            "MarkConversationReadEvent,{},111,111:222,2011626338877079553,1700000000123,signature_version=10",
             sig.message_id
         )
     );
@@ -617,7 +620,7 @@ fn mark_conversation_read_defaults_seen_at_to_now() {
     assert_eq!(
         sig.signature_payload,
         format!(
-            "MarkConversationReadEvent,{},111,g999,seq-1,{seen_at}",
+            "MarkConversationReadEvent,{},111,g999,seq-1,{seen_at},signature_version=10",
             sig.message_id
         )
     );
@@ -715,7 +718,7 @@ fn conversation_archive_decrypts_as_a_verified_settings_change() {
             assert_eq!(
                 sig.signature_payload,
                 format!(
-                    "ConversationMetadataChangeEvent.{event_name},{},111,{signed_conversation}",
+                    "ConversationMetadataChangeEvent.{event_name},{},111,{signed_conversation},signature_version=10",
                     sig.message_id
                 )
             );
@@ -902,7 +905,7 @@ fn deletes_and_read_receipts_return_the_requests_action_signatures() {
         assert!(entry["encoded_message_event_detail"].as_str().is_some());
         let signed = &entry["message_event_signature"];
         assert_eq!(signed["public_key_version"], "61");
-        assert_eq!(signed["signature_version"], "7");
+        assert_eq!(signed["signature_version"], "10");
         assert_eq!(signed["signing_public_key"], signing_public_key.as_str());
         assert!(signed["signature"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(entry.get("signature").is_none());
@@ -943,7 +946,7 @@ fn prepare_group_create_normalizes_absent_value_encodings() {
     assert!(
         ffi_form.action_signatures[1]
             .signature_payload
-            .ends_with(",null,null,null"),
+            .ends_with(",null,null,null,null,null,signature_version=10"),
         "a normalized title and the unset avatar must sign as the null sentinel"
     );
 }
@@ -1050,7 +1053,7 @@ fn prepare_group_members_change_normalizes_absent_value_encodings() {
     assert!(
         ffi_add
             .signature_payload
-            .ends_with(",null,null,null,42,null"),
+            .ends_with(",null,null,null,42,null,null,signature_version=10"),
         "normalized title/avatar/ttl must sign as the null sentinel"
     );
 }
@@ -1080,7 +1083,7 @@ fn conversation_mute_signs_for_the_self_conversation_and_decrypts_verified() {
             assert_eq!(
                 sig.signature_payload,
                 format!(
-                    "ConversationMetadataChangeEvent.{event_name},{},111,111:111,{muted_id}",
+                    "ConversationMetadataChangeEvent.{event_name},{},111,111:111,{muted_id},signature_version=10",
                     sig.message_id
                 )
             );

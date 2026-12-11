@@ -120,7 +120,8 @@ class KeyCacheTest {
         assertEquals(1, prepared.actionSignatures.size());
         ActionSignature signed = prepared.actionSignatures.get(0);
         return signs(admin.chat, signed, "GroupChangeEvent.GroupAvatarUrlChange," + signed.messageId
-                + "," + admin.userId + "," + GROUP + "," + version + "," + params.newAvatarUrl);
+                + "," + admin.userId + "," + GROUP + "," + version + "," + params.newAvatarUrl
+                + ",signature_version=10");
     }
 
     /**

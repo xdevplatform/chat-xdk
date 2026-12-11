@@ -319,7 +319,7 @@ public final class JvmParity {
 
             Map<String, Object> bundle = new LinkedHashMap<>();
             bundle.put("producer", "jvm-ffi");
-            bundle.put("v1_send", false);
+            bundle.put("v1_send", true);
             bundle.put("alice_id", "1111");
             bundle.put("bob_id", "2222");
             bundle.put("app_owner_id", "9999");
@@ -749,6 +749,7 @@ public final class JvmParity {
                             GroupMembersRemoveParams rp = new GroupMembersRemoveParams(null, req.get("conversation_id").asText(), strList(req, "user_ids"));
                             rp.remainingMemberIds = strList(req, "remaining_member_ids");
                             rp.title = optStr(req, "title");
+                            rp.description = optStr(req, "description");
                             rp.senderId = optStr(req, "sender_id");
                             PreparedConversationChange p = chats.get(req.get("chat_id").asText()).prepareGroupMembersRemove(rp);
                             Map<String, Object> out = new HashMap<>();
@@ -767,6 +768,7 @@ public final class JvmParity {
                                     strList(req, "current_admin_ids"),
                                     strList(req, "current_pending_member_ids"));
                             mp.currentTitle = optStr(req, "current_title");
+                            mp.currentDescription = optStr(req, "current_description");
                             mp.senderId = optStr(req, "sender_id");
                             PreparedConversationChange p = chats.get(req.get("chat_id").asText()).prepareGroupMembersChange(mp);
                             Map<String, Object> out = new HashMap<>();

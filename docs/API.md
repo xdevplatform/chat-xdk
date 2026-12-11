@@ -54,12 +54,13 @@ Make the request without credentials, within `FEATURES_TIMEOUT_MS`
 `FEATURES_MAX_BODY` (`CHAT_XDK_FEATURES_MAX_BODY`), pass its status, 0 when
 no response arrived, and body, and request it again every
 `FEATURES_REFRESH_MS` (`CHAT_XDK_FEATURES_REFRESH_MS`, 5 minutes) so a
-change reaches the running chat. Sends are v0 until an answer turns
-`v1_send` on, then v1, and v0 again if a later answer turns it off. Each
-answer that is a 200 with a features object no longer than the limit
-replaces the one before; any other status or body changes nothing, so retry
-a request that fails, as the bindings do: 1 second later, then after twice
-the previous wait, at most 5 minutes apart.
+change reaches the running chat. Sends default to v1 (per-message keys)
+unless an answer explicitly sets `v1_send` to `false` (v0), returning to v1
+if a later answer sets it to `true` or omits it. Each answer that is a 200
+with a features object no longer than the limit replaces the one before; any
+other status or body changes nothing, so retry a request that fails, as the
+bindings do: 1 second later, then after twice the previous wait, at most 5
+minutes apart.
 
 The config JSON accepted by the constructor and `update_config` supports
 three shapes, checked in this order:
@@ -2471,22 +2472,22 @@ signing-key version (`signing_key_version` in `set_identity`,
 integer written without a sign or leading zeros, and anything else fails
 with an error naming the field.
 
-The format follows the X API's `v1_send` feature switch, which the JS,
-Python, Go, .NET, JVM, Ruby, and PHP bindings read in the background when a chat is
-created, again once `set_identity` gives it a sender, and again every 5
-minutes, retrying a read that fails (see [ARCHITECTURE.md — Feature
-Switches](ARCHITECTURE.md#feature-switches)). Every switch is off until an
-answer arrives, so a chat whose switch is on sends v0 first and v1 from then
-on, until a later answer turns it off. Files encrypted from a v0 build of a
-message don't open with a v1 build of it, so encrypt each file from the
-payload you send. **The Rust crate and the C ABI never fetch it:** a Rust
-app or a C caller makes the request and hands a chat the answer, with
-`set_feature_switches` or `chat_xdk_set_feature_switches` (see [Constructor
-& Config](#constructor--config)), and a chat without one sends v0. They read
-v1 sends like every binding. The fetch logs nothing; to see which format a
-send used, read the payload's `signature_info.signature_version`: `"7"` for
-v0, `"10"` for v1. A 0.5.x reader rejects a v1 send as a signature
-verification failure, so in its logs v1 sends look like forged messages.
+Sends default to v1 (per-message keys), and honor the X API's `v1_send`
+feature switch when it explicitly returns `false` (rolling back to v0). The
+JS, Python, Go, .NET, JVM, Ruby, and PHP bindings read the switch in the
+background when a chat is created, again once `set_identity` gives it a
+sender, and again every 5 minutes, retrying a read that fails (see
+[ARCHITECTURE.md — Feature Switches](ARCHITECTURE.md#feature-switches)).
+Until an answer explicitly sets `v1_send` to `false`, sends use v1. Files
+encrypted from a v0 build of a message don't open with a v1 build of it, so
+encrypt each file from the payload you send. **The Rust crate and the C ABI
+never fetch it:** a Rust app or a C caller makes the request and hands a chat
+the answer with `set_feature_switches` or `chat_xdk_set_feature_switches`
+(see [Constructor & Config](#constructor--config)); without one, sends use v1
+by default. The fetch logs nothing; to see which format a send used, read the
+payload's `signature_info.signature_version`: `"7"` for v0, `"10"` for v1. A
+0.5.x reader rejects a v1 send as a signature verification failure, so in its
+logs v1 sends look like forged messages.
 
 The `entities` parameter shape is split by binding: **Rust, .NET, JVM, Ruby, and PHP**
 take structured `EntityDescriptor` objects (`{ start, end, entity_type }`),

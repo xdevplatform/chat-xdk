@@ -122,7 +122,7 @@ final class KeyCacheTest extends TestCase
                 newAvatarUrl: self::AVATAR_URL,
             ));
             $sig = $avatarRes->actionSignatures[0];
-            $expectedPayload = "GroupChangeEvent.GroupAvatarUrlChange,{$sig->messageId},6001," . TestHelper::GROUP . ",{$created->conversationKeyVersion}," . self::AVATAR_URL;
+            $expectedPayload = "GroupChangeEvent.GroupAvatarUrlChange,{$sig->messageId},6001," . TestHelper::GROUP . ",{$created->conversationKeyVersion}," . self::AVATAR_URL . ',signature_version=10';
             $this->assertTrue(TestHelper::signs($admin->chat, $sig, $expectedPayload));
 
             $plaintext = 'cached file bytes';
