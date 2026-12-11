@@ -64,6 +64,7 @@
     `PrepareConversationMuteAsync`, `PrepareScreenCaptureAsync`,
     `PrepareConversationArchiveAsync`, `PrepareConversationDeleteAsync`), plus
     `with_sender_id` builders on the corresponding Rust params structs.
+- .NET: build and bundle the `linux-musl-x64` native library in the NuGet package, enabling deployment on Alpine Linux and other musl-based .NET runtimes (#21).
 
 ### Changed
 

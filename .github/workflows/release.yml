@@ -528,6 +528,10 @@ jobs:
             rid: linux-x64
             lib: libchat_xdk_ffi.so
             glibc: "2.17"
+          - runs_on: ubuntu-latest
+            rust_target: x86_64-unknown-linux-musl
+            rid: linux-musl-x64
+            lib: libchat_xdk_ffi.so
           - runs_on: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
             rid: linux-arm64
@@ -550,6 +554,7 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.source_ref }}
           path: chat-xdk
+          persist-credentials: false
       - name: Checkout juicebox-sdk (sibling path dependency)
         uses: actions/checkout@v4
         with:
@@ -557,6 +562,7 @@ jobs:
           ref: "0.3.4"
           path: juicebox-sdk
           submodules: false
+          persist-credentials: false
       - name: Clear preinstalled conflicting rustup components (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -564,11 +570,12 @@ jobs:
                 "$HOME/.cargo/bin/cargo-clippy" "$HOME/.cargo/bin/clippy-driver"
           rustup toolchain uninstall 1.91.1 2>/dev/null || true
       - uses: dtolnay/rust-toolchain@1.91.1
+        if: matrix.rid != 'linux-musl-x64'
         with:
           targets: ${{ matrix.rust_target }}
           components: rustfmt, clippy
       - name: Install Linux build tools
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.rid != 'linux-musl-x64'
         run: sudo apt-get update && sudo apt-get install -y build-essential
       - uses: actions/setup-python@v5
         if: matrix.glibc
@@ -583,7 +590,7 @@ jobs:
         if: matrix.glibc
         run: cargo zigbuild -p chat-xdk-ffi --release --target ${{ matrix.rust_target }}.${{ matrix.glibc }}
       - name: Build cdylib (chat-xdk-ffi)
-        if: ${{ !matrix.glibc }}
+        if: ${{ !matrix.glibc && matrix.rid != 'linux-musl-x64' }}
         run: cargo build -p chat-xdk-ffi --release --target ${{ matrix.rust_target }}
       - name: Check glibc floor
         if: matrix.glibc
@@ -597,6 +604,22 @@ jobs:
             -v "$PWD/scripts:/scripts:ro" \
             amazonlinux:2 \
             sh -c 'yum install -y -q python3 >/dev/null && python3 /scripts/smoke_load_ffi.py /native/${{ matrix.lib }}'
+      - name: Build musl cdylib on Alpine
+        if: matrix.rid == 'linux-musl-x64'
+        run: |
+          # Rust defaults to a static CRT on musl, which drops the cdylib.
+          # Link with a native musl GCC so its dynamic libgcc is also available.
+          docker run --rm --platform linux/amd64 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work" \
+            --workdir /work/chat-xdk \
+            --env CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=cc \
+            --env CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS='-C target-feature=-crt-static' \
+            rust:1.91.1-alpine3.23@sha256:d9f4b83fd097eaae5f9ace6d939e5a955dbbaa92804f9af4925f646cf9e46636 \
+            sh -ec '
+              apk add --no-cache build-base linux-headers git
+              cargo +1.91.1 build --locked -p chat-xdk-ffi --release --target x86_64-unknown-linux-musl
+              test -s target/x86_64-unknown-linux-musl/release/libchat_xdk_ffi.so
+            '
       - name: Upload native library
         uses: actions/upload-artifact@v4
         with:
@@ -630,7 +653,7 @@ jobs:
         run: |
           set -euo pipefail
           base=crates/dotnet/dotnet/ChatXdk/runtimes
-          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-x86; do
+          for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 linux-musl-x64 win-x64 win-x86; do
             mkdir -p "$base/$rid/native"
             cp artifacts/dotnet-native-$rid/* "$base/$rid/native/"
           done
@@ -649,6 +672,7 @@ jobs:
             runtimes/osx-x64/native/libchat_xdk_ffi.dylib \
             runtimes/linux-x64/native/libchat_xdk_ffi.so \
             runtimes/linux-arm64/native/libchat_xdk_ffi.so \
+            runtimes/linux-musl-x64/native/libchat_xdk_ffi.so \
             runtimes/win-x64/native/chat_xdk_ffi.dll \
             runtimes/win-x86/native/chat_xdk_ffi.dll \
             build/net472/XDevPlatform.ChatXdk.targets \
@@ -660,7 +684,7 @@ jobs:
               exit 1
             fi
           done
-          echo "Verified $pkg contains both TFMs, all 6 native libraries, and .NET Framework targets"
+          echo "Verified $pkg contains both TFMs, all 7 native libraries, and .NET Framework targets"
       - name: NuGet login (OIDC trusted publishing → short-lived key)
         if: ${{ !inputs.dry_run }}
         id: nuget-login
