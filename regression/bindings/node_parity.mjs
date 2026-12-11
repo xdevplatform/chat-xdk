@@ -594,6 +594,7 @@ async function runLiveWorker(browserMode) {
             userIds: req.user_ids,
             remainingMemberIds: req.remaining_member_ids,
             ...(req.title ? { title: req.title } : {}),
+            ...(req.description ? { description: req.description } : {}),
             ...(req.sender_id ? { senderId: req.sender_id } : {}),
           });
           result = {
@@ -609,6 +610,7 @@ async function runLiveWorker(browserMode) {
             currentAdminIds: req.current_admin_ids,
             currentPendingMemberIds: req.current_pending_member_ids,
             ...(req.current_title ? { currentTitle: req.current_title } : {}),
+            ...(req.current_description ? { currentDescription: req.current_description } : {}),
             ...(req.sender_id ? { senderId: req.sender_id } : {}),
           });
           result = {

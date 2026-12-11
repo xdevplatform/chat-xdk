@@ -1660,6 +1660,7 @@ class ChatTest {
             assertEquals("ReactionRemoved", removed.path("content_type").asText());
             assertEquals("1", removed.path("target_message_sequence_id").asText());
 
+            String targetId = decryptedEvent(chat, v, target).path("id").asText();
             EncryptEditParams edit = new EncryptEditParams(target, "fixed");
             edit.conversationKey = key;
             edit.conversationKeyVersion = version;
@@ -1667,7 +1668,7 @@ class ChatTest {
             assertEquals("Edit", edited.path("content_type").asText());
             assertEquals("1", edited.path("target_message_sequence_id").asText());
             assertEquals("fixed", edited.path("updated_text").asText());
-            assertTrue(edited.path("target_message_id").isMissingNode());
+            assertEquals(targetId, edited.path("target_message_id").asText());
         }
     }
 

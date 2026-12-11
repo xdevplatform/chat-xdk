@@ -2164,6 +2164,10 @@ namespace ChatXdk.Tests
             Assert.Equal("ReactionRemoved", removed.GetProperty("content_type").GetString());
             Assert.Equal("1", removed.GetProperty("target_message_sequence_id").GetString());
 
+            var targetId = chat.DecryptEvent(new DecryptEventParams(v.EventMessageB64, ConversationKeys(v))
+            {
+                SigningKeys = EventSigningKeys(v),
+            }).GetProperty("id").GetString();
             var edited = Content(chat.EncryptEdit(new EncryptEditParams(v.EventMessageB64, "fixed")
             {
                 ConversationKey = key,
@@ -2172,7 +2176,7 @@ namespace ChatXdk.Tests
             Assert.Equal("Edit", edited.GetProperty("content_type").GetString());
             Assert.Equal("1", edited.GetProperty("target_message_sequence_id").GetString());
             Assert.Equal("fixed", edited.GetProperty("updated_text").GetString());
-            Assert.False(edited.TryGetProperty("target_message_id", out _));
+            Assert.Equal(targetId, edited.GetProperty("target_message_id").GetString());
         }
 
         // A v1 send built without the original event names it through the explicit fields,

@@ -739,6 +739,7 @@ function runPhpLiveWorker(): void
                             userIds: $req['user_ids'],
                             remainingMemberIds: $req['remaining_member_ids'],
                             title: isset($req['title']) ? (string) $req['title'] : null,
+                            description: isset($req['description']) ? (string) $req['description'] : null,
                             senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
                         ));
                         return [
@@ -756,6 +757,7 @@ function runPhpLiveWorker(): void
                             currentPendingMemberIds: $req['current_pending_member_ids'],
                             senderId: isset($req['sender_id']) ? (string) $req['sender_id'] : null,
                             currentTitle: isset($req['current_title']) ? (string) $req['current_title'] : null,
+                            currentDescription: isset($req['current_description']) ? (string) $req['current_description'] : null,
                         ));
                         return [
                             'request_body' => $p->requestBody,

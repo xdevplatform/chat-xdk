@@ -623,6 +623,7 @@ def run_live_worker() -> None:
                         user_ids=req["user_ids"],
                         remaining_member_ids=req["remaining_member_ids"],
                         title=req.get("title"),
+                        description=req.get("description"),
                         sender_id=req.get("sender_id"),
                     )
                 )
@@ -640,6 +641,7 @@ def run_live_worker() -> None:
                         current_admin_ids=req["current_admin_ids"],
                         current_pending_member_ids=req["current_pending_member_ids"],
                         current_title=req.get("current_title"),
+                        current_description=req.get("current_description"),
                         sender_id=req.get("sender_id"),
                     )
                 )

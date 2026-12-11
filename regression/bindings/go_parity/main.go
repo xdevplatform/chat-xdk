@@ -964,6 +964,7 @@ func runLiveWorker() {
 					UserIDs:            strSlice("user_ids"),
 					RemainingMemberIDs: strSlice("remaining_member_ids"),
 					Title:              strField("title"),
+					Description:        strField("description"),
 					SenderID:           strField("sender_id"),
 				})
 				if err != nil {
@@ -982,6 +983,7 @@ func runLiveWorker() {
 					CurrentAdminIDs:         strSlice("current_admin_ids"),
 					CurrentPendingMemberIDs: strSlice("current_pending_member_ids"),
 					CurrentTitle:            strField("current_title"),
+					CurrentDescription:      strField("current_description"),
 					SenderID:                strField("sender_id"),
 				})
 				if err != nil {

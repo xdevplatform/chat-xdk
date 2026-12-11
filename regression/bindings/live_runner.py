@@ -761,6 +761,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     user_ids=[enr_id],
                     remaining_member_ids=[peer_id, grp_id],
                     title=f"reg-title-{run_id}",
+                    description=f"reg-desc-{run_id}",
                 )
                 direct_gkey_b64 = prm["conversation_key_b64"]
                 direct_gkey_ver = prm["conversation_key_version"]
@@ -775,7 +776,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     r_rm["trace_id"],
                     _has_api_errors(r_rm),
                     recipient_verified=rk_ok,
-                    note=f"kv={direct_gkey_ver} | recip({rk_r['trace_id']}): {rk_note}",
+                    note=f"kv={direct_gkey_ver} | {_err_snippet(r_rm)} | recip({rk_r['trace_id']}): {rk_note}",
                 )
 
                 pam = worker.call(
@@ -787,6 +788,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     current_admin_ids=[peer_id],
                     current_pending_member_ids=[],
                     current_title=f"reg-title-{run_id}",
+                    current_description=f"reg-desc-{run_id}",
                 )
                 direct_gkey_b64 = pam["conversation_key_b64"]
                 direct_gkey_ver = pam["conversation_key_version"]
@@ -801,7 +803,7 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                     r_am["trace_id"],
                     _has_api_errors(r_am),
                     recipient_verified=ak_ok,
-                    note=f"kv={direct_gkey_ver} | recip({ak_r['trace_id']}): {ak_note}",
+                    note=f"kv={direct_gkey_ver} | {_err_snippet(r_am)} | recip({ak_r['trace_id']}): {ak_note}",
                 )
         else:
             # Use a direct-mode helper worker (if supplied) to ensure dm_pe has at least one live event
