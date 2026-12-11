@@ -94,7 +94,7 @@ The X Chat Rust SDK is a **cryptographic library** for encrypted direct messagin
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              X Infrastructure                               │
 │  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
-│  │  /2/chat/ API  │    │  UET/CT Store  │    │   Webhook Delivery     │    │
+│  │  /2/chat/ API  │    │  Chat Storage  │    │   Webhook Delivery     │    │
 │  │   (REST)       │    │  (Encrypted)   │    │   (Push to Developer)  │    │
 │  └────────────────┘    └────────────────┘    └────────────────────────┘    │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -133,13 +133,26 @@ The SDK is a **pure function library**. It transforms data but does not perform 
 crates/core/src/
 ├── lib.rs                        # Public API exports & prelude
 ├── core.rs                       # ChatCore — platform-agnostic encryption engine
-├── core/media.rs                 # Media keys found from the event that carries the media
+├── core/
+│   ├── connected_app.rs          # Connected-app resolution and validation
+│   ├── conversation.rs           # Canonical conversation-id handling
+│   ├── conversation_key_store.rs # Conversation key fetch & send recovery
+│   ├── decrypt.rs                # Event & batch decryption + verification
+│   ├── encrypt.rs                # Message/reply/forward/reaction/edit encryption
+│   ├── files.rs                  # Whole-file and streaming file encryption
+│   ├── group_actions/            # Group & conversation metadata/settings prepares
+│   ├── key_cache.rs              # Per-conversation key cache & encryption start
+│   ├── media.rs                  # Media keys found from the event that carries the media
+│   ├── public_keys.rs            # Public-key store and missing-key lookups
+│   └── signing.rs                # Action-signature helpers and version floors
 ├── chat.rs                       # Chat — Juicebox wrapper over ChatCore
+├── features.rs                   # Feature-switch fetch schedule and validation
+├── params.rs                     # Public *Params input types
 ├── pipeline.rs                   # Stateless encrypt-sign pipeline (internal)
 ├── signatures.rs                 # Group operation action signatures
 ├── types.rs                      # Public types (Event, SendPayload, etc.)
 ├── error.rs                      # Error type hierarchy
-├── utils.rs                      # base64/hex, MIME sniffing, image dimensions
+├── utils.rs                      # base64/hex, MIME sniffing, image dimensions, UTF-16 offsets
 │
 ├── crypto/                       # Layer 1: Cryptographic Primitives
 │   ├── mod.rs
@@ -281,8 +294,9 @@ validation; without it, every switch stays off:
   unless `NO_PROXY` exempts `api.x.com`, with the credentials in the proxy's
   URL sent to the proxy alone; with a proxy of any other scheme it connects
   directly. Go follows `HTTPS_PROXY` and `NO_PROXY`, .NET its default proxy
-  (the same variables, or the system's settings on Windows), and the JVM its
-  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`). Node
+  (the same variables, or the system's settings on Windows), the JVM its
+  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`), and Ruby
+  and PHP follow `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`. Node
   uses a proxy only where it is told to use the environment's
   (`NODE_USE_ENV_PROXY=1`), and a browser uses its own.
 - **Another host name:** a process that reaches the X API under a host name
@@ -425,7 +439,7 @@ Uses `xsalsa20poly1305` (messages) and `crypto_secretstream` (files) crates.
 
 #### `keys/juicebox.rs` — Secure Key Storage
 
-Integrates with the Juicebox Rust SDK for PIN-protected key storage. This is the **only external I/O** the SDK performs.
+Integrates with the Juicebox Rust SDK for PIN-protected key storage. Along with the bindings' anonymous [feature-switch fetch](#feature-switches), this is the only external I/O the SDK performs.
 
 | Type / Function | Description |
 |-----------------|-------------|

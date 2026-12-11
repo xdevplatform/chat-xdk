@@ -366,7 +366,7 @@ impl Chat {
     }
 
     /// Set the session identity: `{ userId, signingKeyVersion, clientAppId? }`.
-    /// Passing `clientAppId` turns on connected-app mode for 1:1 key changes, sends, and read receipts.
+    /// Passing `clientAppId` turns on connected-app mode for non-self 1:1 and group sends, actions, and key changes.
     #[wasm_bindgen(js_name = setIdentity)]
     pub fn set_identity(&self, params: JsValue) -> Result<(), JsValue> {
         let p: JsSetIdentityParams = from_js_params("setIdentity", params)?;

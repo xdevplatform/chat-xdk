@@ -131,11 +131,14 @@ for (const [index, change] of Object.entries(result.unverifiedKeyChanges)) {
 // the cache and the unset signing keys from the store (pass either
 // explicitly to override). A key change that verifies here is cached as one
 // in a batch is.
-const event = chat.decryptEvent({ eventB64: webhookEventB64 });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+if (p.is_message_request) {
+  // Handle message request (comes from the webhook payload, not `event`)
+}
 // The message's files decrypt from the cache too, with no key map.
 for (const { mediaHashKey } of event.mediaHashes ?? []) {
   const encrypted = await download(mediaHashKey);
-  const file = chat.decryptFile({ encrypted, eventB64: webhookEventB64, mediaHashKey });
+  const file = chat.decryptFile({ encrypted, eventB64: p.encoded_event, mediaHashKey });
 }
 
 // Sending resolves the identity and conversation key from the session too.
@@ -144,9 +147,9 @@ const payload = chat.encryptMessage({ conversationId: event.conversationId, text
 const reply = chat.encryptReply({
   conversationId: event.conversationId,
   text: "pong",
-  replyToEvent: webhookEventB64,
+  replyToEvent: p.encoded_event,
 });
-const reaction = chat.encryptAddReaction({ emoji: "👍", targetEvent: webhookEventB64 });
+const reaction = chat.encryptAddReaction({ emoji: "👍", targetEvent: p.encoded_event });
 ```
 
 While the key cache is on, it keeps every key version of a conversation
@@ -202,7 +205,11 @@ const group = await chat.prepareGroupCreateAsync({
 - The hook is called by `decryptEventsAsync`,
   `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
   `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`,
-  `recoverSendAsync`, and the cold-cache send/file/group-metadata `*Async`
+  `recoverSendAsync`, the connected-app action `*Async` wrappers
+  (`prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`,
+  `prepareConversation*Async`, `prepareMessageTtl*Async`,
+  `prepareScreenCaptureAsync`, `prepareGroup*Async`), and the cold-cache
+  send/file/group-metadata `*Async`
   wrappers when `resolveConversationKeys` fetches records whose signer's
   public key is missing. Each returns a Promise of what the method it is
   named after returns. Synchronous methods (including `addConversationKeys`

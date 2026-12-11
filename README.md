@@ -22,9 +22,9 @@ Thrift wire protocol, exposed through idiomatic bindings for eight languages.
 
 Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.1")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.1'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.1</version></dependency>`
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.2")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.2'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.2</version></dependency>`
 
 Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
@@ -84,7 +84,9 @@ Python/Rust, PascalCase in .NET/Go):
 4. **Each new event** — `decryptEvent({eventB64, conversationKeys})`:
    decrypts one event (webhook / poll). Throws on failure. With the key
    cache on, `conversationKeys` can be left out, and a key change that
-   verifies here is cached as one in a batch is.
+   verifies here is cached as one in a batch is. For message requests, check
+   `is_message_request` on the incoming X API webhook payload (or send
+   response); the SDK's decrypted event does not carry it.
 5. **Reply** — `encryptMessage({conversationId, text})` or
    `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
    directly to `/2/chat/conversations/${restConversationId}/messages` (every
@@ -165,8 +167,124 @@ const result = chat.decryptEvents({ events: rawEvents });
 for (const dm of result.events) {
   if (dm.event.type === "message") console.log(dm.event.senderId, dm.event.content.text);
 }
-const event = chat.decryptEvent({ eventB64: newEventB64 });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+if (p.is_message_request) {
+  // Handle message request (is_message_request comes from the webhook payload, not `event`)
+}
 const payload = chat.encryptMessage({ conversationId, text: "hello" });
+```
+
+### Quick start (Node server — `@xdevplatform/chat-xdk-server`)
+
+```typescript
+import { createChat } from "@xdevplatform/chat-xdk-server";
+
+const chat = await createChat();
+chat.importKeys({ keys: privateKeyBlob, signingKeyVersion });
+chat.setIdentity({ userId: myUserId, signingKeyVersion });
+chat.setCacheKeys(true);
+chat.setSigningKeys(signingKeys);
+
+const result = chat.decryptEvents({ events: rawEvents });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+const payload = chat.encryptMessage({ conversationId, text: "hello" });
+```
+
+### Quick start (Rust)
+
+```rust
+use std::collections::HashMap;
+use chat_xdk_core::{
+    ChatCore, DecryptEventParams, DecryptEventsParams, EncryptMessageParams,
+    ImportKeysParams, SetIdentityParams,
+};
+
+let chat = ChatCore::new();
+chat.import_keys(&ImportKeysParams::new(private_key_blob).with_signing_key_version(key_version))?;
+chat.set_identity(&SetIdentityParams::new(my_user_id, key_version))?;
+chat.set_cache_keys(true);
+chat.set_signing_keys(&signing_keys);
+
+let result = chat.decrypt_events(&DecryptEventsParams::new(raw_events));
+let event = chat.decrypt_event(&DecryptEventParams::new(new_event_b64, HashMap::new()))?;
+let payload = chat.encrypt_message(&EncryptMessageParams::new(conversation_id, "hello"))?;
+```
+
+### Quick start (Go)
+
+```go
+chat := chatxdk.New()
+defer chat.Close()
+_ = chat.ImportKeys(chatxdk.ImportKeysParams{Keys: privateKeyBlob, SigningKeyVersion: keyVersion})
+chat.SetIdentity(chatxdk.SetIdentityParams{UserID: myUserID, SigningKeyVersion: keyVersion})
+chat.SetCacheKeys(true)
+_ = chat.SetSigningKeys(signingKeys)
+
+result, err := chat.DecryptEvents(chatxdk.DecryptEventsParams{Events: rawEvents})
+event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: newEventB64})
+payload, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{ConversationID: conversationID, Text: "hello"})
+```
+
+### Quick start (.NET)
+
+```csharp
+using var chat = new Chat();
+chat.ImportKeys(new ImportKeysParams(privateKeyBlob) { SigningKeyVersion = keyVersion });
+chat.SetIdentity(new SetIdentityParams(myUserId, keyVersion));
+chat.SetCacheKeys(true);
+chat.SetSigningKeys(signingKeys);
+
+var result = chat.DecryptEvents(new DecryptEventsParams(rawEvents));
+var evt = chat.DecryptEvent(new DecryptEventParams(newEventB64));
+var payload = chat.EncryptMessage(new EncryptMessageParams(conversationId, "hello"));
+```
+
+### Quick start (JVM)
+
+```java
+try (Chat chat = new Chat()) {
+    chat.importKeys(new ImportKeysParams(privateKeyBlob, keyVersion));
+    chat.setIdentity(new SetIdentityParams(myUserId, keyVersion));
+    chat.setCacheKeys(true);
+    chat.setSigningKeys(signingKeys);
+
+    DecryptEventsResult result = chat.decryptEvents(new DecryptEventsParams(rawEvents));
+    JsonNode event = chat.decryptEvent(new DecryptEventParams(newEventB64));
+    SendPayload payload = chat.encryptMessage(new EncryptMessageParams(conversationId, "hello"));
+}
+```
+
+### Quick start (Ruby)
+
+```ruby
+ChatXdk::Chat.open do |chat|
+  chat.import_keys(ChatXdk::ImportKeysParams.new(keys: private_key_blob, signing_key_version: key_version))
+  chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: my_user_id, signing_key_version: key_version))
+  chat.set_cache_keys(true)
+  chat.set_signing_keys(signing_keys)
+
+  result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+  event = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: new_event_b64))
+  payload = chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "hello"))
+end
+```
+
+### Quick start (PHP)
+
+```php
+$chat = new Chat();
+try {
+    $chat->importKeys(new ImportKeysParams(keys: $privateKeyBlob, signingKeyVersion: $keyVersion));
+    $chat->setIdentity(new SetIdentityParams(userId: $myUserId, signingKeyVersion: $keyVersion));
+    $chat->setCacheKeys(true);
+    $chat->setSigningKeys($signingKeys);
+
+    $result = $chat->decryptEvents(new DecryptEventsParams(events: $rawEvents));
+    $event = $chat->decryptEvent(new DecryptEventParams(eventB64: $newEventB64));
+    $payload = $chat->encryptMessage(new EncryptMessageParams(conversationId: $conversationId, text: 'hello'));
+} finally {
+    $chat->close();
+}
 ```
 
 Full per-language API (params + return types) is in [docs/API.md](docs/API.md);

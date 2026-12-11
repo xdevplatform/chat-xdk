@@ -496,8 +496,8 @@ All ECDSA signatures are raw `r || s` (64 bytes):
 
 | Context | Format | Length | Used By |
 |---------|--------|--------|---------|
-| Message signing (`KeyFactory::sign`) | Raw `r \|\| s` | 64 bytes | `encrypt_message`, `encrypt_reply`, `encrypt_add_reaction`, `encrypt_remove_reaction` |
-| Action signing | Raw `r \|\| s` | 64 bytes | `prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change` |
+| Message signing (`KeyFactory::sign`) | Raw `r \|\| s` | 64 bytes | `encrypt_message`, `encrypt_reply`, `encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit` |
+| Action signing | Raw `r \|\| s` | 64 bytes | `prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`, `prepare_group_members_remove`, `prepare_message_delete`, `prepare_conversation_delete`, `prepare_mark_conversation_read`, and the other group/metadata `prepare_*` calls |
 | Key registration (`generate_keypairs`) | Raw `r \|\| s` | 64 bytes | `identity_public_key_signature` in registration payload |
 
 ### Signature Versions
@@ -517,8 +517,8 @@ as `message_event_signature.signature_version`).
 ### What Gets Signed
 
 All message-creation methods (`encrypt_message`, `encrypt_reply`,
-`encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit`) share one
-signing path (`encrypt_and_sign`), which signs with the payload builder
+`encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`,
+`encrypt_edit`) share one signing path (`encrypt_and_sign`), which signs with the payload builder
 verification uses: at version 10 for a v1 send, at version 7 for a v0 send.
 The signature is computed over a **comma-separated component payload**, not
 over the raw ciphertext. A v1 send signs:
@@ -766,7 +766,7 @@ output = K_1 || K_2 || ... truncated to key_length
 
 ## 9. Encryption Flow
 
-Complete flow for encrypting a message via `encrypt_message()` (the `encrypt_reply` / `encrypt_add_reaction` / `encrypt_remove_reaction` / `encrypt_edit` methods share the same pipeline). The diagram shows a v1 send; a v0 send encrypts under the conversation key in step 4, leaves `contents_encryption_version` unset in step 5, and signs the version 7 payload in steps 6 and 7 (see [What Gets Signed](#what-gets-signed)):
+Complete flow for encrypting a message via `encrypt_message()` (the `encrypt_reply` / `encrypt_forward` / `encrypt_add_reaction` / `encrypt_remove_reaction` / `encrypt_edit` methods share the same pipeline). The diagram shows a v1 send; a v0 send encrypts under the conversation key in step 4, leaves `contents_encryption_version` unset in step 5, and signs the version 7 payload in steps 6 and 7 (see [What Gets Signed](#what-gets-signed)):
 
 ```
                   Text: "Hello!"  +  optional entities
@@ -1230,7 +1230,7 @@ If an identity key is compromised and later rotated, messages encrypted under th
 
 #### Conversation Key Reuse
 
-A single conversation key is generated per conversation (or per key rotation event) and reused for every message until the next rotation. All messages under the same conversation key share the same symmetric secret.
+A single conversation key is generated per conversation (or per key rotation event) and reused for every message until the next rotation. In v1 sends, each message derives a per-message key from the conversation key via HKDF, but the derivation is deterministic from the conversation key and message metadata, so all messages under the same conversation key still depend on the same root symmetric secret.
 
 #### Implications
 

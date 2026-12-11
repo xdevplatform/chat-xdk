@@ -122,10 +122,12 @@ and logs what the result still reports: `missingSigningKeys`,
 | Python | `chat.set_resolve_public_keys(hook)` | `chat.decrypt_events(...)` |
 | Go | `chat.SetResolvePublicKeys(hook)` | `chat.DecryptEvents(...)` |
 | JVM | `chat.setResolvePublicKeys(resolver)` | `chat.decryptEvents(...)` |
+| Ruby | `chat.set_resolve_public_keys(&hook)` | `chat.decrypt_events(...)` |
+| PHP | `$chat->setResolvePublicKeys($hook)` | `$chat->decryptEvents(...)` |
 | Rust | `chat.set_resolve_public_keys(Some(hook))` | `chat.decrypt_events(...)` |
 
 In JavaScript and .NET the hook returns a promise or a task, so only the
-`Async` methods call it. In the other four languages the hook blocks, and the
+`Async` methods call it. In the other six languages the hook blocks, and the
 usual methods call it.
 
 The hook also serves the calls that make a conversation key:
@@ -198,6 +200,8 @@ two rules, and every example has them as code with an offline test:
 | Rust | [`rust/src/multi_user.rs`](rust/src/multi_user.rs) | `SharedPublicKeys::new(fetch)`, and its `hook()` | `UserChats::chat_for(...)` |
 | .NET | [`dotnet/ChatBot/MultiUser.cs`](dotnet/ChatBot/MultiUser.cs) | `new SharedPublicKeys(fetch, ttl).ResolveAsync` | `UserChats.ChatFor(...)` |
 | JVM | [`SharedPublicKeys.java`](jvm/src/main/java/com/example/chatbot/SharedPublicKeys.java), [`UserChats.java`](jvm/src/main/java/com/example/chatbot/UserChats.java) | `new SharedPublicKeys(fetcher)` | `UserChats.chatFor(...)` |
+| Ruby | [`ruby/lib/multi_user.rb`](ruby/lib/multi_user.rb) | `SharedPublicKeys.new(fetcher, ttl_seconds:).method(:resolve)` | `UserChats#chat_for(...)` |
+| PHP | [`php/src/MultiUser.php`](php/src/MultiUser.php) | `(new SharedPublicKeys($fetcher, $ttlSeconds))->resolve(...)` | `UserChats::chatFor(...)` |
 
 Each example's multi-user test signs two users in and checks that their
 chats fetch the keys of a user they both meet once, that one chat serves two
