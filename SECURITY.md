@@ -21,8 +21,9 @@ minimal reproduction where possible.
   [docs/CRYPTO.md](docs/CRYPTO.md) under Known Limitations. Reports that
   restate those limitations without a new exploitation path are unlikely to
   qualify.
-- The SDK performs no networking for chat itself — the application embedding
-  it owns all X API transport. The one exception is the Juicebox layer:
-  `setup`/`unlock` contact Juicebox realm servers to store and recover
-  PIN-protected key material, so vulnerabilities in that client path are in
-  scope.
+- The SDK performs no networking for chat messaging itself — the application
+  embedding it owns all `/2/chat/*` transport. The two exceptions are the
+  Juicebox layer (`setup`/`unlock`/`change_pin`/`delete` contact Juicebox realm
+  servers to store and recover PIN-protected key material) and the language
+  bindings' anonymous `GET /2/chat/features` feature-switch fetch, so
+  vulnerabilities in either path are in scope.
