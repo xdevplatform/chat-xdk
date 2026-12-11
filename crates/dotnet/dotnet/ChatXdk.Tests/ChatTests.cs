@@ -1335,6 +1335,11 @@ namespace ChatXdk.Tests
                 $"MarkConversationReadEvent,{sig.MessageId},111,111:222,2011626338877079553,1700000000123"));
         }
 
+        // The SDK reads the system time precisely. .NET Framework on Windows
+        // reads it as of the last timer tick, up to about 16 ms earlier, so a
+        // time read here after a call can be earlier than the SDK's "now".
+        private const long ClockTickAllowanceMsec = 50;
+
         [Fact]
         public void PrepareMarkConversationRead_DefaultsToSessionIdentityAndNow()
         {
@@ -1343,7 +1348,7 @@ namespace ChatXdk.Tests
 
             var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var sig = OnlyAction(chat.PrepareMarkConversationRead(new MarkConversationReadParams("g999", "seq-1")));
-            var after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + ClockTickAllowanceMsec;
 
             Assert.Equal("7", sig.MessageEventSignature.PublicKeyVersion);
             var prefix = $"MarkConversationReadEvent,{sig.MessageId},111,g999,seq-1,";
