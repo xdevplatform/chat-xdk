@@ -1,7 +1,8 @@
 """Server-side key custody with the Python binding: unlock, export, re-import, decrypt.
 
-The flow an archiving or compliance service runs for each business account it
-has been approved to hold keys for:
+The flow an archiving or compliance service runs for each account it holds keys
+for (third-party integrations acting on a user's behalf should use Connected
+Apps instead so the user's private keys and PIN are never shared):
 
 1. Unlock the account's keys once with its X Chat PIN (Juicebox).
 2. Export the private-key blob and store it in a KMS, HSM or secrets manager,

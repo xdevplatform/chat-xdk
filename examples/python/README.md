@@ -56,8 +56,12 @@ arrives, and the result's `missing_signing_keys` lists what did not.
 
 ## Server-side key custody (unlock, export, re-import, decrypt)
 
-Archiving, compliance and other business tools approved to hold a business
-account's keys unlock them once with the account's X Chat PIN, store the
+> **Prefer [Connected apps](../../docs/API.md#connected-apps)** when building a
+> third-party integration that reads or sends encrypted DMs on a user's behalf
+> without ever holding the user's private keys or PIN.
+
+For archiving, compliance, or other server-side workflows that must hold an
+account's own keys, unlock them once with the account's X Chat PIN, store the
 exported key blob, and decrypt with it from then on.
 [`unlock_export_decrypt.py`](unlock_export_decrypt.py) shows each step:
 
