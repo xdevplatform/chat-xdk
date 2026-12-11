@@ -308,7 +308,7 @@ function writeParityBundle(string $outPath): void
 
         $bundle = [
             'producer' => 'php-ffi',
-            'v1_send' => false,
+            'v1_send' => true,
             'alice_id' => '1111',
             'bob_id' => '2222',
             'app_owner_id' => '9999',

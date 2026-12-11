@@ -148,7 +148,12 @@ pub(super) fn known_answer_media_message(author: &Party) -> ThriftEvent {
 
 /// Turn the `v1_send` feature switch on for `core`.
 pub(super) fn enable_v1_send(core: &ChatCore) {
-    core.force_features(&[crate::features::V1_SEND]);
+    core.force_features(&[(crate::features::V1_SEND, true)]);
+}
+
+/// Turn the `v1_send` feature switch off for `core` (force v0 sends).
+pub(super) fn disable_v1_send(core: &ChatCore) {
+    core.force_features(&[(crate::features::V1_SEND, false)]);
 }
 
 pub(super) fn keys(

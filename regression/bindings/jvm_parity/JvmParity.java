@@ -319,7 +319,7 @@ public final class JvmParity {
 
             Map<String, Object> bundle = new LinkedHashMap<>();
             bundle.put("producer", "jvm-ffi");
-            bundle.put("v1_send", false);
+            bundle.put("v1_send", true);
             bundle.put("alice_id", "1111");
             bundle.put("bob_id", "2222");
             bundle.put("app_owner_id", "9999");

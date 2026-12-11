@@ -1639,15 +1639,16 @@ mod tests {
         assert!(!payload.signature.is_empty());
         assert!(!payload.encoded_message_event_signature.is_empty());
         assert_eq!(payload.conversation_key_version, "1");
-        assert_eq!(payload.signature_info.signature_version, "7");
+        assert_eq!(payload.signature_info.signature_version, "10");
         assert!(payload.should_notify);
 
-        chat.inner.force_features(&[crate::features::V1_SEND]);
+        chat.inner
+            .force_features(&[(crate::features::V1_SEND, false)]);
         let params = EncryptMessageParams::new("conv-1", "Hello again")
             .with_identity("4001", "1")
             .with_conversation_key(ckey.to_bytes(), "1");
         let payload = chat.encrypt_message(&params).unwrap();
-        assert_eq!(payload.signature_info.signature_version, "10");
+        assert_eq!(payload.signature_info.signature_version, "7");
     }
 
     // File encrypt/decrypt
@@ -1827,7 +1828,7 @@ mod tests {
             .signature_payload
             .starts_with("GroupChangeEvent.GroupMemberAddChange,"));
         assert_eq!(sig.message_event_signature.public_key_version, "1");
-        assert_eq!(sig.message_event_signature.signature_version, "7");
+        assert_eq!(sig.message_event_signature.signature_version, "10");
     }
 
     #[tokio::test]

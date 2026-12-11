@@ -665,10 +665,11 @@ pub extern "C" fn chat_xdk_feature_switches_url(handle: *const ChatHandle) -> Ff
 /// one byte past [`CHAT_XDK_FEATURES_MAX_BODY`]; `body` may be NULL when
 /// `body_len` is 0. Make the request without credentials once you have set
 /// the identity, within [`CHAT_XDK_FEATURES_TIMEOUT_MS`], and again every
-/// [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends are v0 until an answer turns
-/// `v1_send` on, then v1, and v0 again if a later answer turns it off. Each
-/// answer that is a 200 with a `{"features": {...}}` object replaces the one
-/// before. A status other than 200, or a body longer than
+/// [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends default to v1 (per-message keys)
+/// unless an answer explicitly sets `v1_send` to `false` (v0, the format
+/// 0.5.x sends), returning to v1 if a later answer sets it to `true` or omits
+/// it. Each answer that is a 200 with a `{"features": {...}}` object replaces
+/// the one before. A status other than 200, or a body longer than
 /// [`CHAT_XDK_FEATURES_MAX_BODY`] or that isn't a `{"features": {...}}`
 /// object, changes nothing: retry the request 1 s later, then after twice
 /// the previous wait, never more than [`CHAT_XDK_FEATURES_REFRESH_MS`] apart.

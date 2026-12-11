@@ -22,7 +22,7 @@ class FeatureServer
 
     @mutex = Mutex.new
     @status = 200
-    @body = '{"features":{"v1_send":true}}'
+    @body = '{"features":{"v1_send":false}}'
     @delay_ms = 0
     @cookie = nil
     @challenge = nil
@@ -130,7 +130,7 @@ class FeatureServer
 
     if path == "/redirected"
       @mutex.synchronize { @followed_redirects += 1 }
-      body = '{"features":{"v1_send":true}}'
+      body = '{"features":{"v1_send":false}}'
       write_response(client, 200, body, {}, false)
       return
     end

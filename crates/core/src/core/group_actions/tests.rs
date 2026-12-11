@@ -230,10 +230,10 @@ fn group_create_encrypts_the_title_it_signs() {
     let created = core.prepare_group_create(&params).unwrap();
     let encrypted_title = created.encrypted_title.clone().unwrap();
     let create = &created.action_signatures[1];
-    // A create sets no avatar: the title slot is followed by `null`.
-    assert!(create
-        .signature_payload
-        .ends_with(&format!(",{encrypted_title},null")));
+    // A create sets no avatar, group type, or TTL: the title slot is followed by three `null`s.
+    assert!(create.signature_payload.ends_with(&format!(
+        ",{encrypted_title},null,null,null,signature_version=10"
+    )));
     assert!(!create.signature_payload.contains("Team"));
 
     let event_b64 = signed_event_b64(create, &sender, "g100");
@@ -340,7 +340,7 @@ fn group_create_without_a_title_encrypts_nothing() {
     assert_eq!(created.encrypted_description, None);
     assert!(created.action_signatures[1]
         .signature_payload
-        .ends_with(",null,null,null"));
+        .ends_with(",null,null,null,null,null,signature_version=10"));
 }
 
 #[test]
@@ -364,14 +364,14 @@ fn member_remove_signs_the_new_key_then_the_key_change() {
     let removal = &prepared.action_signatures[0];
     assert_eq!(
         removal.message_event_signature.signature_version,
-        CURRENT_SIGNATURE_VERSION.to_string()
+        crate::signatures::MESSAGE_SIGNATURE_VERSION.to_string()
     );
-    // Version 7 signs the removed members only; the event still names the
+    // Version 10 signs the removed members only; the event still names the
     // new key version.
     assert_eq!(
         removal.signature_payload,
         format!(
-            "GroupChangeEvent.GroupMemberRemoveChange,{},{sender},111:222,910007",
+            "GroupChangeEvent.GroupMemberRemoveChange,{},{sender},111:222,910007,signature_version=10",
             removal.message_id
         )
     );
@@ -381,7 +381,7 @@ fn member_remove_signs_the_new_key_then_the_key_change() {
         prepared.action_signatures[1]
             .message_event_signature
             .signature_version,
-        CURRENT_SIGNATURE_VERSION.to_string()
+        crate::signatures::MESSAGE_SIGNATURE_VERSION.to_string()
     );
     let ckey_b64 = STANDARD_NO_PAD.encode(prepared.conversation_key.as_ref().unwrap().encoded());
     assert_actions(
@@ -525,29 +525,29 @@ fn leave_appends_a_conversation_delete_and_optional_admin_add() {
     let prepared = core.prepare_group_leave(&params).unwrap();
     assert_eq!(prepared.action_signatures.len(), 3);
     let removal = &prepared.action_signatures[0];
-    assert_eq!(removal.message_event_signature.signature_version, "7");
+    assert_eq!(removal.message_event_signature.signature_version, "10");
     assert_eq!(
         removal.signature_payload,
         format!(
-            "GroupChangeEvent.GroupMemberRemoveChange,{},{sender},g100,{sender}",
+            "GroupChangeEvent.GroupMemberRemoveChange,{},{sender},g100,{sender},signature_version=10",
             removal.message_id
         )
     );
     assert_eq!(removed_key_version(removal), Some("7".to_string()));
     assert!(prepared.action_signatures[1]
         .signature_payload
-        .ends_with(",910008"));
+        .ends_with(",910008,signature_version=10"));
     assert_eq!(
         prepared.action_signatures[1]
             .message_event_signature
             .signature_version,
-        "7"
+        "10"
     );
     let delete = &prepared.action_signatures[2];
     assert_eq!(
         delete.signature_payload,
         format!(
-            "ConversationDeleteEvent,{},{sender},g100",
+            "ConversationDeleteEvent,{},{sender},g100,signature_version=10",
             delete.message_id
         )
     );
@@ -560,24 +560,22 @@ fn leave_appends_a_conversation_delete_and_optional_admin_add() {
     assert_eq!(removed_key_version(&plain.action_signatures[0]), None);
     assert!(plain.action_signatures[0]
         .signature_payload
-        .ends_with(&format!(",g100,{sender}")));
+        .ends_with(&format!(",g100,{sender},signature_version=10")));
 
-    crate::core::test_support::enable_v1_send(&core);
-    let v1 = core.prepare_group_leave(&params).unwrap();
-    for signature in &v1.action_signatures {
-        assert_eq!(signature.message_event_signature.signature_version, "10");
-        assert!(signature
-            .signature_payload
-            .ends_with(",signature_version=10"));
+    crate::core::test_support::disable_v1_send(&core);
+    let v0 = core.prepare_group_leave(&params).unwrap();
+    for signature in &v0.action_signatures {
+        assert_eq!(signature.message_event_signature.signature_version, "7");
+        assert!(!signature.signature_payload.contains("signature_version="));
     }
     assert_eq!(
-        v1.action_signatures[2].signature_payload,
+        v0.action_signatures[2].signature_payload,
         format!(
-            "ConversationDeleteEvent,{},{sender},g100,signature_version=10",
-            v1.action_signatures[2].message_id
+            "ConversationDeleteEvent,{},{sender},g100",
+            v0.action_signatures[2].message_id
         )
     );
-    assert_actions(&core, &v1.action_signatures, &sender, "g100", None);
+    assert_actions(&core, &v0.action_signatures, &sender, "g100", None);
 }
 
 #[test]
@@ -624,13 +622,13 @@ fn group_metadata_actions_round_trip_through_the_verifier() {
             prepared.action_signatures[0]
                 .message_event_signature
                 .signature_version,
-            "7"
+            "10"
         );
-        assert!(!payload.contains("signature_version="));
+        assert!(payload.ends_with(",signature_version=10"));
         assert_actions(&core, &prepared.action_signatures, &sender, "g100", None);
     }
     let ttl = &cases[3].action_signatures[0].signature_payload;
-    assert!(ttl.ends_with(",86400000"), "{ttl}");
+    assert!(ttl.ends_with(",86400000,signature_version=10"), "{ttl}");
 }
 
 #[test]
@@ -672,11 +670,14 @@ fn title_and_description_changes_sign_ciphertext_that_decrypts_on_receive() {
         let payload = &signature.signature_payload;
         assert!(payload.starts_with(prefix), "{payload}");
         assert!(
-            payload.ends_with(&format!(",7,{}", prepared.encrypted_value)),
+            payload.ends_with(&format!(
+                ",7,{},signature_version=10",
+                prepared.encrypted_value
+            )),
             "{payload}"
         );
         assert!(!payload.contains(plaintext), "{payload}");
-        assert_eq!(signature.message_event_signature.signature_version, "7");
+        assert_eq!(signature.message_event_signature.signature_version, "10");
         assert_eq!(for_key_rotation(signature), Some(false));
         let detail = base64_decode(&signature.encoded_message_event_detail).unwrap();
         assert!(!String::from_utf8_lossy(&detail).contains(plaintext));
@@ -718,7 +719,10 @@ fn avatar_change_signs_the_media_url_as_is() {
         payload.starts_with("GroupChangeEvent.GroupAvatarUrlChange,"),
         "{payload}"
     );
-    assert!(payload.ends_with(&format!(",7,{url}")), "{payload}");
+    assert!(
+        payload.ends_with(&format!(",7,{url},signature_version=10")),
+        "{payload}"
+    );
     assert_actions(&core, &prepared.action_signatures, &sender, "g100", None);
 
     // Recipients read the URL and the version of the key the image is
@@ -1057,7 +1061,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
     let enabled = core.prepare_group_invite_enable(&enable).unwrap();
     assert!(enabled.action_signatures[0]
         .signature_payload
-        .ends_with(",https://x.com/i/invite/abc,null,null"));
+        .ends_with(",https://x.com/i/invite/abc,null,null,signature_version=10"));
     assert_eq!(for_key_rotation(&enabled.action_signatures[0]), None);
     assert_actions(&core, &enabled.action_signatures, &sender, "g100", None);
 
@@ -1068,7 +1072,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
     let timed = core.prepare_group_invite_enable(&timed).unwrap();
     assert!(timed.action_signatures[0]
         .signature_payload
-        .ends_with(",https://x.com/i/invite/abc,1700000000000,aff-1"));
+        .ends_with(",https://x.com/i/invite/abc,1700000000000,aff-1,signature_version=10"));
 
     let disabled = core
         .prepare_group_invite_disable(
@@ -1077,7 +1081,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
         .unwrap();
     assert!(disabled.action_signatures[0]
         .signature_payload
-        .ends_with(&format!(",{sender}")));
+        .ends_with(&format!(",{sender},signature_version=10")));
     assert_eq!(for_key_rotation(&disabled.action_signatures[0]), None);
     assert_actions(&core, &disabled.action_signatures, &sender, "g100", None);
 
@@ -1091,7 +1095,7 @@ fn invite_and_join_sign_null_sentinels_and_sender_defaults() {
         .starts_with("GroupChangeEvent.GroupJoinRequest,"));
     assert!(request.action_signatures[0]
         .signature_payload
-        .ends_with(&format!(",{sender}")));
+        .ends_with(&format!(",{sender},signature_version=10")));
     assert_eq!(for_key_rotation(&request.action_signatures[0]), None);
     assert_actions(&core, &request.action_signatures, &sender, "g100", None);
 }
@@ -1126,7 +1130,10 @@ fn screen_capture_signs_each_verifier_event_name() {
             .unwrap();
         let payload = &prepared.action_signatures[0].signature_payload;
         let message_id = &prepared.action_signatures[0].message_id;
-        assert_eq!(payload, &format!("{prefix}{message_id},{sender},g100"));
+        assert_eq!(
+            payload,
+            &format!("{prefix}{message_id},{sender},g100,signature_version=10")
+        );
         assert_actions(&core, &prepared.action_signatures, &sender, "g100", None);
     }
 }

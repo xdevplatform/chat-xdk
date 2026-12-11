@@ -100,8 +100,7 @@ pub struct ChatCore {
     /// Populated only by [`Self::set_signing_keys`] and
     /// [`Self::add_signing_keys`] — never from event contents.
     signing_key_cache: std::sync::RwLock<Vec<SigningKeyEntry>>,
-    /// This instance's feature switches from `GET /2/chat/features`; all off
-    /// until an answer turns them on.
+    /// This instance's feature switches from `GET /2/chat/features`.
     features: std::sync::Mutex<crate::features::ChatFeatures>,
     /// The public-key lookups [`Self::missing_public_keys`] and
     /// [`Self::missing_public_keys_for`] asked for, each until the time it
@@ -588,15 +587,15 @@ impl ChatCore {
     /// every [`crate::FEATURES_REFRESH_MS`] so a change reaches the
     /// instance.
     ///
-    /// Sends are v0 (the format 0.5.x sends) until an answer turns
-    /// `v1_send` on, then v1 (per-message keys), and v0 again if a later
-    /// answer turns it off. Each answer that is a 200 with a
-    /// `{"features": {...}}` object replaces the one before; a switch whose
-    /// value is not `true` reads off. An answer whose status is not 200, or
-    /// whose body is longer than [`crate::FEATURES_MAX_BODY`] or is not a
-    /// `{"features": {...}}` object, changes nothing: retry the GET 1 s
-    /// later, then after twice the previous wait, never more than
-    /// [`crate::FEATURES_REFRESH_MS`] apart.
+    /// Sends default to v1 (per-message keys) unless an answer explicitly
+    /// sets `v1_send` to `false` (v0, the format 0.5.x sends), returning to
+    /// v1 if a later answer sets `v1_send` to `true` or omits it. Each answer
+    /// that is a 200 with a `{"features": {...}}` object replaces the one
+    /// before; a switch whose value is not a boolean is ignored and keeps its
+    /// default. An answer whose status is not 200, or whose body is longer
+    /// than [`crate::FEATURES_MAX_BODY`] or is not a `{"features": {...}}`
+    /// object, changes nothing: retry the GET 1 s later, then after twice the
+    /// previous wait, never more than [`crate::FEATURES_REFRESH_MS`] apart.
     pub fn set_feature_switches(&self, status: u16, body: &[u8]) {
         self.features
             .lock()
@@ -604,12 +603,13 @@ impl ChatCore {
             .answer(status, body);
     }
 
-    /// Whether the feature switch `name` is on for this instance.
-    pub(crate) fn feature_enabled(&self, name: &str) -> bool {
+    /// Whether the feature switch `name` is on for this instance, falling back
+    /// to `default` when no answer has explicitly set it.
+    pub(crate) fn feature_enabled_or(&self, name: &str, default: bool) -> bool {
         self.features
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .enabled(name)
+            .enabled_or(name, default)
     }
 
     /// Read this instance's feature switches from `endpoint`, within
@@ -643,18 +643,19 @@ impl ChatCore {
             .clone()
     }
 
-    /// Read exactly `on` as on from now on, without any fetch.
+    /// Force explicit flag values from now on, without any fetch.
     #[cfg(test)]
-    pub(crate) fn force_features(&self, on: &[&str]) {
+    pub(crate) fn force_features(&self, values: &[(&str, bool)]) {
         self.features
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .force(on);
+            .force(values);
     }
 
-    /// The wire format sends use: v1 while `v1_send` is on, else v0.
+    /// The wire format sends use: v1 by default, or v0 when `v1_send` is
+    /// explicitly `false`.
     fn send_version(&self) -> crate::pipeline::SendVersion {
-        if self.feature_enabled(crate::features::V1_SEND) {
+        if self.feature_enabled_or(crate::features::V1_SEND, true) {
             crate::pipeline::SendVersion::V1
         } else {
             crate::pipeline::SendVersion::V0

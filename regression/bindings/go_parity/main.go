@@ -368,7 +368,7 @@ func writeBundle(outPath string) {
 
 	b := interopBundle{
 		Producer:                 "go-cgo",
-		V1Send:                   false,
+		V1Send:                   true,
 		AliceID:                  "1111",
 		BobID:                    "2222",
 		AppOwnerID:               "9999",

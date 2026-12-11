@@ -1,9 +1,9 @@
-//! The send format switch: v0 (the 0.5.x format) until the `v1_send` feature
-//! switch is on, v1 (per-message keys) while it is.
+//! The send format switch: v1 (per-message keys) by default, and v0 (the
+//! 0.5.x format) while an answer explicitly sets `v1_send` to `false`.
 
 use super::test_support::{
-    decrypt_message, enable_v1_send, frame, key, keys, sent_event, Party, CONVERSATION,
-    SIGNING_KEY_VERSION,
+    decrypt_message, disable_v1_send, enable_v1_send, frame, key, keys, sent_event, Party,
+    CONVERSATION, SIGNING_KEY_VERSION,
 };
 use super::*;
 use crate::crypto::encryption::decrypt_message as decrypt_message_bytes;
@@ -112,18 +112,8 @@ fn assert_v1(party: &Party, ckey: &XChatConversationKey, what: &str, payload: &S
 }
 
 #[test]
-fn every_kind_of_send_is_v0_until_v1_send_is_on() {
+fn every_kind_of_send_is_v1_by_default() {
     let party = author();
-    let ckey = key(3);
-    for (what, payload) in every_send(&party, &ckey) {
-        assert_v0(&party, &ckey, what, &payload);
-    }
-}
-
-#[test]
-fn every_kind_of_send_is_v1_while_v1_send_is_on() {
-    let party = author();
-    enable_v1_send(&party.core);
     let ckey = key(3);
     for (what, payload) in every_send(&party, &ckey) {
         assert_v1(&party, &ckey, what, &payload);
@@ -131,8 +121,19 @@ fn every_kind_of_send_is_v1_while_v1_send_is_on() {
 }
 
 #[test]
+fn every_kind_of_send_is_v0_while_v1_send_is_off() {
+    let party = author();
+    disable_v1_send(&party.core);
+    let ckey = key(3);
+    for (what, payload) in every_send(&party, &ckey) {
+        assert_v0(&party, &ckey, what, &payload);
+    }
+}
+
+#[test]
 fn the_v0_signature_covers_the_0_5_payload() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let payload = party
         .core
@@ -193,7 +194,7 @@ const V1_OFF: &str = r#"{"features":{"v1_send":false}}"#;
 
 #[cfg(feature = "bindings")]
 #[test]
-fn sends_are_v0_until_the_answer_turns_v1_on() {
+fn sends_are_v1_until_an_answer_turns_v1_off() {
     let party = author();
     let endpoint = own_endpoint();
     let fetch = start_read(&party.core, &endpoint).expect("a GET");
@@ -207,14 +208,14 @@ fn sends_are_v0_until_the_answer_turns_v1_on() {
         .core
         .encrypt_message(&message_params("first", &ckey))
         .unwrap();
-    assert_v0(&party, &ckey, "before the answer", &first);
+    assert_v1(&party, &ckey, "before the answer", &first);
 
-    complete(&fetch, 200, V1_ON);
+    complete(&fetch, 200, V1_OFF);
     let second = party
         .core
         .encrypt_message(&message_params("second", &ckey))
         .unwrap();
-    assert_v1(&party, &ckey, "after the answer", &second);
+    assert_v0(&party, &ckey, "after the answer", &second);
     assert_eq!(party.core.start_features(), None, "one read per sender");
 }
 
@@ -233,27 +234,27 @@ fn a_chat_created_while_a_read_is_in_flight_takes_its_answer() {
     assert_eq!(start_read(&dropped, &endpoint), None);
     drop(dropped);
 
-    complete(&fetch, 200, V1_ON);
+    complete(&fetch, 200, V1_OFF);
     let ckey = key(3);
     for chat in [&party, &twin] {
         let payload = chat
             .core
             .encrypt_message(&message_params("shared", &ckey))
             .unwrap();
-        assert_v1(chat, &ckey, "shared answer", &payload);
+        assert_v0(chat, &ckey, "shared answer", &payload);
     }
 }
 
 #[cfg(feature = "bindings")]
 #[test]
-fn a_flag_that_is_missing_false_or_not_boolean_sends_v0() {
+fn a_flag_that_is_missing_true_or_not_boolean_sends_v1() {
     let ckey = key(3);
     for body in [
         r#"{"features":{}}"#,
-        V1_OFF,
-        r#"{"features":{"v1_send":"true"}}"#,
-        r#"{"features":{"v1_send":1}}"#,
-        r#"{"features":{"other":true}}"#,
+        V1_ON,
+        r#"{"features":{"v1_send":"false"}}"#,
+        r#"{"features":{"v1_send":0}}"#,
+        r#"{"features":{"other":false}}"#,
     ] {
         let party = author();
         let fetch = start_read(&party.core, &own_endpoint()).expect("a GET");
@@ -262,16 +263,16 @@ fn a_flag_that_is_missing_false_or_not_boolean_sends_v0() {
             .core
             .encrypt_message(&message_params("hi", &ckey))
             .unwrap();
-        assert_v0(&party, &ckey, body, &payload);
+        assert_v1(&party, &ckey, body, &payload);
     }
 }
 
 #[cfg(feature = "bindings")]
 #[test]
-fn a_failed_read_is_retried_and_the_retrys_answer_turns_v1_on() {
+fn a_failed_read_is_retried_and_the_retrys_answer_applies() {
     let party = author();
     let fetch = start_read(&party.core, &own_endpoint()).expect("a GET");
-    let retry = complete(&fetch, 503, V1_ON).expect("the failed read is retried");
+    let retry = complete(&fetch, 503, V1_OFF).expect("the failed read is retried");
     assert_eq!(retry.url, fetch.url);
     assert_eq!(retry.delay_ms, crate::features::RETRY_FIRST_DELAY_MS);
     assert_eq!(party.core.start_features(), None, "the read goes on");
@@ -280,14 +281,14 @@ fn a_failed_read_is_retried_and_the_retrys_answer_turns_v1_on() {
         .core
         .encrypt_message(&message_params("hi", &ckey))
         .unwrap();
-    assert_v0(&party, &ckey, "after a 503", &payload);
+    assert_v1(&party, &ckey, "after a 503", &payload);
 
-    complete(&retry, 200, V1_ON);
+    complete(&retry, 200, V1_OFF);
     let payload = party
         .core
         .encrypt_message(&message_params("hi", &ckey))
         .unwrap();
-    assert_v1(&party, &ckey, "after the retry's answer", &payload);
+    assert_v0(&party, &ckey, "after the retry's answer", &payload);
 }
 
 #[cfg(feature = "bindings")]
@@ -296,7 +297,7 @@ fn a_refresh_reaches_a_running_chat() {
     let party = author();
     let endpoint = own_endpoint();
     let fetch = start_read(&party.core, &endpoint).expect("a GET");
-    let refresh = complete(&fetch, 200, V1_ON).expect("a refresh");
+    let refresh = complete(&fetch, 200, V1_OFF).expect("a refresh");
     assert_eq!(refresh.delay_ms, REFRESH_MS);
 
     let later = author();
@@ -309,18 +310,18 @@ fn a_refresh_reaches_a_running_chat() {
     for chat in [&party, &later] {
         let payload = chat
             .core
-            .encrypt_message(&message_params("v1", &ckey))
+            .encrypt_message(&message_params("v0", &ckey))
             .unwrap();
-        assert_v1(chat, &ckey, "the first answer", &payload);
+        assert_v0(chat, &ckey, "the first answer", &payload);
     }
 
-    complete(&refresh, 200, V1_OFF);
+    complete(&refresh, 200, V1_ON);
     for chat in [&party, &later] {
         let payload = chat
             .core
-            .encrypt_message(&message_params("v0", &ckey))
+            .encrypt_message(&message_params("v1", &ckey))
             .unwrap();
-        assert_v0(chat, &ckey, "the refresh's answer", &payload);
+        assert_v1(chat, &ckey, "the refresh's answer", &payload);
     }
 }
 
@@ -331,8 +332,8 @@ fn setting_the_identity_moves_the_reads_to_the_senders_bucket() {
     let endpoint = own_endpoint();
     let anonymous = start_read(&party.core, &endpoint).expect("a GET");
     assert_eq!(anonymous.url, endpoint, "no identity, no bucket");
-    complete(&anonymous, 200, V1_ON);
-    assert!(party.core.send_version() == crate::pipeline::SendVersion::V1);
+    complete(&anonymous, 200, V1_OFF);
+    assert!(party.core.send_version() == crate::pipeline::SendVersion::V0);
 
     party
         .core
@@ -345,18 +346,18 @@ fn setting_the_identity_moves_the_reads_to_the_senders_bucket() {
         .core
         .encrypt_message(&message_params("waiting", &ckey))
         .unwrap();
-    assert_v0(&party, &ckey, "until its bucket answers", &payload);
-    complete(&bucketed, 200, V1_ON);
+    assert_v1(&party, &ckey, "until its bucket answers", &payload);
+    complete(&bucketed, 200, V1_OFF);
     let payload = party
         .core
         .encrypt_message(&message_params("bucketed", &ckey))
         .unwrap();
-    assert_v1(&party, &ckey, "its bucket's answer", &payload);
+    assert_v0(&party, &ckey, "its bucket's answer", &payload);
 }
 
 #[cfg(not(feature = "bindings"))]
 #[test]
-fn without_the_bindings_every_send_is_v0() {
+fn without_the_bindings_every_send_is_v1() {
     let party = author();
     assert_eq!(party.core.start_features(), None, "nothing to fetch");
     let ckey = key(3);
@@ -365,13 +366,14 @@ fn without_the_bindings_every_send_is_v0() {
             .core
             .encrypt_message(&message_params(text, &ckey))
             .unwrap();
-        assert_v0(&party, &ckey, text, &payload);
+        assert_v1(&party, &ckey, text, &payload);
     }
 }
 
 #[test]
 fn files_of_a_v0_message_use_the_conversation_key() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let mut params = message_params("with a file", &ckey);
     params.attachments = Some(vec![AttachmentDescriptor::Media {
@@ -456,6 +458,7 @@ fn attachment_ids(contents: Contents) -> Vec<Option<String>> {
 #[test]
 fn a_v0_message_with_files_takes_a_random_id_and_unnamed_attachments() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let first = party
         .core
@@ -495,6 +498,7 @@ fn a_v1_message_with_files_derives_its_id_and_names_its_attachments() {
 #[test]
 fn only_a_v1_edit_names_the_message_it_edits() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let original = party
         .core
@@ -528,6 +532,7 @@ fn only_a_v1_edit_names_the_message_it_edits() {
 #[test]
 fn a_decrypted_v1_edit_names_the_message_it_edits() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let original = party
         .core
@@ -593,6 +598,7 @@ fn edited_message_id(
 #[test]
 fn a_v1_edit_built_without_its_target_event_names_the_message_its_params_name() {
     let party = author();
+    disable_v1_send(&party.core);
     let ckey = key(3);
     let original = party
         .core
@@ -640,6 +646,8 @@ fn a_target_message_id_must_be_the_one_the_target_event_carries() {
     for v1 in [false, true] {
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         let error = party.core.encrypt_edit(&edit(other)).unwrap_err();
         assert!(matches!(error, SdkError::InvalidInput(_)), "v1 {v1}");
@@ -695,6 +703,8 @@ fn a_reply_built_from_explicit_fields_names_the_message_its_params_name() {
     for v1 in [false, true] {
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         assert_eq!(
             quoted_message_id(&party, &ckey, &explicit(Some(&original.message_id))),
@@ -769,6 +779,8 @@ fn a_media_attachment_carries_and_decrypts_its_plaintext_sha256() {
     for v1 in [false, true] {
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         let mut params = message_params("photo", &ckey);
         params.attachments = Some(vec![
@@ -878,39 +890,41 @@ fn each_answer_a_caller_hands_over_sets_the_send_format() {
     let off = br#"{"features":{"v1_send":false}}"#;
 
     let party = author();
-    assert_eq!(send(&party), "7", "no answer: v0");
-    party.core.set_feature_switches(200, on);
-    assert_eq!(send(&party), "10");
+    assert_eq!(send(&party), "10", "no answer: v1");
     party.core.set_feature_switches(200, off);
-    assert_eq!(send(&party), "7", "a later answer replaces it");
-    party.core.set_feature_switches(503, on);
-    assert_eq!(send(&party), "7", "a failed read changes nothing");
+    assert_eq!(send(&party), "7", "explicit false switches to v0");
     party.core.set_feature_switches(200, on);
-    assert_eq!(send(&party), "10");
+    assert_eq!(send(&party), "10", "a later answer replaces it");
+    party.core.set_feature_switches(503, off);
+    assert_eq!(send(&party), "10", "a failed read changes nothing");
+    party.core.set_feature_switches(200, off);
+    assert_eq!(send(&party), "7");
+    party.core.set_feature_switches(200, br#"{"features":{}}"#);
+    assert_eq!(send(&party), "10", "omitting v1_send returns to default v1");
 
-    let mut oversized = on.to_vec();
+    let mut oversized = off.to_vec();
     oversized.resize(crate::FEATURES_MAX_BODY + 1, b' ');
     for (status, body) in [
-        (404, on.as_slice()),
+        (404, off.as_slice()),
         (200, b"not json".as_slice()),
         (200, oversized.as_slice()),
     ] {
         let party = author();
         party.core.set_feature_switches(status, body);
-        assert_eq!(send(&party), "7", "{status} {}", body.len());
-        party.core.set_feature_switches(200, on);
-        assert_eq!(
-            send(&party),
-            "10",
-            "the retried GET's answer after {status}"
-        );
+        assert_eq!(send(&party), "10", "{status} {}", body.len());
+        party.core.set_feature_switches(200, off);
+        assert_eq!(send(&party), "7", "the retried GET's answer after {status}");
     }
 
     let party = author();
     party
         .core
-        .set_feature_switches(200, br#"{"features":{"v1_send":"true"}}"#);
-    assert_eq!(send(&party), "7", "a flag that is not a boolean reads off");
+        .set_feature_switches(200, br#"{"features":{"v1_send":"false"}}"#);
+    assert_eq!(
+        send(&party),
+        "10",
+        "a flag that is not a boolean keeps its default"
+    );
 }
 
 #[test]
@@ -986,6 +1000,7 @@ fn a_v1_reaction_notifies_only_in_a_one_to_one_conversation_and_never_on_removal
 #[test]
 fn v0_reactions_and_edits_notify_as_0_5_did() {
     let party = author();
+    disable_v1_send(&party.core);
     for conversation_id in [CONVERSATION, "g2031597666757378493"] {
         assert_eq!(notifies(&party, conversation_id), [true, true, true]);
     }

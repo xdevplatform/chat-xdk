@@ -329,7 +329,7 @@ namespace DotnetParity
             var bundle = new Dictionary<string, object?>
             {
                 ["producer"] = "dotnet-ffi",
-                ["v1_send"] = false,
+                ["v1_send"] = true,
                 ["alice_id"] = "1111",
                 ["bob_id"] = "2222",
                 ["app_owner_id"] = "9999",

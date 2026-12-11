@@ -120,14 +120,22 @@ namespace ChatXdk.Tests
             var keyChangeEvent = DeliverAction(
                 prepared.ActionSignatures[0], aliceId, prepared.ConversationId, EnforcedSequence);
 
-            // 2. v0 message (default feature switches off)
-            var v0Payload = alice.EncryptMessage(new EncryptMessageParams(prepared.ConversationId, v0Text));
+            // 2. v0 message (explicit v1_send: false override)
+            using var aliceV0 = FeatureTestEnvironment.V0Chat();
+            aliceV0.ImportKeys(new ImportKeysParams(alice.ExportKeys()!) { SigningKeyVersion = keyVersion });
+            aliceV0.SetIdentity(new SetIdentityParams(aliceId, keyVersion));
+            FeatureTestEnvironment.WaitForV0(aliceV0);
+            var v0Payload = aliceV0.EncryptMessage(new EncryptMessageParams(prepared.ConversationId, v0Text)
+            {
+                ConversationKey = prepared.ConversationKey,
+                ConversationKeyVersion = prepared.ConversationKeyVersion,
+            });
             Assert.Equal("7", v0Payload.SignatureInfo.SignatureVersion);
             var v0Event = DeliverEvent(v0Payload.EventB64, "2100000000000000002");
 
-            // 3. v1 message + media + reply (honoring GET /2/chat/features)
+            // 3. v1 message + media + reply (default)
             using var aliceV1 = FeatureTestEnvironment.V1Chat();
-            aliceV1.ImportKeys(new ImportKeysParams(alice.ExportKeys()) { SigningKeyVersion = keyVersion });
+            aliceV1.ImportKeys(new ImportKeysParams(alice.ExportKeys()!) { SigningKeyVersion = keyVersion });
             aliceV1.SetIdentity(new SetIdentityParams(aliceId, keyVersion));
             FeatureTestEnvironment.WaitForV1(aliceV1);
 
@@ -325,27 +333,27 @@ namespace ChatXdk.Tests
         [Fact]
         public async Task FeatureSwitch_AndPinUnlockContracts_HoldOnEveryTarget()
         {
-            // Verify GET /2/chat/features upgrades sends to v1 ("10") identically on both targets.
+            // Verify GET /2/chat/features can roll sends back to v0 ("7") identically on both targets.
             using (var server = new FeatureServer())
             using (var chat = new Chat(null, server.Endpoint, TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5)))
             {
                 chat.GenerateKeypairs();
                 var deadline = DateTime.UtcNow.AddSeconds(10);
-                string version = "7";
+                string version = "10";
                 while (DateTime.UtcNow < deadline)
                 {
-                    version = chat.EncryptMessage(new EncryptMessageParams("conv-1", "v1 check")
+                    version = chat.EncryptMessage(new EncryptMessageParams("conv-1", "v0 check")
                     {
                         SenderId = "1001",
                         SigningKeyVersion = "1",
                         ConversationKey = new byte[32],
                         ConversationKeyVersion = "1",
                     }).SignatureInfo.SignatureVersion;
-                    if (version == "10")
+                    if (version == "7")
                         break;
                     await Task.Delay(20);
                 }
-                Assert.Equal("10", version);
+                Assert.Equal("7", version);
             }
 
             // Verify Juicebox PIN unlock config & error contracts + caller PIN buffer zeroing.

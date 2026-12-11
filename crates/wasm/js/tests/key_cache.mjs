@@ -58,7 +58,7 @@ function avatarSigns(signer, prepared, version) {
     signed.signingPublicKey,
     Uint8Array.from(Buffer.from(signed.signature, "base64")),
     new TextEncoder().encode(
-      `GroupChangeEvent.GroupAvatarUrlChange,${action.messageId},${signer.userId},${GROUP},${version},${AVATAR_URL}`,
+      `GroupChangeEvent.GroupAvatarUrlChange,${action.messageId},${signer.userId},${GROUP},${version},${AVATAR_URL},signature_version=10`,
     ),
   );
 }

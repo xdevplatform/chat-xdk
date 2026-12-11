@@ -214,7 +214,8 @@ fn v0_sends_match_0_5_on_the_wire() {
             text(&fixture, "signing_key_version"),
         ))
         .unwrap();
-        assert!(!core.feature_enabled(crate::features::V1_SEND));
+        core.set_feature_switches(200, br#"{"features":{"v1_send":false}}"#);
+        assert!(!core.feature_enabled_or(crate::features::V1_SEND, true));
         let ckey = conversation_key(&fixture);
         let signing_key: SigningKeyEntry =
             serde_json::from_value(fixture["signing_key"].clone()).unwrap();

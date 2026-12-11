@@ -282,7 +282,7 @@ def write_bundle(out_path: str) -> None:
 
     bundle = {
         "producer": "python-pyo3",
-        "v1_send": False,
+        "v1_send": True,
         "alice_id": "1111",
         "bob_id": "2222",
         "app_owner_id": "9999",
