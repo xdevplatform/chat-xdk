@@ -30,11 +30,11 @@ Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.
 </repositories>
 
 <dependencies>
-  <dependency>
-    <groupId>com.x</groupId>
-    <artifactId>chatxdk</artifactId>
-    <version>0.8.1</version>
-  </dependency>
+    <dependency>
+      <groupId>com.x</groupId>
+      <artifactId>chatxdk</artifactId>
+      <version>0.8.2</version>
+    </dependency>
 </dependencies>
 ```
 
@@ -47,7 +47,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.x:chatxdk:0.8.1")
+    implementation("com.x:chatxdk:0.8.2")
 }
 ```
 
@@ -60,7 +60,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.x:chatxdk:0.8.1'
+    implementation 'com.x:chatxdk:0.8.2'
 }
 ```
 
@@ -87,7 +87,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.x.chatxdk.*;
 import com.x.chatxdk.Types.*;
 
-import java.util.Map;
+import java.util.Collections;
 
 try (Chat chat = new Chat()) {
     // Load a key blob + its registered version, then set the session once:
@@ -124,7 +124,7 @@ try (Chat chat = new Chat()) {
 
     // Individual events: the empty key map and unset signing keys resolve
     // from the session stores.
-    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Map.of()));
+    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Collections.emptyMap()));
     String conversationId = event.path("conversation_id").asText();
 
     // Sending resolves the identity and conversation key from the session too.
@@ -165,7 +165,7 @@ chat.setResolvePublicKeys(userIds -> {
         // The "data" array of GET /2/users/{id}/public_keys, fetched with
         // your X API client.
         JsonNode data = fetchPublicKeys(userId);
-        records.put(userId, List.of(mapper.treeToValue(data, PublicKeyRecord[].class)));
+        records.put(userId, Arrays.asList(mapper.treeToValue(data, PublicKeyRecord[].class)));
     }
     return records;
 });

@@ -1982,7 +1982,7 @@ public final class Types {
         /** The {@code public_key_version} the X API returned when your keys were registered. */
         public final String signingKeyVersion;
 
-        /** Client application ID. When set, turns on connected-app mode for 1:1 key changes, sends, and read receipts. */
+        /** Client application ID. When set, turns on connected-app mode for non-self 1:1 and group sends, actions, and key changes. */
         public String clientAppId;
 
         /**

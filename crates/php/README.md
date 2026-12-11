@@ -192,7 +192,15 @@ $recovery = $chat->recoverSend(new RecoverSendParams(
 ));
 ```
 
-The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while signing and the key cache stay on canonical `A:B`. Use `addConversationKeys($records)` to verify and cache records directly.
+The resolver receives the REST id (`A-B` for 1:1, `g…` for groups) while signing and the key cache stay on canonical `A:B`. Use `addConversationKeys($records)` to verify and cache records directly: v6+ verified keys are send-eligible, while historical pre-v6 keys are cached for decryption only (unless they downgrade an established v6+ sequence floor); sending and `recoverSend()` require v6+.
+
+### Many users, many conversations
+
+- **One chat per signed-in user.** Keep one `Chat` per signed-in user for all of that user's conversations; never create one per conversation.
+- **One resolver for every chat.** Share a public-key TTL cache behind `setResolvePublicKeys()` (and call `invalidate($userIds)` before `recoverSend()` with `SendProblem::RecipientKeyChanged`). [`examples/php/src/MultiUser.php`](../../examples/php/src/MultiUser.php) provides `SharedPublicKeys` and `UserChats`.
+- **Add keys, don't replace them.** With a resolver set, add keys with `addSigningKeys()` or `addPublicKeys()` rather than `setSigningKeys()`.
+
+See [Many users, many conversations](../../docs/API.md#many-users-many-conversations).
 
 ## API
 

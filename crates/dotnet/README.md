@@ -8,7 +8,7 @@
 C# (ChatXdk) → P/Invoke → Rust cdylib (chat_xdk_ffi) → chat-xdk-core
 ```
 
-Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
+Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `crates/ffi/src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
 
 ## Prerequisites
 
@@ -155,7 +155,11 @@ var created = await chat.PrepareGroupCreateAsync(
 
 - `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
   `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`,
-  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and the cold-cache
+  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, the connected-app
+  action `*Async` wrappers (`PrepareMarkConversationReadAsync`,
+  `PrepareMessageDeleteAsync`, `PrepareConversation*Async`,
+  `PrepareMessageTtl*Async`, `PrepareScreenCaptureAsync`, `PrepareGroup*Async`),
+  and the cold-cache
   send/file/group-metadata `*Async` wrappers (when `ResolveConversationKeys`
   fetches records whose signer's public key is missing) call the hook. An
   exception it throws is thrown by that call. Synchronous methods (including
