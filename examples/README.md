@@ -17,7 +17,8 @@ reply (a simple echo), encrypts the reply, and sends it back.
 The bots deliberately stop at that messaging core. The rest of the SDK surface
 — group management (`prepareGroupCreate` / `prepareGroupMembersChange` /
 `prepareGroupMembersRemove`), archiving and unarchiving a conversation
-(`prepareConversationArchive`),
+(`prepareConversationArchive`), deleting a conversation
+(`prepareConversationDelete`),
 forwards (`encryptForward`),
 reactions (`encryptAddReaction` / `encryptRemoveReaction`), muting and
 unmuting a conversation (`prepareConversationMute`), media files
@@ -39,7 +40,7 @@ every native binding exposes `setup`/`unlock` for it. The **Python bot** is the
 reference implementation of that path: set `CHAT_PIN` in its `.env` and it
 fetches the Juicebox config from the X API and unlocks (or registers) the keys
 via PIN — see [`python/run.py`](python/run.py) and
-[`python/chat_core.py`](python/chat_core.py). The other five bots use only the
+[`python/chat_core.py`](python/chat_core.py). The other bots use only the
 local-blob path; port the Python flow if you need PIN storage elsewhere.
 
 | Language | Directory | Binding it imports | Toolchain |
@@ -51,6 +52,7 @@ local-blob path; port the Python flow if you need PIN storage elsewhere.
 | .NET | [`dotnet/`](dotnet) | `ChatXdk` (P/Invoke) | .NET 8+ / .NET Framework 4.7.2+ |
 | JVM | [`jvm/`](jvm) | `com.x.chatxdk` (JNA) | JDK 17+, Maven |
 | Ruby | [`ruby/`](ruby) | `chat_xdk` (Ruby FFI) | Ruby 3.0+ |
+| PHP | [`php/`](php) | `xdevplatform/chat-xdk` (PHP ext-ffi) | PHP 8.1+ (ext-ffi) |
 
 ## Connected apps
 
@@ -120,10 +122,12 @@ and logs what the result still reports: `missingSigningKeys`,
 | Python | `chat.set_resolve_public_keys(hook)` | `chat.decrypt_events(...)` |
 | Go | `chat.SetResolvePublicKeys(hook)` | `chat.DecryptEvents(...)` |
 | JVM | `chat.setResolvePublicKeys(resolver)` | `chat.decryptEvents(...)` |
+| Ruby | `chat.set_resolve_public_keys(&hook)` | `chat.decrypt_events(...)` |
+| PHP | `$chat->setResolvePublicKeys($hook)` | `$chat->decryptEvents(...)` |
 | Rust | `chat.set_resolve_public_keys(Some(hook))` | `chat.decrypt_events(...)` |
 
 In JavaScript and .NET the hook returns a promise or a task, so only the
-`Async` methods call it. In the other four languages the hook blocks, and the
+`Async` methods call it. In the other six languages the hook blocks, and the
 usual methods call it.
 
 The hook also serves the calls that make a conversation key:
@@ -146,9 +150,11 @@ Register a conversation-keys hook backed by
 (`A-B` for numeric 1:1 conversations, `g…` unchanged for groups), so the hook
 interpolates `conversationId` straight into the endpoint path with no `:` → `-`
 conversion, while signing and the key cache stay on canonical `A:B`. When the
-server rejects a send with `ConversationKeyOutOfDate` or
-`RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
-`RecoverSendAsync` in JS and .NET) to refresh or rotate the key.
+server rejects a send with `ConversationKeyOutOfDate` or `RecipientKeyChanged`
+(including when a participant's connected apps changed), evict the participants
+from any caller-side TTL cache (`SharedPublicKeys.invalidate`) and call
+`recoverSend` (`recoverSendAsync` / `RecoverSendAsync` in JS and .NET) to
+refresh or rotate the key.
 
 | Language | Set the hook | Cold-cache send / recovery |
 |----------|--------------|----------------------------|
@@ -158,6 +164,7 @@ server rejects a send with `ConversationKeyOutOfDate` or
 | Go | `chat.SetResolveConversationKeys(hook)` | `chat.EncryptMessage(...)`, …, `chat.RecoverSend(...)` |
 | JVM | `chat.setResolveConversationKeys(resolver)` | `chat.encryptMessage(...)`, …, `chat.recoverSend(...)` |
 | Ruby | `chat.set_resolve_conversation_keys(&hook)` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
+| PHP | `$chat->setResolveConversationKeys($hook)` | `$chat->encryptMessage(...)`, …, `$chat->recoverSend(...)` |
 | Rust | `chat.set_resolve_conversation_keys(Some(hook))` | `chat.encrypt_message(...)`, …, `chat.recover_send(...)` |
 
 Each example's HTTP client wraps `GET /2/chat/conversations/{id}/keys`, its
@@ -181,8 +188,9 @@ two rules, and every example has them as code with an offline test:
   cache of `GET /2/users/{id}/public_keys` answers for the whole process, so
   two chats that meet the same user cost one request. It shares a lookup
   that is under way, drops a lookup that failed so the next call tries
-  again, and fetches an answer again after its TTL (5 minutes unless you say
-  otherwise), so a key a user registers later is picked up.
+  again, fetches an answer again after its TTL (5 minutes unless you say
+  otherwise), and exposes `invalidate(userIds)` to evict specific users before
+  calling `recoverSend` on `RecipientKeyChanged`.
 
 | Language | File | Shared hook | One chat per user |
 |----------|------|-------------|-------------------|
@@ -192,6 +200,8 @@ two rules, and every example has them as code with an offline test:
 | Rust | [`rust/src/multi_user.rs`](rust/src/multi_user.rs) | `SharedPublicKeys::new(fetch)`, and its `hook()` | `UserChats::chat_for(...)` |
 | .NET | [`dotnet/ChatBot/MultiUser.cs`](dotnet/ChatBot/MultiUser.cs) | `new SharedPublicKeys(fetch, ttl).ResolveAsync` | `UserChats.ChatFor(...)` |
 | JVM | [`SharedPublicKeys.java`](jvm/src/main/java/com/example/chatbot/SharedPublicKeys.java), [`UserChats.java`](jvm/src/main/java/com/example/chatbot/UserChats.java) | `new SharedPublicKeys(fetcher)` | `UserChats.chatFor(...)` |
+| Ruby | [`ruby/lib/multi_user.rb`](ruby/lib/multi_user.rb) | `SharedPublicKeys.new(fetcher, ttl_seconds:).method(:resolve)` | `UserChats#chat_for(...)` |
+| PHP | [`php/src/MultiUser.php`](php/src/MultiUser.php) | `(new SharedPublicKeys($fetcher, $ttlSeconds))->resolve(...)` | `UserChats::chatFor(...)` |
 
 Each example's multi-user test signs two users in and checks that their
 chats fetch the keys of a user they both meet once, that one chat serves two
@@ -216,7 +226,7 @@ cp .env.example .env   # set X_ACCESS_TOKEN + CHAT_CONVERSATION_ID
 ## Getting an access token
 
 `X_ACCESS_TOKEN` must be an **OAuth2 user-context access token** for your bot
-account, with the `dm.read` and `dm.write` scopes (plus `media.write` to
+account, with the `dm.read` and `dm.write` scopes (plus `media` to
 upload or download encrypted media, including `CHATXDK_E2E_MEDIA=1`). The easiest way to mint one
 is [`xurl`](https://github.com/xdevplatform/xurl), the X API CLI (its OAuth2
 flow already requests the DM scopes):
@@ -277,7 +287,7 @@ Each example ships **two** test paths:
 ## Encrypted media
 
 Uploading and downloading encrypted media via `/2/chat/media/*` requires the
-OAuth 2.0 `media.write` scope in addition to `dm.read` and `dm.write`.
+OAuth 2.0 `media` scope in addition to `dm.read` and `dm.write`.
 
 Media never travels in the message: the message carries a `media` attachment
 descriptor naming a `media_hash_key`, and the bytes themselves are encrypted

@@ -1,6 +1,6 @@
-//! The C ABI of the SDK: the one native layer under the Go, .NET and JVM
-//! bindings. Go links it as a static archive; .NET (P/Invoke) and the JVM
-//! (JNA) load it as a shared library.
+//! The C ABI of the SDK: the one native layer under the Go, .NET, JVM, Ruby,
+//! and PHP bindings. Go links it as a static archive; .NET (P/Invoke), the JVM
+//! (JNA), Ruby (FFI), and PHP (`ext-ffi`) load it as a shared library.
 //!
 //! Every function returns an [`FfiResult`], apart from
 //! [`chat_xdk_abi_version`] and the `_free` functions. Complex values cross

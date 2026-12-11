@@ -32,7 +32,7 @@ export interface PublicKeyRegistrationPayload {
 }
 
 /**
- * Result from encryptMessage, encryptReply, encryptAddReaction,
+ * Result from encryptMessage, encryptForward, encryptReply, encryptAddReaction,
  * encryptRemoveReaction, and encryptEdit.
  */
 export interface SendPayload {
@@ -127,7 +127,8 @@ export interface MessageEventSignature {
 /**
  * Signed actions returned by prepareMessageDelete, prepareMarkConversationRead,
  * prepareGroupLeave, prepareGroupAvatarChange, and the admin, invite,
- * join-request, message-TTL, screen-capture and conversation-archive prepares.
+ * join-request, message-TTL, screen-capture, conversation-mute,
+ * conversation-archive, and conversation-delete prepares.
  *
  * Prefer forwarding `requestBody` directly to the endpoint using `restConversationId`
  * in the URL path.
@@ -674,9 +675,9 @@ export interface SetIdentityParams {
   signingKeyVersion: string;
   /**
    * Client application ID. When set, turns on connected-app mode for this session:
-   * 1:1 key changes, sends, and read receipts automatically infer which participant authorized
-   * this app and sign on their behalf (pass `senderId` on a call only when both
-   * participants authorize this app).
+   * non-self 1:1 key changes, sends, and actions automatically infer which participant
+   * authorized this app (pass `senderId` only when both participants authorize it), and
+   * group sends, actions, and key changes sign on behalf of the specified connected user.
    */
   clientAppId?: string | null;
 }

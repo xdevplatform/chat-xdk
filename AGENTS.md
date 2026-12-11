@@ -1,7 +1,7 @@
 # AGENTS.md — working in chat-xdk
 
 One Rust core (`chat-xdk-core`) plus thin bindings for **Python, JavaScript/WASM,
-Go, .NET, JVM, Ruby**. Three tenets govern every change: **it is a cryptography
+Go, .NET, JVM, Ruby, PHP**. Three tenets govern every change: **it is a cryptography
 library, not a bot SDK**; **all bindings stay at parity**; **the public API stays
 small and uniform**. The rest of this file is the invariants that keep those true.
 
@@ -59,10 +59,10 @@ When you add or change SDK behavior:
 1. Implement it once in `crates/core` (`ChatCore`, or `Chat` for Juicebox).
 2. Surface it in **every** binding with matching behavior and signatures:
    Python `crates/pyo3`, JS/WASM `crates/wasm`, and Go `go/chatxdk`, .NET
-   `crates/dotnet`, JVM `crates/jvm`, and Ruby `crates/ruby`, all four over
-   the one C ABI in `crates/ffi`.
+   `crates/dotnet`, JVM `crates/jvm`, Ruby `crates/ruby`, and PHP `crates/php`,
+   all five over the one C ABI in `crates/ffi`.
 3. Use each language's idiom for naming only: `snake_case` (Rust/Python/Ruby),
-   `camelCase` (JS/Java), `PascalCase` methods (.NET/Go).
+   `camelCase` (JS/Java/PHP), `PascalCase` methods (.NET/Go).
 4. Update the per-binding tables in [`docs/API.md`](docs/API.md) in lockstep.
 5. Extend the parallel per-binding test suites so the new surface is covered
    everywhere (see §6).
@@ -114,7 +114,7 @@ a bug even when every binding "works".
 - **One type per concept, named the same everywhere.** A quick reply is
   `QuickReply` / `QuickReplyRequest` / `QuickReplyResponse` /
   `QuickReplyOptionsRequest` / `QuickReplyOptionsResponse` / `QuickReplyOption`
-  in Rust, JS, Python, Go, .NET and JVM. Only the casing follows the language
+  in Rust, JS, Python, Go, .NET, JVM, Ruby, and PHP. Only the casing follows the language
   (§2); the structure and the type names do not change.
 - **Input and output share the type.** When a binding types its decrypt output,
   the output field uses the same type as the input (Go `TextContent.QuickReply`
@@ -166,7 +166,7 @@ params as `Invalid encryptMessage params: …` instead of the core message.
 2. Add the typed equivalent to every binding, under the same type and field
    names: Rust, JS `index.d.ts` + the wasm params mirror, Python `__init__.py`
    + `__init__.pyi`, Go `go/chatxdk/types.go`, .NET `Types.cs`, JVM
-   `Types.java`, Ruby `crates/ruby/lib/chat_xdk/types.rb`.
+   `Types.java`, Ruby `crates/ruby/lib/chat_xdk/types.rb`, PHP `crates/php/src/`.
 3. Use it on **both** sides: every params type that accepts it, and every typed
    output that returns it.
 4. Apply the binding's optional-field style so unset values are omitted.
@@ -237,8 +237,8 @@ params as `Invalid encryptMessage params: …` instead of the core message.
   (`crates/*/tests`, `crates/wasm/js/tests`, `go/chatxdk/*_test.go`) in parity.
 - `make ci` (fmt-check + clippy `-D warnings` + Rust workspace tests) must pass
   before pushing. `.github/workflows/ci.yml` additionally runs the binding
-  suites (Python, JS/WASM, Go, JVM, .NET, Ruby); run `make test-sdks`,
-  `make jvm-test`, `make dotnet-test`, and `make ruby-test` to match it locally.
+  suites (Python, JS/WASM, Go, JVM, .NET, Ruby, PHP); run `make test-sdks`,
+  `make jvm-test`, `make dotnet-test`, `make ruby-test`, and `make php-test` to match it locally.
 
 ## 7. Platform invariants
 
@@ -281,7 +281,7 @@ params as `Invalid encryptMessage params: …` instead of the core message.
 ```
 crates/core/     chat-xdk-core: engine, crypto/, keys/, thrift/ (generated)
 crates/pyo3/     Python        crates/wasm/   WASM (+ js/ wrapper, js-server/ server package)
-crates/ffi/      C ABI (chat_xdk_ffi) under go/chatxdk, crates/dotnet/, crates/jvm/ and crates/ruby/
+crates/ffi/      C ABI (chat_xdk_ffi) under go/chatxdk, crates/dotnet/, crates/jvm/, crates/ruby/ and crates/php/
 docs/            API.md, ARCHITECTURE.md, CRYPTO.md
 examples/        clone-and-run demo bots (NOT shipped SDK code)
 tests/fixtures/  sdk_vectors.json — cross-binding vectors

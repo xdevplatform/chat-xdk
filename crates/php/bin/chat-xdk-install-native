@@ -1,0 +1,86 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+$autoloadCandidates = [
+    $GLOBALS['_composer_autoload_path'] ?? null,
+    __DIR__ . '/../../../../../autoload.php',
+    __DIR__ . '/../../../autoload.php',
+    __DIR__ . '/../../../vendor/autoload.php',
+    __DIR__ . '/../vendor/autoload.php',
+];
+
+$loaded = false;
+foreach ($autoloadCandidates as $candidate) {
+    if (is_string($candidate) && is_file($candidate)) {
+        require_once $candidate;
+        $loaded = true;
+        break;
+    }
+}
+
+if (!$loaded) {
+    require_once __DIR__ . '/../src/Version.php';
+    require_once __DIR__ . '/../src/ErrorKind.php';
+    require_once __DIR__ . '/../src/ChatXdkException.php';
+    require_once __DIR__ . '/../src/Internal/NativeLoader.php';
+    require_once __DIR__ . '/../src/Internal/NativeInstaller.php';
+}
+
+use XDevPlatform\ChatXdk\Internal\NativeInstaller;
+
+$rid = null;
+$all = false;
+$force = false;
+$baseUrl = null;
+$targetDir = null;
+
+foreach (array_slice($argv, 1) as $arg) {
+    if ($arg === '--all') {
+        $all = true;
+    } elseif ($arg === '--force') {
+        $force = true;
+    } elseif (str_starts_with($arg, '--rid=')) {
+        $rid = substr($arg, 6);
+    } elseif (str_starts_with($arg, '--base-url=')) {
+        $baseUrl = substr($arg, 11);
+    } elseif (str_starts_with($arg, '--target-dir=')) {
+        $targetDir = substr($arg, 13);
+    } elseif ($arg === '-h' || $arg === '--help') {
+        fwrite(STDOUT, <<<TXT
+Usage: chat-xdk-install-native [options]
+
+Download and SHA-256 verify the prebuilt chat_xdk_ffi native library for this platform.
+
+Options:
+  --rid=<rid>          Install for a specific platform (osx-arm64, osx-x64, linux-x64, linux-arm64, win-x64)
+  --all                Install for every platform listed in native-checksums.json
+  --force              Re-download even if an already-verified library is present
+  --base-url=<url>     Override release download base URL (or set CHAT_XDK_RELEASE_BASE_URL)
+  --target-dir=<dir>   Override destination directory (defaults to package native/ directory)
+  -h, --help           Show this help
+
+TXT);
+        exit(0);
+    } else {
+        fwrite(STDERR, "Unknown option: {$arg}\n");
+        exit(2);
+    }
+}
+
+try {
+    $installed = NativeInstaller::install(
+        rid: $rid,
+        all: $all,
+        force: $force,
+        baseUrl: $baseUrl,
+        targetDir: $targetDir,
+    );
+    foreach ($installed as $installedRid => $path) {
+        fwrite(STDOUT, "Installed {$installedRid}: {$path}\n");
+    }
+} catch (\Throwable $e) {
+    fwrite(STDERR, "error: {$e->getMessage()}\n");
+    exit(1);
+}

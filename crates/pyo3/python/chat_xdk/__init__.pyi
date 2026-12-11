@@ -7,9 +7,7 @@ __version__: str
 
 def encrypted_file_size(plaintext_size: int) -> int: ...
 
-# ---------------------------------------------------------------------------
 # Errors
-# ---------------------------------------------------------------------------
 
 class ChatXdkError(ValueError):
     """Raised when the SDK fails. ``kind`` names the failure the same way in
@@ -44,9 +42,7 @@ class InvalidPinError(ChatXdkError):
 class JuiceboxError(ChatXdkError):
     """Another Juicebox key-storage failure."""
 
-# ---------------------------------------------------------------------------
 # Classes
-# ---------------------------------------------------------------------------
 
 class QuickReplyOption(TypedDict, total=False):
     """A single selectable quick-reply option."""
@@ -454,9 +450,7 @@ class SendPayload:
     rest_conversation_id: str
     request_body: dict[str, Any]
 
-# ---------------------------------------------------------------------------
 # Params
-# ---------------------------------------------------------------------------
 
 class EncryptMessageParams:
     conversation_id: str
@@ -1290,9 +1284,7 @@ class FileDecryptor:
     def push(self, ciphertext: bytes) -> bytes: ...
     def finish(self) -> bytes: ...
 
-# ---------------------------------------------------------------------------
 # Utility Functions
-# ---------------------------------------------------------------------------
 
 def bytes_to_base64(bytes: bytes) -> str: ...
 def base64_to_bytes(b64: str) -> Optional[bytes]: ...

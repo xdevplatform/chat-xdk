@@ -70,11 +70,14 @@ chat.importKeys({ keys: await secretStore.get("chat-keys"), signingKeyVersion })
 chat.setIdentity({ userId: myUserId, signingKeyVersion });
 chat.setSigningKeys(signingKeys); // or addSigningKeys, to keep the keys stored before
 
-const event = chat.decryptEvent({ eventB64: webhookEventB64, conversationKeys });
+const event = chat.decryptEvent({ eventB64: p.encoded_event, conversationKeys });
+if (p.is_message_request) {
+  // Handle message request (comes from the webhook payload, not `event`)
+}
 const reply = chat.encryptReply({
   conversationId: event.conversationId,
   text: "pong",
-  replyToEvent: webhookEventB64,
+  replyToEvent: p.encoded_event,
 });
 ```
 
@@ -126,9 +129,12 @@ The hook also supplies the keys a new conversation key is encrypted to:
 `publicKeys`, only the members' user ids (connected apps on those records are
 handled automatically — post `requestBody` to
 `/2/chat/conversations/${restConversationId}/keys`, and pass `clientAppId`
-once in `setIdentity` to turn on connected-app mode for 1:1 key changes, sends,
-and signed 1:1 actions; see
-[Connected apps](../../../docs/API.md#connected-apps)). `recoverSendAsync` and the
+once in `setIdentity` to turn on connected-app mode for 1:1 and group key
+changes, sends, and signed actions; see
+[Connected apps](../../../docs/API.md#connected-apps)). `recoverSendAsync`, the connected-app action `*Async` wrappers
+(`prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`,
+`prepareConversation*Async`, `prepareMessageTtl*Async`,
+`prepareScreenCaptureAsync`, `prepareGroup*Async`), and the
 cold-cache send/file/group-metadata `*Async` wrappers (when
 `resolveConversationKeys` fetches records with missing signer keys) also call
 it; synchronous methods never do. Setting it turns the key cache on, and a

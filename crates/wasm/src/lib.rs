@@ -366,7 +366,7 @@ impl Chat {
     }
 
     /// Set the session identity: `{ userId, signingKeyVersion, clientAppId? }`.
-    /// Passing `clientAppId` turns on connected-app mode for 1:1 key changes, sends, and read receipts.
+    /// Passing `clientAppId` turns on connected-app mode for non-self 1:1 and group sends, actions, and key changes.
     #[wasm_bindgen(js_name = setIdentity)]
     pub fn set_identity(&self, params: JsValue) -> Result<(), JsValue> {
         let p: JsSetIdentityParams = from_js_params("setIdentity", params)?;
@@ -1964,7 +1964,7 @@ fn entity_tuples_to_descs(tuples: Vec<(i32, i32, String)>) -> Vec<chat_xdk_core:
         .collect()
 }
 
-// JS params mirrors — camelCase keys, deserialized from a single JS object.
+// JS params shapes — camelCase keys, deserialized from a single JS object.
 // Attachment objects keep the snake_case keys of the wire format (see
 // `AttachmentDescriptor` in the core).
 

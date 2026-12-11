@@ -94,7 +94,7 @@ The X Chat Rust SDK is a **cryptographic library** for encrypted direct messagin
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              X Infrastructure                               │
 │  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
-│  │  /2/chat/ API  │    │  UET/CT Store  │    │   Webhook Delivery     │    │
+│  │  /2/chat/ API  │    │  Chat Storage  │    │   Webhook Delivery     │    │
 │  │   (REST)       │    │  (Encrypted)   │    │   (Push to Developer)  │    │
 │  └────────────────┘    └────────────────┘    └────────────────────────┘    │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -133,13 +133,26 @@ The SDK is a **pure function library**. It transforms data but does not perform 
 crates/core/src/
 ├── lib.rs                        # Public API exports & prelude
 ├── core.rs                       # ChatCore — platform-agnostic encryption engine
-├── core/media.rs                 # Media keys found from the event that carries the media
+├── core/
+│   ├── connected_app.rs          # Connected-app resolution and validation
+│   ├── conversation.rs           # Canonical conversation-id handling
+│   ├── conversation_key_store.rs # Conversation key fetch & send recovery
+│   ├── decrypt.rs                # Event & batch decryption + verification
+│   ├── encrypt.rs                # Message/reply/forward/reaction/edit encryption
+│   ├── files.rs                  # Whole-file and streaming file encryption
+│   ├── group_actions/            # Group & conversation metadata/settings prepares
+│   ├── key_cache.rs              # Per-conversation key cache & encryption start
+│   ├── media.rs                  # Media keys found from the event that carries the media
+│   ├── public_keys.rs            # Public-key store and missing-key lookups
+│   └── signing.rs                # Action-signature helpers and version floors
 ├── chat.rs                       # Chat — Juicebox wrapper over ChatCore
+├── features.rs                   # Feature-switch fetch schedule and validation
+├── params.rs                     # Public *Params input types
 ├── pipeline.rs                   # Stateless encrypt-sign pipeline (internal)
 ├── signatures.rs                 # Group operation action signatures
 ├── types.rs                      # Public types (Event, SendPayload, etc.)
 ├── error.rs                      # Error type hierarchy
-├── utils.rs                      # base64/hex, MIME sniffing, image dimensions
+├── utils.rs                      # base64/hex, MIME sniffing, image dimensions, UTF-16 offsets
 │
 ├── crypto/                       # Layer 1: Cryptographic Primitives
 │   ├── mod.rs
@@ -176,7 +189,7 @@ crates/
 ├── pyo3/                         # Python bindings via PyO3
 │   └── src/lib.rs                # Thin wrapper: delegates to core Chat
 │
-├── ffi/                          # C ABI shared by Go, .NET and the JVM
+├── ffi/                          # C ABI shared by Go, .NET, the JVM, Ruby, and PHP
 │   └── src/lib.rs                # `chat_xdk.h` (cbindgen) and NativeMethods.g.cs (csbindgen)
 │
 ├── wasm/                         # JavaScript/WASM bindings via wasm-bindgen
@@ -190,8 +203,11 @@ crates/
 ├── jvm/                          # JVM bindings (JNA over the ffi shared library)
 │   └── java/chatxdk/             # Java package
 │
-└── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
-    └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+├── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
+│   └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+│
+└── php/                          # PHP bindings (ext-ffi over the ffi shared library)
+    └── src/                      # Composer package (`xdevplatform/chat-xdk`)
 
 go/chatxdk/                       # Go bindings (cgo over the ffi static archive)
 ```
@@ -248,7 +264,11 @@ validation; without it, every switch stays off:
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
   waits for the times of the next), a goroutine in Go, a daemon thread in the
-  JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
+  JVM, a thread-pool task in .NET, a background thread in Ruby, and a promise
+  in JavaScript. PHP-FPM has no background threads, so the PHP binding fetches
+  per request and shares both answers and retry backoff windows across
+  requests via APCu (or atomic files under `sys_get_temp_dir()` when APCu is
+  unavailable), staying fail-closed on any failure. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never
@@ -274,8 +294,9 @@ validation; without it, every switch stays off:
   unless `NO_PROXY` exempts `api.x.com`, with the credentials in the proxy's
   URL sent to the proxy alone; with a proxy of any other scheme it connects
   directly. Go follows `HTTPS_PROXY` and `NO_PROXY`, .NET its default proxy
-  (the same variables, or the system's settings on Windows), and the JVM its
-  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`). Node
+  (the same variables, or the system's settings on Windows), the JVM its
+  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`), and Ruby
+  and PHP follow `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`. Node
   uses a proxy only where it is told to use the environment's
   (`NODE_USE_ENV_PROXY=1`), and a browser uses its own.
 - **Another host name:** a process that reaches the X API under a host name
@@ -418,7 +439,7 @@ Uses `xsalsa20poly1305` (messages) and `crypto_secretstream` (files) crates.
 
 #### `keys/juicebox.rs` — Secure Key Storage
 
-Integrates with the Juicebox Rust SDK for PIN-protected key storage. This is the **only external I/O** the SDK performs.
+Integrates with the Juicebox Rust SDK for PIN-protected key storage. Along with the bindings' anonymous [feature-switch fetch](#feature-switches), this is the only external I/O the SDK performs.
 
 | Type / Function | Description |
 |-----------------|-------------|

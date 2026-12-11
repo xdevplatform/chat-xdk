@@ -1816,7 +1816,7 @@ namespace ChatXdk
         public string UserId { get; }
         /// <summary>The <c>public_key_version</c> the X API returned when your keys were registered.</summary>
         public string SigningKeyVersion { get; }
-        /// <summary>Client application ID. When set, turns on connected-app mode for 1:1 key changes, sends, and read receipts.</summary>
+        /// <summary>Client application ID. When set, turns on connected-app mode for non-self 1:1 and group sends, actions, and key changes.</summary>
         public string? ClientAppId { get; init; }
     }
 

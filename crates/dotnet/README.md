@@ -8,7 +8,7 @@
 C# (ChatXdk) → P/Invoke → Rust cdylib (chat_xdk_ffi) → chat-xdk-core
 ```
 
-Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
+Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `crates/ffi/src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ cd crates/dotnet/dotnet/ChatXdk
 dotnet build -c Release
 ```
 
-The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`, `linux-musl-x64`), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
+The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`; glibc 2.17 or later; `linux-musl-x64` for Alpine), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
 
 ## .NET Framework 4.7.2+ notes
 
@@ -155,7 +155,11 @@ var created = await chat.PrepareGroupCreateAsync(
 
 - `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
   `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`,
-  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and the cold-cache
+  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, the connected-app
+  action `*Async` wrappers (`PrepareMarkConversationReadAsync`,
+  `PrepareMessageDeleteAsync`, `PrepareConversation*Async`,
+  `PrepareMessageTtl*Async`, `PrepareScreenCaptureAsync`, `PrepareGroup*Async`),
+  and the cold-cache
   send/file/group-metadata `*Async` wrappers (when `ResolveConversationKeys`
   fetches records whose signer's public key is missing) call the hook. An
   exception it throws is thrown by that call. Synchronous methods (including

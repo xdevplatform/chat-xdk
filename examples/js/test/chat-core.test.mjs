@@ -738,7 +738,7 @@ test("connected apps receive 1:1 keys only and can send on behalf of a participa
   assert.equal(groupPrep.requestBody.connected_app_conversation_keys, undefined);
 
   // Connected app enables connected-app mode once via setIdentity({ clientAppId })
-  // and infers the business account automatically via the public-keys hook.
+  // and infers the connected user automatically via the public-keys hook.
   appOwner.core.setIdentity(appOwner.userId, { clientAppId: "app-1" });
   appOwner.core.fetchPublicKeysWith(async (uid) => pks[uid] ?? []);
   const sent = await appOwner.core.encryptReplyAsync({

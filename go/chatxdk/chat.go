@@ -497,19 +497,32 @@ func (c *Chat) RecoverSend(params RecoverSendParams) (*SendRecovery, error) {
 	if len(plan.FetchPublicKeys) > 0 {
 		hook := c.publicKeysHook()
 		if hook == nil {
-			return nil, &Error{
-				Kind:    ErrorKindInvalidState,
-				Message: "cannot recover from recipient_key_changed without PublicKeys or a SetResolvePublicKeys hook",
+			if params.PublicKeys == nil {
+				return nil, &Error{
+					Kind:    ErrorKindInvalidState,
+					Message: "cannot recover from recipient_key_changed without PublicKeys or a SetResolvePublicKeys hook",
+				}
+			}
+		} else {
+			pks, err := hook(plan.FetchPublicKeys)
+			if err != nil {
+				return nil, err
+			}
+			if params.PublicKeys != nil {
+				merged := make(map[string][]PublicKeyRecord, len(pks)+len(params.PublicKeys))
+				for k, v := range pks {
+					merged[k] = v
+				}
+				for k, v := range params.PublicKeys {
+					merged[k] = v
+				}
+				params.PublicKeys = merged
+			} else if pks == nil {
+				params.PublicKeys = map[string][]PublicKeyRecord{}
+			} else {
+				params.PublicKeys = pks
 			}
 		}
-		pks, err := hook(plan.FetchPublicKeys)
-		if err != nil {
-			return nil, err
-		}
-		if pks == nil {
-			pks = map[string][]PublicKeyRecord{}
-		}
-		params.PublicKeys = pks
 	}
 	type recoverSendWire struct {
 		ConversationID    string                        `json:"conversation_id"`

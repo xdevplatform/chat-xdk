@@ -23,7 +23,7 @@ Add to your `Gemfile`:
 gem "chat_xdk"
 ```
 
-Published platform gems bundle `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`), and Windows (`x64-mingw-ucrt`).
+Published platform gems bundle `libchat_xdk_ffi` for macOS (`arm64-darwin`, `x86_64-darwin`), Linux (`x86_64-linux`, `aarch64-linux`; glibc 2.17 or later), and Windows (`x64-mingw-ucrt`).
 
 ## Local development & tests
 
@@ -149,11 +149,26 @@ verified keys are send-eligible, while historical pre-v6 keys are cached for
 decryption only (unless they downgrade an established v6+ sequence floor);
 sending and `recover_send` require v6+.
 
+### Many users, many conversations
+
+- **One chat per signed-in user.** Keep one `Chat` per signed-in user for all
+  of that user's conversations; never create one per conversation.
+- **One resolver for every chat.** Share a process-wide public-key TTL cache
+  behind `set_resolve_public_keys` (and call `invalidate(user_ids)` before
+  `recover_send` with `SendProblem::RECIPIENT_KEY_CHANGED`).
+  [`examples/ruby/lib/multi_user.rb`](../../examples/ruby/lib/multi_user.rb)
+  has both (`SharedPublicKeys` and `UserChats`).
+- **Add keys, don't replace them.** With a resolver set, add keys with
+  `add_signing_keys` or `add_public_keys` rather than `set_signing_keys`.
+
+See [Many users, many
+conversations](../../docs/API.md#many-users-many-conversations).
+
 ## API
 
 See the **Ruby** column of the unified tables in [`docs/API.md`](../../docs/API.md) for the full method list, parameters, and return types. Files (media) are covered under [Files (Media)](../../docs/API.md#files-media).
 
-Stateless helpers (base64/hex, MIME sniff, image dimensions, `encrypted_file_size`) live on the **`ChatXdk`** module.
+Stateless helpers (base64/hex, MIME sniff, image dimensions, `encrypted_file_size`, `utf8_byte_offset_to_utf16`, `code_point_offset_to_utf16`) live on the **`ChatXdk`** module.
 
 ## Network access
 

@@ -166,6 +166,15 @@ impl SharedPublicKeys {
         lookup
     }
 
+    /// Drop cached entries for `user_ids` so the next lookup fetches fresh
+    /// records from the X API instead of serving a stale TTL entry.
+    pub fn invalidate(&self, user_ids: &[String]) {
+        let mut lookups = locked(&self.lookups);
+        for user_id in user_ids {
+            lookups.remove(user_id);
+        }
+    }
+
     /// Drop `lookup` from the cache, unless a later lookup of `user_id` has
     /// taken its place.
     fn forget(&self, user_id: &str, lookup: &Arc<Lookup>) {

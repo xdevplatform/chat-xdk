@@ -284,6 +284,69 @@ jobs:
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 
+      - name: Setup PHP 8.3 (PHP / ext-ffi bindings)
+        if: runner.os == 'Linux'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+          tools: composer:v2
+
+      - name: Validate composer.json and run PHPUnit (PHP 8.3)
+        if: runner.os == 'Linux'
+        run: |
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          vendor/bin/phpunit -c crates/php/phpunit.xml.dist
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
+      - name: Cross-edition interop (PHP <-> Python + Node)
+        if: runner.os == 'Linux'
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+          PYTHONPATH: crates/pyo3/python
+          CHAT_XDK_API_BASE_URL: http://127.0.0.1:9/
+        run: |
+          set -euo pipefail
+          php -d ffi.enable=true tests/interop/interop_bundle.php write "$RUNNER_TEMP/interop/bundle-php.json"
+          php -d ffi.enable=true tests/interop/interop_bundle.php verify \
+            "$RUNNER_TEMP/interop/bundle-python.json" \
+            "$RUNNER_TEMP/interop/bundle-node.json"
+          python tests/interop/interop_bundle.py verify "$RUNNER_TEMP/interop/bundle-php.json"
+          node tests/interop/interop_bundle.mjs verify "$RUNNER_TEMP/interop/bundle-php.json"
+
+      - name: Upload PHP interop bundle
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-php
+          path: ${{ runner.temp }}/interop/bundle-php.json
+          if-no-files-found: error
+
+      - name: Clear PHP 8.3 vendor before PHP 8.1 floor
+        if: runner.os == 'Linux'
+        run: rm -rf vendor composer.lock
+
+      - name: Setup PHP 8.1 (PHP floor)
+        if: runner.os == 'Linux'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+          tools: composer:v2
+
+      - name: Test (PHP / ext-ffi bindings on PHP 8.1 floor)
+        if: runner.os == 'Linux'
+        run: |
+          composer install --no-interaction --prefer-dist
+          vendor/bin/phpunit -c crates/php/phpunit.xml.dist
+          php -d ffi.enable=true -d apc.enable_cli=1 crates/php/tests/run.php
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
   compat-v05:
     # Hard gate for 0.7.0: the released 0.5.x packages read the v0 sends this
     # tree makes with every feature switch off, and open the files it encrypts
@@ -612,10 +675,11 @@ jobs:
           AMD64_MUSL="$(find "${ARTIFACTS}/interop-go-linux-amd64" -name 'bundle-go-linux-amd64-musl.json' -print -quit)"
           PY_BUNDLE="$(find "${ARTIFACTS}/interop-editions" -name 'bundle-python.json' -print -quit)"
           NODE_BUNDLE="$(find "${ARTIFACTS}/interop-editions" -name 'bundle-node.json' -print -quit)"
+          PHP_BUNDLE="$(find "${ARTIFACTS}/interop-php" -name 'bundle-php.json' -print -quit)"
           cd go/chatxdk
           CGO_ENABLED=1 \
             CHAT_XDK_INTEROP_PRODUCER="go-linux-arm64" \
-            CHAT_XDK_INTEROP_READ="${AMD64_GLIBC},${AMD64_MUSL},${PY_BUNDLE},${NODE_BUNDLE}" \
+            CHAT_XDK_INTEROP_READ="${AMD64_GLIBC},${AMD64_MUSL},${PY_BUNDLE},${NODE_BUNDLE},${PHP_BUNDLE}" \
             go test -v -run TestCrossArchAndEditionInterop .
 
       - name: Setup Python (verify arm64 bundles)

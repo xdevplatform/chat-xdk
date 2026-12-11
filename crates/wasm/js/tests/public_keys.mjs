@@ -382,8 +382,8 @@ async function asyncPrepareCallsFetchThroughTheHook(newChat) {
     admin.chat.setResolvePublicKeys(hook.resolvePublicKeys);
     const prepareAsync = (callParams) => admin.chat[`${method}Async`](callParams);
 
-    // Public keys that are passed are used as they are.
-    const publicKeys = users.map((userId) => everyone[userId].publicKey);
+    // Public keys passed with explicit connectedApps are used as they are.
+    const publicKeys = users.map((userId) => ({ ...everyone[userId].publicKey, connectedApps: [] }));
     assert.deepEqual(recipients(await prepareAsync({ ...params, publicKeys })), users);
     assert.deepEqual(hook.calls, []);
 
@@ -575,7 +575,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   ]);
 
   // Misuse cases in connected-app mode: non-participant, participant who doesn't
-  // list the app, owner as senderId, group, self-DM, unsupported prepare actions.
+  // list the app, owner as senderId, group without senderId, self-DM.
   for (const badParams of [
     { conversationId: rotated.conversationId, text: "bad", senderId: "8888" },
     { conversationId: rotated.conversationId, text: "bad", senderId: admin.userId },
@@ -743,7 +743,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.ok(slimKc.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
   // recoverSend(recipientKeyChanged) works for non-self 1:1 in connected-app mode
-  // and rejects groups/self-DMs up front without calling hooks or flipping cache.
+  // and rejects groups without participantIds and self-DMs up front without calling hooks or flipping cache.
   const pkHookCalls = [];
   const ckHookCalls = [];
   const isolatedApp = await party(newChat, "9009");
@@ -805,6 +805,52 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     ["third_party_app_signature"],
   );
   free(isolatedApp);
+
+  // Direct-mode Gap 3(a) & (b): slim PublicKeyInputs fetch connected_apps via hook,
+  // and recoverSendAsync with partial publicKeys (omitting sender) fetches sender via hook.
+  const directAlice = await party(newChat, "5401");
+  const directBob = await party(newChat, "5402");
+  try {
+    directAlice.chat.setIdentity({ userId: directAlice.userId, signingKeyVersion: KEY_VERSION });
+    const directAliceRec = { ...record(directAlice), connected_apps: [app] };
+    const directBobRec = record(directBob);
+    const directSlimCalls = [];
+    directAlice.chat.setResolvePublicKeys(async (ids) => {
+      directSlimCalls.push([...ids]);
+      const out = {};
+      if (ids.includes(directAlice.userId)) out[directAlice.userId] = [directAliceRec];
+      if (ids.includes(directBob.userId)) out[directBob.userId] = [directBobRec];
+      return out;
+    });
+    const directSlimKc = await directAlice.chat.prepareConversationKeyChangeAsync({
+      publicKeys: [directAlice.publicKey, directBob.publicKey],
+    });
+    assert.deepEqual(directSlimCalls, [[directAlice.userId, directBob.userId]]);
+    assert.equal(directSlimKc.connectedAppConversationKeys.length, 1);
+    assert.equal(directSlimKc.connectedAppConversationKeys[0].userId, appOwner.userId);
+
+    const directPartialAlice = await party(newChat, "5401");
+    try {
+      directPartialAlice.chat.setIdentity({ userId: directPartialAlice.userId, signingKeyVersion: KEY_VERSION });
+      const partialCalls = [];
+      directPartialAlice.chat.setResolvePublicKeys(async (ids) => {
+        partialCalls.push([...ids]);
+        return ids.includes(directPartialAlice.userId) ? { [directPartialAlice.userId]: [directAliceRec] } : {};
+      });
+      const partialRecov = await directPartialAlice.chat.recoverSendAsync({
+        conversationId: `${directPartialAlice.userId}:${directBob.userId}`,
+        problem: "recipientKeyChanged",
+        publicKeys: { [directBob.userId]: [directBobRec] },
+      });
+      assert.deepEqual(partialCalls, [[directPartialAlice.userId]]);
+      assert.equal(partialRecov.keyChange.connectedAppConversationKeys.length, 1);
+      assert.equal(partialRecov.keyChange.connectedAppConversationKeys[0].userId, appOwner.userId);
+    } finally {
+      free(directPartialAlice);
+    }
+  } finally {
+    free(directAlice, directBob);
+  }
 
   // Group join request with optional invite token puts token in requestBody.
   const joinReq = admin.chat.prepareGroupJoinRequest({

@@ -2,7 +2,7 @@
 
 Encryption SDK for **X Chat** (encrypted Direct Messages). A single Rust core
 (`chat-xdk-core`) handles key management, message encryption, signing, and the
-Thrift wire protocol, exposed through idiomatic bindings for seven languages.
+Thrift wire protocol, exposed through idiomatic bindings for eight languages.
 
 ## Bindings
 
@@ -16,14 +16,15 @@ Thrift wire protocol, exposed through idiomatic bindings for seven languages.
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
 | JVM | `com.x:chatxdk` (`https://maven.x.com` for `0.8.0+`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
 | Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
+| PHP | `xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk`) | PHP ext-ffi | [crates/php/README.md](crates/php/README.md) |
 
 ### Installing JVM (`com.x:chatxdk` `0.8.0+`)
 
 Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.1")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.1'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.1</version></dependency>`
+- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.2")`
+- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.2'`
+- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.2</version></dependency>`
 
 Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
 
@@ -83,15 +84,20 @@ Python/Rust, PascalCase in .NET/Go):
 4. **Each new event** — `decryptEvent({eventB64, conversationKeys})`:
    decrypts one event (webhook / poll). Throws on failure. With the key
    cache on, `conversationKeys` can be left out, and a key change that
-   verifies here is cached as one in a batch is.
+   verifies here is cached as one in a batch is. For message requests, check
+   `is_message_request` on the incoming X API webhook payload (or send
+   response); the SDK's decrypted event does not carry it.
 5. **Reply** — `encryptMessage({conversationId, text})` or
    `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
    directly to `/2/chat/conversations/${restConversationId}/messages` (every
-   send and prepare result returns `requestBody` and `restConversationId`). If a send is rejected with `ConversationKeyOutOfDate` or
-   `RecipientKeyChanged`, call `recoverSend` (`recoverSendAsync` /
+   send and prepare result returns `requestBody` and `restConversationId`). If a
+   send is rejected with `ConversationKeyOutOfDate` or `RecipientKeyChanged`
+   (including when a participant's connected apps changed), evict the
+   participants from any caller-side public-key TTL cache
+   (`SharedPublicKeys.invalidate`) and call `recoverSend` (`recoverSendAsync` /
    `RecoverSendAsync` in JS and .NET) to refresh or rotate the key and retry.
 6. **Files** — uploading and downloading media via `/2/chat/media/*` requires
-   the OAuth 2.0 `media.write` scope in addition to the DM scopes (`dm.read`,
+   the OAuth 2.0 `media` scope in addition to the DM scopes (`dm.read`,
    `dm.write`). A message with files is built first: start each upload, list
    its media hash key in the message's attachments, then
    `encryptFile({file, eventB64, mediaHashKey})` with the payload's
@@ -161,12 +167,128 @@ const result = chat.decryptEvents({ events: rawEvents });
 for (const dm of result.events) {
   if (dm.event.type === "message") console.log(dm.event.senderId, dm.event.content.text);
 }
-const event = chat.decryptEvent({ eventB64: newEventB64 });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+if (p.is_message_request) {
+  // Handle message request (is_message_request comes from the webhook payload, not `event`)
+}
 const payload = chat.encryptMessage({ conversationId, text: "hello" });
 ```
 
+### Quick start (Node server — `@xdevplatform/chat-xdk-server`)
+
+```typescript
+import { createChat } from "@xdevplatform/chat-xdk-server";
+
+const chat = await createChat();
+chat.importKeys({ keys: privateKeyBlob, signingKeyVersion });
+chat.setIdentity({ userId: myUserId, signingKeyVersion });
+chat.setCacheKeys(true);
+chat.setSigningKeys(signingKeys);
+
+const result = chat.decryptEvents({ events: rawEvents });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+const payload = chat.encryptMessage({ conversationId, text: "hello" });
+```
+
+### Quick start (Rust)
+
+```rust
+use std::collections::HashMap;
+use chat_xdk_core::{
+    ChatCore, DecryptEventParams, DecryptEventsParams, EncryptMessageParams,
+    ImportKeysParams, SetIdentityParams,
+};
+
+let chat = ChatCore::new();
+chat.import_keys(&ImportKeysParams::new(private_key_blob).with_signing_key_version(key_version))?;
+chat.set_identity(&SetIdentityParams::new(my_user_id, key_version))?;
+chat.set_cache_keys(true);
+chat.set_signing_keys(&signing_keys);
+
+let result = chat.decrypt_events(&DecryptEventsParams::new(raw_events));
+let event = chat.decrypt_event(&DecryptEventParams::new(new_event_b64, HashMap::new()))?;
+let payload = chat.encrypt_message(&EncryptMessageParams::new(conversation_id, "hello"))?;
+```
+
+### Quick start (Go)
+
+```go
+chat := chatxdk.New()
+defer chat.Close()
+_ = chat.ImportKeys(chatxdk.ImportKeysParams{Keys: privateKeyBlob, SigningKeyVersion: keyVersion})
+chat.SetIdentity(chatxdk.SetIdentityParams{UserID: myUserID, SigningKeyVersion: keyVersion})
+chat.SetCacheKeys(true)
+_ = chat.SetSigningKeys(signingKeys)
+
+result, err := chat.DecryptEvents(chatxdk.DecryptEventsParams{Events: rawEvents})
+event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{EventB64: newEventB64})
+payload, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{ConversationID: conversationID, Text: "hello"})
+```
+
+### Quick start (.NET)
+
+```csharp
+using var chat = new Chat();
+chat.ImportKeys(new ImportKeysParams(privateKeyBlob) { SigningKeyVersion = keyVersion });
+chat.SetIdentity(new SetIdentityParams(myUserId, keyVersion));
+chat.SetCacheKeys(true);
+chat.SetSigningKeys(signingKeys);
+
+var result = chat.DecryptEvents(new DecryptEventsParams(rawEvents));
+var evt = chat.DecryptEvent(new DecryptEventParams(newEventB64));
+var payload = chat.EncryptMessage(new EncryptMessageParams(conversationId, "hello"));
+```
+
+### Quick start (JVM)
+
+```java
+try (Chat chat = new Chat()) {
+    chat.importKeys(new ImportKeysParams(privateKeyBlob, keyVersion));
+    chat.setIdentity(new SetIdentityParams(myUserId, keyVersion));
+    chat.setCacheKeys(true);
+    chat.setSigningKeys(signingKeys);
+
+    DecryptEventsResult result = chat.decryptEvents(new DecryptEventsParams(rawEvents));
+    JsonNode event = chat.decryptEvent(new DecryptEventParams(newEventB64));
+    SendPayload payload = chat.encryptMessage(new EncryptMessageParams(conversationId, "hello"));
+}
+```
+
+### Quick start (Ruby)
+
+```ruby
+ChatXdk::Chat.open do |chat|
+  chat.import_keys(ChatXdk::ImportKeysParams.new(keys: private_key_blob, signing_key_version: key_version))
+  chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: my_user_id, signing_key_version: key_version))
+  chat.set_cache_keys(true)
+  chat.set_signing_keys(signing_keys)
+
+  result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+  event = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: new_event_b64))
+  payload = chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "hello"))
+end
+```
+
+### Quick start (PHP)
+
+```php
+$chat = new Chat();
+try {
+    $chat->importKeys(new ImportKeysParams(keys: $privateKeyBlob, signingKeyVersion: $keyVersion));
+    $chat->setIdentity(new SetIdentityParams(userId: $myUserId, signingKeyVersion: $keyVersion));
+    $chat->setCacheKeys(true);
+    $chat->setSigningKeys($signingKeys);
+
+    $result = $chat->decryptEvents(new DecryptEventsParams(events: $rawEvents));
+    $event = $chat->decryptEvent(new DecryptEventParams(eventB64: $newEventB64));
+    $payload = $chat->encryptMessage(new EncryptMessageParams(conversationId: $conversationId, text: 'hello'));
+} finally {
+    $chat->close();
+}
+```
+
 Full per-language API (params + return types) is in [docs/API.md](docs/API.md);
-runnable code for all six is in [`examples/`](examples).
+runnable code for every language is in [`examples/`](examples).
 
 ## Key storage
 
@@ -238,7 +360,7 @@ flowchart TD
         py["Python (PyO3)"]
         js["JS / WASM"]
         go["Go (cgo)"]
-        net[".NET / JVM (FFI)"]
+        net[".NET / JVM / Ruby / PHP (FFI)"]
         rs["Rust"]
     end
     bindings --> core["chat-xdk-core<br/>(ChatCore: keys, crypto, Thrift)"]
@@ -258,10 +380,11 @@ chat-xdk/
 │   ├── core/     # chat-xdk-core: ChatCore engine, crypto, keys, Thrift types
 │   ├── pyo3/     # Python binding (chat_xdk)
 │   ├── wasm/     # JS/WASM binding (+ js/ wrapper and tests, js-server/ server package)
-│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's and Ruby's shared library
+│   ├── ffi/      # C ABI (chat_xdk.h): Go's static archive, .NET's, JVM's, Ruby's and PHP's shared library
 │   ├── dotnet/   # .NET binding (P/Invoke)
 │   ├── jvm/      # JVM binding (JNA)
-│   └── ruby/     # Ruby binding (Ruby FFI)
+│   ├── ruby/     # Ruby binding (Ruby FFI)
+│   └── php/      # PHP binding (ext-ffi)
 ├── go/chatxdk/   # Go binding (cgo + prebuilt static archives)
 ├── examples/     # one clone-and-run bot per binding (+ Makefile, CI)
 ├── docs/         # API.md, ARCHITECTURE.md, CRYPTO.md
@@ -280,6 +403,7 @@ make test-go            # Go: build staticlib + go test
 make dotnet-test        # .NET: native cdylib + xUnit
 make jvm-test           # JVM: native cdylib + mvn test (JDK 8+)
 make ruby-test          # Ruby: native cdylib + rake test (Ruby 3.0+)
+make php-test           # PHP: native cdylib + PHP test suite (PHP 8.1+ with ext-ffi)
 ```
 
 The repo depends on the [Juicebox SDK](https://github.com/juicebox-systems/juicebox-sdk)
@@ -295,7 +419,7 @@ version, so one run bumps it, tags `vX.Y.Z` and publishes to each registry.
 
 | Input | Meaning |
 |---|---|
-| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
+| `binding` | What to publish: `all`, or one of `rust`, `python`, `js`, `go`, `dotnet`, `java`, `ruby`, `php`. `js` publishes both npm packages. `js-server` republishes only `@xdevplatform/chat-xdk-server`, from the tag of a version already released: it needs `bump: none`, and commits and tags nothing. |
 | `bump` | `patch`, `minor`, `major` or `beta`. `none` releases the version already in the manifests, or republishes it if its tag exists. |
 | `dry_run` | On by default: builds and checks everything, publishes and pushes nothing. |
 
@@ -310,6 +434,11 @@ A version already on npm is skipped. So when a release publishes
 `@xdevplatform/chat-xdk` and `@xdevplatform/chat-xdk-server` fails, fix the
 cause, then run the workflow with `binding: js-server`, `bump: none` and
 `dry_run` off.
+
+The PHP Composer package (`xdevplatform/chat-xdk`) publishes to Packagist
+directly from this repository's `vX.Y.Z` tag via Packagist's GitHub webhook;
+the `php` release job attaches the prebuilt `chat_xdk_ffi` shared libraries and
+`native-checksums.json` to the matching GitHub Release.
 
 ## Documentation
 

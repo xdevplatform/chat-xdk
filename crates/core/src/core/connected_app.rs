@@ -752,10 +752,7 @@ impl ChatCore {
         if best.len() != 2 || !best.contains_key(p1.as_str()) || !best.contains_key(p2.as_str()) {
             return Vec::new();
         }
-        let needed: &[&str] = match explicit_sender {
-            Some(sender) => &[sender],
-            None => &[p1.as_str(), p2.as_str()],
-        };
+        let needed = [p1.as_str(), p2.as_str()];
         let missing_connected_apps: Vec<String> = needed
             .iter()
             .copied()
@@ -939,7 +936,7 @@ impl ChatCore {
     }
 }
 
-fn latest_public_key_by_user<'b>(
+pub(super) fn latest_public_key_by_user<'b>(
     keys: &'b [PublicKeyInput],
 ) -> HashMap<&'b str, &'b PublicKeyInput> {
     let mut best: HashMap<&'b str, &'b PublicKeyInput> = HashMap::new();

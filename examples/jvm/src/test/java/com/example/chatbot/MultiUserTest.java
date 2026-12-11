@@ -175,6 +175,14 @@ class MultiUserTest {
         time.addAndGet(1);
         assertEquals(Map.of("5", List.of("4")), versions(shared.resolve(List.of("5"))));
         assertEquals(4, asked.size());
+
+        // Invalidating before TTL forces a fresh fetch for the evicted user only.
+        shared.resolve(List.of("7"));
+        int beforeInvalidate = asked.size();
+        shared.invalidate(List.of("5"));
+        assertEquals(Map.of("5", List.of(String.valueOf(beforeInvalidate + 1))), versions(shared.resolve(List.of("5"))));
+        assertEquals(Map.of("7", List.of(String.valueOf(beforeInvalidate))), versions(shared.resolve(List.of("7"))));
+        assertEquals(beforeInvalidate + 1, asked.size());
     }
 
     @Test

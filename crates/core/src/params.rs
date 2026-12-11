@@ -62,8 +62,8 @@ pub struct SetIdentityParams {
     /// registered.
     pub signing_key_version: String,
     /// Client application ID. When set, turns on connected-app mode for this
-    /// session: sends and read receipts sign with the app owner's key on behalf
-    /// of the participant whose `connected_apps` authorizes this app.
+    /// session: non-self 1:1 and group sends, actions, and key changes sign
+    /// with the app owner's key on behalf of the authorized connected user.
     pub client_app_id: Option<String>,
 }
 

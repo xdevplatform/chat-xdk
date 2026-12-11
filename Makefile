@@ -1,7 +1,7 @@
 # chat-xdk Makefile
 # Run `make help` for available targets
 
-.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci
+.PHONY: bindings-gate all build release test test-verbose check clean codegen fmt fmt-check lint doc help test-sdks test-js test-py go-lib prebuilt prebuilt-linux-amd64 prebuilt-linux-amd64-musl prebuilt-linux-arm64 prebuilt-linux-arm64-musl prebuilt-all test-go dotnet-build dotnet-test jvm-test ruby-test php-test versions set-version wheel wheel-dev wasm js-server wasm-node wasm-bundler ci regression
 
 # Detect host platform for prebuilt target
 HOST_OS   := $(shell go env GOOS 2>/dev/null)
@@ -194,6 +194,11 @@ jvm-test: dotnet-build
 ruby-test: dotnet-build
 	cd crates/ruby && CHAT_XDK_LIB_PATH="$(CURDIR)/target/release" rake test
 
+# Build PHP bindings tests — requires PHP 8.1+ with ext-ffi.
+# Builds the same native cdylib as .NET/JVM/Ruby (`chat_xdk_ffi`) then runs the PHP test suite.
+php-test: dotnet-build
+	CHAT_XDK_LIB_PATH="$(CURDIR)/target/release" php -d ffi.enable=true crates/php/tests/run.php
+
 # Build .NET native library and run C# tests.
 # The native lib must sit next to the test assembly at runtime: build first,
 # stage the lib into the output dir, then run without rebuilding.
@@ -264,6 +269,11 @@ license-check:
 	@command -v cargo-deny >/dev/null 2>&1 || { echo "Error: cargo-deny not installed. Run: cargo install cargo-deny"; exit 1; }
 	cargo deny check licenses
 
+# Run the hermetic version-bump regression suite against the latest release tag.
+regression:
+	@LATEST_TAG=$$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | head -n 1); \
+	./regression/bin/regression run --from "$$LATEST_TAG" --to WORKTREE
+
 # Help
 help:
 	@echo "chat-xdk build targets:"
@@ -298,6 +308,7 @@ help:
 	@echo "  make dotnet-test  - Build .NET library and run C# tests"
 	@echo "  make jvm-test     - Build cdylib + run JVM (JNA) tests (JDK 8+, Maven)"
 	@echo "  make ruby-test    - Build cdylib + run Ruby (FFI) tests (Ruby 3.0+)"
+	@echo "  make php-test     - Build cdylib + run PHP (ext-ffi) tests (PHP 8.1+)"
 	@echo ""
 	@echo "  make ci           - Run full CI checks"
 	@echo "  make help         - Show this help"

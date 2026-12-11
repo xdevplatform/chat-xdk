@@ -1,12 +1,12 @@
 # X Chat SDK API Reference
 
-This document covers the full API across Rust, Python, JavaScript/WASM, Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`), .NET (`ChatXdk` — [`crates/dotnet/README.md`](../crates/dotnet/README.md)), JVM (`com.x.chatxdk` — [`crates/jvm/README.md`](../crates/jvm/README.md); JNA to the same native library as .NET), and Ruby (`ChatXdk` — [`crates/ruby/README.md`](../crates/ruby/README.md); Ruby FFI to the same native library as .NET and JVM).
+This document covers the full API across Rust, Python, JavaScript/WASM, Go (`github.com/xdevplatform/chat-xdk/go/chatxdk`), .NET (`ChatXdk` — [`crates/dotnet/README.md`](../crates/dotnet/README.md)), JVM (`com.x.chatxdk` — [`crates/jvm/README.md`](../crates/jvm/README.md); JNA to the same native library as .NET), Ruby (`ChatXdk` — [`crates/ruby/README.md`](../crates/ruby/README.md); Ruby FFI to the same native library as .NET and JVM), and PHP (`XDevPlatform\ChatXdk` — [`crates/php/README.md`](../crates/php/README.md); PHP `ext-ffi` to the same native library).
 
-The JVM binding mirrors the .NET surface (JSON across the native boundary, same method names in `camelCase`). The Ruby binding uses `snake_case` methods and keyword-argument `*Params` classes over the same native library. Tables below list Rust, JS, Python, Go, JVM, .NET, and Ruby. Go consumers: `go/chatxdk/README.md`.
+The JVM binding mirrors the .NET surface (JSON across the native boundary, same method names in `camelCase`). The Ruby binding uses `snake_case` methods and keyword-argument `*Params` classes over the same native library. The PHP binding uses `camelCase` methods, PHP 8.1+ named-argument `*Params` classes, and backed enums over the same native library. Tables below list Rust, JS, Python, Go, JVM, .NET, Ruby, and PHP. Go consumers: `go/chatxdk/README.md`.
 
 **Key design principle**: Base64 is only at the edges (data from/to the X API). Between SDK methods, everything is raw bytes.
 
-**FFI note (Go / .NET / JVM / Ruby)**: these bindings marshal arguments to the native library as a JSON params document, so the raw conversation key transits the FFI boundary base64-encoded inside an immutable string. Those intermediate string copies live in the host runtime (Go string / .NET `string` / Java `String` / Ruby `String`) and cannot be zeroized by the caller. The decoded key copy on the Rust side is zeroized on drop.
+**FFI note (Go / .NET / JVM / Ruby / PHP)**: these bindings marshal arguments to the native library as a JSON params document, so the raw conversation key transits the FFI boundary base64-encoded inside an immutable string. Those intermediate string copies live in the host runtime (Go string / .NET `string` / Java `String` / Ruby `String` / PHP `string`) and cannot be zeroized by the caller. The decoded key copy on the Rust side is zeroized on drop.
 
 ---
 
@@ -14,13 +14,13 @@ The JVM binding mirrors the .NET surface (JSON across the native boundary, same 
 
 ### Constructor & Config
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 1 | **new** | `Chat::new(config: JuiceboxConfig)`, `Chat::default()`, `ChatCore::new()` | `createChat({ juiceboxConfig?, getAuthToken? })` → `Promise<ChatWithJuicebox>`; from `@xdevplatform/chat-xdk-server`, `Promise<ServerChat>` (free with `free()`) | `Chat(config_json?: str)` | `New() *Chat`, `NewWithJuiceboxConfig(configJSON string) (*Chat, error)` (free with `Close()`) | `new Chat()`, `new Chat(String juiceboxConfigJson)` (free with `close()` / `try-with-resources`) | `new Chat()`, `new Chat(string juiceboxConfigJson)` (free with `Dispose()` / `using`) | `Chat.new(config_json = nil)`, `Chat.open(config_json = nil) { \|c\| ... }` (free with `close`) |
-| 2 | **update_config** | `update_config(&self, config)` | `updateConfig(config: string)` | `update_config(config_json: str)` | `UpdateConfig(configJSON string) error` | `updateConfig(String)` | `UpdateConfig(string)` | `update_config(config_json)` |
-| 3 | **set_reject_unverified** | `set_reject_unverified(&self, reject: bool)` | `setRejectUnverified(reject: boolean)` | `set_reject_unverified(reject: bool)` | `SetRejectUnverified(reject bool)` | `setRejectUnverified(boolean)` | `SetRejectUnverified(bool)` | `set_reject_unverified(reject)` |
-| 3a | **set_feature_switches** | `set_feature_switches(&self, status: u16, body: &[u8])` | — | — | — | — | — | — |
-| 3b | **feature_switches_url** | `feature_switches_url(&self) → String` | — | — | — | — | — | — |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 1 | **new** | `Chat::new(config: JuiceboxConfig)`, `Chat::default()`, `ChatCore::new()` | `createChat({ juiceboxConfig?, getAuthToken? })` → `Promise<ChatWithJuicebox>`; from `@xdevplatform/chat-xdk-server`, `Promise<ServerChat>` (free with `free()`) | `Chat(config_json?: str)` | `New() *Chat`, `NewWithJuiceboxConfig(configJSON string) (*Chat, error)` (free with `Close()`) | `new Chat()`, `new Chat(String juiceboxConfigJson)` (free with `close()` / `try-with-resources`) | `new Chat()`, `new Chat(string juiceboxConfigJson)` (free with `Dispose()` / `using`) | `Chat.new(config_json = nil)`, `Chat.open(config_json = nil) { \|c\| ... }` (free with `close`) | `new Chat(?string $juiceboxConfigJson = null)` (free with `close()`) |
+| 2 | **update_config** | `update_config(&self, config)` | `updateConfig(config: string)` | `update_config(config_json: str)` | `UpdateConfig(configJSON string) error` | `updateConfig(String)` | `UpdateConfig(string)` | `update_config(config_json)` | `updateConfig(string $configJson)` |
+| 3 | **set_reject_unverified** | `set_reject_unverified(&self, reject: bool)` | `setRejectUnverified(reject: boolean)` | `set_reject_unverified(reject: bool)` | `SetRejectUnverified(reject bool)` | `setRejectUnverified(boolean)` | `SetRejectUnverified(bool)` | `set_reject_unverified(reject)` | `setRejectUnverified(bool $reject)` |
+| 3a | **set_feature_switches** | `set_feature_switches(&self, status: u16, body: &[u8])` | — | — | — | — | — | — | — |
+| 3b | **feature_switches_url** | `feature_switches_url(&self) → String` | — | — | — | — | — | — | — |
 
 A chat takes its Juicebox config when it's created, in every binding, and
 `update_config` sets or replaces it: on first boot, when the account has no
@@ -100,26 +100,26 @@ loads saved keys with `importKeys` (see [Key Management](#key-management)).
 
 ### Juicebox Key Storage
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 4 | **setup** | `async setup(pin: &[u8]) → PublicKeys` | `setup(pin: string \| Uint8Array) → Promise<PublicKeys>` | `setup(pin: str \| bytes \| bytearray) → PublicKeys`, `async setup_async(pin)` | `Setup(pin []byte) (*PublicKeys, error)` | `setup(byte[] pin)`, `setupAsync(byte[] pin)` → `CompletableFuture<PublicKeys>` | `Setup(byte[] pin)`, `SetupAsync(byte[] pin)` → `Task<PublicKeys>` | `setup(pin)` → `PublicKeys` |
-| 5 | **unlock** | `async unlock(pin: &[u8])` | `unlock(pin: string \| Uint8Array) → Promise<void>` | `unlock(pin)`, `async unlock_async(pin)` | `Unlock(pin []byte) error` | `unlock(byte[] pin)`, `unlockAsync(byte[] pin)` | `Unlock(byte[] pin)`, `UnlockAsync(byte[] pin)` | `unlock(pin)` |
-| 6 | **change_pin** | `async change_pin(old: &[u8], new: &[u8])` | `changePin(old: string \| Uint8Array, new: string \| Uint8Array) → Promise<void>` | `change_pin(old_pin, new_pin)`, `async change_pin_async(old_pin, new_pin)` | `ChangePin(oldPin, newPin []byte) error` | `changePin(byte[] oldPin, byte[] newPin)`, `changePinAsync(…)` | `ChangePin(byte[] oldPin, byte[] newPin)`, `ChangePinAsync(…)` | `change_pin(old_pin, new_pin)` |
-| 7 | **delete** | `async delete()` | `delete() → Promise<void>` | `delete()`, `async delete_async()` | `Delete() error` | `delete()`, `deleteAsync()` | `Delete()`, `DeleteAsync()` | `delete` |
-| 8 | **lock** | `lock()` | `lock()` | `lock()` | `Lock()` | `lock()` | `Lock()` | `lock` |
-| 9 | **is_unlocked** | `is_unlocked() → bool` | `isUnlocked() → boolean` | `is_unlocked() → bool` | `IsUnlocked() bool` | `isUnlocked()` | `IsUnlocked { get; }` | `unlocked?` |
-| 10 | **has_identity_key** | `has_identity_key() → bool` | `hasIdentityKey() → boolean` | `has_identity_key() → bool` | `HasIdentityKey() bool` | `hasIdentityKey()` | `HasIdentityKey { get; }` | `has_identity_key?` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 4 | **setup** | `async setup(pin: &[u8]) → PublicKeys` | `setup(pin: string \| Uint8Array) → Promise<PublicKeys>` | `setup(pin: str \| bytes \| bytearray) → PublicKeys`, `async setup_async(pin)` | `Setup(pin []byte) (*PublicKeys, error)` | `setup(byte[] pin)`, `setupAsync(byte[] pin)` → `CompletableFuture<PublicKeys>` | `Setup(byte[] pin)`, `SetupAsync(byte[] pin)` → `Task<PublicKeys>` | `setup(pin)` → `PublicKeys` | `setup(string $pin)` → `PublicKeys` |
+| 5 | **unlock** | `async unlock(pin: &[u8])` | `unlock(pin: string \| Uint8Array) → Promise<void>` | `unlock(pin)`, `async unlock_async(pin)` | `Unlock(pin []byte) error` | `unlock(byte[] pin)`, `unlockAsync(byte[] pin)` | `Unlock(byte[] pin)`, `UnlockAsync(byte[] pin)` | `unlock(pin)` | `unlock(string $pin)` |
+| 6 | **change_pin** | `async change_pin(old: &[u8], new: &[u8])` | `changePin(old: string \| Uint8Array, new: string \| Uint8Array) → Promise<void>` | `change_pin(old_pin, new_pin)`, `async change_pin_async(old_pin, new_pin)` | `ChangePin(oldPin, newPin []byte) error` | `changePin(byte[] oldPin, byte[] newPin)`, `changePinAsync(…)` | `ChangePin(byte[] oldPin, byte[] newPin)`, `ChangePinAsync(…)` | `change_pin(old_pin, new_pin)` | `changePin(string $oldPin, string $newPin)` |
+| 7 | **delete** | `async delete()` | `delete() → Promise<void>` | `delete()`, `async delete_async()` | `Delete() error` | `delete()`, `deleteAsync()` | `Delete()`, `DeleteAsync()` | `delete` | `delete()` |
+| 8 | **lock** | `lock()` | `lock()` | `lock()` | `Lock()` | `lock()` | `Lock()` | `lock` | `lock()` |
+| 9 | **is_unlocked** | `is_unlocked() → bool` | `isUnlocked() → boolean` | `is_unlocked() → bool` | `IsUnlocked() bool` | `isUnlocked()` | `IsUnlocked { get; }` | `unlocked?` | `isUnlocked()` → `bool` |
+| 10 | **has_identity_key** | `has_identity_key() → bool` | `hasIdentityKey() → boolean` | `has_identity_key() → bool` | `HasIdentityKey() bool` | `hasIdentityKey()` | `HasIdentityKey { get; }` | `has_identity_key?` | `hasIdentityKey()` → `bool` |
 
 ### Key Management
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 11 | **generate_keypairs** | `→ PublicKeyRegistrationPayload` | `generateKeypairs() → object` | `generate_keypairs() → PublicKeyRegistrationPayload` | `GenerateKeypairs() (*PublicKeyRegistrationPayload, error)` | `generateKeypairs()` | `GenerateKeypairs()` | `generate_keypairs` → `PublicKeyRegistrationPayload` |
-| 12 | **get_public_keys** | `→ PublicKeys` | `getPublicKeys() → object` | `get_public_keys() → PublicKeys` | `GetPublicKeys() (*PublicKeys, error)` | `getPublicKeys()` | `GetPublicKeys()` | `get_public_keys` → `PublicKeys` |
-| 13 | **get_public_key_fingerprint** | `→ String` | `getPublicKeyFingerprint() → string` | `get_public_key_fingerprint() → str` | `GetPublicKeyFingerprint() (string, error)` | `getPublicKeyFingerprint()` | `GetPublicKeyFingerprint()` | `get_public_key_fingerprint` → `String` |
-| 14 | **export_keys** | `→ Vec<u8>` | `exportKeys() → Uint8Array` (`@xdevplatform/chat-xdk-server` only) | `export_keys() → bytearray` | `ExportKeys() ([]byte, error)` | `exportKeys()` → `byte[]` | `ExportKeys()` → `byte[]` | `export_keys` → binary `String` |
-| 15 | **import_keys** | `import_keys(&ImportKeysParams)` | `importKeys(params: ImportKeysParams)` (`@xdevplatform/chat-xdk-server` only) | `import_keys(ImportKeysParams)` | `ImportKeys(ImportKeysParams) error` | `importKeys(ImportKeysParams)` | `ImportKeys(ImportKeysParams)` | `import_keys(ImportKeysParams)` |
-| 16 | **set_identity** | `set_identity(&SetIdentityParams) → Result<()>` | `setIdentity(params: SetIdentityParams)` | `set_identity(SetIdentityParams)` | `SetIdentity(SetIdentityParams) error` | `setIdentity(SetIdentityParams)` | `SetIdentity(SetIdentityParams)` | `set_identity(SetIdentityParams)` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 11 | **generate_keypairs** | `→ PublicKeyRegistrationPayload` | `generateKeypairs() → object` | `generate_keypairs() → PublicKeyRegistrationPayload` | `GenerateKeypairs() (*PublicKeyRegistrationPayload, error)` | `generateKeypairs()` | `GenerateKeypairs()` | `generate_keypairs` → `PublicKeyRegistrationPayload` | `generateKeypairs()` → `PublicKeyRegistrationPayload` |
+| 12 | **get_public_keys** | `→ PublicKeys` | `getPublicKeys() → object` | `get_public_keys() → PublicKeys` | `GetPublicKeys() (*PublicKeys, error)` | `getPublicKeys()` | `GetPublicKeys()` | `get_public_keys` → `PublicKeys` | `getPublicKeys()` → `PublicKeys` |
+| 13 | **get_public_key_fingerprint** | `→ String` | `getPublicKeyFingerprint() → string` | `get_public_key_fingerprint() → str` | `GetPublicKeyFingerprint() (string, error)` | `getPublicKeyFingerprint()` | `GetPublicKeyFingerprint()` | `get_public_key_fingerprint` → `String` | `getPublicKeyFingerprint()` → `string` |
+| 14 | **export_keys** | `→ Vec<u8>` | `exportKeys() → Uint8Array` (`@xdevplatform/chat-xdk-server` only) | `export_keys() → bytearray` | `ExportKeys() ([]byte, error)` | `exportKeys()` → `byte[]` | `ExportKeys()` → `byte[]` | `export_keys` → binary `String` | `exportKeys()` → binary `string` |
+| 15 | **import_keys** | `import_keys(&ImportKeysParams)` | `importKeys(params: ImportKeysParams)` (`@xdevplatform/chat-xdk-server` only) | `import_keys(ImportKeysParams)` | `ImportKeys(ImportKeysParams) error` | `importKeys(ImportKeysParams)` | `ImportKeys(ImportKeysParams)` | `import_keys(ImportKeysParams)` | `importKeys(ImportKeysParams)` |
+| 16 | **set_identity** | `set_identity(&SetIdentityParams) → Result<()>` | `setIdentity(params: SetIdentityParams)` | `set_identity(SetIdentityParams)` | `SetIdentity(SetIdentityParams) error` | `setIdentity(SetIdentityParams)` | `SetIdentity(SetIdentityParams)` | `set_identity(SetIdentityParams)` | `setIdentity(SetIdentityParams)` |
 
 `export_keys` returns **unencrypted** private key material — handle with
 care, and zero the bytes once stored (Python returns a mutable `bytearray`
@@ -152,16 +152,22 @@ user id. After registering the keys from `generate_keypairs`, call
 `set_identity` stores the **session identity**.
 Every method with optional `sender_id` / `signing_key_version` fields — the
 `encrypt_*` family and every `prepare_*` method — resolves omitted values
-from it. Passing optional `client_app_id` (`clientAppId` in JS/Java,
-`ClientAppID` in Go, `ClientAppId` in .NET) turns on **connected-app mode** for
-the entire `Chat` session: on non-self 1:1 key changes, sends, read receipts,
-message deletes, conversation archive/unarchive, conversation delete, message
-TTL, screen capture, mute/unmute, and `recover_send` recovery, the SDK infers
-which participant authorized that app and signs on their behalf, and rejects
-actions not supported in connected-app mode (groups, self-DMs, bare user IDs,
-and group-only prepares `prepare_group_*`). Because connected-app mode applies
-to the whole session, an app owner that also sends its own direct DMs or runs
-group actions should use a separate `Chat` instance without `client_app_id`
+from it. Passing optional `client_app_id` (`clientAppId` in JS/Java/PHP,
+`ClientAppID` in Go, `ClientAppId` in .NET, `client_app_id` in Rust/Python/Ruby)
+turns on **connected-app mode** for the entire `Chat` session: on non-self 1:1
+key changes, sends, read receipts, message deletes, conversation
+archive/unarchive, conversation delete, message TTL, screen capture,
+mute/unmute, and `recover_send` recovery, the SDK infers which participant
+authorized that app and signs on their behalf. Connected-app mode also supports
+group (`g…`) sends, conversation actions, group actions (`prepare_group_*`),
+and group key changes (`prepare_group_create`, `prepare_group_members_change`,
+`prepare_group_members_remove`, `prepare_conversation_key_change`, and
+`recover_send` with `recipient_key_changed`); group sends and actions require
+an explicit `sender_id`, while group key changes infer `sender_id` when
+unambiguous or accept it explicitly. Self-DMs and bare user IDs without
+`sender_id` remain rejected in connected-app mode. Because connected-app mode
+applies to the whole session, an app owner that also sends its own direct DMs
+or self-DMs should use a separate `Chat` instance without `client_app_id`
 (see [Connected apps](#connected-apps)). On both paths, sending or preparing a
 1:1 action checks that the resolved event sender is one of the two participants
 in the conversation ID. Calling a signing method with neither a
@@ -191,8 +197,8 @@ not be a single repeated character or a sequential digit run; `unlock`
 performs no validation so existing registrations stay recoverable. The SDK
 core applies the rule in every binding. The Rust core takes PINs as
 `&[u8]`, Go, .NET, the JVM and the C ABI take bytes, Python takes `str`,
-`bytes` or `bytearray`, and JS a string or a `Uint8Array`, so callers can
-zeroize their buffers.
+`bytes` or `bytearray`, Ruby and PHP take strings (binary bytes), and JS a
+string or a `Uint8Array`, so callers can zeroize their buffers.
 
 A wrong PIN fails `unlock` (and `change_pin`, which unlocks with the old PIN
 first) with an error of the invalid-PIN kind that carries the attempt budget
@@ -203,43 +209,45 @@ the stored keys are locked; it is absent when no count is available: Rust
 `ChatXdkError.guessesRemaining` (`number | null`), Go
 `(*chatxdk.Error).GuessesRemaining` (`*int`), .NET
 `ChatXdkException.GuessesRemaining` (`int?`), JVM
-`ChatXdkException.getGuessesRemaining()` (`Integer`), and the C ABI error
-document's `guesses_remaining`. The message reads
+`ChatXdkException.getGuessesRemaining()` (`Integer`), Ruby
+`ChatXdk::InvalidPinError#guesses_remaining` (`Integer | nil`), PHP
+`ChatXdkException::$guessesRemaining` / `getGuessesRemaining()` (`?int`), and
+the C ABI error document's `guesses_remaining`. The message reads
 `Juicebox error: Invalid PIN: guesses_remaining=N` in every binding.
 
 ### Conversation Keys
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 17 | **decrypt_conversation_key** | `(encrypted_b64: &str) → XChatConversationKey` | `decryptConversationKey(b64: string) → Uint8Array` | `decrypt_conversation_key(b64: str) → bytes` | `DecryptConversationKey(encryptedKeyB64 string) ([]byte, error)` | `decryptConversationKey(String)` → `byte[]` | `DecryptConversationKey(string)` → `byte[]` | `decrypt_conversation_key(b64)` → binary `String` |
-| 18 | **prepare_conversation_key_change** | `prepare_conversation_key_change(&ConversationKeyChangeParams) → PreparedConversationChange` | `prepareConversationKeyChange(params: ConversationKeyChangeParams) → PreparedConversationChange` | `prepare_conversation_key_change(ConversationKeyChangeParams) → dict` | `PrepareConversationKeyChange(ConversationKeyChangeParams) (*PreparedConversationChange, error)` | `prepareConversationKeyChange(ConversationKeyChangeParams)` | `PrepareConversationKeyChange(ConversationKeyChangeParams)` | `prepare_conversation_key_change(ConversationKeyChangeParams)` → `PreparedConversationChange` |
-| 19 | **prepare_group_members_change** | `prepare_group_members_change(&GroupMembersChangeParams) → PreparedConversationChange` | `prepareGroupMembersChange(params: GroupMembersChangeParams) → PreparedConversationChange` | `prepare_group_members_change(GroupMembersChangeParams) → dict` | `PrepareGroupMembersChange(GroupMembersChangeParams) (*PreparedConversationChange, error)` | `prepareGroupMembersChange(GroupMembersChangeParams)` | `PrepareGroupMembersChange(GroupMembersChangeParams)` | `prepare_group_members_change(GroupMembersChangeParams)` → `PreparedConversationChange` |
-| 20 | **prepare_group_create** | `prepare_group_create(&GroupCreateParams) → PreparedConversationChange` | `prepareGroupCreate(params: GroupCreateParams) → PreparedConversationChange` | `prepare_group_create(GroupCreateParams) → dict` | `PrepareGroupCreate(GroupCreateParams) (*PreparedConversationChange, error)` | `prepareGroupCreate(GroupCreateParams)` | `PrepareGroupCreate(GroupCreateParams)` | `prepare_group_create(GroupCreateParams)` → `PreparedConversationChange` |
-| 49 | **prepare_group_members_remove** | `prepare_group_members_remove(&GroupMembersRemoveParams) → PreparedConversationChange` | `prepareGroupMembersRemove(params) → PreparedConversationChange` | `prepare_group_members_remove(GroupMembersRemoveParams) → dict` | `PrepareGroupMembersRemove(GroupMembersRemoveParams) (*PreparedConversationChange, error)` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` | `PrepareGroupMembersRemove(GroupMembersRemoveParams)` | `prepare_group_members_remove(GroupMembersRemoveParams)` → `PreparedConversationChange` |
-| 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params)` / `prepareGroupLeaveAsync(params)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` / `PrepareGroupLeaveAsync(…)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` |
-| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params)` / `prepareGroupTitleChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` / `PrepareGroupTitleChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
-| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params)` / `prepareGroupAvatarChangeAsync(params)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` / `PrepareGroupAvatarChangeAsync(…)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` |
-| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params)` / `prepareGroupDescriptionChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` / `PrepareGroupDescriptionChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
-| 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params)` / `prepareGroupAdminsAddAsync(params)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` / `PrepareGroupAdminsAddAsync(…)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` |
-| 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params)` / `prepareGroupAdminsRemoveAsync(params)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` / `PrepareGroupAdminsRemoveAsync(…)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` |
-| 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params)` / `prepareGroupInviteEnableAsync(params)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` / `PrepareGroupInviteEnableAsync(…)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` |
-| 57 | **prepare_group_invite_disable** | `prepare_group_invite_disable(&GroupInviteDisableParams) → PreparedAction` | `prepareGroupInviteDisable(params)` / `prepareGroupInviteDisableAsync(params)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams) → dict` | `PrepareGroupInviteDisable(GroupInviteDisableParams) (*PreparedAction, error)` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `PrepareGroupInviteDisable(GroupInviteDisableParams)` / `PrepareGroupInviteDisableAsync(…)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams)` → `PreparedAction` |
-| 58 | **prepare_group_join_request** | `prepare_group_join_request(&GroupJoinRequestParams) → PreparedAction` | `prepareGroupJoinRequest(params)` / `prepareGroupJoinRequestAsync(params)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams) → dict` | `PrepareGroupJoinRequest(GroupJoinRequestParams) (*PreparedAction, error)` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `PrepareGroupJoinRequest(GroupJoinRequestParams)` / `PrepareGroupJoinRequestAsync(…)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams)` → `PreparedAction` |
-| 59 | **prepare_group_join_reject** | `prepare_group_join_reject(&GroupJoinRejectParams) → PreparedAction` | `prepareGroupJoinReject(params)` / `prepareGroupJoinRejectAsync(params)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams) → dict` | `PrepareGroupJoinReject(GroupJoinRejectParams) (*PreparedAction, error)` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `PrepareGroupJoinReject(GroupJoinRejectParams)` / `PrepareGroupJoinRejectAsync(…)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams)` → `PreparedAction` |
-| 60 | **prepare_message_ttl_change** | `prepare_message_ttl_change(&MessageTtlChangeParams) → PreparedAction` | `prepareMessageTtlChange(params)` / `prepareMessageTtlChangeAsync(params)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams) → dict` | `PrepareMessageTtlChange(MessageTtlChangeParams) (*PreparedAction, error)` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `PrepareMessageTtlChange(MessageTtlChangeParams)` / `PrepareMessageTtlChangeAsync(…)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams)` → `PreparedAction` |
-| 61 | **prepare_message_ttl_remove** | `prepare_message_ttl_remove(&MessageTtlRemoveParams) → PreparedAction` | `prepareMessageTtlRemove(params)` / `prepareMessageTtlRemoveAsync(params)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams) → dict` | `PrepareMessageTtlRemove(MessageTtlRemoveParams) (*PreparedAction, error)` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `PrepareMessageTtlRemove(MessageTtlRemoveParams)` / `PrepareMessageTtlRemoveAsync(…)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams)` → `PreparedAction` |
-| 66 | **prepare_conversation_mute** | `prepare_conversation_mute(&ConversationMuteParams) → PreparedAction` | `prepareConversationMute(params)` / `prepareConversationMuteAsync(params)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams) → dict` | `PrepareConversationMute(ConversationMuteParams) (*PreparedAction, error)` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `PrepareConversationMute(ConversationMuteParams)` / `PrepareConversationMuteAsync(…)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams)` → `PreparedAction` |
-| 62 | **prepare_screen_capture** | `prepare_screen_capture(&ScreenCaptureParams) → PreparedAction` | `prepareScreenCapture(params)` / `prepareScreenCaptureAsync(params)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams) → dict` | `PrepareScreenCapture(ScreenCaptureParams) (*PreparedAction, error)` | `prepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` | `PrepareScreenCapture(ScreenCaptureParams)` / `PrepareScreenCaptureAsync(…)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams)` → `PreparedAction` |
-| 65 | **prepare_conversation_archive** | `prepare_conversation_archive(&ConversationArchiveParams) → PreparedAction` | `prepareConversationArchive(params)` / `prepareConversationArchiveAsync(params)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams) → dict` | `PrepareConversationArchive(ConversationArchiveParams) (*PreparedAction, error)` | `prepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` | `PrepareConversationArchive(ConversationArchiveParams)` / `PrepareConversationArchiveAsync(…)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams)` → `PreparedAction` |
-| 67 | **prepare_conversation_delete** | `prepare_conversation_delete(&ConversationDeleteParams) → PreparedAction` | `prepareConversationDelete(params)` / `prepareConversationDeleteAsync(params)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams) → dict` | `PrepareConversationDelete(ConversationDeleteParams) (*PreparedAction, error)` | `prepareConversationDelete(ConversationDeleteParams)` → `PreparedAction` | `PrepareConversationDelete(ConversationDeleteParams)` / `PrepareConversationDeleteAsync(…)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams)` → `PreparedAction` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 17 | **decrypt_conversation_key** | `(encrypted_b64: &str) → XChatConversationKey` | `decryptConversationKey(b64: string) → Uint8Array` | `decrypt_conversation_key(b64: str) → bytes` | `DecryptConversationKey(encryptedKeyB64 string) ([]byte, error)` | `decryptConversationKey(String)` → `byte[]` | `DecryptConversationKey(string)` → `byte[]` | `decrypt_conversation_key(b64)` → binary `String` | `decryptConversationKey(string $b64)` → binary `string` |
+| 18 | **prepare_conversation_key_change** | `prepare_conversation_key_change(&ConversationKeyChangeParams) → PreparedConversationChange` | `prepareConversationKeyChange(params)` / `prepareConversationKeyChangeAsync(params)` → `PreparedConversationChange` | `prepare_conversation_key_change(ConversationKeyChangeParams) → dict` | `PrepareConversationKeyChange(ConversationKeyChangeParams) (*PreparedConversationChange, error)` | `prepareConversationKeyChange(ConversationKeyChangeParams)` | `PrepareConversationKeyChange(ConversationKeyChangeParams)` / `PrepareConversationKeyChangeAsync(…)` | `prepare_conversation_key_change(ConversationKeyChangeParams)` → `PreparedConversationChange` | `prepareConversationKeyChange(ConversationKeyChangeParams)` → `PreparedConversationChange` |
+| 19 | **prepare_group_members_change** | `prepare_group_members_change(&GroupMembersChangeParams) → PreparedConversationChange` | `prepareGroupMembersChange(params)` / `prepareGroupMembersChangeAsync(params)` → `PreparedConversationChange` | `prepare_group_members_change(GroupMembersChangeParams) → dict` | `PrepareGroupMembersChange(GroupMembersChangeParams) (*PreparedConversationChange, error)` | `prepareGroupMembersChange(GroupMembersChangeParams)` | `PrepareGroupMembersChange(GroupMembersChangeParams)` / `PrepareGroupMembersChangeAsync(…)` | `prepare_group_members_change(GroupMembersChangeParams)` → `PreparedConversationChange` | `prepareGroupMembersChange(GroupMembersChangeParams)` → `PreparedConversationChange` |
+| 20 | **prepare_group_create** | `prepare_group_create(&GroupCreateParams) → PreparedConversationChange` | `prepareGroupCreate(params)` / `prepareGroupCreateAsync(params)` → `PreparedConversationChange` | `prepare_group_create(GroupCreateParams) → dict` | `PrepareGroupCreate(GroupCreateParams) (*PreparedConversationChange, error)` | `prepareGroupCreate(GroupCreateParams)` | `PrepareGroupCreate(GroupCreateParams)` / `PrepareGroupCreateAsync(…)` | `prepare_group_create(GroupCreateParams)` → `PreparedConversationChange` | `prepareGroupCreate(GroupCreateParams)` → `PreparedConversationChange` |
+| 49 | **prepare_group_members_remove** | `prepare_group_members_remove(&GroupMembersRemoveParams) → PreparedConversationChange` | `prepareGroupMembersRemove(params)` / `prepareGroupMembersRemoveAsync(params)` → `PreparedConversationChange` | `prepare_group_members_remove(GroupMembersRemoveParams) → dict` | `PrepareGroupMembersRemove(GroupMembersRemoveParams) (*PreparedConversationChange, error)` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` | `PrepareGroupMembersRemove(GroupMembersRemoveParams)` / `PrepareGroupMembersRemoveAsync(…)` | `prepare_group_members_remove(GroupMembersRemoveParams)` → `PreparedConversationChange` | `prepareGroupMembersRemove(GroupMembersRemoveParams)` → `PreparedConversationChange` |
+| 50 | **prepare_group_leave** | `prepare_group_leave(&GroupLeaveParams) → PreparedAction` | `prepareGroupLeave(params)` / `prepareGroupLeaveAsync(params)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams) → dict` | `PrepareGroupLeave(GroupLeaveParams) (*PreparedAction, error)` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` | `PrepareGroupLeave(GroupLeaveParams)` / `PrepareGroupLeaveAsync(…)` → `PreparedAction` | `prepare_group_leave(GroupLeaveParams)` → `PreparedAction` | `prepareGroupLeave(GroupLeaveParams)` → `PreparedAction` |
+| 51 | **prepare_group_title_change** | `prepare_group_title_change(&GroupTitleChangeParams) → PreparedGroupMetadataChange` | `prepareGroupTitleChange(params)` / `prepareGroupTitleChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams) → dict` | `PrepareGroupTitleChange(GroupTitleChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupTitleChange(GroupTitleChangeParams)` / `PrepareGroupTitleChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_title_change(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` | `prepareGroupTitleChange(GroupTitleChangeParams)` → `PreparedGroupMetadataChange` |
+| 52 | **prepare_group_avatar_change** | `prepare_group_avatar_change(&GroupAvatarChangeParams) → PreparedAction` | `prepareGroupAvatarChange(params)` / `prepareGroupAvatarChangeAsync(params)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams) → dict` | `PrepareGroupAvatarChange(GroupAvatarChangeParams) (*PreparedAction, error)` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` | `PrepareGroupAvatarChange(GroupAvatarChangeParams)` / `PrepareGroupAvatarChangeAsync(…)` → `PreparedAction` | `prepare_group_avatar_change(GroupAvatarChangeParams)` → `PreparedAction` | `prepareGroupAvatarChange(GroupAvatarChangeParams)` → `PreparedAction` |
+| 53 | **prepare_group_description_change** | `prepare_group_description_change(&GroupDescriptionChangeParams) → PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(params)` / `prepareGroupDescriptionChangeAsync(params)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams) → dict` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams) (*PreparedGroupMetadataChange, error)` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `PrepareGroupDescriptionChange(GroupDescriptionChangeParams)` / `PrepareGroupDescriptionChangeAsync(…)` → `PreparedGroupMetadataChange` | `prepare_group_description_change(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` | `prepareGroupDescriptionChange(GroupDescriptionChangeParams)` → `PreparedGroupMetadataChange` |
+| 54 | **prepare_group_admins_add** | `prepare_group_admins_add(&GroupAdminsAddParams) → PreparedAction` | `prepareGroupAdminsAdd(params)` / `prepareGroupAdminsAddAsync(params)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams) → dict` | `PrepareGroupAdminsAdd(GroupAdminsAddParams) (*PreparedAction, error)` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` | `PrepareGroupAdminsAdd(GroupAdminsAddParams)` / `PrepareGroupAdminsAddAsync(…)` → `PreparedAction` | `prepare_group_admins_add(GroupAdminsAddParams)` → `PreparedAction` | `prepareGroupAdminsAdd(GroupAdminsAddParams)` → `PreparedAction` |
+| 55 | **prepare_group_admins_remove** | `prepare_group_admins_remove(&GroupAdminsRemoveParams) → PreparedAction` | `prepareGroupAdminsRemove(params)` / `prepareGroupAdminsRemoveAsync(params)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams) → dict` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams) (*PreparedAction, error)` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` | `PrepareGroupAdminsRemove(GroupAdminsRemoveParams)` / `PrepareGroupAdminsRemoveAsync(…)` → `PreparedAction` | `prepare_group_admins_remove(GroupAdminsRemoveParams)` → `PreparedAction` | `prepareGroupAdminsRemove(GroupAdminsRemoveParams)` → `PreparedAction` |
+| 56 | **prepare_group_invite_enable** | `prepare_group_invite_enable(&GroupInviteEnableParams) → PreparedAction` | `prepareGroupInviteEnable(params)` / `prepareGroupInviteEnableAsync(params)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams) → dict` | `PrepareGroupInviteEnable(GroupInviteEnableParams) (*PreparedAction, error)` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` | `PrepareGroupInviteEnable(GroupInviteEnableParams)` / `PrepareGroupInviteEnableAsync(…)` → `PreparedAction` | `prepare_group_invite_enable(GroupInviteEnableParams)` → `PreparedAction` | `prepareGroupInviteEnable(GroupInviteEnableParams)` → `PreparedAction` |
+| 57 | **prepare_group_invite_disable** | `prepare_group_invite_disable(&GroupInviteDisableParams) → PreparedAction` | `prepareGroupInviteDisable(params)` / `prepareGroupInviteDisableAsync(params)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams) → dict` | `PrepareGroupInviteDisable(GroupInviteDisableParams) (*PreparedAction, error)` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` | `PrepareGroupInviteDisable(GroupInviteDisableParams)` / `PrepareGroupInviteDisableAsync(…)` → `PreparedAction` | `prepare_group_invite_disable(GroupInviteDisableParams)` → `PreparedAction` | `prepareGroupInviteDisable(GroupInviteDisableParams)` → `PreparedAction` |
+| 58 | **prepare_group_join_request** | `prepare_group_join_request(&GroupJoinRequestParams) → PreparedAction` | `prepareGroupJoinRequest(params)` / `prepareGroupJoinRequestAsync(params)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams) → dict` | `PrepareGroupJoinRequest(GroupJoinRequestParams) (*PreparedAction, error)` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` | `PrepareGroupJoinRequest(GroupJoinRequestParams)` / `PrepareGroupJoinRequestAsync(…)` → `PreparedAction` | `prepare_group_join_request(GroupJoinRequestParams)` → `PreparedAction` | `prepareGroupJoinRequest(GroupJoinRequestParams)` → `PreparedAction` |
+| 59 | **prepare_group_join_reject** | `prepare_group_join_reject(&GroupJoinRejectParams) → PreparedAction` | `prepareGroupJoinReject(params)` / `prepareGroupJoinRejectAsync(params)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams) → dict` | `PrepareGroupJoinReject(GroupJoinRejectParams) (*PreparedAction, error)` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` | `PrepareGroupJoinReject(GroupJoinRejectParams)` / `PrepareGroupJoinRejectAsync(…)` → `PreparedAction` | `prepare_group_join_reject(GroupJoinRejectParams)` → `PreparedAction` | `prepareGroupJoinReject(GroupJoinRejectParams)` → `PreparedAction` |
+| 60 | **prepare_message_ttl_change** | `prepare_message_ttl_change(&MessageTtlChangeParams) → PreparedAction` | `prepareMessageTtlChange(params)` / `prepareMessageTtlChangeAsync(params)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams) → dict` | `PrepareMessageTtlChange(MessageTtlChangeParams) (*PreparedAction, error)` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` | `PrepareMessageTtlChange(MessageTtlChangeParams)` / `PrepareMessageTtlChangeAsync(…)` → `PreparedAction` | `prepare_message_ttl_change(MessageTtlChangeParams)` → `PreparedAction` | `prepareMessageTtlChange(MessageTtlChangeParams)` → `PreparedAction` |
+| 61 | **prepare_message_ttl_remove** | `prepare_message_ttl_remove(&MessageTtlRemoveParams) → PreparedAction` | `prepareMessageTtlRemove(params)` / `prepareMessageTtlRemoveAsync(params)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams) → dict` | `PrepareMessageTtlRemove(MessageTtlRemoveParams) (*PreparedAction, error)` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` | `PrepareMessageTtlRemove(MessageTtlRemoveParams)` / `PrepareMessageTtlRemoveAsync(…)` → `PreparedAction` | `prepare_message_ttl_remove(MessageTtlRemoveParams)` → `PreparedAction` | `prepareMessageTtlRemove(MessageTtlRemoveParams)` → `PreparedAction` |
+| 66 | **prepare_conversation_mute** | `prepare_conversation_mute(&ConversationMuteParams) → PreparedAction` | `prepareConversationMute(params)` / `prepareConversationMuteAsync(params)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams) → dict` | `PrepareConversationMute(ConversationMuteParams) (*PreparedAction, error)` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` | `PrepareConversationMute(ConversationMuteParams)` / `PrepareConversationMuteAsync(…)` → `PreparedAction` | `prepare_conversation_mute(ConversationMuteParams)` → `PreparedAction` | `prepareConversationMute(ConversationMuteParams)` → `PreparedAction` |
+| 62 | **prepare_screen_capture** | `prepare_screen_capture(&ScreenCaptureParams) → PreparedAction` | `prepareScreenCapture(params)` / `prepareScreenCaptureAsync(params)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams) → dict` | `PrepareScreenCapture(ScreenCaptureParams) (*PreparedAction, error)` | `prepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` | `PrepareScreenCapture(ScreenCaptureParams)` / `PrepareScreenCaptureAsync(…)` → `PreparedAction` | `prepare_screen_capture(ScreenCaptureParams)` → `PreparedAction` | `prepareScreenCapture(ScreenCaptureParams)` → `PreparedAction` |
+| 65 | **prepare_conversation_archive** | `prepare_conversation_archive(&ConversationArchiveParams) → PreparedAction` | `prepareConversationArchive(params)` / `prepareConversationArchiveAsync(params)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams) → dict` | `PrepareConversationArchive(ConversationArchiveParams) (*PreparedAction, error)` | `prepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` | `PrepareConversationArchive(ConversationArchiveParams)` / `PrepareConversationArchiveAsync(…)` → `PreparedAction` | `prepare_conversation_archive(ConversationArchiveParams)` → `PreparedAction` | `prepareConversationArchive(ConversationArchiveParams)` → `PreparedAction` |
+| 67 | **prepare_conversation_delete** | `prepare_conversation_delete(&ConversationDeleteParams) → PreparedAction` | `prepareConversationDelete(params)` / `prepareConversationDeleteAsync(params)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams) → dict` | `PrepareConversationDelete(ConversationDeleteParams) (*PreparedAction, error)` | `prepareConversationDelete(ConversationDeleteParams)` → `PreparedAction` | `PrepareConversationDelete(ConversationDeleteParams)` / `PrepareConversationDeleteAsync(…)` → `PreparedAction` | `prepare_conversation_delete(ConversationDeleteParams)` → `PreparedAction` | `prepareConversationDelete(ConversationDeleteParams)` → `PreparedAction` |
 
 Each `prepare_*`, `encrypt_*`, `decrypt_event(s)` and file method takes a
 single params value, named the same in every language: Rust
 `chat_xdk_core::*Params`, JS plain objects matching the exported interfaces,
-and the `*Params` classes/structs in Python, Go, JVM and .NET. The Python classes take the required fields positionally and
+and the `*Params` classes/structs in Python, Go, JVM, .NET, Ruby, and PHP. The Python classes take the required fields positionally and
 the optional ones as keywords, and expose every field as a read/write
 attribute. Field names follow each language's idiom: `snake_case` in
-Rust/Python (`sender_id`), `camelCase` in JS/JVM (`senderId`), `PascalCase` in
+Rust/Python/Ruby (`sender_id`), `camelCase` in JS/JVM/PHP (`senderId`), `PascalCase` in
 Go/.NET (`SenderID` / `SenderId`).
 
 On every prepare method, `sender_id` / `signing_key_version` are optional
@@ -258,21 +266,21 @@ hook](#public-keys-and-the-hook).
 
 ### Events
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 21 | **extract_conversation_keys** | `(events: &[&str]) → ConversationKeyResult` | `extractConversationKeys(string[]) → ConversationKeyResult` | `extract_conversation_keys(list[str]) → dict` | `ExtractConversationKeys(events []string) (*ConversationKeyBundle, error)` | `extractConversationKeys(List<String>)` | `ExtractConversationKeys(IEnumerable<string>)` | `extract_conversation_keys(events)` → `ConversationKeyResult` |
-| 22 | **set_cache_keys** | `set_cache_keys(enabled: bool)` | `setCacheKeys(enabled: boolean)` | `set_cache_keys(enabled: bool)` | `SetCacheKeys(enabled bool)` | `setCacheKeys(boolean)` | `SetCacheKeys(bool)` | `set_cache_keys(enabled)` |
-| 23 | **set_signing_keys** | `set_signing_keys(&[SigningKeyEntry])` | `setSigningKeys(signingKeys: SigningKeyEntry[])` | `set_signing_keys(list[dict])` | `SetSigningKeys(keys []SigningKeyEntry) error` | `setSigningKeys(List<SigningKeyEntry>)` | `SetSigningKeys(IReadOnlyList<SigningKeyEntry>)` | `set_signing_keys(keys)` |
-| 23a | **add_signing_keys** | `add_signing_keys(&[SigningKeyEntry])` | `addSigningKeys(signingKeys: SigningKeyEntry[])` | `add_signing_keys(list[dict])` | `AddSigningKeys(keys []SigningKeyEntry) error` | `addSigningKeys(List<SigningKeyEntry>)` | `AddSigningKeys(IReadOnlyList<SigningKeyEntry>)` | `add_signing_keys(keys)` |
-| 23b | **add_public_keys** | `add_public_keys(&HashMap<String, Vec<PublicKeyRecord>>)` | `addPublicKeys(records: PublicKeyRecords)` | `add_public_keys(dict[str, list[dict]])` | `AddPublicKeys(records map[string][]PublicKeyRecord) error` | `addPublicKeys(Map<String, List<PublicKeyRecord>>)` | `AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>)` | `add_public_keys(records)` |
-| 23c | **missing_public_keys** | `missing_public_keys(&DecryptEventsResult) → Vec<String>` | `missingPublicKeys(result) → string[]` | `missing_public_keys(result) → list[str]` | `MissingPublicKeys(*DecryptEventsResult) ([]string, error)` | `missingPublicKeys(DecryptEventsResult)` → `List<String>` | `MissingPublicKeys(DecryptEventsResult)` → `IReadOnlyList<string>` | `missing_public_keys(result)` → `Array<String>` |
-| 23d | **set_resolve_public_keys** | `set_resolve_public_keys(Option<ResolvePublicKeys>)` | `createChat({ resolvePublicKeys })`, `setResolvePublicKeys(hook)` | `set_resolve_public_keys(hook)` | `SetResolvePublicKeys(hook)` | `setResolvePublicKeys(PublicKeyResolver)` | `ResolvePublicKeys` property | `set_resolve_public_keys(resolver = nil, &block)` |
-| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → Result<()>` | `addConversationKeys(records: ConversationKeyRecord[])` | `add_conversation_keys(records) → None` | `AddConversationKeys([]ConversationKeyRecord) error` | `addConversationKeys(List<ConversationKeyRecord>)` | `AddConversationKeys(IReadOnlyList<ConversationKeyRecord>?)` | `add_conversation_keys(records)` |
-| 23f | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` |
-| 23g | **recover_send** | `recover_send(&RecoverSendParams) → SendRecovery` (+ `recover_send_with_version`) | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams) (*SendRecovery, error)` | `recoverSend(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams) → SendRecovery` |
-| 24 | **decrypt_events** | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `decryptEvents(params: DecryptEventsParams) → DecryptEventsResult` | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `DecryptEvents(DecryptEventsParams) (*DecryptEventsResult, error)` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `DecryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `decrypt_events(DecryptEventsParams)` → `DecryptEventsResult` |
-| 24a | **decrypt_events**, fetching missing public keys and conversation keys through the hooks | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` |
-| 25 | **decrypt_event** | `decrypt_event(DecryptEventParams) → Event` | `decryptEvent(params: DecryptEventParams) → Event` | `decrypt_event(DecryptEventParams) → dict` | `DecryptEvent(DecryptEventParams) (*Event, error)` | `decryptEvent(DecryptEventParams)` → `JsonNode` | `DecryptEvent(DecryptEventParams)` → `JsonElement` | `decrypt_event(DecryptEventParams)` → `Hash` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 21 | **extract_conversation_keys** | `(events: &[&str]) → ConversationKeyResult` | `extractConversationKeys(string[]) → ConversationKeyResult` | `extract_conversation_keys(list[str]) → dict` | `ExtractConversationKeys(events []string) (*ConversationKeyBundle, error)` | `extractConversationKeys(List<String>)` | `ExtractConversationKeys(IEnumerable<string>)` | `extract_conversation_keys(events)` → `ConversationKeyResult` | `extractConversationKeys(array $events)` → `ConversationKeyResult` |
+| 22 | **set_cache_keys** | `set_cache_keys(enabled: bool)` | `setCacheKeys(enabled: boolean)` | `set_cache_keys(enabled: bool)` | `SetCacheKeys(enabled bool)` | `setCacheKeys(boolean)` | `SetCacheKeys(bool)` | `set_cache_keys(enabled)` | `setCacheKeys(bool $enabled)` |
+| 23 | **set_signing_keys** | `set_signing_keys(&[SigningKeyEntry])` | `setSigningKeys(signingKeys: SigningKeyEntry[])` | `set_signing_keys(list[dict])` | `SetSigningKeys(keys []SigningKeyEntry) error` | `setSigningKeys(List<SigningKeyEntry>)` | `SetSigningKeys(IReadOnlyList<SigningKeyEntry>)` | `set_signing_keys(keys)` | `setSigningKeys(array $keys)` |
+| 23a | **add_signing_keys** | `add_signing_keys(&[SigningKeyEntry])` | `addSigningKeys(signingKeys: SigningKeyEntry[])` | `add_signing_keys(list[dict])` | `AddSigningKeys(keys []SigningKeyEntry) error` | `addSigningKeys(List<SigningKeyEntry>)` | `AddSigningKeys(IReadOnlyList<SigningKeyEntry>)` | `add_signing_keys(keys)` | `addSigningKeys(array $keys)` |
+| 23b | **add_public_keys** | `add_public_keys(&HashMap<String, Vec<PublicKeyRecord>>)` | `addPublicKeys(records: PublicKeyRecords)` | `add_public_keys(dict[str, list[dict]])` | `AddPublicKeys(records map[string][]PublicKeyRecord) error` | `addPublicKeys(Map<String, List<PublicKeyRecord>>)` | `AddPublicKeys(IReadOnlyDictionary<string, IReadOnlyList<PublicKeyRecord>>)` | `add_public_keys(records)` | `addPublicKeys(?array $records)` |
+| 23c | **missing_public_keys** | `missing_public_keys(&DecryptEventsResult) → Vec<String>` | `missingPublicKeys(result) → string[]` | `missing_public_keys(result) → list[str]` | `MissingPublicKeys(*DecryptEventsResult) ([]string, error)` | `missingPublicKeys(DecryptEventsResult)` → `List<String>` | `MissingPublicKeys(DecryptEventsResult)` → `IReadOnlyList<string>` | `missing_public_keys(result)` → `Array<String>` | `missingPublicKeys(DecryptEventsResult)` → `list<string>` |
+| 23d | **set_resolve_public_keys** | `set_resolve_public_keys(Option<ResolvePublicKeys>)` | `createChat({ resolvePublicKeys })`, `setResolvePublicKeys(hook)` | `set_resolve_public_keys(hook)` | `SetResolvePublicKeys(hook)` | `setResolvePublicKeys(PublicKeyResolver)` | `ResolvePublicKeys` property | `set_resolve_public_keys(resolver = nil, &block)` | `setResolvePublicKeys(?callable $resolver)` |
+| 23e | **add_conversation_keys** | `add_conversation_keys(&[ConversationKeyRecord]) → Result<()>` | `addConversationKeys(records: ConversationKeyRecord[])` | `add_conversation_keys(records) → None` | `AddConversationKeys([]ConversationKeyRecord) error` | `addConversationKeys(List<ConversationKeyRecord>)` | `AddConversationKeys(IReadOnlyList<ConversationKeyRecord>?)` | `add_conversation_keys(records)` | `addConversationKeys(array\|ConversationKeyRecord\|null $records)` |
+| 23f | **set_resolve_conversation_keys** | `set_resolve_conversation_keys(Option<ResolveConversationKeys>)` | `createChat({ resolveConversationKeys })`, `setResolveConversationKeys(hook)` | `set_resolve_conversation_keys(hook)` | `SetResolveConversationKeys(hook)` | `setResolveConversationKeys(ConversationKeyResolver)` | `ResolveConversationKeys` property | `set_resolve_conversation_keys(resolver = nil, &block)` | `setResolveConversationKeys(?callable $resolver)` |
+| 23g | **recover_send** | `recover_send(&RecoverSendParams) → SendRecovery` (+ `recover_send_with_version`) | `recoverSend(params)` / `recoverSendAsync(params)` | `recover_send(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams) (*SendRecovery, error)` | `recoverSend(RecoverSendParams) → SendRecovery` | `RecoverSend(RecoverSendParams)` / `RecoverSendAsync(RecoverSendParams)` | `recover_send(RecoverSendParams) → SendRecovery` | `recoverSend(RecoverSendParams)` → `SendRecovery` |
+| 24 | **decrypt_events** | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `decryptEvents(params: DecryptEventsParams) → DecryptEventsResult` | `decrypt_events(DecryptEventsParams) → DecryptEventsResult` | `DecryptEvents(DecryptEventsParams) (*DecryptEventsResult, error)` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `DecryptEvents(DecryptEventsParams)` → `DecryptEventsResult` | `decrypt_events(DecryptEventsParams)` → `DecryptEventsResult` | `decryptEvents(DecryptEventsParams)` → `DecryptEventsResult` |
+| 24a | **decrypt_events**, fetching missing public keys and conversation keys through the hooks | `decrypt_events` | `decryptEventsAsync(params) → Promise<DecryptEventsResult>` | `decrypt_events` | `DecryptEvents` | `decryptEvents` | `DecryptEventsAsync(DecryptEventsParams)` → `Task<DecryptEventsResult>` | `decrypt_events` | `decryptEvents(DecryptEventsParams)` |
+| 25 | **decrypt_event** | `decrypt_event(DecryptEventParams) → Event` | `decryptEvent(params: DecryptEventParams) → Event` | `decrypt_event(DecryptEventParams) → dict` | `DecryptEvent(DecryptEventParams) (*Event, error)` | `decryptEvent(DecryptEventParams)` → `JsonNode` | `DecryptEvent(DecryptEventParams)` → `JsonElement` | `decrypt_event(DecryptEventParams)` → `Hash` | `decryptEvent(DecryptEventParams)` → `array` |
 
 **Session stores for the decrypt/encrypt paths.** Both decrypt methods accept
 unset or empty key fields and fall back to the chat's opt-in session stores:
@@ -589,13 +597,13 @@ hook](#public-keys-and-the-hook)).
 
 **Optional group-state fields (per binding):**
 
-| Field | Rust | JS | Python | Go | JVM | .NET |
-|---|---|---|---|---|---|---|
-| current_title | `Option<String>` | `currentTitle?: string \| null` | `current_title=None` | `CurrentTitle string` (empty = unset) | `String currentTitle` (null = unset) | `string? CurrentTitle` |
-| current_avatar_url | `Option<String>` | `currentAvatarUrl?: string \| null` | `current_avatar_url=None` | `CurrentAvatarURL string` (empty = unset) | `String currentAvatarUrl` (null = unset) | `string? CurrentAvatarUrl` |
-| current_description | `Option<String>` | `currentDescription?: string \| null` | `current_description=None` | `CurrentDescription string` (empty = unset) | `String currentDescription` (null = unset) | `string? CurrentDescription` |
-| current_ttl_msec | `Option<i64>` | `currentTtlMsec?: number \| null` | `current_ttl_msec=None` | `CurrentTTLMsec *int64` (nil = unset) | `Long currentTtlMsec` (null = unset) | `long? CurrentTtlMsec` |
-| current_screen_capture_blocking_enabled | `Option<bool>` | `currentScreenCaptureBlockingEnabled?: boolean \| null` | `current_screen_capture_blocking_enabled=None` | `CurrentScreenCaptureBlockingEnabled *bool` (nil = unset) | `Boolean currentScreenCaptureBlockingEnabled` (null = unset) | `bool? CurrentScreenCaptureBlockingEnabled` |
+| Field | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|---|---|---|---|---|---|---|---|
+| current_title | `Option<String>` | `currentTitle?: string \| null` | `current_title=None` | `CurrentTitle string` (empty = unset) | `String currentTitle` (null = unset) | `string? CurrentTitle` | `current_title: nil` | `?string $currentTitle = null` |
+| current_avatar_url | `Option<String>` | `currentAvatarUrl?: string \| null` | `current_avatar_url=None` | `CurrentAvatarURL string` (empty = unset) | `String currentAvatarUrl` (null = unset) | `string? CurrentAvatarUrl` | `current_avatar_url: nil` | `?string $currentAvatarUrl = null` |
+| current_description | `Option<String>` | `currentDescription?: string \| null` | `current_description=None` | `CurrentDescription string` (empty = unset) | `String currentDescription` (null = unset) | `string? CurrentDescription` | `current_description: nil` | `?string $currentDescription = null` |
+| current_ttl_msec | `Option<i64>` | `currentTtlMsec?: number \| null` | `current_ttl_msec=None` | `CurrentTTLMsec *int64` (nil = unset) | `Long currentTtlMsec` (null = unset) | `long? CurrentTtlMsec` | `current_ttl_msec: nil` | `?int $currentTtlMsec = null` |
+| current_screen_capture_blocking_enabled | `Option<bool>` | `currentScreenCaptureBlockingEnabled?: boolean \| null` | `current_screen_capture_blocking_enabled=None` | `CurrentScreenCaptureBlockingEnabled *bool` (nil = unset) | `Boolean currentScreenCaptureBlockingEnabled` (null = unset) | `bool? CurrentScreenCaptureBlockingEnabled` | `current_screen_capture_blocking_enabled: nil` | `?bool $currentScreenCaptureBlockingEnabled = null` |
 
 Pass the group's current `screenCaptureBlockingEnabled` state when the group
 has it set: the backend compares it against the signed value, so a member add
@@ -613,8 +621,9 @@ move to the key it generates: `current_title` and `current_description` are
 plaintext, and the call encrypts each under the new key, signs the
 ciphertext in the member add, and returns it, base64, as `encrypted_title`
 and `encrypted_description` (`encryptedTitle`, `encryptedDescription` in
-JS), absent when unset. Send `encrypted_title` as the add-members request's
-`encrypted_title`; the description travels in the signed member add. While
+JS), absent when unset. Both are included in `request_body` (as
+`encrypted_title` and `encrypted_description`) when set so the body can be
+POSTed directly. While
 the chat sends v0, an add that carries a description signs at signature
 version 8, the first whose member-add payload covers it, and any other add
 at version 7; while it sends v1, every add signs at version 10.
@@ -629,6 +638,7 @@ prepared = chat.prepare_group_members_change(
 api.post(f"/2/chat/conversations/{conversation_id}/members", {
     "user_ids": ["333"],
     "encrypted_title": prepared["encrypted_title"],
+    "encrypted_description": prepared["encrypted_description"],
     "conversation_key_version": prepared["conversation_key_version"],
     "conversation_participant_keys": prepared["conversation_participant_keys"],
     "action_signatures": prepared["action_signatures"],
@@ -684,11 +694,13 @@ to the encrypt and prepare calls (see
 [Conversation lifecycle](#conversation-lifecycle--when-to-use-which-prepare-method)).
 
 Send that result as `POST /2/chat/conversations/{id}/members/remove`.
-`user_ids` are the members being removed. `action_signatures` are the
-signatures, in the order returned. `group_key_rotation_data` carries the new
-`conversation_key_version` and `conversation_participant_keys` (JS:
-`groupKeyRotationData`, `conversationKeyVersion`,
-`conversationParticipantKeys`).
+Prefer posting `prepared.request_body` (`prepared.requestBody` in JS/Java/PHP,
+`prepared.RequestBody` in Go/.NET) directly to
+`/2/chat/conversations/${prepared.rest_conversation_id}/members/remove` — it
+already carries `user_ids`, `action_signatures`, and `group_key_rotation_data`
+(`conversation_key_version`, `conversation_participant_keys`, and any
+re-encrypted `encrypted_title` / `encrypted_description`) in the X API's
+`snake_case` JSON shape.
 
 ```python
 prepared = chat.prepare_group_members_remove(
@@ -696,14 +708,10 @@ prepared = chat.prepare_group_members_remove(
         remaining_public_keys, conversation_id, ["222"], title=title, description=description
     )
 )
-api.post(f"/2/chat/conversations/{conversation_id}/members/remove", {
-    "user_ids": ["222"],
-    "action_signatures": prepared["action_signatures"],
-    "group_key_rotation_data": {
-        "conversation_key_version": prepared["conversation_key_version"],
-        "conversation_participant_keys": prepared["conversation_participant_keys"],
-    },
-})
+api.post(
+    f"/2/chat/conversations/{prepared['rest_conversation_id']}/members/remove",
+    prepared["request_body"],
+)
 ```
 
 ```typescript
@@ -714,14 +722,10 @@ const prepared = chat.prepareGroupMembersRemove({
   title,
   description,
 });
-await api.post(`/2/chat/conversations/${conversationId}/members/remove`, {
-  user_ids: ["222"],
-  action_signatures: prepared.actionSignatures,
-  group_key_rotation_data: {
-    conversation_key_version: prepared.conversationKeyVersion,
-    conversation_participant_keys: prepared.conversationParticipantKeys,
-  },
-});
+await api.post(
+  `/2/chat/conversations/${prepared.restConversationId}/members/remove`,
+  prepared.requestBody,
+);
 ```
 
 The removal signs the removed members. Its event also names the new key
@@ -1030,6 +1034,20 @@ PreparedAction unmute = chat.PrepareConversationMute(new ConversationMuteParams(
 // mute.ActionSignatures / unmute.ActionSignatures: one entry each
 ```
 
+```ruby
+# Ruby
+mute = chat.prepare_conversation_mute(ChatXdk::ConversationMuteParams.new(conversation_id: conversation_id, muted: true))
+unmute = chat.prepare_conversation_mute(ChatXdk::ConversationMuteParams.new(conversation_id: conversation_id, muted: false))
+# mute.action_signatures / unmute.action_signatures: one entry each
+```
+
+```php
+// PHP
+$mute = $chat->prepareConversationMute(new ConversationMuteParams($conversationId, true));
+$unmute = $chat->prepareConversationMute(new ConversationMuteParams($conversationId, false));
+// $mute->actionSignatures / $unmute->actionSignatures: one entry each
+```
+
 `decrypt_events` and `decrypt_event` verify the event, delivered in the self
 conversation, and return it as a `SettingsChange` of `muted` or `unmuted`.
 
@@ -1066,10 +1084,10 @@ Sign archiving or unarchiving a conversation. `ConversationArchiveParams`
 requires `conversation_id` (a group id, or a one-to-one id in `A:B` or `A-B`
 form) and `archived`: `true` signs an archive, `false` an unarchive. It works
 for groups and one-to-one conversations alike. Send the `PreparedAction`'s
-`action_signatures` as the `action_signatures` field of
+`action_signatures` (or `request_body`) to
 `POST /2/chat/conversations/{id}/archive` (archive) or
-`DELETE /2/chat/conversations/{id}/archive` (unarchive); until now an API
-archive went out unsigned.
+`POST /2/chat/conversations/{id}/unarchive` (unarchive; legacy
+`DELETE /2/chat/conversations/{id}/archive` is also accepted).
 
 The event is a `ConversationMetadataChangeEvent` whose `ArchiveConversation`
 (or `UnarchiveConversation`) change has no conversation ids set, as X clients
@@ -1123,6 +1141,18 @@ var unarchive = chat.PrepareConversationArchive(new ConversationArchiveParams(co
 // archive.ActionSignatures, unarchive.ActionSignatures
 ```
 
+```ruby
+archive = chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: conversation_id, archived: true))
+unarchive = chat.prepare_conversation_archive(ChatXdk::ConversationArchiveParams.new(conversation_id: conversation_id, archived: false))
+# archive.action_signatures, unarchive.action_signatures
+```
+
+```php
+$archive = $chat->prepareConversationArchive(new ConversationArchiveParams($conversationId, true));
+$unarchive = $chat->prepareConversationArchive(new ConversationArchiveParams($conversationId, false));
+// $archive->actionSignatures, $unarchive->actionSignatures
+```
+
 `decrypt_events` and `decrypt_event` verify an archive or unarchive event and
 return it as a `SettingsChange` of `archived` or `unarchived`. If the event's
 id list is set, the verifier signs those ids after the conversation id.
@@ -1135,7 +1165,7 @@ Sign deleting a conversation for the signer alone. `ConversationDeleteParams`
 requires `conversation_id` (a group id, or a one-to-one id in `A:B` or `A-B`
 form), plus optional `sender_id` and `signing_key_version`. It works for groups
 and one-to-one conversations in a direct session, and for non-self 1:1
-conversations in connected-app mode. Post the `PreparedAction`'s `request_body`
+conversations and groups (with explicit `sender_id`) in connected-app mode. Post the `PreparedAction`'s `request_body`
 (carrying `action_signatures`) to
 `POST /2/chat/conversations/{rest_conversation_id}/delete`.
 
@@ -1178,6 +1208,11 @@ deleted = chat.prepare_conversation_delete(ChatXdk::ConversationDeleteParams.new
 # deleted.action_signatures, deleted.request_body, deleted.rest_conversation_id
 ```
 
+```php
+$deleted = $chat->prepareConversationDelete(new ConversationDeleteParams($conversationId));
+// $deleted->actionSignatures, $deleted->requestBody, $deleted->restConversationId
+```
+
 `decrypt_events` and `decrypt_event` verify a conversation delete event and
 return it as a `ConversationDeleted` event (`clear_all_messages: false`).
 
@@ -1189,9 +1224,9 @@ Scans an array of raw events for KeyChange events and decrypts the conversation 
 
 **Params:**
 
-| Param | JS | Python | Rust | Go | JVM | .NET |
-|---|---|---|---|---|---|---|
-| events | `string[]` | `list[str]` | `&[&str]` | `[]string` | `List<String>` | `IEnumerable<string>` |
+| Param | JS | Python | Rust | Go | JVM | .NET | Ruby | PHP |
+|---|---|---|---|---|---|---|---|---|
+| events | `string[]` | `list[str]` | `&[&str]` | `[]string` | `List<String>` | `IEnumerable<string>` | `Array<String>` | `list<string>` |
 
 **Returns: `ConversationKeyResult`**
 
@@ -1249,10 +1284,10 @@ Decrypts multiple events in one call. Handles everything internally:
 
 **Params: `DecryptEventsParams`**
 
-| Field | JS | Python | Rust | Go | JVM | .NET | Description |
-|---|---|---|---|---|---|---|---|
-| events | `events: string[]` | `events: list[str]` | `events: Vec<String>` | `Events []string` | `List<String> events` | `IReadOnlyList<string> Events` | All base64-encoded raw events. **Must include KeyChange events** — without them, messages depending on those keys will land in `errors`. The events endpoint returns KeyChange events in **`meta.conversation_key_events`**, separate from the `data` array; concatenate both into this field. |
-| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | Signing keys for **all participants**, including every member who **signed a key change** in the batch, whether or not that member sent a message in it (see [Signing keys for key changes](#signing-keys-for-key-changes)). The SDK extracts each event's `senderId` internally and filters to the matching keys. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`), and a public-keys hook then fetches the ones the batch lacks; if none are stored either, under the default reject-unverified policy every **signed** event fails decryption and lands in `errors`. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
+| Field | JS | Python | Rust | Go | JVM | .NET | Ruby | PHP | Description |
+|---|---|---|---|---|---|---|---|---|---|
+| events | `events: string[]` | `events: list[str]` | `events: Vec<String>` | `Events []string` | `List<String> events` | `IReadOnlyList<string> Events` | `events: Array<String>` | `list<string> $events` | All base64-encoded raw events. **Must include KeyChange events** — without them, messages depending on those keys will land in `errors`. The events endpoint returns KeyChange events in **`meta.conversation_key_events`**, separate from the `data` array; concatenate both into this field. |
+| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | `signing_keys: Array<SigningKeyEntry> \| nil` | `?array $signingKeys = null` | Signing keys for **all participants**, including every member who **signed a key change** in the batch, whether or not that member sent a message in it (see [Signing keys for key changes](#signing-keys-for-key-changes)). The SDK extracts each event's `senderId` internally and filters to the matching keys. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`), and a public-keys hook then fetches the ones the batch lacks; if none are stored either, under the default reject-unverified policy every **signed** event fails decryption and lands in `errors`. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
 
 **Returns: `DecryptEventsResult`.** An event that fails is collected in
 `errors` rather than thrown; the call throws (raises) only for invalid params,
@@ -1619,6 +1654,37 @@ foreach (var dm in result.Events)
 var cachedKeys = result.ConversationKeys.Keys;
 ```
 
+**Rust example:**
+```rust
+let result = chat.decrypt_events(&DecryptEventsParams::new(raw_events).with_signing_keys(signing_keys));
+for dm in &result.events {
+    if let Event::Message(msg) = &dm.event {
+        println!("{}", msg.text().unwrap_or(""));
+    }
+}
+let cached_keys = result.conversation_keys.keys;
+```
+
+**Ruby example:**
+```ruby
+result = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events, signing_keys: signing_keys))
+result.events.each do |dm|
+  puts dm.event["content"]["text"] if dm.event["type"] == "Message"
+end
+cached_keys = result.conversation_keys.keys
+```
+
+**PHP example:**
+```php
+$result = $chat->decryptEvents(new DecryptEventsParams(events: $rawEvents, signingKeys: $signingKeys));
+foreach ($result->events as $dm) {
+    if (($dm->event['type'] ?? null) === 'Message') {
+        echo $dm->event['content']['text'] ?? '';
+    }
+}
+$cachedKeys = $result->conversationKeys->keys;
+```
+
 In Python, `result["errors"]` maps **string** indices (e.g. `"2"`) to error messages — JSON object keys, consistent with other bindings.
 
 ---
@@ -1637,8 +1703,8 @@ array, as the API returned them: `public_key_version`, `public_key`,
 `signing_public_key` and `identity_public_key_signature`, read under those
 names or their camelCase forms, with other fields ignored and the version a
 string or a number. A record that lacks its version, identity key or signing
-key is left out. Go, .NET and the JVM have a `PublicKeyRecord` type that
-unmarshals from the API's JSON.
+key is left out. Go, .NET, the JVM, Ruby, and PHP have a `PublicKeyRecord` type
+that unmarshals from the API's JSON.
 
 **`missing_public_keys(result)`** returns the users whose keys a
 `decrypt_events` result lacked: the sender of each entry of its
@@ -1650,13 +1716,14 @@ each user's records, by user id; leave out a user it has nothing for.
 
 | | Set it | Calls that use it |
 |---|---|---|
-| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `resolveConversationKeys` fetches records with missing signer keys |
-| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and cold-cache send/file/group-metadata `*Async` calls when `ResolveConversationKeys` fetches records with missing signer keys |
+| JS | `createChat({ resolvePublicKeys })` or `chat.setResolvePublicKeys(hook)`; the hook may return a promise | `decryptEventsAsync`, `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`, `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`, `recoverSendAsync`, connected-app action `*Async` calls (`prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`, `prepareConversation*Async`, `prepareMessageTtl*Async`, `prepareScreenCaptureAsync`, `prepareGroup*Async`), and cold-cache send/file/group-metadata `*Async` calls when `resolveConversationKeys` fetches records with missing signer keys |
+| .NET | `chat.ResolvePublicKeys = hook`; the hook returns a `Task` | `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`, `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`, `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, connected-app action `*Async` calls (`PrepareMarkConversationReadAsync`, `PrepareMessageDeleteAsync`, `PrepareConversation*Async`, `PrepareMessageTtl*Async`, `PrepareScreenCaptureAsync`, `PrepareGroup*Async`), and cold-cache send/file/group-metadata `*Async` calls when `ResolveConversationKeys` fetches records with missing signer keys |
 | Python | `chat.set_resolve_public_keys(hook)` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 | Go | `chat.SetResolvePublicKeys(hook)`; the hook returns `(records, error)` | `DecryptEvents`, the four prepare calls, `AddConversationKeys`, `RecoverSend`, and cold-cache sends when `SetResolveConversationKeys` is also set |
 | JVM | `chat.setResolvePublicKeys(resolver)`, a `PublicKeyResolver` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
 | Rust | `chat.set_resolve_public_keys(Some(hook))` | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
 | Ruby | `chat.set_resolve_public_keys(resolver)` or block | `decrypt_events`, the four prepare calls, `add_conversation_keys`, `recover_send`, and cold-cache sends when `set_resolve_conversation_keys` is also set |
+| PHP | `$chat->setResolvePublicKeys($resolver)` | `decryptEvents`, the four prepare calls, `addConversationKeys`, `recoverSend`, and cold-cache sends when `setResolveConversationKeys` is also set |
 
 In JS and .NET the hook is asynchronous, so only the `Async` methods call
 it; the methods without `Async` never do. In the other languages the hook
@@ -1714,7 +1781,7 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
   the call without caching any key.
 - With a conversation-keys hook set, cold-cache sends fetch the latest key
   automatically — via existing send/file/group-metadata methods in blocking
-  bindings (Rust, Python, Go, JVM, Ruby), and via the async wrappers in JS
+  bindings (Rust, Python, Go, JVM, Ruby, PHP), and via the async wrappers in JS
   and .NET (`encryptMessageAsync`, `encryptForwardAsync`, `encryptReplyAsync`,
   `encryptAddReactionAsync`, `encryptRemoveReactionAsync`, `encryptEditAsync`,
   `encryptFileAsync`, `fileEncryptorAsync`, `prepareGroupTitleChangeAsync`,
@@ -1733,13 +1800,19 @@ rotation — can feed `ConversationKeyRecord`s (`key_version`, `conversation_id`
     re-encrypt and retry the send.
   - `SendProblem::RecipientKeyChanged` (`"recipient_key_changed"`, JS
     `"recipientKeyChanged"`): clears public-key lookup cooldowns, fetches (or
-    uses supplied `public_keys`) for all participants, prepares and caches a
-    rotated conversation key change, and returns
+    uses supplied `public_keys`) for all participants (overwriting stored
+    `connected_apps` even when `public_key_version` did not change), prepares
+    and caches a rotated conversation key change (wrapping every valid
+    connected app in `connected_app_conversation_keys`), and returns
     `SendRecoveryAction::RotateKey` (`"rotate_key"`, JS `"rotateKey"`) with
     `key_change` to publish before retrying. In connected-app mode, supports
-    non-self 1:1 conversations (producing a connected-app signed key change)
-    and rejects groups, self-DMs, and bare recipient IDs up front without
-    fetching keys or mutating cache state.
+    non-self 1:1 conversations and groups (when `member_ids` is supplied) and
+    rejects self-DMs, groups without `member_ids`, and bare recipient IDs up
+    front without fetching keys or mutating cache state. **If your
+    `resolve_public_keys` hook sits in front of a TTL cache (such as
+    `SharedPublicKeys`), evict the conversation's participants from that cache
+    (e.g. `shared.invalidate(participantIds)`) before calling `recover_send`**,
+    and cap recovery to one retry per attempt so a persistent error cannot loop.
 
 ```typescript
 const chat = await createChat({
@@ -1760,14 +1833,89 @@ const chat = await createChat({
 const payload = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
 
 // On a send error (`conversationKeyOutOfDate` or `recipientKeyChanged`):
+// For `recipientKeyChanged`, evict participants from any TTL cache first:
+//   resolvePublicKeys.invalidate(["100", "200"]);
 const recovery = await chat.recoverSendAsync({
   conversationId: "100:200",
-  problem: "conversationKeyOutOfDate",
+  problem: "recipientKeyChanged",
 });
 if (recovery.action === "rotateKey") {
-  // POST recovery.keyChange to /2/chat/conversations/{id}/keys first.
+  // POST recovery.keyChange.requestBody to
+  // /2/chat/conversations/${recovery.keyChange.restConversationId}/keys first.
 }
 const retried = await chat.encryptMessageAsync({ conversationId: "100:200", text: "hello" });
+```
+
+```rust
+// Rust
+let recovery = chat.recover_send(&RecoverSendParams::new("100:200", SendProblem::ConversationKeyOutOfDate))?;
+if recovery.action == SendRecoveryAction::RotateKey {
+    let kc = recovery.key_change.as_ref().unwrap();
+    // POST kc.request_body to /2/chat/conversations/{kc.rest_conversation_id}/keys
+}
+let retried = chat.encrypt_message(&EncryptMessageParams::new("100:200", "hello"))?;
+```
+
+```python
+# Python
+recovery = chat.recover_send(RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE))
+if recovery["action"] == SendRecoveryAction.ROTATE_KEY:
+    kc = recovery["key_change"]
+    # POST kc["request_body"] to /2/chat/conversations/{kc["rest_conversation_id"]}/keys
+retried = chat.encrypt_message(EncryptMessageParams("100:200", "hello"))
+```
+
+```go
+// Go
+recovery, err := chat.RecoverSend(chatxdk.RecoverSendParams{
+    ConversationID: "100:200",
+    Problem:        chatxdk.SendProblemConversationKeyOutOfDate,
+})
+if recovery.Action == chatxdk.SendRecoveryActionRotateKey {
+    // POST recovery.KeyChange.RequestBody to /2/chat/conversations/{recovery.KeyChange.RestConversationID}/keys
+}
+retried, err := chat.EncryptMessage(chatxdk.EncryptMessageParams{ConversationID: "100:200", Text: "hello"})
+```
+
+```csharp
+// .NET
+var recovery = await chat.RecoverSendAsync(
+    new RecoverSendParams("100:200", SendProblem.ConversationKeyOutOfDate));
+if (recovery.Action == SendRecoveryAction.RotateKey)
+{
+    // POST recovery.KeyChange!.RequestBody to /2/chat/conversations/{recovery.KeyChange.RestConversationId}/keys
+}
+var retried = await chat.EncryptMessageAsync(new EncryptMessageParams("100:200", "hello"));
+```
+
+```java
+// JVM
+SendRecovery recovery = chat.recoverSend(
+        new RecoverSendParams("100:200", SendProblem.CONVERSATION_KEY_OUT_OF_DATE));
+if (recovery.action == SendRecoveryAction.ROTATE_KEY) {
+    // POST recovery.keyChange.requestBody to /2/chat/conversations/{recovery.keyChange.restConversationId}/keys
+}
+SendPayload retried = chat.encryptMessage(new EncryptMessageParams("100:200", "hello"));
+```
+
+```ruby
+# Ruby
+recovery = chat.recover_send(
+  ChatXdk::RecoverSendParams.new(conversation_id: "100:200", problem: ChatXdk::SendProblem::CONVERSATION_KEY_OUT_OF_DATE)
+)
+if recovery.action == ChatXdk::SendRecoveryAction::ROTATE_KEY
+  # POST recovery.key_change.request_body to /2/chat/conversations/{recovery.key_change.rest_conversation_id}/keys
+end
+retried = chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: "100:200", text: "hello"))
+```
+
+```php
+// PHP
+$recovery = $chat->recoverSend(new RecoverSendParams('100:200', SendProblem::ConversationKeyOutOfDate));
+if ($recovery->action === SendRecoveryAction::RotateKey) {
+    // POST $recovery->keyChange->requestBody to /2/chat/conversations/{$recovery->keyChange->restConversationId}/keys
+}
+$retried = $chat->encryptMessage(new EncryptMessageParams('100:200', 'hello'));
 ```
 
 **Public keys for prepare calls.** `prepare_conversation_key_change`,
@@ -1785,8 +1933,16 @@ empty, the keys come from the stored set, for the members the params name:
 Only a stored key whose identity binding verifies is encrypted to. A member
 with none fails the call with an invalid-input error that names the user
 (`public_keys is empty and no public keys are stored for user(s) …`). With
-`public_keys` passed, the call uses them as before and reads neither the
-store nor the hook.
+`public_keys` passed, the call uses those keys directly; on a non-self 1:1
+`prepare_conversation_key_change`, any passed entry with `connected_apps`
+omitted (`None`) is enriched from stored keys and, when a `resolve_public_keys`
+hook is set and the user has no stored record yet, fetched through the hook so
+neither participant's connected apps are dropped (passing an explicit
+`connected_apps` list — including `[]` — or having no hook uses the passed
+entries as given). Similarly, on `recover_send(RecipientKeyChanged)` with
+partial `public_keys` that omit a participant (such as `sender_id` in direct
+mode), the SDK fetches missing participants through `resolve_public_keys` when
+set before falling back to the local identity key.
 
 The call encrypts to the newest key version the chat has stored for each
 member, and asks the hook only for members it has no key for. A chat that
@@ -1890,8 +2046,9 @@ Each example has the same two pieces as code that runs, with tests:
 | .NET | `new SharedPublicKeys(fetch, ttl).ResolveAsync` | `UserChats` | [`examples/dotnet/ChatBot/MultiUser.cs`](../examples/dotnet/ChatBot/MultiUser.cs) |
 | JVM | `new SharedPublicKeys(fetcher)`, a `PublicKeyResolver` | `UserChats` | [`examples/jvm/.../SharedPublicKeys.java`](../examples/jvm/src/main/java/com/example/chatbot/SharedPublicKeys.java) |
 | Ruby | `SharedPublicKeys.new(fetcher, ttl_seconds:).method(:resolve)` | `UserChats` | [`examples/ruby/lib/multi_user.rb`](../examples/ruby/lib/multi_user.rb) |
+| PHP | `(new SharedPublicKeys($fetcher, $ttlSeconds))->resolve(...)` | `UserChats` | [`examples/php/src/MultiUser.php`](../examples/php/src/MultiUser.php) |
 
-In Python, Go, Rust and on the JVM the hook blocks and runs on the thread of
+In Python, Go, Rust, Ruby, PHP, and on the JVM the hook blocks and runs on the thread of
 the call that needs the keys, so a cache shared by chats on several threads
 must be safe to call from all of them.
 
@@ -1912,9 +2069,10 @@ minute before it asks the hook for them again. With a hook set, give a chat
 keys you already hold with `add_signing_keys` or `add_public_keys`.
 
 **Signing out.** Take the user's chat out of your map and release it:
-`free()` in JS, `Close()` in Go, `close()` on the JVM, `Dispose()` in .NET;
-in Python and Rust, call `lock()` and drop the chat. Its private keys and
-cached conversation keys are then cleared from memory.
+`free()` in JS, `Close()` in Go, `close()` on the JVM and in PHP, `close` in
+Ruby, `Dispose()` in .NET; in Python and Rust, call `lock()` and drop the
+chat. Its private keys and cached conversation keys are then cleared from
+memory.
 
 The feature-switch requests need no such setup: chats that read the same
 URL already share one request.
@@ -1929,11 +2087,11 @@ A key change that verifies is recorded as `decryptEvents` records it: its versio
 
 **Params: `DecryptEventParams`**
 
-| Field | JS | Python | Rust | Go | JVM | .NET | Description |
-|---|---|---|---|---|---|---|---|
-| event_b64 | `eventB64: string` | `event_b64: str` | `event_b64: String` | `EventB64 string` | `String eventB64` | `string EventB64` | One base64-encoded raw event. |
-| conversation_keys | `conversationKeys?: ConversationKeyMap \| null` | `conversation_keys: dict[str, bytes] \| None = None` | `conversation_keys: HashMap<String, XChatConversationKey>` | `ConversationKeys map[string][]byte` | `Map<String, byte[]> conversationKeys` (or the one-argument constructor) | `IReadOnlyDictionary<string, byte[]>? ConversationKeys` (optional constructor argument) | Pre-extracted keys: **version → raw 32-byte key**, the event's conversation's entry in `keys_by_conversation` of a batch result (or its `keys`, when the batch was one conversation's). Every binding passes raw key bytes. Optional everywhere but Rust, where the map may be empty: omitted or empty, the keys come from the opt-in key cache (`setCacheKeys`), and non-message events (typing, read receipts) need no keys at all. |
-| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | Signing keys for **the event's sender**. The SDK matches by `publicKeyVersion` against the version in the event's signature. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`); if none are stored either, under the default reject-unverified policy every **signed** event fails with an error. This call never calls a public-keys hook. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
+| Field | JS | Python | Rust | Go | JVM | .NET | Ruby | PHP | Description |
+|---|---|---|---|---|---|---|---|---|---|
+| event_b64 | `eventB64: string` | `event_b64: str` | `event_b64: String` | `EventB64 string` | `String eventB64` | `string EventB64` | `event_b64: String` | `string $eventB64` | One base64-encoded raw event. |
+| conversation_keys | `conversationKeys?: ConversationKeyMap \| null` | `conversation_keys: dict[str, bytes] \| None = None` | `conversation_keys: HashMap<String, XChatConversationKey>` | `ConversationKeys map[string][]byte` | `Map<String, byte[]> conversationKeys` (or the one-argument constructor) | `IReadOnlyDictionary<string, byte[]>? ConversationKeys` (optional constructor argument) | `conversation_keys: Hash{String => String} \| nil` | `?array $conversationKeys = null` | Pre-extracted keys: **version → raw 32-byte key**, the event's conversation's entry in `keys_by_conversation` of a batch result (or its `keys`, when the batch was one conversation's). Every binding passes raw key bytes. Optional everywhere but Rust, where the map may be empty: omitted or empty, the keys come from the opt-in key cache (`setCacheKeys`), and non-message events (typing, read receipts) need no keys at all. |
+| signing_keys | `signingKeys?: SigningKeyEntry[] \| null` | `signing_keys: list[dict] \| None` (keyword) | `signing_keys: Option<Vec<SigningKeyEntry>>` | `SigningKeys []SigningKeyEntry` (nil = unset) | `List<SigningKeyEntry> signingKeys` (null = unset) | `IReadOnlyList<SigningKeyEntry>? SigningKeys` | `signing_keys: Array<SigningKeyEntry> \| nil` | `?array $signingKeys = null` | Signing keys for **the event's sender**. The SDK matches by `publicKeyVersion` against the version in the event's signature. Leaving it unset (or empty) falls back to the stored signing keys (`setSigningKeys`, `addSigningKeys`, `addPublicKeys`); if none are stored either, under the default reject-unverified policy every **signed** event fails with an error. This call never calls a public-keys hook. Only after `setRejectUnverified(false)` are such events returned with `verified: false`. |
 
 **Returns: `Event`** directly — or **throws/raises** on failure (unlike `decryptEvents` which collects errors). It also throws an invalid-input error for an event decrypt drops: a member removal's title or description re-encryption, marked `for_key_rotation` (see [decrypt_events](#decrypt_events--batch-self-contained)). A loop over single events catches the error and moves on to the next event, as it does for an unverified one.
 
@@ -1968,14 +2126,18 @@ decrypt_event(params: DecryptEventParams) -> dict
 // You cached keys from a previous decryptEvents call
 const cachedKeys = previousResult.conversationKeys.keys;
 
-// A new event arrives via webhook
+// A new event arrives via webhook (payload `p`)
 const event = chat.decryptEvent({
-  eventB64: webhookEventB64,
+  eventB64: p.encoded_event,
   conversationKeys: cachedKeys,
   signingKeys: [
     { userId: "111", publicKeyVersion: "2", publicKey: "BASE64...", identityPublicKey: "BASE64...", identityPublicKeySignature: "BASE64..." },
   ],
 });
+
+if (p.is_message_request) {
+  // Handle message request (comes from the webhook payload, not `event`)
+}
 
 console.log(event.type);             // "message"
 console.log(event.senderId);         // "111"
@@ -1988,8 +2150,10 @@ console.log(event.verified);         // true
 from chat_xdk import DecryptEventParams
 
 event = chat.decrypt_event(
-    DecryptEventParams(event_b64, cached_keys, signing_keys=sender_signing_keys)
+    DecryptEventParams(payload["encoded_event"], cached_keys, signing_keys=sender_signing_keys)
 )
+if payload.get("is_message_request"):
+    pass  # Handle message request (comes from the webhook payload, not `event`)
 if event["type"] == "Message":
     print(event["content"]["text"])
 ```
@@ -1997,21 +2161,27 @@ if event["type"] == "Message":
 **Go example:**
 ```go
 event, err := chat.DecryptEvent(chatxdk.DecryptEventParams{
-    EventB64:         eventB64,
+    EventB64:         webhookPayload.EncodedEvent,
     ConversationKeys: cachedKeys,
     SigningKeys:      senderSigningKeys,
 })
 if err != nil {
     panic(err)
 }
+if webhookPayload.IsMessageRequest {
+    // Handle message request (comes from the webhook payload, not `event`)
+}
 fmt.Println(event.Type)
 ```
 
 **JVM example:**
 ```java
-DecryptEventParams params = new DecryptEventParams(eventB64, cachedKeys);
+DecryptEventParams params = new DecryptEventParams(webhookPayload.path("encoded_event").asText(), cachedKeys);
 params.signingKeys = senderSigningKeys;
 JsonNode event = chat.decryptEvent(params);
+if (webhookPayload.path("is_message_request").asBoolean(false)) {
+    // Handle message request (comes from the webhook payload, not `event`)
+}
 if ("Message".equals(event.path("type").asText())) {
     System.out.println(event.path("content").path("text").asText());
 }
@@ -2021,9 +2191,58 @@ if ("Message".equals(event.path("type").asText())) {
 ```csharp
 var eventJson = chat.DecryptEvent(
     new DecryptEventParams(eventB64, cachedKeys) { SigningKeys = senderSigningKeys });
+if (webhookPayload.TryGetProperty("is_message_request", out var req) && req.GetBoolean())
+{
+    // Handle message request (comes from the webhook payload, not `eventJson`)
+}
 if (eventJson.GetProperty("type").GetString() == "Message")
     Console.WriteLine(eventJson.GetProperty("content").GetProperty("text").GetString());
 ```
+
+**Rust example:**
+```rust
+let event = chat.decrypt_event(
+    &DecryptEventParams::new(event_b64, cached_keys).with_signing_keys(sender_signing_keys),
+)?;
+if is_message_request {
+    // Handle message request (comes from the webhook payload, not `event`)
+}
+if let Event::Message(msg) = event {
+    println!("{}", msg.text().unwrap_or(""));
+}
+```
+
+**Ruby example:**
+```ruby
+event = chat.decrypt_event(
+  ChatXdk::DecryptEventParams.new(event_b64: payload["encoded_event"], conversation_keys: cached_keys, signing_keys: sender_signing_keys)
+)
+if payload["is_message_request"]
+  # Handle message request (comes from the webhook payload, not `event`)
+end
+puts event["content"]["text"] if event["type"] == "Message"
+```
+
+**PHP example:**
+```php
+$event = $chat->decryptEvent(new DecryptEventParams(
+    eventB64: $payload['encoded_event'],
+    conversationKeys: $cachedKeys,
+    signingKeys: $senderSigningKeys,
+));
+if (!empty($payload['is_message_request'])) {
+    // Handle message request (comes from the webhook payload, not `$event`)
+}
+if (($event['type'] ?? null) === 'Message') {
+    echo $event['content']['text'] ?? '';
+}
+```
+
+> **Message requests:** Plain-text 1:1 sends to a non-follower come back from
+> `POST /2/chat/conversations/{id}/messages` with `is_message_request: true`,
+> and incoming webhook payloads carry `is_message_request` outside the Thrift
+> event. The SDK's decrypted `Event` does **not** expose `is_message_request` —
+> inspect it on the X API response or webhook payload directly.
 
 ---
 
@@ -2121,17 +2340,8 @@ optional `connected_apps` metadata under the API's snake_case names or their
 camelCase forms, takes versions/ids as strings or numbers, and ignores every
 other field:
 ```typescript
-// JS
-interface PublicKeyRecord {
-  public_key_version?: string | number | null;    // the key's version
-  public_key?: string | null;                     // base64 identity public key
-  signing_public_key?: string | null;             // base64 signing public key
-  identity_public_key_signature?: string | null;  // base64 binding signature
-  connected_apps?: ConnectedApp[] | null;         // connected third-party apps
-  connected_apps_version?: string | number | null;
-  connected_apps_binding_signature?: string | null;
-  [field: string]: any;                           // camelCase forms and other fields
-}
+// JS — one interface per casing so raw API responses pass straight in
+type PublicKeyRecord = PublicKeyRecordSnake | PublicKeyRecordCamel;
 type PublicKeyRecords = { [userId: string]: PublicKeyRecord[] };
 type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<PublicKeyRecords>;
 ```
@@ -2141,9 +2351,9 @@ type ResolvePublicKeys = (userIds: string[]) => PublicKeyRecords | Promise<Publi
           "signing_public_key": "BASE64...", "identity_public_key_signature": "BASE64...",
           "connected_apps": [...]}]}
 ```
-Rust, Go, .NET, JVM, and Ruby have a `PublicKeyRecord` type with these fields
+Rust, Go, .NET, JVM, Ruby, and PHP have a `PublicKeyRecord` type with these fields
 (`PublicKeyRecord::new` in Rust takes the four core fields in the order above,
-with `.with_connected_apps(...)`); in Go, .NET, and on the JVM it unmarshals
+with `.with_connected_apps(...)`); in Go, .NET, JVM, Ruby, and PHP it unmarshals
 from the API's JSON. One record becomes one stored entry (with its `connected_apps` preserved): the
 SDK verifies each user's and connected app's keys for you.
 
@@ -2179,25 +2389,26 @@ type ConversationKeyMap = { [version: string]: Uint8Array };
 
 ### Message Encryption
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params)` / `encryptMessageAsync(params)` → `SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` / `EncryptMessageAsync(…)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` |
-| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params)` / `encryptForwardAsync(params)` → `SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` / `EncryptForwardAsync(…)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` |
-| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params)` / `encryptReplyAsync(params)` → `SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` / `EncryptReplyAsync(…)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` |
-| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params)` / `encryptAddReactionAsync(params)` → `SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` / `EncryptAddReactionAsync(…)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` |
-| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` |
-| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` |
-| 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params)` / `prepareMessageDeleteAsync(params)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` / `PrepareMessageDeleteAsync(…)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` |
-| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params)` / `prepareMarkConversationReadAsync(params)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` / `PrepareMarkConversationReadAsync(…)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 26 | **encrypt_message** | `encrypt_message(&EncryptMessageParams) → SendPayload` | `encryptMessage(params)` / `encryptMessageAsync(params)` → `SendPayload` | `encrypt_message(EncryptMessageParams) → SendPayload` | `EncryptMessage(params EncryptMessageParams) (*SendPayload, error)` | `encryptMessage(EncryptMessageParams)` | `EncryptMessage(EncryptMessageParams)` / `EncryptMessageAsync(…)` | `encrypt_message(EncryptMessageParams)` → `SendPayload` | `encryptMessage(EncryptMessageParams)` → `SendPayload` |
+| 67 | **encrypt_forward** | `encrypt_forward(&EncryptForwardParams) → SendPayload` | `encryptForward(params)` / `encryptForwardAsync(params)` → `SendPayload` | `encrypt_forward(EncryptForwardParams) → SendPayload` | `EncryptForward(params EncryptForwardParams) (*SendPayload, error)` | `encryptForward(EncryptForwardParams)` | `EncryptForward(EncryptForwardParams)` / `EncryptForwardAsync(…)` | `encrypt_forward(EncryptForwardParams)` → `SendPayload` | `encryptForward(EncryptForwardParams)` → `SendPayload` |
+| 27 | **encrypt_reply** | `encrypt_reply(&EncryptReplyParams) → SendPayload` | `encryptReply(params)` / `encryptReplyAsync(params)` → `SendPayload` | `encrypt_reply(EncryptReplyParams) → SendPayload` | `EncryptReply(params EncryptReplyParams) (*SendPayload, error)` | `encryptReply(EncryptReplyParams)` | `EncryptReply(EncryptReplyParams)` / `EncryptReplyAsync(…)` | `encrypt_reply(EncryptReplyParams)` → `SendPayload` | `encryptReply(EncryptReplyParams)` → `SendPayload` |
+| 28 | **encrypt_add_reaction** | `encrypt_add_reaction(&EncryptReactionParams) → SendPayload` | `encryptAddReaction(params)` / `encryptAddReactionAsync(params)` → `SendPayload` | `encrypt_add_reaction(EncryptReactionParams) → SendPayload` | `EncryptAddReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptAddReaction(EncryptReactionParams)` | `EncryptAddReaction(EncryptReactionParams)` / `EncryptAddReactionAsync(…)` | `encrypt_add_reaction(EncryptReactionParams)` → `SendPayload` | `encryptAddReaction(EncryptReactionParams)` → `SendPayload` |
+| 29 | **encrypt_remove_reaction** | `encrypt_remove_reaction(&EncryptReactionParams) → SendPayload` | `encryptRemoveReaction(params)` / `encryptRemoveReactionAsync(params)` → `SendPayload` | `encrypt_remove_reaction(EncryptReactionParams) → SendPayload` | `EncryptRemoveReaction(params EncryptReactionParams) (*SendPayload, error)` | `encryptRemoveReaction(EncryptReactionParams)` | `EncryptRemoveReaction(EncryptReactionParams)` / `EncryptRemoveReactionAsync(…)` | `encrypt_remove_reaction(EncryptReactionParams)` → `SendPayload` | `encryptRemoveReaction(EncryptReactionParams)` → `SendPayload` |
+| 30 | **encrypt_edit** | `encrypt_edit(&EncryptEditParams) → SendPayload` | `encryptEdit(params)` / `encryptEditAsync(params)` → `SendPayload` | `encrypt_edit(EncryptEditParams) → SendPayload` | `EncryptEdit(params EncryptEditParams) (*SendPayload, error)` | `encryptEdit(EncryptEditParams)` | `EncryptEdit(EncryptEditParams)` / `EncryptEditAsync(…)` | `encrypt_edit(EncryptEditParams)` → `SendPayload` | `encryptEdit(EncryptEditParams)` → `SendPayload` |
+| 31 | **prepare_message_delete** | `prepare_message_delete(&MessageDeleteParams) → PreparedAction` | `prepareMessageDelete(params)` / `prepareMessageDeleteAsync(params)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams) → dict` | `PrepareMessageDelete(params MessageDeleteParams) (*PreparedAction, error)` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` | `PrepareMessageDelete(MessageDeleteParams)` / `PrepareMessageDeleteAsync(…)` → `PreparedAction` | `prepare_message_delete(MessageDeleteParams)` → `PreparedAction` | `prepareMessageDelete(MessageDeleteParams)` → `PreparedAction` |
+| 32 | **prepare_mark_conversation_read** | `prepare_mark_conversation_read(&MarkConversationReadParams) → PreparedAction` | `prepareMarkConversationRead(params)` / `prepareMarkConversationReadAsync(params)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams) → dict` | `PrepareMarkConversationRead(params MarkConversationReadParams) (*PreparedAction, error)` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` | `PrepareMarkConversationRead(MarkConversationReadParams)` / `PrepareMarkConversationReadAsync(…)` → `PreparedAction` | `prepare_mark_conversation_read(MarkConversationReadParams)` → `PreparedAction` | `prepareMarkConversationRead(MarkConversationReadParams)` → `PreparedAction` |
 
 Required fields of `EncryptMessageParams` (all bindings, names per language
 idiom): `conversation_id` and `text`. Everything else is an optional override:
 
 - `sender_id` / `signing_key_version` — resolve from the session identity
   (`set_identity`) when omitted, or inferred automatically in connected-app
-  mode (pass `sender_id` in connected-app mode only when both participants of a
-  1:1 authorize the same app). On both paths, `sender_id` must be one of the
-  two participants of any 1:1 conversation ID.
+  mode on non-self 1:1s (pass `sender_id` in connected-app mode when both
+  participants of a 1:1 authorize the same app, and on all group `g…` sends).
+  On both paths, `sender_id` must be one of the two participants of any 1:1
+  conversation ID.
 - `conversation_key` / `conversation_key_version` — resolve from the opt-in
   key cache (`set_cache_keys`) when omitted. The pair travels together: set
   both or neither.
@@ -2261,7 +2472,7 @@ integer written without a sign or leading zeros, and anything else fails
 with an error naming the field.
 
 The format follows the X API's `v1_send` feature switch, which the JS,
-Python, Go, .NET and JVM bindings read in the background when a chat is
+Python, Go, .NET, JVM, Ruby, and PHP bindings read in the background when a chat is
 created, again once `set_identity` gives it a sender, and again every 5
 minutes, retrying a read that fails (see [ARCHITECTURE.md — Feature
 Switches](ARCHITECTURE.md#feature-switches)). Every switch is off until an
@@ -2277,7 +2488,7 @@ send used, read the payload's `signature_info.signature_version`: `"7"` for
 v0, `"10"` for v1. A 0.5.x reader rejects a v1 send as a signature
 verification failure, so in its logs v1 sends look like forged messages.
 
-The `entities` parameter shape is split by binding: **Rust, .NET, JVM, and Ruby**
+The `entities` parameter shape is split by binding: **Rust, .NET, JVM, Ruby, and PHP**
 take structured `EntityDescriptor` objects (`{ start, end, entity_type }`),
 while **JS, Python, and Go** take positional `[start, end, type]` tuples
 (`EntityTuple` in JS/Go, plain tuples in Python). Offsets are half-open
@@ -2347,9 +2558,10 @@ its embedded original's.
 
 **A reply or reaction can target one attachment.** `reply_to_attachment_id`
 on `EncryptReplyParams` and `target_attachment_id` on
-`EncryptReactionParams` (`replyToAttachmentId` / `targetAttachmentId` in JS
-and on the JVM, `ReplyToAttachmentID` / `TargetAttachmentID` in Go,
-`ReplyToAttachmentId` / `TargetAttachmentId` in .NET) name the
+`EncryptReactionParams` (`replyToAttachmentId` / `targetAttachmentId` in JS,
+on the JVM, and in PHP, `ReplyToAttachmentID` / `TargetAttachmentID` in Go,
+`ReplyToAttachmentId` / `TargetAttachmentId` in .NET, `reply_to_attachment_id`
+/ `target_attachment_id` in Rust, Python, and Ruby) name the
 `attachment_id` of one attachment of the original, such as one photo of an
 album; left unset, the reply or reaction is to the whole message. Each needs
 the raw event (`reply_to_event` or `target_event`): the SDK decrypts it and
@@ -2442,6 +2654,28 @@ var reaction = chat.EncryptAddReaction(new EncryptReactionParams(originalEventB6
 {
     TargetAttachmentId = attachmentId,
 });
+```
+
+```ruby
+# Ruby
+reply = chat.encrypt_reply(
+  ChatXdk::EncryptReplyParams.new(
+    conversation_id: conversation_id, text: "this one", reply_to_event: original_event_b64, reply_to_attachment_id: attachment_id
+  )
+)
+reaction = chat.encrypt_add_reaction(
+  ChatXdk::EncryptReactionParams.new(emoji: "👍", target_event: original_event_b64, target_attachment_id: attachment_id)
+)
+```
+
+```php
+// PHP
+$reply = $chat->encryptReply(new EncryptReplyParams(
+    conversationId: $conversationId, text: 'this one', replyToEvent: $originalEventB64, replyToAttachmentId: $attachmentId,
+));
+$reaction = $chat->encryptAddReaction(new EncryptReactionParams(
+    emoji: '👍', targetEvent: $originalEventB64, targetAttachmentId: $attachmentId,
+));
 ```
 
 **Reactions are event-based too.** `EncryptReactionParams` (shared by add and
@@ -2700,6 +2934,36 @@ var forward = chat.EncryptForward(new EncryptForwardParams(otherConversationId, 
 });
 ```
 
+```ruby
+# Ruby
+chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: my_user_id, signing_key_version: signing_key_version))
+chat.set_cache_keys(true)
+
+payload = chat.encrypt_message(
+  ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "Hello", ttl_msec: 86_400_000)
+)
+message_id = payload.message_id # generated by the SDK
+
+reply = chat.encrypt_reply(ChatXdk::EncryptReplyParams.new(conversation_id: conversation_id, text: "pong", reply_to_event: original_event_b64))
+reaction = chat.encrypt_add_reaction(ChatXdk::EncryptReactionParams.new(emoji: "👍", target_event: original_event_b64))
+forward = chat.encrypt_forward(
+  ChatXdk::EncryptForwardParams.new(conversation_id: other_conversation_id, forwarded_text: original_text, text: "look at this")
+)
+```
+
+```php
+// PHP
+$chat->setIdentity(new SetIdentityParams($myUserId, $signingKeyVersion));
+$chat->setCacheKeys(true);
+
+$payload = $chat->encryptMessage(new EncryptMessageParams($conversationId, 'Hello', ttlMsec: 86_400_000));
+$messageId = $payload->messageId; // generated by the SDK
+
+$reply = $chat->encryptReply(new EncryptReplyParams($conversationId, 'pong', replyToEvent: $originalEventB64));
+$reaction = $chat->encryptAddReaction(new EncryptReactionParams('👍', targetEvent: $originalEventB64));
+$forward = $chat->encryptForward(new EncryptForwardParams($otherConversationId, $originalText, text: 'look at this'));
+```
+
 ### Connected apps
 
 A connected app lets a user manage their encrypted X Chat conversations through
@@ -2773,7 +3037,7 @@ appChat.setIdentity({
 - **`resolvePublicKeys` hook (recommended for servers)** — fetches each
   participant's public keys on demand and caches them across conversations.
   Pairs with the `*Async` calls in JS and .NET (and runs automatically on all
-  calls in Rust, Python, Go, JVM, and Ruby).
+  calls in Rust, Python, Go, JVM, Ruby, and PHP).
 - **`addPublicKeys` up front** — preload the participants' records yourself
   when you already fetched them (e.g. from your own cache) or want synchronous
   calls (`prepareConversationKeyChange`, `encryptMessage`,
@@ -2803,12 +3067,15 @@ if (prep.skippedConnectedApps?.length) {
 await xApiAsUser.post(`/2/chat/conversations/${prep.restConversationId}/keys`, prep.requestBody);
 ```
 
-When a send fails with `recipient-key-changed` on a 1:1 in connected-app mode,
-call `recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })` to
-re-fetch both participants' public keys and prepare a rotated key change signed
-by the connected app, then post `recovery.keyChange.requestBody` to
+When a 1:1 send fails with `recipient-key-changed` (including when a
+participant rotated keys or a participant's `connected_apps` changed) or a
+1:1 key change fails with stale participant or connected-app keys, evict both
+participants from any caller-side public-key TTL cache (for example
+`shared.invalidate([peerId, userId])`), call
+`recoverSendAsync({ conversationId, problem: "recipientKeyChanged" })`, and
+post `recovery.keyChange.requestBody` to
 `/2/chat/conversations/${recovery.keyChange.restConversationId}/keys` before
-re-encrypting and retrying.
+re-encrypting and retrying (cap to one retry per attempt).
 
 **`requestBody` vs individual fields:**
 - **Prefer `requestBody` + `restConversationId`** when calling the X API
@@ -2842,7 +3109,7 @@ const events = [
 ];
 
 const { events: decrypted } = await appChat.decryptEventsAsync({ events });
-for (const ev of decrypted) {
+for (const { event: ev } of decrypted) {
   if (ev.type === "message") {
     console.log(ev.senderId, ev.content?.text);
   }
@@ -2913,8 +3180,8 @@ await xApiAsUser.post(
   `prepareScreenCapture`, `prepareConversationMute`, and `prepareGroup*` in JS
   and .NET):** uses only public keys already stored via `addPublicKeys` (or
   earlier `decryptEvents*` calls) and throws a clear error if required keys are
-  missing. In Rust, Python, Go, JVM, and Ruby, the synchronous methods call the
-  `resolve_public_keys` hook directly when one is set.
+  missing. In Rust, Python, Go, JVM, Ruby, and PHP, the synchronous methods call
+  the `resolve_public_keys` hook directly when one is set.
 
 **When to pass `senderId`:**
 - Leave `senderId` omitted in normal 1:1s — the SDK picks the one participant
@@ -2935,7 +3202,7 @@ await xApiAsUser.post(
 On the peer's (or connected user's) side, call `decryptEventsAsync` or
 `decryptEvent` as usual. As long as the SDK has the user's public-keys record
 (via `resolvePublicKeys`, `addPublicKeys`, or `signingKeys`), the SDK verifies
-the connected app's key changes, messages, and signed 1:1 actions automatically:
+the connected app's key changes, messages, and signed 1:1 and group actions automatically:
 
 ```typescript
 const event = peerChat.decryptEvent({ eventB64 });
@@ -2949,14 +3216,14 @@ For protocol and wire details, see [`docs/CRYPTO.md`](CRYPTO.md).
 
 ### Files (Media)
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params)` / `encryptFileAsync(params)` → `Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` / `EncryptFileAsync(…)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` |
-| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params)` / `fileEncryptorAsync(params)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` / `FileEncryptorAsync(…)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) |
-| 35 | **decrypt_file** | `decrypt_file(DecryptFileParams) → Vec<u8>` | `decryptFile(params: DecryptFileParams) → Uint8Array` | `decrypt_file(DecryptFileParams) → bytes` | `DecryptFile(DecryptFileParams) ([]byte, error)` | `decryptFile(DecryptFileParams)` → `byte[]` | `DecryptFile(DecryptFileParams)` → `byte[]` | `decrypt_file(DecryptFileParams)` → binary `String` |
-| 36 | **file_decryptor** | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `fileDecryptor(params: FileDecryptorParams) → FileDecryptor` | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `FileDecryptor(FileDecryptorParams) (*FileDecryptor, error)` | `fileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `FileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `file_decryptor(FileDecryptorParams)` → `FileDecryptor` (or block) |
-| 63 | **encrypt_file_with_key** | `encrypt_file_with_key(&EncryptFileWithKeyParams) → Vec<u8>` | `encryptFileWithKey(params: EncryptFileWithKeyParams) → Uint8Array` | `encrypt_file_with_key(EncryptFileWithKeyParams) → bytes` | `EncryptFileWithKey(EncryptFileWithKeyParams) ([]byte, error)` | `encryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `EncryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `encrypt_file_with_key(EncryptFileWithKeyParams)` → binary `String` |
-| 64 | **decrypt_file_with_key** | `decrypt_file_with_key(&DecryptFileWithKeyParams) → Vec<u8>` | `decryptFileWithKey(params: DecryptFileWithKeyParams) → Uint8Array` | `decrypt_file_with_key(DecryptFileWithKeyParams) → bytes` | `DecryptFileWithKey(DecryptFileWithKeyParams) ([]byte, error)` | `decryptFileWithKey(DecryptFileWithKeyParams)` → `byte[]` | `DecryptFileWithKey(DecryptFileWithKeyParams)` → `byte[]` | `decrypt_file_with_key(DecryptFileWithKeyParams)` → binary `String` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 33 | **encrypt_file** | `encrypt_file(&EncryptFileParams) → Vec<u8>` | `encryptFile(params)` / `encryptFileAsync(params)` → `Uint8Array` | `encrypt_file(EncryptFileParams) → bytes` | `EncryptFile(EncryptFileParams) ([]byte, error)` | `encryptFile(EncryptFileParams)` → `byte[]` | `EncryptFile(EncryptFileParams)` / `EncryptFileAsync(…)` → `byte[]` | `encrypt_file(EncryptFileParams)` → binary `String` | `encryptFile(EncryptFileParams)` → binary `string` |
+| 34 | **file_encryptor** | `file_encryptor(&FileEncryptorParams) → FileEncryptor` | `fileEncryptor(params)` / `fileEncryptorAsync(params)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams) → FileEncryptor` | `FileEncryptor(FileEncryptorParams) (*FileEncryptor, error)` | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` | `FileEncryptor(FileEncryptorParams)` / `FileEncryptorAsync(…)` → `FileEncryptor` | `file_encryptor(FileEncryptorParams)` → `FileEncryptor` (or block) | `fileEncryptor(FileEncryptorParams)` → `FileEncryptor` |
+| 35 | **decrypt_file** | `decrypt_file(DecryptFileParams) → Vec<u8>` | `decryptFile(params: DecryptFileParams) → Uint8Array` | `decrypt_file(DecryptFileParams) → bytes` | `DecryptFile(DecryptFileParams) ([]byte, error)` | `decryptFile(DecryptFileParams)` → `byte[]` | `DecryptFile(DecryptFileParams)` → `byte[]` | `decrypt_file(DecryptFileParams)` → binary `String` | `decryptFile(DecryptFileParams)` → binary `string` |
+| 36 | **file_decryptor** | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `fileDecryptor(params: FileDecryptorParams) → FileDecryptor` | `file_decryptor(FileDecryptorParams) → FileDecryptor` | `FileDecryptor(FileDecryptorParams) (*FileDecryptor, error)` | `fileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `FileDecryptor(FileDecryptorParams)` → `FileDecryptor` | `file_decryptor(FileDecryptorParams)` → `FileDecryptor` (or block) | `fileDecryptor(FileDecryptorParams)` → `FileDecryptor` |
+| 63 | **encrypt_file_with_key** | `encrypt_file_with_key(&EncryptFileWithKeyParams) → Vec<u8>` | `encryptFileWithKey(params: EncryptFileWithKeyParams) → Uint8Array` | `encrypt_file_with_key(EncryptFileWithKeyParams) → bytes` | `EncryptFileWithKey(EncryptFileWithKeyParams) ([]byte, error)` | `encryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `EncryptFileWithKey(EncryptFileWithKeyParams)` → `byte[]` | `encrypt_file_with_key(EncryptFileWithKeyParams)` → binary `String` | `encryptFileWithKey(EncryptFileWithKeyParams)` → binary `string` |
+| 64 | **decrypt_file_with_key** | `decrypt_file_with_key(&DecryptFileWithKeyParams) → Vec<u8>` | `decryptFileWithKey(params: DecryptFileWithKeyParams) → Uint8Array` | `decrypt_file_with_key(DecryptFileWithKeyParams) → bytes` | `DecryptFileWithKey(DecryptFileWithKeyParams) ([]byte, error)` | `decryptFileWithKey(DecryptFileWithKeyParams)` → `byte[]` | `DecryptFileWithKey(DecryptFileWithKeyParams)` → `byte[]` | `decrypt_file_with_key(DecryptFileWithKeyParams)` → binary `String` | `decryptFileWithKey(DecryptFileWithKeyParams)` → binary `string` |
 
 **Which call.** A file attached to a message goes through `encrypt_file`
 and `decrypt_file` (or their incremental forms): the app passes the message,
@@ -3001,7 +3268,7 @@ so a file encrypted for another message or attachment does not decrypt.
 derived from it, so every file encrypted under it opens with it.
 
 **Sending files.** Uploading and downloading media via `/2/chat/media/*`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). A message with files is built before its files are
 encrypted:
 
@@ -3073,7 +3340,7 @@ and so on (the examples send 3 MB segments), with their count as
 `num_parts`.
 
 **Receiving files.** Downloading media from `/2/chat/media/{conversation_id}/{media_hash_key}`
-requires the OAuth 2.0 `media.write` scope in addition to the DM scopes
+requires the OAuth 2.0 `media` scope in addition to the DM scopes
 (`dm.read`, `dm.write`). Pass the base64 event of the message that carries the
 file and the conversation's key map — the same two values `decrypt_event`
 takes — plus the file's `media_hash_key` from the decrypted message: one of
@@ -3145,7 +3412,7 @@ size: feed chunks with `push`, then call `finish` once. The encryptor's
 `finish` emits the final frame, without which the file does not decrypt. The
 decryptor's `finish` errors if the file ended before its final frame
 (truncation detection), so output from `push` must not be treated as complete
-until `finish` succeeds. The native bindings (Go, JVM, .NET) free the object
+until `finish` succeeds. The native bindings (Go, JVM, .NET, Ruby, PHP) free the object
 via `Close`/`close`/`Dispose`. In JS/WASM, `finish()` consumes and frees the
 object; call `free()` only when abandoning a file without finishing it
 (calling it after `finish()` throws).
@@ -3165,9 +3432,9 @@ The file calls raise an error that says what to pass instead when:
 
 ### Group Metadata
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 37 | **decrypt** | `(&str, &Key) → String` | `(string, Uint8Array) → string` | `(str, bytes) → str` | `Decrypt(ciphertextB64 string, conversationKey []byte) (string, error)` — UTF-8 plaintext | `decrypt(String, byte[])` → `String` | `Decrypt(string, byte[])` → `string` | `decrypt(ciphertext_b64, conversation_key)` → UTF-8 `String` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 37 | **decrypt** | `(&str, &Key) → String` | `(string, Uint8Array) → string` | `(str, bytes) → str` | `Decrypt(ciphertextB64 string, conversationKey []byte) (string, error)` — UTF-8 plaintext | `decrypt(String, byte[])` → `String` | `Decrypt(string, byte[])` → `string` | `decrypt(ciphertext_b64, conversation_key)` → UTF-8 `String` | `decrypt(string $ciphertextB64, string $conversationKey)` → UTF-8 `string` |
 
 The X API returns a group's title and description (`group_name` and
 `group_description` on a conversation) encrypted under the conversation key.
@@ -3197,12 +3464,12 @@ group_name = chat.decrypt(conversation["group_name"], conv_key)
 
 ### Signing
 
-| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|--------|------|-----|--------|-----|------|------|------|
-| 38 | **sign** | `(&[u8]) → Vec<u8>` | `(Uint8Array) → Uint8Array` | `(bytes) → bytes` | `Sign(data []byte) ([]byte, error)` | `sign(byte[])` → `byte[]` | `Sign(byte[])` → `byte[]` | `sign(data)` → binary `String` |
-| 39 | **verify** | `(pk_b64, &[u8] sig, &[u8] data) → bool` | `(pk_b64, Uint8Array sig, Uint8Array data) → boolean` | `(pk_b64, bytes sig, bytes data) → bool` | `Verify(publicKeyB64 string, signature, data []byte) (bool, error)` | `verify(String publicKeyB64, byte[] signature, byte[] data)` | `Verify(string publicKeyB64, byte[] signature, byte[] data)` | `verify(public_key_b64, signature, data)` → `Boolean` |
-| 40 | **verify_key_binding** | `(identity_b64, signing_b64, sig_b64) → bool` | `verifyKeyBinding(identityB64, signingB64, sigB64) → boolean` | `verify_key_binding(identity_b64, signing_b64, sig_b64) → bool` | `VerifyKeyBinding(identityB64, signingB64, sigB64 string) (bool, error)` | `verifyKeyBinding(String, String, String)` | `VerifyKeyBinding(string, string, string)` | `verify_key_binding(identity_b64, signing_b64, sig_b64)` → `Boolean` |
-| 41 | **matches_registered_key** | `(public_key_b64) → bool` | `matchesRegisteredKey(publicKeyB64) → boolean` | `matches_registered_key(public_key_b64) → bool` | `MatchesRegisteredKey(publicKeyB64 string) (bool, error)` | `matchesRegisteredKey(String)` | `MatchesRegisteredKey(string)` | `matches_registered_key?(public_key_b64)` → `Boolean` |
+| # | Method | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|--------|------|-----|--------|-----|------|------|------|-----|
+| 38 | **sign** | `(&[u8]) → Vec<u8>` | `(Uint8Array) → Uint8Array` | `(bytes) → bytes` | `Sign(data []byte) ([]byte, error)` | `sign(byte[])` → `byte[]` | `Sign(byte[])` → `byte[]` | `sign(data)` → binary `String` | `sign(string $data)` → binary `string` |
+| 39 | **verify** | `(pk_b64, &[u8] sig, &[u8] data) → bool` | `(pk_b64, Uint8Array sig, Uint8Array data) → boolean` | `(pk_b64, bytes sig, bytes data) → bool` | `Verify(publicKeyB64 string, signature, data []byte) (bool, error)` | `verify(String publicKeyB64, byte[] signature, byte[] data)` | `Verify(string publicKeyB64, byte[] signature, byte[] data)` | `verify(public_key_b64, signature, data)` → `Boolean` | `verify(string $publicKeyB64, string $signature, string $data)` → `bool` |
+| 40 | **verify_key_binding** | `(identity_b64, signing_b64, sig_b64) → bool` | `verifyKeyBinding(identityB64, signingB64, sigB64) → boolean` | `verify_key_binding(identity_b64, signing_b64, sig_b64) → bool` | `VerifyKeyBinding(identityB64, signingB64, sigB64 string) (bool, error)` | `verifyKeyBinding(String, String, String)` | `VerifyKeyBinding(string, string, string)` | `verify_key_binding(identity_b64, signing_b64, sig_b64)` → `Boolean` | `verifyKeyBinding(string $identityB64, string $signingB64, string $sigB64)` → `bool` |
+| 41 | **matches_registered_key** | `(public_key_b64) → bool` | `matchesRegisteredKey(publicKeyB64) → boolean` | `matches_registered_key(public_key_b64) → bool` | `MatchesRegisteredKey(publicKeyB64 string) (bool, error)` | `matchesRegisteredKey(String)` | `MatchesRegisteredKey(string)` | `matches_registered_key?(public_key_b64)` → `Boolean` | `matchesRegisteredKey(string $publicKeyB64)` → `bool` |
 
 Conversation-key changes, group creates, and group member-adds are signed by the
 one-call prepare methods (`prepare_conversation_key_change`,
@@ -3218,19 +3485,19 @@ same, for the signer's own self conversation.
 
 ### Utilities
 
-Common helpers exported as module-level functions (Rust crate root / JS module / Python module / **Ruby `ChatXdk` module** / **Go `chatxdk` package** / **JVM and .NET `ChatXdkUtilities` classes**):
+Common helpers exported as module-level functions (Rust crate root / JS module / Python module / **Ruby `ChatXdk` module** / **Go `chatxdk` package** / **JVM, .NET, and PHP `ChatXdkUtilities` classes**):
 
-| # | Function | Rust | JS | Python | Go | JVM | .NET | Ruby |
-|---|----------|------|-----|--------|-----|------|------|------|
-| 42 | **bytes_to_base64** | `(&[u8]) → String` | `bytesToBase64(Uint8Array) → string` | `bytes_to_base64(bytes) → str` | `BytesToBase64(data []byte) (string, error)` | `ChatXdkUtilities.bytesToBase64(byte[])` | `ChatXdkUtilities.BytesToBase64(ReadOnlySpan<byte>)` | `ChatXdk.bytes_to_base64(data)` → `String` |
-| 43 | **base64_to_bytes** | `(&str) → Option<Vec<u8>>` | `base64ToBytes(string) → Uint8Array?` | `base64_to_bytes(str) → bytes?` | `Base64ToBytes(b64 string) ([]byte, error)` | `ChatXdkUtilities.base64ToBytes(String)` | `ChatXdkUtilities.Base64ToBytes(string)` | `ChatXdk.base64_to_bytes(b64)` → binary `String` |
-| 44 | **bytes_to_hex** | `(&[u8]) → String` | `bytesToHex(Uint8Array) → string` | `bytes_to_hex(bytes) → str` | `BytesToHex(data []byte) (string, error)` | `ChatXdkUtilities.bytesToHex(byte[])` | `ChatXdkUtilities.BytesToHex(ReadOnlySpan<byte>)` | `ChatXdk.bytes_to_hex(data)` → `String` |
-| 45 | **hex_to_bytes** | `(&str) → Option<Vec<u8>>` | `hexToBytes(string) → Uint8Array?` | `hex_to_bytes(str) → bytes?` | `HexToBytes(hex string) ([]byte, error)` | `ChatXdkUtilities.hexToBytes(String)` | `ChatXdkUtilities.HexToBytes(string)` | `ChatXdk.hex_to_bytes(hex)` → binary `String` |
-| 46 | **detect_mime_type** | `(&[u8]) → Option<&str>` | `detectMimeType(Uint8Array) → string?` | `detect_mime_type(bytes) → str?` | `DetectMimeType(data []byte) (mime string, err error)` — empty string if unknown | `ChatXdkUtilities.detectMimeType(byte[])` → `String` or `null` | `ChatXdkUtilities.DetectMimeType(ReadOnlySpan<byte>)` → `string?` | `ChatXdk.detect_mime_type(data)` → `String` or `nil` |
-| 47 | **detect_image_dimensions** | `(&[u8]) → Option<ImageDimensions>` | `detectImageDimensions(Uint8Array) → {width, height}?` | `detect_image_dimensions(bytes) → (w, h)?` | `DetectImageDimensions(data []byte) (*ImageDimensions, error)` — nil if unknown | `ChatXdkUtilities.detectImageDimensions(byte[])` → `ImageDimensions` or `null` | `ChatXdkUtilities.DetectImageDimensions(ReadOnlySpan<byte>)` → `ImageDimensions?` | `ChatXdk.detect_image_dimensions(data)` → `ImageDimensions` or `nil` |
-| 48 | **encrypted_file_size** | `(plaintext_size: u64) → Option<u64>` | `encryptedFileSize(plaintextSize: number) → number` | `encrypted_file_size(plaintext_size: int) → int` | `EncryptedFileSize(plaintextSize uint64) (uint64, error)` | `ChatXdkUtilities.encryptedFileSize(long)` → `long` | `ChatXdkUtilities.EncryptedFileSize(ulong)` → `ulong` | `ChatXdk.encrypted_file_size(plaintext_size)` → `Integer` |
-| 49 | **utf8_byte_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `utf8_byte_offset_to_utf16(str, int) → int` | `UTF8ByteOffsetToUTF16(text string, byteOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.utf8_byte_offset_to_utf16(text, byte_offset)` → `Integer` |
-| 50 | **code_point_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `code_point_offset_to_utf16(str, int) → int` | `CodePointOffsetToUTF16(text string, codePointOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.code_point_offset_to_utf16(text, code_point_offset)` → `Integer` |
+| # | Function | Rust | JS | Python | Go | JVM | .NET | Ruby | PHP |
+|---|----------|------|-----|--------|-----|------|------|------|-----|
+| 42 | **bytes_to_base64** | `(&[u8]) → String` | `bytesToBase64(Uint8Array) → string` | `bytes_to_base64(bytes) → str` | `BytesToBase64(data []byte) (string, error)` | `ChatXdkUtilities.bytesToBase64(byte[])` | `ChatXdkUtilities.BytesToBase64(ReadOnlySpan<byte>)` | `ChatXdk.bytes_to_base64(data)` → `String` | `ChatXdkUtilities::bytesToBase64(string)` → `string` |
+| 43 | **base64_to_bytes** | `(&str) → Option<Vec<u8>>` | `base64ToBytes(string) → Uint8Array?` | `base64_to_bytes(str) → bytes?` | `Base64ToBytes(b64 string) ([]byte, error)` | `ChatXdkUtilities.base64ToBytes(String)` | `ChatXdkUtilities.Base64ToBytes(string)` | `ChatXdk.base64_to_bytes(b64)` → binary `String` | `ChatXdkUtilities::base64ToBytes(string)` → binary `string` |
+| 44 | **bytes_to_hex** | `(&[u8]) → String` | `bytesToHex(Uint8Array) → string` | `bytes_to_hex(bytes) → str` | `BytesToHex(data []byte) (string, error)` | `ChatXdkUtilities.bytesToHex(byte[])` | `ChatXdkUtilities.BytesToHex(ReadOnlySpan<byte>)` | `ChatXdk.bytes_to_hex(data)` → `String` | `ChatXdkUtilities::bytesToHex(string)` → `string` |
+| 45 | **hex_to_bytes** | `(&str) → Option<Vec<u8>>` | `hexToBytes(string) → Uint8Array?` | `hex_to_bytes(str) → bytes?` | `HexToBytes(hex string) ([]byte, error)` | `ChatXdkUtilities.hexToBytes(String)` | `ChatXdkUtilities.HexToBytes(string)` | `ChatXdk.hex_to_bytes(hex)` → binary `String` | `ChatXdkUtilities::hexToBytes(string)` → binary `string` |
+| 46 | **detect_mime_type** | `(&[u8]) → Option<&str>` | `detectMimeType(Uint8Array) → string?` | `detect_mime_type(bytes) → str?` | `DetectMimeType(data []byte) (mime string, err error)` — empty string if unknown | `ChatXdkUtilities.detectMimeType(byte[])` → `String` or `null` | `ChatXdkUtilities.DetectMimeType(ReadOnlySpan<byte>)` → `string?` | `ChatXdk.detect_mime_type(data)` → `String` or `nil` | `ChatXdkUtilities::detectMimeType(string)` → `?string` |
+| 47 | **detect_image_dimensions** | `(&[u8]) → Option<ImageDimensions>` | `detectImageDimensions(Uint8Array) → {width, height}?` | `detect_image_dimensions(bytes) → (w, h)?` | `DetectImageDimensions(data []byte) (*ImageDimensions, error)` — nil if unknown | `ChatXdkUtilities.detectImageDimensions(byte[])` → `ImageDimensions` or `null` | `ChatXdkUtilities.DetectImageDimensions(ReadOnlySpan<byte>)` → `ImageDimensions?` | `ChatXdk.detect_image_dimensions(data)` → `ImageDimensions` or `nil` | `ChatXdkUtilities::detectImageDimensions(string)` → `?ImageDimensions` |
+| 48 | **encrypted_file_size** | `(plaintext_size: u64) → Option<u64>` | `encryptedFileSize(plaintextSize: number) → number` | `encrypted_file_size(plaintext_size: int) → int` | `EncryptedFileSize(plaintextSize uint64) (uint64, error)` | `ChatXdkUtilities.encryptedFileSize(long)` → `long` | `ChatXdkUtilities.EncryptedFileSize(ulong)` → `ulong` | `ChatXdk.encrypted_file_size(plaintext_size)` → `Integer` | `ChatXdkUtilities::encryptedFileSize(int)` → `int` |
+| 49 | **utf8_byte_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `utf8_byte_offset_to_utf16(str, int) → int` | `UTF8ByteOffsetToUTF16(text string, byteOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.utf8_byte_offset_to_utf16(text, byte_offset)` → `Integer` | `ChatXdkUtilities::utf8ByteOffsetToUtf16(string, int)` → `int` |
+| 50 | **code_point_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `code_point_offset_to_utf16(str, int) → int` | `CodePointOffsetToUTF16(text string, codePointOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.code_point_offset_to_utf16(text, code_point_offset)` → `Integer` | `ChatXdkUtilities::codePointOffsetToUtf16(string, int)` → `int` |
 
 `encrypted_file_size` returns the exact byte length that `encrypt_file` or
 `file_encryptor` will produce, without encrypting or requiring a key:
@@ -3243,17 +3510,17 @@ byte offset or Unicode code-point offset in `text` into the UTF-16 code-unit
 offset expected by message entities. JavaScript, Java/Kotlin, and .NET
 strings already index in UTF-16 code units, so those bindings do not need a
 conversion helper. On an out-of-range offset or a UTF-8 byte offset that splits
-a character, Rust returns `None` while Python, Go, and Ruby fail with an
+a character, Rust returns `None` while Python, Go, Ruby, and PHP fail with an
 invalid-input error.
 
 **Failure modes differ by binding.** On undecodable input,
 `base64_to_bytes` / `hex_to_bytes` return `None` (Rust `Option`), `undefined`
-(JS), and `None` (Python), while Go returns a non-nil `error` and .NET/JVM
-throw `ChatXdkException` (`"Invalid base64"` / `"Invalid hex"`). For an
-unrecognized file type, `detect_mime_type` returns `None`/`undefined`/`null`
-in Rust/JS/Python/.NET/JVM, but Go returns `("", nil)` — an empty string with
-no error. Match on the failure convention of the binding you are using when
-porting code.
+(JS), and `None` (Python), while Go returns a non-nil `error`, Ruby raises
+`ChatXdk::Error`, and .NET/JVM/PHP throw `ChatXdkException` (`"Invalid base64"`
+/ `"Invalid hex"`). For an unrecognized file type, `detect_mime_type` returns
+`None`/`undefined`/`null`/`nil` in Rust/JS/Python/.NET/JVM/Ruby/PHP, but Go
+returns `("", nil)` — an empty string with no error. Match on the failure
+convention of the binding you are using when porting code.
 
 ```typescript
 // JS/TS example
@@ -3301,6 +3568,31 @@ string? mime = ChatXdkUtilities.DetectMimeType(imageBytes);          // "image/p
 ImageDimensions? dims = ChatXdkUtilities.DetectImageDimensions(imageBytes);
 ```
 
+```rust
+// Rust
+use chat_xdk_core::utils::{bytes_to_base64, detect_image_dimensions, detect_mime_type};
+
+let b64 = bytes_to_base64(&[1, 2, 3]);                // "AQID"
+let mime = detect_mime_type(&image_bytes);            // Some("image/png")
+let dims = detect_image_dimensions(&image_bytes);     // Some(ImageDimensions { width, height })
+```
+
+```ruby
+# Ruby — module helpers on ChatXdk
+b64 = ChatXdk.bytes_to_base64("\x01\x02\x03")        # "AQID"
+mime = ChatXdk.detect_mime_type(image_bytes)         # "image/png" or nil
+dims = ChatXdk.detect_image_dimensions(image_bytes)  # ChatXdk::ImageDimensions or nil
+```
+
+```php
+// PHP — static helpers on ChatXdkUtilities
+use XDevPlatform\ChatXdk\ChatXdkUtilities;
+
+$b64 = ChatXdkUtilities::bytesToBase64("\x01\x02\x03"); // "AQID"
+$mime = ChatXdkUtilities::detectMimeType($imageBytes); // "image/png" or null
+$dims = ChatXdkUtilities::detectImageDimensions($imageBytes);
+```
+
 **Supported MIME types**: PNG, JPEG, GIF, WebP, BMP, TIFF, ICO, HEIC, AVIF, MP4, WebM, AVI, MOV, PDF, ZIP, MP3, WAV, OGG, FLAC.
 
 **Supported image dimensions**: PNG, JPEG, GIF, WebP, BMP.
@@ -3310,16 +3602,16 @@ ImageDimensions? dims = ChatXdkUtilities.DetectImageDimensions(imageBytes);
 Every failure has a kind, which the SDK core assigns and every binding
 reports with the same name in its own idiom:
 
-| Kind | Rust `ErrorKind` | Python exception | Ruby exception (`ChatXdk::*`) | JS `ChatXdkError.kind` | Go `chatxdk.ErrorKind` | .NET `ChatXdkErrorKind` / JVM `ChatXdkException.Kind` | C ABI `kind` |
-|---|---|---|---|---|---|---|---|
-| A parameter is missing or invalid; the message names it | `InvalidInput` | `InvalidInputError` | `InvalidInputError` (`:invalid_input`) | `invalidInput` | `ErrorKindInvalidInput` | `InvalidInput` / `INVALID_INPUT` | `invalid_input` |
-| A value was neither passed nor available from the chat's state, such as no keys loaded, no session identity or no Juicebox config | `InvalidState` | `InvalidStateError` | `InvalidStateError` (`:invalid_state`) | `invalidState` | `ErrorKindInvalidState` | `InvalidState` / `INVALID_STATE` | `invalid_state` |
-| Event or other wire data is malformed | `Parse` | `ParseError` | `ParseError` (`:parse`) | `parse` | `ErrorKindParse` | `Parse` / `PARSE` | `parse` |
-| Ciphertext didn't decrypt, or no key for it was available | `Decryption` | `DecryptionError` | `DecryptionError` (`:decryption`) | `decryption` | `ErrorKindDecryption` | `Decryption` / `DECRYPTION` | `decryption` |
-| A signature didn't verify, or couldn't be verified while unverified events are rejected | `Verification` | `VerificationError` | `VerificationError` (`:verification`) | `verification` | `ErrorKindVerification` | `Verification` / `VERIFICATION` | `verification` |
-| Juicebox rejected the PIN | `InvalidPin` | `InvalidPinError` | `InvalidPinError` (`:invalid_pin`) | `invalidPin` | `ErrorKindInvalidPin` | `InvalidPin` / `INVALID_PIN` | `invalid_pin` |
-| Another Juicebox key-storage failure | `Juicebox` | `JuiceboxError` | `JuiceboxError` (`:juicebox`) | `juicebox` | `ErrorKindJuicebox` | `Juicebox` / `JUICEBOX` | `juicebox` |
-| A failure inside the SDK | `Internal` | `ChatXdkError` | `Error` (`:internal`) | `internal` | `ErrorKindInternal` | `Internal` / `INTERNAL` | `internal` |
+| Kind | Rust `ErrorKind` | Python exception | Ruby exception (`ChatXdk::*`) | PHP exception (`XDevPlatform\ChatXdk\*`) | JS `ChatXdkError.kind` | Go `chatxdk.ErrorKind` | .NET `ChatXdkErrorKind` / JVM `ChatXdkException.Kind` | C ABI `kind` |
+|---|---|---|---|---|---|---|---|---|
+| A parameter is missing or invalid; the message names it | `InvalidInput` | `InvalidInputError` | `InvalidInputError` (`:invalid_input`) | `InvalidInputException` (`ErrorKind::InvalidInput`) | `invalidInput` | `ErrorKindInvalidInput` | `InvalidInput` / `INVALID_INPUT` | `invalid_input` |
+| A value was neither passed nor available from the chat's state, such as no keys loaded, no session identity or no Juicebox config | `InvalidState` | `InvalidStateError` | `InvalidStateError` (`:invalid_state`) | `InvalidStateException` (`ErrorKind::InvalidState`) | `invalidState` | `ErrorKindInvalidState` | `InvalidState` / `INVALID_STATE` | `invalid_state` |
+| Event or other wire data is malformed | `Parse` | `ParseError` | `ParseError` (`:parse`) | `ParseException` (`ErrorKind::Parse`) | `parse` | `ErrorKindParse` | `Parse` / `PARSE` | `parse` |
+| Ciphertext didn't decrypt, or no key for it was available | `Decryption` | `DecryptionError` | `DecryptionError` (`:decryption`) | `DecryptionException` (`ErrorKind::Decryption`) | `decryption` | `ErrorKindDecryption` | `Decryption` / `DECRYPTION` | `decryption` |
+| A signature didn't verify, or couldn't be verified while unverified events are rejected | `Verification` | `VerificationError` | `VerificationError` (`:verification`) | `VerificationException` (`ErrorKind::Verification`) | `verification` | `ErrorKindVerification` | `Verification` / `VERIFICATION` | `verification` |
+| Juicebox rejected the PIN | `InvalidPin` | `InvalidPinError` | `InvalidPinError` (`:invalid_pin`) | `InvalidPinException` (`ErrorKind::InvalidPin`) | `invalidPin` | `ErrorKindInvalidPin` | `InvalidPin` / `INVALID_PIN` | `invalid_pin` |
+| Another Juicebox key-storage failure | `Juicebox` | `JuiceboxError` | `JuiceboxError` (`:juicebox`) | `JuiceboxException` (`ErrorKind::Juicebox`) | `juicebox` | `ErrorKindJuicebox` | `Juicebox` / `JUICEBOX` | `juicebox` |
+| A failure inside the SDK | `Internal` | `ChatXdkError` | `Error` (`:internal`) | `ChatXdkException` (`ErrorKind::Internal`) | `internal` | `ErrorKindInternal` | `Internal` / `INTERNAL` | `internal` |
 
 Rust returns an `SdkError`, whose `kind()` and `guesses_remaining()` report
 the kind and, after a wrong PIN, the attempts left. Python raises the
@@ -3327,9 +3619,11 @@ exception of the kind, a `ChatXdkError` (itself a `ValueError`) with `kind`
 and `guesses_remaining`; a missing argument or one of the wrong type raises
 `TypeError`. JS throws a `ChatXdkError` (an `Error`) with `kind` and
 `guessesRemaining`. Go returns a `*chatxdk.Error`, with `Kind`, `Message`
-and `GuessesRemaining`, matched with `errors.As`. .NET and the JVM throw
-`ChatXdkException`, with `Kind` / `getKind()` and `GuessesRemaining` /
-`getGuessesRemaining()`. The C ABI's `FfiResult.error` is a JSON document,
+and `GuessesRemaining`, matched with `errors.As`. .NET, the JVM, and PHP throw
+`ChatXdkException` (or its kind subclass in PHP), with `Kind` / `getKind()` and
+`GuessesRemaining` / `getGuessesRemaining()`. Ruby raises a `ChatXdk::Error`
+subclass (`ChatXdk::InvalidInputError`, etc.) with `kind` and
+`guesses_remaining`. The C ABI's `FfiResult.error` is a JSON document,
 `{"kind": "...", "message": "..."}`, with `"guesses_remaining"` after a
 wrong PIN. The message is the same in every binding, apart from the JS
 params check, which prefixes `Invalid <method> params:`. `decrypt_event`
@@ -3561,10 +3855,13 @@ import (
 )
 
 func main() {
-    chat := chatxdk.New()
+    chat, err := chatxdk.NewWithJuiceboxConfig(juiceboxConfigJSON)
+    if err != nil {
+        panic(err)
+    }
     defer chat.Close()
 
-    _ = chat.Unlock([]byte("2580"), juiceboxConfigJSON)
+    _ = chat.Unlock([]byte("2580"))
 
     // ── Set the session once ──
     chat.SetIdentity(chatxdk.SetIdentityParams{UserID: myUserID, SigningKeyVersion: mySigningKeyVersion})
@@ -3674,6 +3971,7 @@ use chat_xdk_core::keys::juicebox::JuiceboxConfig;
 use chat_xdk_core::{
     AttachmentDescriptor, Chat, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
     EncryptFileParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams, Event,
+    SetIdentityParams,
 };
 
 let config = JuiceboxConfig::from_x_api_json(&config_json)?;
@@ -3750,9 +4048,8 @@ Decrypted events are returned as `System.Text.Json.JsonElement` (snake_case prop
 ```csharp
 using ChatXdk;
 
-using var chat = new Chat();
-chat.UpdateConfig(juiceboxConfigJson);
-chat.Unlock(pin, juiceboxConfigJson);
+using var chat = new Chat(juiceboxConfigJson);
+chat.Unlock(pin);
 
 // Set the session once: identity, opt-in key cache, signing-key store.
 chat.SetIdentity(new SetIdentityParams(myUserId, mySigningKeyVersion));
@@ -3818,11 +4115,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.x.chatxdk.*;
 import com.x.chatxdk.Types.*;
 
-import java.util.List;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Map;
 
-try (Chat chat = new Chat()) {
-    chat.unlock("2580", juiceboxConfigJson);
+try (Chat chat = new Chat(juiceboxConfigJson)) {
+    chat.unlock("2580".getBytes(StandardCharsets.UTF_8));
 
     // Set the session once: identity, opt-in key cache, signing-key store.
     chat.setIdentity(new SetIdentityParams(myUserId, mySigningKeyVersion));
@@ -3840,7 +4138,7 @@ try (Chat chat = new Chat()) {
     }
 
     // Single event — the empty key map and unset signing keys resolve from the session stores
-    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Map.of()));
+    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Collections.emptyMap()));
     String conversationId = event.path("conversation_id").asText();
 
     // Send: identity and conversation key resolve from the session
@@ -3863,7 +4161,7 @@ try (Chat chat = new Chat()) {
     // returns for {conversation_id, total_bytes: size}.
     long size = ChatXdkUtilities.encryptedFileSize(photo.length);
     EncryptMessageParams photoParams = new EncryptMessageParams(conversationId, "a photo");
-    photoParams.attachments = List.of(
+    photoParams.attachments = Collections.singletonList(
             AttachmentDescriptor.media(newMediaHashKey, width, height, size, "photo.jpg", 1, null));
     SendPayload photoMessage = chat.encryptMessage(photoParams);
     byte[] encryptedPhoto = chat.encryptFile(
@@ -3876,6 +4174,156 @@ try (Chat chat = new Chat()) {
 ```bash
 # From repo root (see crates/jvm/README.md)
 make jvm-test
+```
+
+### Ruby
+
+`chat_xdk` (`ChatXdk` module — [`crates/ruby/README.md`](../crates/ruby/README.md)) — Ruby 3.0+ Ruby FFI over the same `chat_xdk_ffi` shared library. Always call `chat.close` (or use `ChatXdk::Chat.open { |chat| ... }`) to release native resources and wipe keys from memory. Stateless helpers live on the **`ChatXdk`** module.
+
+```ruby
+require "chat_xdk"
+
+ChatXdk::Chat.open(juicebox_config_json) do |chat|
+  chat.unlock("2580")
+
+  # Set the session once: identity, opt-in key cache, signing-key store.
+  chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: my_user_id, signing_key_version: my_signing_key_version))
+  chat.set_cache_keys(true)
+  chat.set_signing_keys(signing_keys) # all participants
+
+  # Initial load — omitted signing_keys fall back to the store
+  batch = chat.decrypt_events(ChatXdk::DecryptEventsParams.new(events: raw_events))
+  batch.events.each do |dm|
+    puts dm.event["content"]["text"] if dm.event["type"] == "Message"
+  end
+
+  # Single event — omitted conversation_keys and signing_keys resolve from session stores
+  event = chat.decrypt_event(ChatXdk::DecryptEventParams.new(event_b64: event_b64))
+  conversation_id = event["conversation_id"]
+
+  # Send: identity and conversation key resolve from the session
+  payload = chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: conversation_id, text: "hi!"))
+  reply = chat.encrypt_reply(
+    ChatXdk::EncryptReplyParams.new(conversation_id: conversation_id, text: "pong", reply_to_event: event_b64)
+  )
+  reaction = chat.encrypt_add_reaction(ChatXdk::EncryptReactionParams.new(emoji: "👍", target_event: event_b64))
+
+  # Files: decrypt from event + key map + media hash key
+  media_hash_key = event["media_hashes"][0]["media_hash_key"]
+  media = chat.decrypt_file(
+    ChatXdk::DecryptFileParams.new(
+      encrypted: encrypted_media_bytes,
+      event_b64: event_b64,
+      media_hash_key: media_hash_key,
+      conversation_keys: batch.conversation_keys.keys
+    )
+  )
+
+  # Send a file: build the message first, then encrypt the file from it
+  size = ChatXdk.encrypted_file_size(photo.bytesize)
+  photo_message = chat.encrypt_message(
+    ChatXdk::EncryptMessageParams.new(
+      conversation_id: conversation_id,
+      text: "a photo",
+      attachments: [
+        ChatXdk::AttachmentDescriptor.media(
+          media_hash_key: new_media_hash_key,
+          width: width,
+          height: height,
+          filesize_bytes: size,
+          filename: "photo.jpg",
+          media_type: 1
+        )
+      ]
+    )
+  )
+  encrypted_photo = chat.encrypt_file(
+    ChatXdk::EncryptFileParams.new(file: photo, event_b64: photo_message.event_b64, media_hash_key: new_media_hash_key)
+  )
+end
+```
+
+```bash
+# From repo root (see crates/ruby/README.md)
+make ruby-test
+```
+
+### PHP
+
+`xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk` namespace — [`crates/php/README.md`](../crates/php/README.md)) — PHP 8.1+ `ext-ffi` over the same `chat_xdk_ffi` shared library. Always call `$chat->close()` (typically in `finally`) to release native resources and wipe keys from memory. For PHP-FPM under the default `ffi.enable=preload`, preload `vendor/xdevplatform/chat-xdk/crates/php/preload.php` via `opcache.preload`. Stateless helpers live on **`ChatXdkUtilities`**.
+
+```php
+<?php
+
+use XDevPlatform\ChatXdk\AttachmentDescriptor;
+use XDevPlatform\ChatXdk\Chat;
+use XDevPlatform\ChatXdk\ChatXdkUtilities;
+use XDevPlatform\ChatXdk\DecryptEventParams;
+use XDevPlatform\ChatXdk\DecryptEventsParams;
+use XDevPlatform\ChatXdk\DecryptFileParams;
+use XDevPlatform\ChatXdk\EncryptFileParams;
+use XDevPlatform\ChatXdk\EncryptMessageParams;
+use XDevPlatform\ChatXdk\EncryptReactionParams;
+use XDevPlatform\ChatXdk\EncryptReplyParams;
+use XDevPlatform\ChatXdk\SetIdentityParams;
+
+$chat = new Chat($juiceboxConfigJson);
+try {
+    $chat->unlock('2580');
+
+    // Set the session once: identity, opt-in key cache, signing-key store.
+    $chat->setIdentity(new SetIdentityParams($myUserId, $mySigningKeyVersion));
+    $chat->setCacheKeys(true);
+    $chat->setSigningKeys($signingKeys); // all participants
+
+    // Initial load — omitted signingKeys fall back to the store
+    $batch = $chat->decryptEvents(new DecryptEventsParams($rawEvents));
+    foreach ($batch->events as $dm) {
+        if (($dm->event['type'] ?? null) === 'Message') {
+            $text = $dm->event['content']['text'] ?? '';
+        }
+    }
+
+    // Single event — omitted conversationKeys and signingKeys resolve from session stores
+    $event = $chat->decryptEvent(new DecryptEventParams($eventB64));
+    $conversationId = $event['conversation_id'];
+
+    // Send: identity and conversation key resolve from the session
+    $payload = $chat->encryptMessage(new EncryptMessageParams($conversationId, 'hi!'));
+    $reply = $chat->encryptReply(new EncryptReplyParams($conversationId, 'pong', replyToEvent: $eventB64));
+    $reaction = $chat->encryptAddReaction(new EncryptReactionParams('👍', targetEvent: $eventB64));
+
+    // Files: decrypt from event + key map + media hash key
+    $mediaHashKey = $event['media_hashes'][0]['media_hash_key'];
+    $media = $chat->decryptFile(new DecryptFileParams(
+        encrypted: $encryptedMediaBytes,
+        eventB64: $eventB64,
+        mediaHashKey: $mediaHashKey,
+        conversationKeys: $batch->conversationKeys->keys,
+    ));
+
+    // Send a file: build the message first, then encrypt the file from it
+    $size = ChatXdkUtilities::encryptedFileSize(strlen($photo));
+    $photoMessage = $chat->encryptMessage(new EncryptMessageParams(
+        conversationId: $conversationId,
+        text: 'a photo',
+        attachments: [
+            AttachmentDescriptor::media($newMediaHashKey, $width, $height, $size, 'photo.jpg', mediaType: 1),
+        ],
+    ));
+    $encryptedPhoto = $chat->encryptFile(new EncryptFileParams(
+        file: $photo,
+        eventB64: $photoMessage->eventB64,
+        mediaHashKey: $newMediaHashKey,
+    ));
+} finally {
+    $chat->close();
+}
+```
+
+```bash
+# From repo root (see crates/php/README.md)
+make php-test
 ```
 
 ---
@@ -3903,7 +4351,7 @@ Returned by `generate_keypairs()`. POST this to the X API, then call
 `set_identity` with the `public_key_version` the response returns.
 
 ```typescript
-// JS/WASM — camelCase. Non-JS bindings (Python/Go/.NET/JVM) use the
+// JS/WASM — camelCase. Non-JS bindings (Rust/Python/Go/.NET/JVM/Ruby/PHP) use the
 // snake_case wire names (public_key, identity_public_key_signature, …).
 interface PublicKeyRegistrationPayload {
   publicKey: {
@@ -3925,7 +4373,8 @@ Returned by `decrypt_event()` and `decrypt_events()`. Uses `type` field to disti
 
 > **Casing differs by platform:**
 > - **JS/WASM**: camelCase types and fields — `"message"`, `senderId`
-> - **Python**: PascalCase types, snake_case fields — `"Message"`, `sender_id`
+> - **Python / Ruby / PHP**: PascalCase types, snake_case fields — `"Message"`, `sender_id`
+> - **Go**: typed structs with PascalCase `Type` (`"Message"`, `"KeyChange"`, …) unmarshaled from snake_case JSON
 > - **.NET** (`JsonElement` from `DecryptEvent` / `DecryptEvents`): same JSON as Go/Rust FFI — PascalCase `type` strings (`"Message"`, `"KeyChange"`, …) and snake_case field names (`sender_id`, `conversation_id`, …).
 > - **JVM**: Native JSON from `decryptEvent` / `DecryptEventsResult` uses **snake_case** fields (e.g. `"Message"`, `sender_id`) — inspect with Jackson `JsonNode` or bind to POJOs with `@JsonProperty` if you prefer camelCase in your code.
 >
@@ -4004,7 +4453,7 @@ event["reply_preview_validation"]  # "Valid" or "Invalid"; absent when no
 preview that embeds the raw signed original event, the SDK verifies that
 event's signature, decrypts it, and compares the preview's claims against the
 original; the outcome is reported in `reply_preview_validation`. The field's
-values are `"Valid"`/`"Invalid"` in Rust/Python/Go/.NET/JVM; the JS type layer
+values are `"Valid"`/`"Invalid"` in Rust/Python/Go/.NET/JVM/Ruby/PHP; the JS type layer
 camelCases them to `'valid'`/`'invalid'`. It is **absent** when the message
 carries no preview or the preview embeds no raw event. Treat `Invalid` (and
 absent-on-a-preview) as an untrusted preview — render the claim only from the
@@ -4058,8 +4507,9 @@ named fields: give a `match` a wildcard arm and end a variant's pattern in
 Returned by `encrypt_message()` and all `encrypt_*()` methods. Prefer posting
 `request_body` directly to
 `POST /2/chat/conversations/{rest_conversation_id}/messages` (`requestBody` and
-`restConversationId` in JS/Java, `RequestBody` and `RestConversationID` in Go,
-`RequestBody` and `RestConversationId` in .NET). The individual fields
+`restConversationId` in JS/Java/PHP, `RequestBody` and `RestConversationID` in Go,
+`RequestBody` and `RestConversationId` in .NET, `request_body` and
+`rest_conversation_id` in Rust/Python/Ruby). The individual fields
 (`message_id`, `encoded_message_create_event`,
 `encoded_message_event_signature`, `xdk_version`) remain available as well.
 
@@ -4089,6 +4539,8 @@ pub struct SendPayload {
     pub conversation_key_version: String,
     pub should_notify: bool,
     pub xdk_version: String,             // SDK version
+    pub rest_conversation_id: String,    // dash-form conversation ID for the URL path
+    pub request_body: serde_json::Value, // ready-to-POST snake_case JSON body
 }
 
 // Python (SendPayload class attributes)
@@ -4101,11 +4553,13 @@ pub struct SendPayload {
 // conversation_key_version: str
 // should_notify: bool
 // xdk_version: str
+// rest_conversation_id: str
+// request_body: dict[str, Any]
 ```
 
-### EntityDescriptor (Rust, .NET, JVM, Ruby) / EntityTuple (Go, JS) / tuple (Python)
+### EntityDescriptor (Rust, .NET, JVM, Ruby, PHP) / EntityTuple (Go, JS) / tuple (Python)
 
-Describes a rich-text entity to embed in a message. `start` and `end` are a non-empty half-open range `[start, end)` of UTF-16 code units into the text the entity indexes (a message's `text`, a forward's `forwarded_text`, or an edit's `updated_text`), so `0 <= start < end <=` the text's length in UTF-16 code units, and neither offset may split a UTF-16 surrogate pair. Offsets outside that range, empty ranges (`start >= end`), or offsets that split a surrogate pair fail the call with an invalid-input error naming them, in every binding (for example `Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units` or `Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair`). A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their sign and order (`0 <= start < end`) are checked. JavaScript, Java/Kotlin, and .NET string indices (`indexOf` / `IndexOf`, `length` / `Length`) are UTF-16 code-unit offsets already; in Rust, Go, Python, and Ruby, use `utf8_byte_offset_to_utf16` (`UTF8ByteOffsetToUTF16` in Go) to convert a UTF-8 byte offset or `code_point_offset_to_utf16` (`CodePointOffsetToUTF16` in Go) to convert a code-point index. Rust, .NET, JVM, and Ruby expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET, JVM, and Ruby constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
+Describes a rich-text entity to embed in a message. `start` and `end` are a non-empty half-open range `[start, end)` of UTF-16 code units into the text the entity indexes (a message's `text`, a forward's `forwarded_text`, or an edit's `updated_text`), so `0 <= start < end <=` the text's length in UTF-16 code units, and neither offset may split a UTF-16 surrogate pair. Offsets outside that range, empty ranges (`start >= end`), or offsets that split a surrogate pair fail the call with an invalid-input error naming them, in every binding (for example `Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units` or `Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair`). A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their sign and order (`0 <= start < end`) are checked. JavaScript, Java/Kotlin, and .NET string indices (`indexOf` / `IndexOf`, `length` / `Length`) are UTF-16 code-unit offsets already; in Rust, Go, Python, Ruby, and PHP, use `utf8_byte_offset_to_utf16` (`UTF8ByteOffsetToUTF16` in Go, `ChatXdkUtilities::utf8ByteOffsetToUtf16` in PHP) to convert a UTF-8 byte offset or `code_point_offset_to_utf16` (`CodePointOffsetToUTF16` in Go, `ChatXdkUtilities::codePointOffsetToUtf16` in PHP) to convert a code-point index. Rust, .NET, JVM, Ruby, and PHP expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET, JVM, Ruby, and PHP constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
 
 ```rust
 // Rust
@@ -4301,6 +4755,8 @@ Each binding names these types the same way, in its own idiom:
 | Go | `*chatxdk.QuickReply` struct with `Request` / `Response` pointer fields; `TextContent.QuickReply` decodes into the same type | Go field names, snake_case JSON |
 | .NET | `QuickReply` class with `Request` / `Response` properties; decrypted JSON deserializes with `JsonSerializer.Deserialize<QuickReply>` | PascalCase properties, snake_case JSON |
 | JVM | `Types.QuickReply` with `request` / `response` fields and `QuickReply.request(...)` / `QuickReply.response(...)` factories; decrypted JSON converts with `ObjectMapper.treeToValue(node, QuickReply.class)` | camelCase fields, snake_case JSON |
+| Ruby | `ChatXdk::QuickReply.request(...)` / `ChatXdk::QuickReply.response(...)` (`QuickReply.from_h(hash)`) | snake_case |
+| PHP | `QuickReply::request(...)` / `QuickReply::response(...)` (`QuickReply::fromArray($arr)`) | camelCase properties, snake_case JSON |
 
 ```python
 from chat_xdk import EncryptMessageParams, QuickReply, QuickReplyOption
@@ -4364,6 +4820,41 @@ EncryptMessageParams p = new EncryptMessageParams(conversationId, "Yes");
 p.quickReply = QuickReply.response(selected);
 ```
 
+```rust
+let p = EncryptMessageParams::new(conversation_id, "Yes").with_quick_reply(
+    QuickReply::Response {
+        response: QuickReplyResponse::Options {
+            options: QuickReplyOptionsResponse::new()
+                .with_request_id("qr-1")
+                .with_metadata("m-yes")
+                .with_selected_option_id("yes"),
+        },
+    },
+);
+```
+
+```ruby
+p = ChatXdk::EncryptMessageParams.new(
+  conversation_id: conversation_id,
+  text: "Yes",
+  quick_reply: ChatXdk::QuickReply.response(
+    ChatXdk::QuickReplyOptionsResponse.new(request_id: "qr-1", metadata: "m-yes", selected_option_id: "yes")
+  )
+)
+```
+
+```php
+$p = new EncryptMessageParams(
+    conversationId: $conversationId,
+    text: 'Yes',
+    quickReply: QuickReply::response(new QuickReplyOptionsResponse(
+        requestId: 'qr-1',
+        metadata: 'm-yes',
+        selectedOptionId: 'yes',
+    )),
+);
+```
+
 ### CallToAction
 
 The optional `ctas` of `EncryptMessageParams` / `EncryptReplyParams`, and the
@@ -4383,6 +4874,7 @@ buttons. An entry with an empty or missing `label` or `url` fails with an
 | .NET | `CallToAction` (`Label`, `Url`); decrypted JSON deserializes with `JsonSerializer.Deserialize<List<CallToAction>>` | PascalCase properties, snake_case JSON |
 | JVM | `Types.CallToAction` (`label`, `url`); decrypted JSON converts with `ObjectMapper.treeToValue(node, CallToAction[].class)` | camelCase fields, snake_case JSON |
 | Ruby | `ChatXdk::CallToAction.new(label: ..., url: ...)` / `CallToAction.from_h(hash)` | snake_case keys |
+| PHP | `new CallToAction(label: ..., url: ...)` / `CallToAction::fromArray($arr)` | camelCase properties, snake_case JSON |
 
 ```python
 from chat_xdk import CallToAction, EncryptMessageParams
@@ -4400,6 +4892,52 @@ chat.encryptMessage({
   text: 'Visit our help center',
   ctas: [{ label: 'Visit us', url: 'https://example.com/' }],
 });
+```
+
+```rust
+chat.encrypt_message(
+    &EncryptMessageParams::new(conversation_id, "Visit our help center")
+        .with_ctas(vec![CallToAction::new("Visit us", "https://example.com/")]),
+)?;
+```
+
+```go
+chat.EncryptMessage(chatxdk.EncryptMessageParams{
+    ConversationID: conversationID,
+    Text:           "Visit our help center",
+    CTAs:           []chatxdk.CallToAction{{Label: "Visit us", URL: "https://example.com/"}},
+})
+```
+
+```csharp
+chat.EncryptMessage(new EncryptMessageParams(conversationId, "Visit our help center")
+{
+    Ctas = new[] { new CallToAction { Label = "Visit us", Url = "https://example.com/" } },
+});
+```
+
+```java
+EncryptMessageParams ctaParams = new EncryptMessageParams(conversationId, "Visit our help center");
+ctaParams.ctas = Collections.singletonList(new CallToAction("Visit us", "https://example.com/"));
+chat.encryptMessage(ctaParams);
+```
+
+```ruby
+chat.encrypt_message(
+  ChatXdk::EncryptMessageParams.new(
+    conversation_id: conversation_id,
+    text: "Visit our help center",
+    ctas: [ChatXdk::CallToAction.new(label: "Visit us", url: "https://example.com/")]
+  )
+)
+```
+
+```php
+$chat->encryptMessage(new EncryptMessageParams(
+    conversationId: $conversationId,
+    text: 'Visit our help center',
+    ctas: [new CallToAction(label: 'Visit us', url: 'https://example.com/')],
+));
 ```
 
 ### KeyChangeEvent
@@ -4490,6 +5028,8 @@ type GroupText = { kind: 'text'; text: string } | { kind: 'unavailable'; raw: st
 | Go | `chatxdk.GroupText` struct (`Kind`, `Text`, `Raw`); decode `GroupChangeEvent.Change` into a struct with `GroupText` fields | `"Text"`, `"Unavailable"` |
 | .NET | `GroupText` class (`Kind`, `Text`, `Raw`); decrypted JSON deserializes with `JsonSerializer.Deserialize<GroupText>` | `"Text"`, `"Unavailable"` |
 | JVM | `Types.GroupText` (`kind`, `text`, `raw`); decrypted JSON converts with `ObjectMapper.treeToValue(node, GroupText.class)` | `"Text"`, `"Unavailable"` |
+| Ruby | `ChatXdk::GroupText` (`kind`, `text`, `raw`; `GroupText.from_h(hash)`) | `"Text"`, `"Unavailable"` |
+| PHP | `GroupText` (`kind`, `text`, `raw`; `GroupText::fromArray($arr)`) | `"Text"`, `"Unavailable"` |
 
 ```rust
 match change {

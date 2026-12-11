@@ -854,11 +854,27 @@ impl ChatCore {
                         self.recovery_participants(&canonical, &sender_id, params)?;
                     (canonical, participants)
                 };
-                let fetch_public_keys = if params.public_keys.is_none() {
+                let fetch_public_keys = if let Some(records) = params.public_keys.as_ref() {
+                    let (_, stored_missing) = self.stored_public_keys(&participants);
+                    let missing: Vec<String> = stored_missing
+                        .into_iter()
+                        .filter(|uid| {
+                            !records.get(uid).is_some_and(|recs| {
+                                recs.iter().any(|r| {
+                                    !r.public_key_version.is_empty()
+                                        && !r.public_key.is_empty()
+                                        && !r.signing_public_key.is_empty()
+                                })
+                            })
+                        })
+                        .collect();
+                    if !missing.is_empty() {
+                        self.clear_public_key_lookups(&missing);
+                    }
+                    missing
+                } else {
                     self.clear_public_key_lookups(&participants);
                     participants
-                } else {
-                    Vec::new()
                 };
                 Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
@@ -1039,6 +1055,14 @@ impl ChatCore {
                     if !records.is_empty() {
                         self.add_public_keys(records);
                     }
+                    let (_, still_missing) = self.stored_public_keys(&participants);
+                    if !still_missing.is_empty() {
+                        if let Some(resolve) = self.public_keys_hook() {
+                            self.clear_public_key_lookups(&still_missing);
+                            let fetched = resolve(&still_missing);
+                            self.add_public_keys(&fetched);
+                        }
+                    }
                 } else {
                     let resolve = self.public_keys_hook().ok_or_else(|| {
                         SdkError::InvalidState(
@@ -1059,11 +1083,14 @@ impl ChatCore {
                     if let Some(ref sender_id) = sender_id_opt {
                         if missing.iter().any(|id| id == sender_id) {
                             if let Ok(own_pks) = self.get_public_keys() {
-                                stored.push(PublicKeyInput::new(
-                                    sender_id,
-                                    &own_pks.identity,
-                                    &signing_key_version,
-                                ));
+                                stored.push(
+                                    PublicKeyInput::new(
+                                        sender_id,
+                                        &own_pks.identity,
+                                        &signing_key_version,
+                                    )
+                                    .with_connected_apps(vec![]),
+                                );
                                 missing.retain(|id| id != sender_id);
                             }
                         }
