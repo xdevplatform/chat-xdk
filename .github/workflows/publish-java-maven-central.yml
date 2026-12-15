@@ -1,0 +1,51 @@
+# Publish an existing release's Java artifacts to Maven Central.
+#
+# Manual trigger (Actions → Publish Java to Maven Central → Run workflow).
+# Downloads the signed maven-repo-<version>.tar.gz attached to GitHub Release
+# `tag` (the files https://maven.x.com serves) and uploads those same files
+# through the Sonatype Central Portal, then waits until Central reports them
+# PUBLISHED. Builds and signs nothing, and does nothing when Central already
+# has the version.
+
+name: Publish Java to Maven Central
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag whose Maven tarball to publish (e.g. v0.8.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.tag }} to Maven Central
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate tag format
+        id: meta
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?)$ ]]; then
+            echo "::error::tag must match vX.Y.Z (got '$TAG')"
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - name: Download Maven tarball from the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "maven-repo-${VERSION}.tar.gz"
+      - name: Publish to Maven Central (Central Portal)
+        env:
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_TOKEN: ${{ secrets.SONATYPE_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: ./scripts/publish-maven-central.sh "maven-repo-${VERSION}.tar.gz" "$VERSION"
