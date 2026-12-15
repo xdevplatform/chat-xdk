@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
+  `https://maven.x.com`, with the same signed files on both. The sources jar no
+  longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
+  jar.
+
 ## [0.8.2] - 2026-12-09
 
 ### Added
