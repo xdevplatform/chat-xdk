@@ -148,7 +148,7 @@ module ChatXdk
       raise TypeError, "text must be a String" unless text.is_a?(String)
 
       utf8 = utf8_text(text)
-      json = Native.with_cstr(utf8) { |ptr| Native.consume(Native.chat_xdk_extract_entities(ptr)) }
+      json = Native.consume(Native.chat_xdk_extract_entities(Native.utf8_ptr(utf8)))
       JSON.parse(json).map { |start_i, end_i, entity_type| EntityDescriptor.new(start_i, end_i, entity_type) }
     end
   end
