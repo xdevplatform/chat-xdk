@@ -24,6 +24,13 @@
   non-empty byte string to the native library raised it, which filled error
   logs and made the call fail in an application that turns deprecations into
   exceptions.
+- PHP: reading feature switches and downloading the prebuilt native library no
+  longer raise `Function curl_close() is deprecated` on PHP 8.5. With
+  `ext-curl` loaded, every feature-switch read and every library download over
+  HTTP raised it, which filled error logs. In an application that turns
+  deprecations into exceptions, the download failed, and the feature-switch
+  read failed like any other failed read, so every switch stayed off. The
+  `examples/php` X API client raised it on every request and no longer does.
 
 ## [0.8.2] - 2026-12-09
 

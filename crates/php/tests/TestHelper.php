@@ -166,6 +166,28 @@ final class TestHelper
     }
 
     /**
+     * Run $fn the way an application that turns deprecations into exceptions runs the SDK.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    public static function withDeprecationsAsExceptions(callable $fn): mixed
+    {
+        set_error_handler(
+            static function (int $severity, string $message, string $file, int $line): never {
+                throw new \ErrorException($message, 0, $severity, $file, $line);
+            },
+            \E_DEPRECATED | \E_USER_DEPRECATED,
+        );
+        try {
+            return $fn();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public static function loadVectors(): array
@@ -187,7 +209,6 @@ final class TestHelper
         ?string $juiceboxConfig = null,
     ): Chat {
         $ref = new \ReflectionMethod(Chat::class, 'createWithCustomSwitchEndpoint');
-        $ref->setAccessible(true);
         /** @var Chat $chat */
         $chat = $ref->invoke(null, $juiceboxConfig, $endpoint, $timeoutMs, $refreshMs);
         return $chat;
