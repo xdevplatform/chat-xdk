@@ -1111,7 +1111,15 @@ key map is empty. Its guardrails:
   identity-binding checks run against the stored entries exactly as they do
   for caller-passed keys. A signing key whose identity binding does not
   verify is left out of verification; `decrypt_events` reports it in
-  `rejected_signing_keys`.
+  `rejected_signing_keys`. For user public keys only, an empty
+  `identity_public_key_signature` is accepted when `public_key_version` is a
+  13-digit Unix epoch millisecond timestamp strictly before
+  `2026-04-01T00:00:00Z` (`1775001600000`) and both public keys are valid
+  P-256 keys, so early key registrations that predate identity-key binding
+  signatures remain usable; any present signature is always verified and
+  rejected on mismatch, non-timestamp versions fail closed, and connected-app
+  keys always require a valid `identity_public_key_signature` regardless of
+  version.
 - Public keys a `resolve_public_keys` hook returns enter that store through
   `add_public_keys` and get the same checks. A prepare call that is passed
   no public keys encrypts its conversation key only to a stored identity key

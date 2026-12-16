@@ -391,7 +391,7 @@ public final class Types {
             this.publicKey = Objects.requireNonNull(publicKey, "publicKey");
             this.identityPublicKey = Objects.requireNonNull(identityPublicKey, "identityPublicKey");
             this.identityPublicKeySignature =
-                    Objects.requireNonNull(identityPublicKeySignature, "identityPublicKeySignature");
+                    identityPublicKeySignature != null ? identityPublicKeySignature : "";
         }
 
         /** Attach connected third-party apps authorized for this user. */

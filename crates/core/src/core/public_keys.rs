@@ -399,14 +399,7 @@ impl ChatCore {
                     return pk.clone();
                 }
                 let bound_for_user = |entry: &&SigningKeyEntry| {
-                    entry.user_id == pk.user_id
-                        && self
-                            .verify_key_binding(
-                                &entry.identity_public_key,
-                                &entry.public_key,
-                                &entry.identity_public_key_signature,
-                            )
-                            .unwrap_or(false)
+                    entry.user_id == pk.user_id && self.user_key_binding_valid(entry)
                 };
                 // Prefer the exact key version passed; otherwise fall back to
                 // the highest stored bound version for this user.
@@ -510,13 +503,7 @@ impl ChatCore {
             for entry in stored.iter().filter(|entry| &entry.user_id == user_id) {
                 // An identity key is only encrypted to once the signing key
                 // it came with vouches for it, as verification requires.
-                let bound = self
-                    .verify_key_binding(
-                        &entry.identity_public_key,
-                        &entry.public_key,
-                        &entry.identity_public_key_signature,
-                    )
-                    .unwrap_or(false);
+                let bound = self.user_key_binding_valid(entry);
                 if bound {
                     let mut input = PublicKeyInput::new(
                         user_id.as_str(),

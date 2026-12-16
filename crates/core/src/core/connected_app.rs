@@ -258,16 +258,7 @@ impl ChatCore {
             .clone();
         let entry = stored
             .iter()
-            .filter(|entry| {
-                entry.user_id == sender_id
-                    && self
-                        .verify_key_binding(
-                            &entry.identity_public_key,
-                            &entry.public_key,
-                            &entry.identity_public_key_signature,
-                        )
-                        .unwrap_or(false)
-            })
+            .filter(|entry| entry.user_id == sender_id && self.user_key_binding_valid(entry))
             .max_by(|a, b| compare_key_versions(&a.public_key_version, &b.public_key_version))
             .ok_or_else(|| {
                 SdkError::InvalidInput(format!(
@@ -321,16 +312,7 @@ impl ChatCore {
         let latest_bound_entry = |user_id: &str| -> Option<&SigningKeyEntry> {
             stored
                 .iter()
-                .filter(|entry| {
-                    entry.user_id == user_id
-                        && self
-                            .verify_key_binding(
-                                &entry.identity_public_key,
-                                &entry.public_key,
-                                &entry.identity_public_key_signature,
-                            )
-                            .unwrap_or(false)
-                })
+                .filter(|entry| entry.user_id == user_id && self.user_key_binding_valid(entry))
                 .max_by(|a, b| compare_key_versions(&a.public_key_version, &b.public_key_version))
         };
 
