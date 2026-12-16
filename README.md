@@ -14,19 +14,19 @@ Thrift wire protocol, exposed through idiomatic bindings for eight languages.
 | JavaScript / WASM, servers that keep their keys | `@xdevplatform/chat-xdk-server` | wasm-bindgen | [crates/wasm/js-server/README.md](crates/wasm/js-server/README.md) |
 | Go | `github.com/xdevplatform/chat-xdk/go/chatxdk` | cgo | [go/chatxdk/README.md](go/chatxdk/README.md) |
 | .NET | `ChatXdk` | P/Invoke | [crates/dotnet/README.md](crates/dotnet/README.md) |
-| JVM | `com.x:chatxdk` (`https://maven.x.com` for `0.8.0+`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
+| JVM | `com.x:chatxdk` (Maven Central + `https://maven.x.com`) | JNA | [crates/jvm/README.md](crates/jvm/README.md) |
 | Ruby | `chat_xdk` | Ruby FFI | [crates/ruby/README.md](crates/ruby/README.md) |
 | PHP | `xdevplatform/chat-xdk` (`XDevPlatform\ChatXdk`) | PHP ext-ffi | [crates/php/README.md](crates/php/README.md) |
 
-### Installing JVM (`com.x:chatxdk` `0.8.0+`)
+### Installing JVM (`com.x:chatxdk`)
 
-Add the `https://maven.x.com` repository alongside Maven Central (for transitive dependencies):
+Published to Maven Central (mirrored identically at `https://maven.x.com`, which also hosts `0.8.0` and `0.8.1`):
 
-- **Gradle (Kotlin DSL):** `maven("https://maven.x.com")` and `implementation("com.x:chatxdk:0.8.2")`
-- **Gradle (Groovy DSL):** `maven { url 'https://maven.x.com' }` and `implementation 'com.x:chatxdk:0.8.2'`
-- **Maven (`pom.xml`):** add `<repository><id>x-maven</id><url>https://maven.x.com</url></repository>` and `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.2</version></dependency>`
+- **Gradle (Kotlin DSL):** `implementation("com.x:chatxdk:0.8.2")`
+- **Gradle (Groovy DSL):** `implementation 'com.x:chatxdk:0.8.2'`
+- **Maven (`pom.xml`):** `<dependency><groupId>com.x</groupId><artifactId>chatxdk</artifactId><version>0.8.2</version></dependency>`
 
-Full Maven and Gradle snippets are in [crates/jvm/README.md](crates/jvm/README.md#installation). Earlier `0.7.x` releases remain on Maven Central.
+Full Maven and Gradle snippets (including the optional `https://maven.x.com` mirror) are in [crates/jvm/README.md](crates/jvm/README.md#installation).
 
 ## Examples
 

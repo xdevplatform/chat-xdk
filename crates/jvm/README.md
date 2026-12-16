@@ -17,18 +17,11 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 
 ## Installation
 
-Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.com` (earlier `0.7.x` releases remain on Maven Central). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`; glibc 2.17 or later), and Windows (`x64`) and loads it automatically.
+`com.x:chatxdk` is published to Maven Central and mirrored identically at `https://maven.x.com` (`0.8.0` and `0.8.1` are hosted on `https://maven.x.com` only). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`; glibc 2.17 or later), and Windows (`x64`) and loads it automatically.
 
 ### Maven (`pom.xml`)
 
 ```xml
-<repositories>
-  <repository>
-    <id>x-maven</id>
-    <url>https://maven.x.com</url>
-  </repository>
-</repositories>
-
 <dependencies>
     <dependency>
       <groupId>com.x</groupId>
@@ -43,7 +36,6 @@ Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.
 ```kotlin
 repositories {
     mavenCentral()
-    maven("https://maven.x.com")
 }
 
 dependencies {
@@ -56,13 +48,14 @@ dependencies {
 ```groovy
 repositories {
     mavenCentral()
-    maven { url 'https://maven.x.com' }
 }
 
 dependencies {
     implementation 'com.x:chatxdk:0.8.2'
 }
 ```
+
+To use the `https://maven.x.com` mirror instead (or resolve `0.8.0` / `0.8.1`), add `https://maven.x.com` alongside Maven Central in `<repositories>` or `repositories { ... }`.
 
 ## Building from source
 

@@ -1357,12 +1357,14 @@ a group; they matter when a message you need is among those errors.
 An entry of `rejected_signing_keys` has the `user_id` and
 `public_key_version` of the signing key, and its key is the entry's index in
 the signing keys the call verified with: its `signing_keys`, or the stored
-ones when it was given none. A signing key is rejected when its
-`identity_public_key_signature` is not its signature over its
-`identity_public_key`. Check that the entry carries the fields the X API
-returned, each in the right place; if it does, the key the API returned for
-that user is not bound to their identity key, and events signed with it must
-not be trusted.
+ones when it was given none. A signing key is rejected when a present `identity_public_key_signature` is not
+its signature over its `identity_public_key`, or when either public key is
+malformed (for user keys only, an absent or empty
+`identity_public_key_signature` is accepted when both public keys decode as
+valid P-256 keys; connected-app keys always require a valid binding signature).
+Check that the entry carries the fields the X API returned, each in the right
+place; if it does, the key the API returned for that user is invalid or unbound,
+and events signed with it must not be trusted.
 
 An entry of `missing_signing_keys` has the `user_id` of the event's sender
 and the `public_key_version` its signature names: the key to fetch. Under
@@ -1930,7 +1932,9 @@ empty, the keys come from the stored set, for the members the params name:
 | `prepare_group_members_remove` | `remaining_member_ids`, a new optional field: the members who stay, the sender included |
 | `prepare_conversation_key_change` | `member_ids`, a new optional field: every participant, the sender included; or, without it, the two users of a one-to-one `conversation_id` |
 
-Only a stored key whose identity binding verifies is encrypted to. A member
+Only a stored key that passes the identity-binding check (a valid
+`identity_public_key_signature`, or an absent/empty one on a user key whose
+public keys decode as valid P-256 keys) is encrypted to. A member
 with none fails the call with an invalid-input error that names the user
 (`public_keys is empty and no public keys are stored for user(s) …`). With
 `public_keys` passed, the call uses those keys directly; on a non-self 1:1
@@ -2327,10 +2331,13 @@ interface SigningKeyEntry {
 }
 ```
 
-The SDK verifies each entry's identity binding (`identityPublicKeySignature`)
-before trusting it for signature verification, so all five core fields are
-required. In Rust, `SigningKeyEntry::new` takes them in the order above, with
-`.with_connected_apps(...)` for connected apps.
+The SDK checks each entry's identity binding (`identityPublicKeySignature`)
+before trusting it for signature verification: any present signature must verify
+over `identityPublicKey`, while an absent or empty `identityPublicKeySignature`
+is accepted on user keys when both public keys decode as valid P-256 keys
+(connected-app keys always require a valid signature). In Rust,
+`SigningKeyEntry::new` takes the five fields in the order above (pass `""` when
+omitted), with `.with_connected_apps(...)` for connected apps.
 
 **PublicKeyRecord** — one element of the `data` array that
 `GET /2/users/{id}/public_keys` returns. `add_public_keys` takes each user's
@@ -4109,7 +4116,7 @@ Stateless helpers: `ChatXdkUtilities.BytesToBase64`, `DetectMimeType`, etc. (`cr
 
 ### JVM
 
-`com.x:chatxdk` (`com.x.chatxdk` package; `0.8.0+` published at `https://maven.x.com`, see [`crates/jvm/README.md`](../crates/jvm/README.md#installation)) — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
+`com.x:chatxdk` (`com.x.chatxdk` package; published to Maven Central and mirrored at `https://maven.x.com`, see [`crates/jvm/README.md`](../crates/jvm/README.md#installation)) — same native `chat_xdk_ffi` cdylib as .NET, via JNA. Use **`try-with-resources`** on `Chat` (implements `AutoCloseable`). Stateless helpers live on **`ChatXdkUtilities`**.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;

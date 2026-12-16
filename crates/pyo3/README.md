@@ -59,8 +59,8 @@ chat.unlock("2580")
 
 # Set the session once: your user id + registered signing-key version,
 # the opt-in conversation-key cache, and the participants' signing keys.
-# Each signing-key entry must include the identity public key and its binding
-# signature so the SDK can verify the signing key is authentic.
+# Each signing-key entry includes the identity public key and its binding
+# signature (or "" when omitted on a user key) so the SDK can check it.
 chat.set_identity(SetIdentityParams("111", "1"))
 chat.set_cache_keys(True)
 chat.set_signing_keys([

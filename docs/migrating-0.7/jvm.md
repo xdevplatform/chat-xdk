@@ -121,8 +121,8 @@ Set the dependency to the newest 0.7.x release, 0.7.5 or later. With Maven:
 
 With Gradle, `implementation("com.x:chatxdk:0.7.5")`. Both take the version
 as written, so write the number of the newest 0.7.x release once a later one
-is out (for `0.8.0` and later, add the `https://maven.x.com` repository as
-shown in [`crates/jvm/README.md`](../../crates/jvm/README.md#installation)).
+is out (see [`crates/jvm/README.md`](../../crates/jvm/README.md#installation)
+for `0.8.x` releases on Maven Central and `https://maven.x.com`).
 It needs Java 8 or newer. Every app that shares conversations with
 yours reads the formats 0.7.x sends only once it runs a 0.7.x release too,
 so plan the rollout below before you deploy.
@@ -427,7 +427,9 @@ and a `PublicKeyInput` take their required values in their constructor and
 keep them in final fields; a preview image's `width` and `height` stay
 settable. An `AttachmentDescriptor` comes from `media`, `urlCard` or `post`
 and has final fields. None can be built without its required values, and a
-`null` one throws `NullPointerException`:
+`null` one throws `NullPointerException` (except `SigningKeyEntry`'s
+`identityPublicKeySignature`, which coerces `null` to `""` for user keys that
+omit the binding signature):
 
 ```java
 // 0.5.x

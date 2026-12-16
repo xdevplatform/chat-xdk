@@ -10,6 +10,8 @@
   `https://maven.x.com`, with the same signed files on both. The sources jar no
   longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
   jar.
+- JVM (`com.x:chatxdk`): updated `jackson-databind` from `2.17.2` to `2.23.1`
+  to resolve known CVEs.
 
 ### Fixed
 

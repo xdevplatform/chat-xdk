@@ -11,7 +11,7 @@ This SDK turns plaintext + keys into encrypted blobs + signatures, and back. It
 does **not** do networking (apart from the one fetch below), messaging, or
 application logic. Per
 [`crates/core/src/lib.rs`](crates/core/src/lib.rs) and
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md §1), the SDK does **not** own:
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (§1), the SDK does **not** own:
 
 - HTTP / REST calls to `/2/chat/*` — the caller's code
 - webhook servers, polling loops, retries
