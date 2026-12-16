@@ -13,6 +13,12 @@
 
 ### Fixed
 
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  accept user public keys with an absent or empty
+  `identity_public_key_signature` when both public keys decode as valid P-256
+  keys, instead of rejecting them as unbound keys and dropping their
+  conversation keys and signed events. Present-but-invalid binding signatures
+  and all connected-app keys without a valid binding signature remain rejected.
 - PHP: passing bytes to the SDK no longer raises `Calling FFI::new()
   statically is deprecated` on PHP 8.3 and later. Every call that hands a
   non-empty byte string to the native library raised it, which filled error
