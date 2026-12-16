@@ -997,11 +997,7 @@ fn user_key_at_cutoff_or_non_timestamp_without_signature_is_rejected() {
             &sender,
             version,
             vec![
-                PublicKeyInput::new(
-                    "6021",
-                    sender.entry.identity_public_key.as_str(),
-                    version,
-                ),
+                PublicKeyInput::new("6021", sender.entry.identity_public_key.as_str(), version),
                 PublicKeyInput::new(
                     "6022",
                     recipient_user.entry.identity_public_key.as_str(),
@@ -1053,8 +1049,7 @@ fn connected_app_key_without_signature_is_always_rejected_even_with_legacy_versi
     app_owner
         .core
         .set_identity(
-            &SetIdentityParams::new("6033", LEGACY_PUBLIC_KEY_VERSION)
-                .with_client_app_id("90002"),
+            &SetIdentityParams::new("6033", LEGACY_PUBLIC_KEY_VERSION).with_client_app_id("90002"),
         )
         .unwrap();
 
