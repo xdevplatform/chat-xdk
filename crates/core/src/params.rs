@@ -157,7 +157,9 @@ pub struct EncryptMessageParams {
     /// Version of the conversation key used for encryption; resolves from the
     /// key cache when unset (set together with `conversation_key`).
     pub conversation_key_version: Option<String>,
-    /// Optional rich-text entities (URLs, mentions, etc.) to embed.
+    /// Rich-text entities (URLs, mentions, hashtags, cashtags, emails) to
+    /// embed. Extracted automatically from `text` when unset (`None`); an
+    /// explicit list overrides extraction, and an empty list sends none.
     pub entities: Option<Vec<EntityDescriptor>>,
     /// Optional attachments: posts, links, and files (media, and link-card
     /// images), each file named by the media hash key its upload started
@@ -311,12 +313,16 @@ pub struct EncryptForwardParams {
     pub conversation_id: String,
     /// The full text of the message being forwarded; empty when it has none.
     pub forwarded_text: String,
-    /// Optional rich-text entities of the message being forwarded, as
-    /// offsets into `forwarded_text`.
+    /// Rich-text entities of the message being forwarded, as offsets into
+    /// `forwarded_text`. Extracted automatically from `forwarded_text` when
+    /// unset (`None`); an explicit list overrides extraction, and an empty
+    /// list sends none.
     pub forwarded_entities: Option<Vec<EntityDescriptor>>,
     /// Optional comment sent with the forward.
     pub text: Option<String>,
-    /// Optional rich-text entities of the comment, as offsets into `text`.
+    /// Rich-text entities of the comment, as offsets into `text`. Extracted
+    /// automatically from `text` when unset (`None`) and `text` is present; an
+    /// explicit list overrides extraction, and an empty list sends none.
     pub entities: Option<Vec<EntityDescriptor>>,
     /// Optional attachments of the message being forwarded, each file
     /// uploaded again to this conversation and named by the media hash key
@@ -488,6 +494,14 @@ pub struct EncryptReplyParams {
     /// derived from it and the raw event is embedded so recipients can
     /// validate the preview.
     pub reply_to_event: Option<String>,
+    /// Base64 of every raw event held for the target message, in any order
+    /// (original message, edits, and any key-change events; extra events are
+    /// ignored). The SDK identifies the original message, selects the latest
+    /// edit of that target by the original's sender (highest `sequence_id`),
+    /// and uses any key-change events as fallback keys after the cache.
+    /// Explicit `reply_to_event`, `reply_to_edit_event`, and `reply_to_ckces`
+    /// override what `reply_to_events` derives.
+    pub reply_to_events: Option<Vec<String>>,
     /// Base64 of the raw signed edit event, when the original was edited.
     pub reply_to_edit_event: Option<String>,
     /// Base64 raw key-change events needed to decrypt the original when it
@@ -520,7 +534,10 @@ pub struct EncryptReplyParams {
     /// The text of the message being replied to (for preview); derived from
     /// `reply_to_event` when unset.
     pub reply_to_text: Option<String>,
-    /// Optional rich-text entities (URLs, mentions, etc.) to embed in the outgoing message.
+    /// Rich-text entities (URLs, mentions, hashtags, cashtags, emails) to
+    /// embed in the outgoing reply. Extracted automatically from `text` when
+    /// unset (`None`); an explicit list overrides extraction, and an empty
+    /// list sends none.
     pub entities: Option<Vec<EntityDescriptor>>,
     /// Optional attachments of the outgoing message: posts, links, and files
     /// (media, and link-card images), each file named by the media hash key
@@ -562,6 +579,7 @@ impl EncryptReplyParams {
             conversation_id: conversation_id.into(),
             text: text.into(),
             reply_to_event: non_empty(reply_to_event),
+            reply_to_events: None,
             reply_to_edit_event: None,
             reply_to_ckces: None,
             sender_id: None,
@@ -582,6 +600,13 @@ impl EncryptReplyParams {
             should_notify: None,
             ttl_msec: None,
         }
+    }
+
+    /// Set the raw events held for the target message (original, edits, and
+    /// any key-change events), in any order.
+    pub fn with_reply_to_events(mut self, reply_to_events: Vec<String>) -> Self {
+        self.reply_to_events = Some(reply_to_events);
+        self
     }
 
     /// Set the base64 raw signed edit event, when the original was edited.
@@ -735,6 +760,7 @@ impl std::fmt::Debug for EncryptReplyParams {
             .field("conversation_id", &self.conversation_id)
             .field("text", &self.text)
             .field("reply_to_event", &self.reply_to_event)
+            .field("reply_to_events", &self.reply_to_events)
             .field("reply_to_edit_event", &self.reply_to_edit_event)
             .field("reply_to_ckces", &self.reply_to_ckces)
             .field("sender_id", &self.sender_id)
@@ -927,8 +953,10 @@ pub struct EncryptEditParams {
     pub target_event: Option<String>,
     /// The replacement message text.
     pub updated_text: String,
-    /// Rich-text entities for the replacement text; `None` clears any
-    /// entities the original carried.
+    /// Rich-text entities for the replacement text. Extracted automatically
+    /// from `updated_text` when unset (`None`); an explicit list overrides
+    /// extraction, and an empty list sends none (clearing any entities the
+    /// original carried).
     pub entities: Option<Vec<EntityDescriptor>>,
     /// ID of the conversation the edit belongs to; derived from
     /// `target_event` when unset.

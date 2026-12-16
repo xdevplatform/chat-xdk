@@ -189,6 +189,7 @@ pub mod signatures;
 
 // Public modules — crypto primitives and key types are useful standalone.
 pub mod crypto;
+pub mod entities;
 pub mod error;
 pub mod keys;
 
@@ -200,6 +201,7 @@ pub use core::{
     CONVERSATION_KEYS_RETRY_MS, PUBLIC_KEYS_RETRY_MS,
 };
 pub use crypto::encryption::{FileDecryptor, FileEncryptor};
+pub use entities::extract_entities;
 pub use features::{
     FEATURES_ENDPOINT, FEATURES_MAX_BODY, FEATURES_REFRESH_MS, FEATURES_TIMEOUT_MS,
 };
@@ -298,6 +300,8 @@ pub mod prelude {
     // Main API (requires juicebox feature)
     #[cfg(feature = "juicebox")]
     pub use crate::chat::Chat;
+
+    pub use crate::entities::extract_entities;
 
     pub use crate::params::{
         ConversationArchiveParams, ConversationDeleteParams, ConversationKeyChangeParams,

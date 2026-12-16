@@ -1,0 +1,970 @@
+{
+  "description": "Differential entity extraction corpus (UTF-16 half-open offsets)",
+  "cases": [
+    {
+      "id": "empty",
+      "text": "",
+      "expected": []
+    },
+    {
+      "id": "plain_ascii",
+      "text": "hello world",
+      "expected": []
+    },
+    {
+      "id": "single_char",
+      "text": "a",
+      "expected": []
+    },
+    {
+      "id": "numbers_only",
+      "text": "123 456 7890",
+      "expected": []
+    },
+    {
+      "id": "lone_symbols",
+      "text": "@ # $ : // .",
+      "expected": []
+    },
+    {
+      "id": "http_word_only",
+      "text": "http",
+      "expected": []
+    },
+    {
+      "id": "https_colon_only",
+      "text": "https://",
+      "expected": []
+    },
+    {
+      "id": "whitespace_only",
+      "text": "   \t\n\r  ",
+      "expected": []
+    },
+    {
+      "id": "mention_simple",
+      "text": "@alice",
+      "expected": [{"start": 0, "end": 6, "type": "mention"}]
+    },
+    {
+      "id": "mention_mid_sentence",
+      "text": "hi @bob how are you?",
+      "expected": [{"start": 3, "end": 7, "type": "mention"}]
+    },
+    {
+      "id": "mention_multiple",
+      "text": "@abcd @ef gh",
+      "expected": [{"start": 0, "end": 5, "type": "mention"}, {"start": 6, "end": 9, "type": "mention"}]
+    },
+    {
+      "id": "mention_with_underscore_digits",
+      "text": "@user_123_ABC",
+      "expected": [{"start": 0, "end": 13, "type": "mention"}]
+    },
+    {
+      "id": "mention_max_20",
+      "text": "@user_name_1234567890",
+      "expected": [{"start": 0, "end": 21, "type": "mention"}]
+    },
+    {
+      "id": "mention_over_20",
+      "text": "@user_name_12345678901",
+      "expected": [{"start": 0, "end": 21, "type": "mention"}]
+    },
+    {
+      "id": "mention_double_at",
+      "text": "@@alice",
+      "expected": [{"start": 1, "end": 7, "type": "mention"}]
+    },
+    {
+      "id": "mention_triple_at_spaced",
+      "text": " @@@alice",
+      "expected": [{"start": 3, "end": 9, "type": "mention"}]
+    },
+    {
+      "id": "mention_preceded_by_word",
+      "text": "foo@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_bang",
+      "text": "!@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_hash",
+      "text": "#@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_dollar",
+      "text": "$@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_percent",
+      "text": "%@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_amp",
+      "text": "&@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_star",
+      "text": "*@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_paren",
+      "text": "(@alice)",
+      "expected": [{"start": 1, "end": 7, "type": "mention"}]
+    },
+    {
+      "id": "mention_preceded_by_slash",
+      "text": "a/b@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_preceded_by_colon",
+      "text": "to:@alice",
+      "expected": [{"start": 3, "end": 9, "type": "mention"}]
+    },
+    {
+      "id": "mention_preceded_by_comma",
+      "text": "@a,@b",
+      "expected": [{"start": 0, "end": 2, "type": "mention"}, {"start": 3, "end": 5, "type": "mention"}]
+    },
+    {
+      "id": "mention_followed_by_at",
+      "text": "@alice@bob",
+      "expected": []
+    },
+    {
+      "id": "mention_followed_by_accent",
+      "text": "@aliceé",
+      "expected": []
+    },
+    {
+      "id": "mention_followed_by_scheme",
+      "text": "@alice://example.com",
+      "expected": []
+    },
+    {
+      "id": "mention_followed_by_possessive",
+      "text": "@alice's book",
+      "expected": [{"start": 0, "end": 6, "type": "mention"}]
+    },
+    {
+      "id": "mention_followed_by_period",
+      "text": "ask @alice.",
+      "expected": [{"start": 4, "end": 10, "type": "mention"}]
+    },
+    {
+      "id": "mention_fullwidth_at",
+      "text": "＠fullwidth",
+      "expected": [{"start": 0, "end": 10, "type": "mention"}]
+    },
+    {
+      "id": "mention_rt_prefix",
+      "text": "RT@alice",
+      "expected": [{"start": 2, "end": 8, "type": "mention"}]
+    },
+    {
+      "id": "mention_rt_colon_prefix",
+      "text": "RT:@alice",
+      "expected": [{"start": 3, "end": 9, "type": "mention"}]
+    },
+    {
+      "id": "mention_rt_lowercase",
+      "text": "rt:@alice",
+      "expected": [{"start": 3, "end": 9, "type": "mention"}]
+    },
+    {
+      "id": "mention_rt_after_space",
+      "text": "say RT@alice",
+      "expected": [{"start": 6, "end": 12, "type": "mention"}]
+    },
+    {
+      "id": "mention_rt_after_word",
+      "text": "xRT@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_rt_after_hyphen",
+      "text": "-RT@alice",
+      "expected": []
+    },
+    {
+      "id": "mention_with_list",
+      "text": "@alice/my-list",
+      "expected": [{"start": 0, "end": 14, "type": "mention"}]
+    },
+    {
+      "id": "mention_with_list_upper",
+      "text": "@alice/My-List_1",
+      "expected": [{"start": 0, "end": 16, "type": "mention"}]
+    },
+    {
+      "id": "mention_with_list_digit_start",
+      "text": "@alice/1list",
+      "expected": [{"start": 0, "end": 6, "type": "mention"}]
+    },
+    {
+      "id": "mention_with_list_nested_slash",
+      "text": "@alice/a/b",
+      "expected": [{"start": 0, "end": 8, "type": "mention"}]
+    },
+    {
+      "id": "mention_with_list_scheme_end",
+      "text": "@alice/list://foo",
+      "expected": []
+    },
+    {
+      "id": "mention_adjacent_hashtag",
+      "text": "@ab#cd @ef gh #xy",
+      "expected": [{"start": 0, "end": 3, "type": "mention"}, {"start": 7, "end": 10, "type": "mention"}, {"start": 14, "end": 17, "type": "hashtag"}]
+    },
+    {
+      "id": "mention_adjacent_cashtag",
+      "text": "@ab#cd $cash @ef gh",
+      "expected": [{"start": 0, "end": 3, "type": "mention"}, {"start": 7, "end": 12, "type": "cashtag"}, {"start": 13, "end": 16, "type": "mention"}]
+    },
+    {
+      "id": "url_http",
+      "text": "http://x.com",
+      "expected": [{"start": 0, "end": 12, "type": "url"}]
+    },
+    {
+      "id": "url_https",
+      "text": "https://example.com",
+      "expected": [{"start": 0, "end": 19, "type": "url"}]
+    },
+    {
+      "id": "url_uppercase_scheme",
+      "text": "HTTPS://EXAMPLE.COM/Path",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_bare_domain",
+      "text": "x.com",
+      "expected": [{"start": 0, "end": 5, "type": "url"}]
+    },
+    {
+      "id": "url_bare_with_path",
+      "text": "x.com/path/to/page",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_bare_subdomain",
+      "text": "docs.x.com/guides",
+      "expected": [{"start": 0, "end": 17, "type": "url"}]
+    },
+    {
+      "id": "url_bare_cctld",
+      "text": "example.io",
+      "expected": [{"start": 0, "end": 10, "type": "url"}]
+    },
+    {
+      "id": "url_bare_cctld_uk",
+      "text": "bbc.co.uk/news",
+      "expected": [{"start": 0, "end": 14, "type": "url"}]
+    },
+    {
+      "id": "url_bare_tco",
+      "text": "t.co",
+      "expected": [{"start": 0, "end": 4, "type": "url"}]
+    },
+    {
+      "id": "url_bare_tco_path",
+      "text": "t.co/abc123",
+      "expected": [{"start": 0, "end": 11, "type": "url"}]
+    },
+    {
+      "id": "url_https_tco_slug",
+      "text": "https://t.co/abc123",
+      "expected": [{"start": 0, "end": 19, "type": "url"}]
+    },
+    {
+      "id": "url_https_tco_extra_path",
+      "text": "https://t.co/abc123/extra",
+      "expected": [{"start": 0, "end": 19, "type": "url"}]
+    },
+    {
+      "id": "url_https_tco_query",
+      "text": "https://t.co/abc123?foo=bar",
+      "expected": [{"start": 0, "end": 27, "type": "url"}]
+    },
+    {
+      "id": "url_https_tco_max_40",
+      "text": "https://t.co/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": [{"start": 0, "end": 53, "type": "url"}]
+    },
+    {
+      "id": "url_https_tco_over_40",
+      "text": "https://t.co/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": []
+    },
+    {
+      "id": "url_unknown_tld",
+      "text": "foo.notatld",
+      "expected": []
+    },
+    {
+      "id": "url_unknown_tld_with_scheme",
+      "text": "https://foo.notatld",
+      "expected": []
+    },
+    {
+      "id": "url_backtrack_subdomain_gtld",
+      "text": "foo.bar.notatld",
+      "expected": [{"start": 0, "end": 7, "type": "url"}]
+    },
+    {
+      "id": "url_underscore_subdomain",
+      "text": "https://a_b.example.com",
+      "expected": [{"start": 0, "end": 23, "type": "url"}]
+    },
+    {
+      "id": "url_underscore_domain",
+      "text": "https://a_b.com",
+      "expected": []
+    },
+    {
+      "id": "url_port",
+      "text": "http://example.com:8080/foo",
+      "expected": [{"start": 0, "end": 27, "type": "url"}]
+    },
+    {
+      "id": "url_colon_no_port",
+      "text": "http://example.com:/foo",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_query_and_fragment",
+      "text": "https://example.com:8080/a?b=1&c=2#frag",
+      "expected": [{"start": 0, "end": 39, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_question",
+      "text": "https://example.com?",
+      "expected": [{"start": 0, "end": 19, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_period",
+      "text": "https://example.com.",
+      "expected": [{"start": 0, "end": 19, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_comma",
+      "text": "Visit https://example.com, thanks!",
+      "expected": [{"start": 6, "end": 25, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_bang",
+      "text": "See https://example.com!",
+      "expected": [{"start": 4, "end": 23, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_path_period",
+      "text": "http://example.com/foo.",
+      "expected": [{"start": 0, "end": 22, "type": "url"}]
+    },
+    {
+      "id": "url_trailing_query_period",
+      "text": "http://example.com/path?q=1.",
+      "expected": [{"start": 0, "end": 27, "type": "url"}]
+    },
+    {
+      "id": "url_in_parens",
+      "text": "(https://example.com)",
+      "expected": [{"start": 1, "end": 20, "type": "url"}]
+    },
+    {
+      "id": "url_in_quotes",
+      "text": "\"https://example.com\"",
+      "expected": [{"start": 1, "end": 20, "type": "url"}]
+    },
+    {
+      "id": "url_in_brackets",
+      "text": "[https://example.com]",
+      "expected": [{"start": 1, "end": 20, "type": "url"}]
+    },
+    {
+      "id": "url_adjacent_parens",
+      "text": "(x.com)(y.com)",
+      "expected": [{"start": 1, "end": 6, "type": "url"}, {"start": 8, "end": 13, "type": "url"}]
+    },
+    {
+      "id": "url_wiki_parens",
+      "text": "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+      "expected": [{"start": 0, "end": 57, "type": "url"}]
+    },
+    {
+      "id": "url_nested_parens_2",
+      "text": "https://example.com/(foo_(bar))!",
+      "expected": [{"start": 0, "end": 31, "type": "url"}]
+    },
+    {
+      "id": "url_nested_parens_2_alt",
+      "text": "https://x.com/path((a)b)",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_nested_parens_3",
+      "text": "https://example.com/(a(b(c)))",
+      "expected": [{"start": 0, "end": 20, "type": "url"}]
+    },
+    {
+      "id": "url_unclosed_paren",
+      "text": "https://x.com/path(unclosed",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_unmatched_close_paren",
+      "text": "https://example.com/test)",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_multiple_parens",
+      "text": "https://x.com/path(a)(b)",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_parens_with_underscore",
+      "text": "https://x.com/(a)_(b)",
+      "expected": [{"start": 0, "end": 21, "type": "url"}]
+    },
+    {
+      "id": "url_path_with_at",
+      "text": "https://example.com/@alice/post",
+      "expected": [{"start": 0, "end": 31, "type": "url"}]
+    },
+    {
+      "id": "url_path_trailing_slash",
+      "text": "http://example.com/foo/bar/",
+      "expected": [{"start": 0, "end": 27, "type": "url"}]
+    },
+    {
+      "id": "url_path_cyrillic",
+      "text": "https://example.com/привет",
+      "expected": [{"start": 0, "end": 26, "type": "url"}]
+    },
+    {
+      "id": "url_path_latin_accent",
+      "text": "https://example.com/café",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_path_en_dash",
+      "text": "https://example.com/a\u2013b",
+      "expected": [{"start": 0, "end": 23, "type": "url"}]
+    },
+    {
+      "id": "url_invalid_preceding_hyphen",
+      "text": "-x.com",
+      "expected": []
+    },
+    {
+      "id": "url_invalid_preceding_underscore",
+      "text": "_x.com",
+      "expected": []
+    },
+    {
+      "id": "url_invalid_preceding_dot",
+      "text": ".x.com",
+      "expected": []
+    },
+    {
+      "id": "url_invalid_preceding_slash",
+      "text": "/x.com",
+      "expected": []
+    },
+    {
+      "id": "url_valid_preceding_colon",
+      "text": ":x.com",
+      "expected": [{"start": 1, "end": 6, "type": "url"}]
+    },
+    {
+      "id": "url_preceded_by_at",
+      "text": "@x.com",
+      "expected": [{"start": 0, "end": 2, "type": "mention"}]
+    },
+    {
+      "id": "url_preceded_by_hash",
+      "text": "#x.com",
+      "expected": [{"start": 0, "end": 2, "type": "hashtag"}]
+    },
+    {
+      "id": "url_preceded_by_dollar",
+      "text": "$x.com",
+      "expected": [{"start": 0, "end": 2, "type": "cashtag"}]
+    },
+    {
+      "id": "url_preceded_by_directional",
+      "text": "\u200ex.com",
+      "expected": [{"start": 1, "end": 6, "type": "url"}]
+    },
+    {
+      "id": "url_preceded_by_invalid_char",
+      "text": "\ufffehttps://x.com",
+      "expected": []
+    },
+    {
+      "id": "url_punycode_tld",
+      "text": "https://example.xn--p1ai",
+      "expected": [{"start": 0, "end": 24, "type": "url"}]
+    },
+    {
+      "id": "url_bare_punycode_tld",
+      "text": "example.xn--p1ai/test",
+      "expected": [{"start": 0, "end": 21, "type": "url"}]
+    },
+    {
+      "id": "url_idn_latin",
+      "text": "https://münchen.de",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_idn_bare_latin",
+      "text": "münchen.de",
+      "expected": [{"start": 0, "end": 10, "type": "url"}]
+    },
+    {
+      "id": "url_idn_cjk_with_proto",
+      "text": "https://日本語.jp",
+      "expected": [{"start": 0, "end": 14, "type": "url"}]
+    },
+    {
+      "id": "url_idn_cjk_sub_with_proto",
+      "text": "https://sub.日本語.jp",
+      "expected": []
+    },
+    {
+      "id": "url_idn_emoji_with_proto",
+      "text": "https://😀.com",
+      "expected": [{"start": 0, "end": 14, "type": "url"}]
+    },
+    {
+      "id": "url_idn_gtld_chinese",
+      "text": "https://example.网络/test",
+      "expected": [{"start": 0, "end": 23, "type": "url"}]
+    },
+    {
+      "id": "url_idn_gtld_prefix_order",
+      "text": "https://example.嘉里大酒店",
+      "expected": [{"start": 0, "end": 21, "type": "url"}]
+    },
+    {
+      "id": "url_idn_gtld_short_prefix",
+      "text": "https://example.嘉里",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_idn_cctld_cyrillic",
+      "text": "https://example.рф",
+      "expected": [{"start": 0, "end": 18, "type": "url"}]
+    },
+    {
+      "id": "url_label_63_ok",
+      "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+      "expected": [{"start": 0, "end": 75, "type": "url"}]
+    },
+    {
+      "id": "url_label_64_too_long",
+      "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+      "expected": []
+    },
+    {
+      "id": "url_max_length_4096_ok",
+      "text": "https://x.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": [{"start": 0, "end": 4096, "type": "url"}]
+    },
+    {
+      "id": "url_over_length_4096",
+      "text": "https://x.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": []
+    },
+    {
+      "id": "url_bare_max_length_with_proto",
+      "text": "x.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": [{"start": 0, "end": 4088, "type": "url"}]
+    },
+    {
+      "id": "url_bare_over_length_with_proto",
+      "text": "x.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": []
+    },
+    {
+      "id": "url_with_status_digits",
+      "text": "https://x.com/status/4158675309",
+      "expected": [{"start": 0, "end": 31, "type": "url"}]
+    },
+    {
+      "id": "hashtag_simple",
+      "text": "#rust",
+      "expected": [{"start": 0, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_multiple",
+      "text": "#one #two #three",
+      "expected": [{"start": 0, "end": 4, "type": "hashtag"}, {"start": 5, "end": 9, "type": "hashtag"}, {"start": 10, "end": 16, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_digits_only_invalid",
+      "text": "#123",
+      "expected": []
+    },
+    {
+      "id": "hashtag_digits_then_letter",
+      "text": "#123a",
+      "expected": [{"start": 0, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_underscore_only_invalid",
+      "text": "#___",
+      "expected": []
+    },
+    {
+      "id": "hashtag_underscore_and_letter",
+      "text": "#_a_1",
+      "expected": [{"start": 0, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_cjk",
+      "text": "#日本語",
+      "expected": [{"start": 0, "end": 4, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_arabic",
+      "text": "#مرحبا",
+      "expected": [{"start": 0, "end": 6, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_combining_mark",
+      "text": "#café",
+      "expected": [{"start": 0, "end": 6, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_fullwidth_hash",
+      "text": "＃hashtag",
+      "expected": [{"start": 0, "end": 8, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_double_hash",
+      "text": "##abc",
+      "expected": [{"start": 1, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_adjacent_invalid",
+      "text": "#a#b",
+      "expected": []
+    },
+    {
+      "id": "hashtag_followed_by_scheme",
+      "text": "#foo://bar",
+      "expected": []
+    },
+    {
+      "id": "hashtag_keycap_fe0f_20e3",
+      "text": "#\ufe0f⃣abc",
+      "expected": []
+    },
+    {
+      "id": "hashtag_fe0f_after_hash",
+      "text": "#\ufe0fabc",
+      "expected": []
+    },
+    {
+      "id": "hashtag_fe0f_before_hash",
+      "text": "\ufe0f#abc",
+      "expected": [{"start": 1, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_html_entity_amp",
+      "text": "&#123; &#abc;",
+      "expected": []
+    },
+    {
+      "id": "hashtag_preceded_by_letter",
+      "text": "foo#bar",
+      "expected": []
+    },
+    {
+      "id": "hashtag_preceded_by_digit",
+      "text": "123#bar",
+      "expected": []
+    },
+    {
+      "id": "hashtag_preceded_by_punct",
+      "text": "(#bar)",
+      "expected": [{"start": 1, "end": 5, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_middle_dot",
+      "text": "#a·b",
+      "expected": [{"start": 0, "end": 4, "type": "hashtag"}]
+    },
+    {
+      "id": "hashtag_zwnj_zwj",
+      "text": "#a\u200cb #c\u200dd",
+      "expected": [{"start": 0, "end": 4, "type": "hashtag"}, {"start": 5, "end": 9, "type": "hashtag"}]
+    },
+    {
+      "id": "cashtag_simple",
+      "text": "$AAPL",
+      "expected": [{"start": 0, "end": 5, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_lowercase",
+      "text": "$btc",
+      "expected": [{"start": 0, "end": 4, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_dot_suffix",
+      "text": "$brk.b",
+      "expected": [{"start": 0, "end": 6, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_underscore_suffix",
+      "text": "$btc_x",
+      "expected": [{"start": 0, "end": 6, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_20_chars",
+      "text": "$TWENTYCHARSCASHTAGXX",
+      "expected": [{"start": 0, "end": 21, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_21_chars_invalid",
+      "text": "$TWENTYONECHARSCASHTAG",
+      "expected": []
+    },
+    {
+      "id": "cashtag_digits_invalid",
+      "text": "$100",
+      "expected": []
+    },
+    {
+      "id": "cashtag_alnum_invalid",
+      "text": "$WEB3",
+      "expected": []
+    },
+    {
+      "id": "cashtag_unicode_space_before",
+      "text": "　$AAPL",
+      "expected": [{"start": 1, "end": 6, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_unicode_space_after",
+      "text": "$AAPL　ok",
+      "expected": []
+    },
+    {
+      "id": "cashtag_directional_before",
+      "text": "\u200e$AAPL",
+      "expected": []
+    },
+    {
+      "id": "cashtag_punct_after",
+      "text": "$AAPL, $GOOG.",
+      "expected": [{"start": 0, "end": 5, "type": "cashtag"}, {"start": 7, "end": 12, "type": "cashtag"}]
+    },
+    {
+      "id": "cashtag_paren_before_invalid",
+      "text": "($AAPL)",
+      "expected": []
+    },
+    {
+      "id": "cashtag_dot_3_chars_invalid",
+      "text": "$abc.def",
+      "expected": [{"start": 0, "end": 4, "type": "cashtag"}]
+    },
+    {
+      "id": "email_simple",
+      "text": "alice@example.com",
+      "expected": [{"start": 0, "end": 17, "type": "email"}]
+    },
+    {
+      "id": "email_in_sentence",
+      "text": "His email is alice@x.com taco",
+      "expected": [{"start": 13, "end": 24, "type": "email"}]
+    },
+    {
+      "id": "email_multiple_plus",
+      "text": "His email is alice@x.com taco+burrito@x.com",
+      "expected": [{"start": 13, "end": 24, "type": "email"}, {"start": 25, "end": 43, "type": "email"}]
+    },
+    {
+      "id": "email_dots_subdomain",
+      "text": "email.with.dot@sub.domain.co.uk",
+      "expected": [{"start": 0, "end": 31, "type": "email"}]
+    },
+    {
+      "id": "email_percent_hyphen",
+      "text": "a_b-c%d+e@my-host.org",
+      "expected": [{"start": 0, "end": 21, "type": "email"}]
+    },
+    {
+      "id": "email_single_char_mid_label",
+      "text": "foo@a.b.co",
+      "expected": []
+    },
+    {
+      "id": "email_two_char_mid_label",
+      "text": "foo@a.bc.co",
+      "expected": [{"start": 0, "end": 11, "type": "email"}]
+    },
+    {
+      "id": "email_single_char_tld",
+      "text": "a@b.c",
+      "expected": []
+    },
+    {
+      "id": "email_numeric_tld",
+      "text": "a@b.12",
+      "expected": [{"start": 0, "end": 6, "type": "email"}]
+    },
+    {
+      "id": "email_trailing_hyphen_tld",
+      "text": "a@b.com-",
+      "expected": [{"start": 0, "end": 8, "type": "email"}]
+    },
+    {
+      "id": "email_local_over_256",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.co",
+      "expected": [{"start": 4, "end": 265, "type": "email"}]
+    },
+    {
+      "id": "email_tld_over_64",
+      "text": "foo@bar.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": [{"start": 0, "end": 72, "type": "email"}]
+    },
+    {
+      "id": "email_mailto",
+      "text": "mailto:alice@example.com",
+      "expected": [{"start": 7, "end": 24, "type": "email"}]
+    },
+    {
+      "id": "overlap_email_vs_url",
+      "text": "foo@bar.com/path",
+      "expected": [{"start": 0, "end": 11, "type": "email"}]
+    },
+    {
+      "id": "overlap_email_vs_url_percent",
+      "text": "a.com%20@b.com",
+      "expected": [{"start": 0, "end": 14, "type": "email"}]
+    },
+    {
+      "id": "overlap_url_vs_email",
+      "text": "https://example.com/foo@bar.com",
+      "expected": [{"start": 0, "end": 31, "type": "url"}]
+    },
+    {
+      "id": "overlap_url_userinfo_email",
+      "text": "https://foo@bar.com",
+      "expected": [{"start": 8, "end": 19, "type": "email"}]
+    },
+    {
+      "id": "overlap_url_vs_hashtag",
+      "text": "https://example.com/#section",
+      "expected": [{"start": 0, "end": 28, "type": "url"}]
+    },
+    {
+      "id": "overlap_url_vs_cashtag",
+      "text": "https://example.com/$cash",
+      "expected": [{"start": 0, "end": 25, "type": "url"}]
+    },
+    {
+      "id": "overlap_hashtag_vs_email",
+      "text": "#foo@bar.com",
+      "expected": [{"start": 0, "end": 4, "type": "hashtag"}]
+    },
+    {
+      "id": "overlap_cashtag_vs_email",
+      "text": "$foo@bar.com",
+      "expected": [{"start": 0, "end": 4, "type": "cashtag"}]
+    },
+    {
+      "id": "overlap_at_email",
+      "text": "@alice@example.com",
+      "expected": [{"start": 1, "end": 18, "type": "email"}]
+    },
+    {
+      "id": "overlap_timestamp_drops_url",
+      "text": "12:34.com",
+      "expected": []
+    },
+    {
+      "id": "overlap_timestamp_hms_drops_url",
+      "text": "1:23:45.com",
+      "expected": []
+    },
+    {
+      "id": "overlap_non_timestamp_keeps_url",
+      "text": "12:34:56.com",
+      "expected": [{"start": 6, "end": 12, "type": "url"}]
+    },
+    {
+      "id": "overlap_timestamp_not_dropping_email",
+      "text": "12:34@foo.com",
+      "expected": [{"start": 3, "end": 13, "type": "email"}]
+    },
+    {
+      "id": "timestamp_alone_filtered",
+      "text": "Meet at 12:34 or 1:23:45",
+      "expected": []
+    },
+    {
+      "id": "overlap_dot_com_email",
+      "text": "foo.com@bar.com",
+      "expected": [{"start": 0, "end": 15, "type": "email"}]
+    },
+    {
+      "id": "utf16_emoji_mention",
+      "text": "😂 @alex",
+      "expected": [{"start": 3, "end": 8, "type": "mention"}]
+    },
+    {
+      "id": "utf16_zwj_astronaut",
+      "text": "test 🧑\u200d🚀 @alex",
+      "expected": [{"start": 11, "end": 16, "type": "mention"}]
+    },
+    {
+      "id": "utf16_zwj_family",
+      "text": "🧑\u200d🧑\u200d🧒\u200d🧒 @alex",
+      "expected": [{"start": 12, "end": 17, "type": "mention"}]
+    },
+    {
+      "id": "utf16_cjk_urls_emoji",
+      "text": "こんにちは https://x.com 😀 https://www.amazon.com",
+      "expected": [{"start": 6, "end": 19, "type": "url"}, {"start": 23, "end": 45, "type": "url"}]
+    },
+    {
+      "id": "utf16_mixed_all_types",
+      "text": "🎉 @alice check https://x.com #launch $AAPL or mail bob@x.com!",
+      "expected": [{"start": 3, "end": 9, "type": "mention"}, {"start": 16, "end": 29, "type": "url"}, {"start": 30, "end": 37, "type": "hashtag"}, {"start": 38, "end": 43, "type": "cashtag"}, {"start": 52, "end": 61, "type": "email"}]
+    },
+    {
+      "id": "utf16_flag_emoji",
+      "text": "🇺🇸 @usa #travel https://example.com",
+      "expected": [{"start": 5, "end": 9, "type": "mention"}, {"start": 10, "end": 17, "type": "hashtag"}, {"start": 18, "end": 37, "type": "url"}]
+    },
+    {
+      "id": "utf16_supplementary_cjk",
+      "text": "𠀀 @user #𠀀tag",
+      "expected": [{"start": 3, "end": 8, "type": "mention"}, {"start": 9, "end": 15, "type": "hashtag"}]
+    },
+    {
+      "id": "utf16_rtl_arabic_mixed",
+      "text": "مرحبا @alice زر https://example.com #اختبار",
+      "expected": [{"start": 6, "end": 12, "type": "mention"}, {"start": 16, "end": 35, "type": "url"}, {"start": 36, "end": 43, "type": "hashtag"}]
+    },
+    {
+      "id": "utf16_newlines_tabs",
+      "text": "line1 @alice\nline2\thttps://x.com\r\n#end $XYZ a@b.co",
+      "expected": [{"start": 6, "end": 12, "type": "mention"}, {"start": 19, "end": 32, "type": "url"}, {"start": 34, "end": 38, "type": "hashtag"}, {"start": 39, "end": 43, "type": "cashtag"}, {"start": 44, "end": 50, "type": "email"}]
+    }
+  ]
+}

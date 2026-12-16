@@ -98,11 +98,8 @@ impl ChatCore {
             &sender_id,
         )?;
         let signing_kp = self.get_signing_keypair_arc()?;
-        let thrift_entities = params
-            .entities
-            .as_deref()
-            .map(|entities| crate::pipeline::build_thrift_entities(entities, Some(&params.text)))
-            .transpose()?;
+        let thrift_entities =
+            crate::pipeline::resolve_thrift_entities(params.entities.as_deref(), &params.text)?;
         if let Some(a) = params.attachments.as_deref() {
             crate::pipeline::validate_attachment_descriptors(a)?;
             crate::pipeline::validate_attachment_fields(a)?;
@@ -192,20 +189,18 @@ impl ChatCore {
             &sender_id,
         )?;
         let signing_kp = self.get_signing_keypair_arc()?;
-        let thrift_entities = params
-            .entities
-            .as_deref()
-            .map(|entities| crate::pipeline::build_thrift_entities(entities, comment))
-            .transpose()?;
+        let thrift_entities = match comment {
+            Some(text) => {
+                crate::pipeline::resolve_thrift_entities(params.entities.as_deref(), text)?
+            }
+            None => None,
+        };
         // The forwarded message carries its entities unboxed.
-        let forwarded_entities = params
-            .forwarded_entities
-            .as_deref()
-            .map(|entities| {
-                crate::pipeline::build_thrift_entities(entities, Some(&params.forwarded_text))
-            })
-            .transpose()?
-            .map(|entities| entities.into_iter().map(|e| *e).collect::<Vec<_>>());
+        let forwarded_entities = crate::pipeline::resolve_thrift_entities(
+            params.forwarded_entities.as_deref(),
+            &params.forwarded_text,
+        )?
+        .map(|entities| entities.into_iter().map(|e| *e).collect::<Vec<_>>());
         if let Some(a) = params.attachments.as_deref() {
             crate::pipeline::validate_attachment_descriptors(a)?;
             crate::pipeline::validate_attachment_fields(a)?;
@@ -271,11 +266,8 @@ impl ChatCore {
             &sender_id,
         )?;
         let signing_kp = self.get_signing_keypair_arc()?;
-        let thrift_entities = params
-            .entities
-            .as_deref()
-            .map(|entities| crate::pipeline::build_thrift_entities(entities, Some(&params.text)))
-            .transpose()?;
+        let thrift_entities =
+            crate::pipeline::resolve_thrift_entities(params.entities.as_deref(), &params.text)?;
         if let Some(a) = params.attachments.as_deref() {
             crate::pipeline::validate_attachment_descriptors(a)?;
             crate::pipeline::validate_attachment_fields(a)?;
@@ -1060,17 +1052,68 @@ impl ChatCore {
             ));
         }
 
-        let Some(raw_b64) = params.reply_to_event.as_deref().filter(|v| !v.is_empty()) else {
+        let explicit_raw = match params.reply_to_event.as_deref().filter(|v| !v.is_empty()) {
+            Some(b64) => Some(Self::parse_event_b64(b64)?),
+            None => None,
+        };
+        let explicit_edit = match params
+            .reply_to_edit_event
+            .as_deref()
+            .filter(|v| !v.is_empty())
+        {
+            Some(b64) => Some(Self::parse_event_b64(b64)?),
+            None => None,
+        };
+        let mut key_changes: Vec<MessageEvent> = params
+            .reply_to_ckces
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|b64| !b64.is_empty())
+            .map(|b64| Self::parse_event_b64(b64))
+            .collect::<Result<_, _>>()?;
+
+        let raw_events_input: Vec<MessageEvent> = params
+            .reply_to_events
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|b64| !b64.is_empty())
+            .map(|b64| Self::parse_event_b64(b64))
+            .collect::<Result<_, _>>()?;
+        let has_reply_to_events = !raw_events_input.is_empty();
+
+        // Collect key-change events from reply_to_events as fallback keys after
+        // the cache and any explicit reply_to_ckces.
+        for ev in &raw_events_input {
+            if matches!(
+                ev.detail,
+                Some(MessageEventDetail::ConversationKeyChangeEvent(_))
+            ) {
+                key_changes.push(ev.clone());
+            }
+        }
+
+        if explicit_raw.is_none() && !has_reply_to_events {
+            if explicit_edit.is_some() {
+                return Err(SdkError::InvalidInput(
+                    "reply_to_edit_event needs reply_to_event or reply_to_events: pass the raw \
+                     event being replied to"
+                        .into(),
+                ));
+            }
             if reply_attachment_id.is_some() {
                 return Err(SdkError::InvalidInput(
-                    "reply_to_attachment_id needs reply_to_event: pass the raw event being \
-                     replied to so the SDK can find the attachment and quote it"
+                    "reply_to_attachment_id needs reply_to_event or reply_to_events: pass the \
+                     raw event being replied to so the SDK can find the attachment and quote it"
                         .into(),
                 ));
             }
             let sequence_id = explicit_sequence_id.ok_or_else(|| {
                 SdkError::InvalidInput(
-                    "reply target is not set: pass reply_to_event or reply_to_sequence_id".into(),
+                    "reply target is not set: pass reply_to_events, reply_to_event, or \
+                     reply_to_sequence_id"
+                        .into(),
                 )
             })?;
             let preview = crate::thrift::product::ReplyingToPreview::new(
@@ -1090,25 +1133,199 @@ impl ChatCore {
                 None,
             );
             return Ok((preview, Vec::new()));
+        }
+
+        // Classify any MessageCreateEvents from reply_to_events into candidate
+        // originals and candidate edits; other event kinds (reactions, deletes,
+        // receipts, etc.) are ignored.
+        let mut candidate_originals: Vec<(
+            MessageEvent,
+            crate::thrift::product::MessageContents,
+            Option<XChatConversationKey>,
+        )> = Vec::new();
+        let mut candidate_edits: Vec<(
+            MessageEvent,
+            crate::thrift::product::MessageEdit,
+            Option<XChatConversationKey>,
+        )> = Vec::new();
+        let mut undecryptable_mces: Vec<(MessageEvent, SdkError)> = Vec::new();
+        if has_reply_to_events {
+            let mut seen_events: Vec<MessageEvent> = Vec::new();
+            for ev in raw_events_input {
+                if !matches!(ev.detail, Some(MessageEventDetail::MessageCreateEvent(_))) {
+                    continue;
+                }
+                if seen_events.iter().any(|prev| same_event_identity(prev, &ev)) {
+                    continue;
+                }
+                seen_events.push(ev.clone());
+
+                let key = match self.raw_event_contents_key(
+                    &ev,
+                    Some(outer_key),
+                    Some(outer_version),
+                    &key_changes,
+                    &HashMap::new(),
+                ) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        undecryptable_mces.push((ev, e));
+                        continue;
+                    }
+                };
+                let plaintext = match Self::open_raw_event(&ev, key.as_ref()) {
+                    Ok(pt) => pt,
+                    Err(e) => {
+                        undecryptable_mces.push((ev, e));
+                        continue;
+                    }
+                };
+                match Self::parse_thrift_entry_contents(&plaintext)? {
+                    crate::thrift::product::MessageEntryContents::Message(contents) => {
+                        candidate_originals.push((ev, *contents, key));
+                    }
+                    crate::thrift::product::MessageEntryContents::MessageEdit(edit) => {
+                        candidate_edits.push((ev, *edit, key));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let (raw, predecrypted_original, predecrypted_original_key) = match explicit_raw {
+            Some(ev) => (ev, None, None),
+            None => {
+                if candidate_originals.len() > 1
+                    && (explicit_sequence_id.is_some() || explicit_message_id.is_some())
+                {
+                    let narrowed: Vec<_> = candidate_originals
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (ev, _, _))| {
+                            explicit_sequence_id
+                                .as_deref()
+                                .is_none_or(|seq| ev.sequence_id.as_deref() == Some(seq))
+                                && explicit_message_id
+                                    .as_deref()
+                                    .is_none_or(|mid| ev.message_id.as_deref() == Some(mid))
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if narrowed.len() == 1 {
+                        let idx = narrowed[0];
+                        let (ev, contents, key) = candidate_originals.swap_remove(idx);
+                        (ev, Some(contents), Some(key))
+                    } else {
+                        return Err(SdkError::InvalidInput(
+                            "reply_to_events contains multiple original messages and the reply \
+                             target is ambiguous: pass only the target message's events or set \
+                             reply_to_event"
+                                .into(),
+                        ));
+                    }
+                } else if candidate_originals.is_empty() {
+                    if let Some((_, err)) = undecryptable_mces.into_iter().next() {
+                        return Err(err);
+                    }
+                    return Err(SdkError::InvalidInput(
+                        "reply_to_events contains no original message event: include the target \
+                         message's event or set reply_to_event"
+                            .into(),
+                    ));
+                } else if candidate_originals.len() == 1 {
+                    let (ev, contents, key) = candidate_originals.remove(0);
+                    (ev, Some(contents), Some(key))
+                } else {
+                    let targeted: Vec<usize> = candidate_originals
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (orig_ev, _, _))| {
+                            candidate_edits.iter().any(|(edit_ev, edit_contents, _)| {
+                                edit_ev.sender_id == orig_ev.sender_id
+                                    && edit_targets_original(edit_contents, orig_ev)
+                            })
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if targeted.len() == 1 {
+                        let idx = targeted[0];
+                        let (ev, contents, key) = candidate_originals.swap_remove(idx);
+                        (ev, Some(contents), Some(key))
+                    } else {
+                        return Err(SdkError::InvalidInput(
+                            "reply_to_events contains multiple original messages and the reply \
+                             target is ambiguous: pass only the target message's events or set \
+                             reply_to_event"
+                                .into(),
+                        ));
+                    }
+                }
+            }
         };
 
-        let raw = Self::parse_event_b64(raw_b64)?;
-        let edit_event = match params
-            .reply_to_edit_event
-            .as_deref()
-            .filter(|v| !v.is_empty())
-        {
-            Some(b64) => Some(Self::parse_event_b64(b64)?),
-            None => None,
+        // If an undecryptable event in reply_to_events shares the target's
+        // sender and conversation, surface the key/decryption error instead of
+        // risking a stale pre-edit preview.
+        if explicit_edit.is_none() {
+            for (ev, err) in undecryptable_mces {
+                if !same_event_identity(&ev, &raw)
+                    && ev.sender_id == raw.sender_id
+                    && (ev.conversation_id.is_none()
+                        || raw.conversation_id.is_none()
+                        || ev.conversation_id == raw.conversation_id)
+                {
+                    return Err(err);
+                }
+            }
+        }
+
+        let (edit_event, predecrypted_edit, predecrypted_edit_key) = match explicit_edit {
+            Some(ev) => (Some(ev), None, None),
+            None => {
+                let best = candidate_edits
+                    .into_iter()
+                    .filter(|(edit_ev, edit_contents, _)| {
+                        edit_ev.sender_id == raw.sender_id
+                            && (edit_ev.conversation_id.is_none()
+                                || raw.conversation_id.is_none()
+                                || edit_ev.conversation_id == raw.conversation_id)
+                            && edit_targets_original(edit_contents, &raw)
+                    })
+                    .max_by(|(a, _, _), (b, _, _)| {
+                        compare_sequence_ids(a.sequence_id.as_deref(), b.sequence_id.as_deref())
+                    });
+                match best {
+                    Some((ev, contents, key)) => (Some(ev), Some(contents), Some(key)),
+                    None => (None, None, None),
+                }
+            }
         };
-        let key_changes: Vec<MessageEvent> = params
-            .reply_to_ckces
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .filter(|b64| !b64.is_empty())
-            .map(|b64| Self::parse_event_b64(b64))
-            .collect::<Result<_, _>>()?;
+
+        // Check envelope-level contradictions between the original and any
+        // explicit edit event before decrypting.
+        if let Some(edit) = &edit_event {
+            if let (Some(edit_sender), Some(orig_sender)) =
+                (edit.sender_id.as_deref(), raw.sender_id.as_deref())
+            {
+                if edit_sender != orig_sender {
+                    return Err(SdkError::InvalidInput(format!(
+                        "reply_to_edit_event sender '{edit_sender}' does not match the original \
+                         message's sender '{orig_sender}'"
+                    )));
+                }
+            }
+            if let (Some(edit_conv), Some(orig_conv)) = (
+                edit.conversation_id.as_deref(),
+                raw.conversation_id.as_deref(),
+            ) {
+                if edit_conv != orig_conv {
+                    return Err(SdkError::InvalidInput(format!(
+                        "reply_to_edit_event conversation_id '{edit_conv}' does not match the \
+                         original message's conversation_id '{orig_conv}'"
+                    )));
+                }
+            }
+        }
 
         // Each override stands on its own: the original is decrypted whenever
         // any preview field is left unset, and skipped only when the
@@ -1126,7 +1343,9 @@ impl ChatCore {
         // A quoted message-key event's key is resolved even when its
         // contents are not needed, so the reply can carry it; failing to
         // resolve it then only means the reply carries no key.
-        let original_key = if need_original || Self::uses_message_key(&raw) {
+        let original_key = if let Some(key) = predecrypted_original_key {
+            key
+        } else if need_original || Self::uses_message_key(&raw) {
             match self.raw_event_contents_key(
                 &raw,
                 Some(outer_key),
@@ -1141,9 +1360,11 @@ impl ChatCore {
         } else {
             None
         };
-        let edit_key = match &edit_event {
-            Some(edit) if need_edit || Self::uses_message_key(edit) => {
-                match self.raw_event_contents_key(
+        let edit_key = if let Some(key) = predecrypted_edit_key {
+            key
+        } else {
+            match &edit_event {
+                Some(edit) => match self.raw_event_contents_key(
                     edit,
                     Some(outer_key),
                     Some(outer_version),
@@ -1153,24 +1374,42 @@ impl ChatCore {
                     Ok(key) => key,
                     Err(e) if need_edit => return Err(e),
                     Err(_) => None,
-                }
+                },
+                None => None,
             }
-            _ => None,
         };
 
-        let original = if need_original {
+        let original = if let Some(contents) = predecrypted_original {
+            Some(contents)
+        } else if need_original {
             let plaintext = Self::open_raw_event(&raw, original_key.as_ref())?;
             Some(Self::parse_thrift_message_contents(&plaintext)?)
         } else {
             None
         };
-        let edited = match &edit_event {
-            Some(edit) if need_edit => {
-                let plaintext = Self::open_raw_event(edit, edit_key.as_ref())?;
-                Some(Self::parse_thrift_message_edit(&plaintext)?)
+        let edited = if let Some(contents) = predecrypted_edit {
+            Some(contents)
+        } else {
+            match &edit_event {
+                Some(edit) if need_edit => {
+                    let plaintext = Self::open_raw_event(edit, edit_key.as_ref())?;
+                    Some(Self::parse_thrift_message_edit(&plaintext)?)
+                }
+                Some(edit) => {
+                    // Validate target contradiction when we can open the edit even if
+                    // explicit reply_to_text/reply_to_entities overrode its fields.
+                    if let Ok(plaintext) = Self::open_raw_event(edit, edit_key.as_ref()) {
+                        let edit_contents = Self::parse_thrift_message_edit(&plaintext)?;
+                        validate_edit_target(&edit_contents, &raw)?;
+                    }
+                    None
+                }
+                None => None,
             }
-            _ => None,
         };
+        if let Some(edit_contents) = &edited {
+            validate_edit_target(edit_contents, &raw)?;
+        }
 
         // Only per-message keys are carried; a conversation key never is.
         let raw_event_message_key = original_key
@@ -1498,4 +1737,84 @@ fn preview_text(text: Option<&str>) -> Vec<u16> {
         .encode_utf16()
         .take(PREVIEW_TEXT_UNITS)
         .collect()
+}
+
+fn same_event_identity(a: &MessageEvent, b: &MessageEvent) -> bool {
+    if a.sequence_id.is_some() || a.message_id.is_some() {
+        a.sequence_id == b.sequence_id && a.message_id == b.message_id
+    } else {
+        a == b
+    }
+}
+
+fn edit_targets_original(
+    edit: &crate::thrift::product::MessageEdit,
+    orig: &MessageEvent,
+) -> bool {
+    let mid_match = match (edit.message_id.as_deref(), orig.message_id.as_deref()) {
+        (Some(eid), Some(oid)) => Some(eid == oid),
+        _ => None,
+    };
+    let seq_match = match (
+        edit.message_sequence_id.as_deref(),
+        orig.sequence_id.as_deref(),
+    ) {
+        (Some(eseq), Some(oseq)) => Some(eseq == oseq),
+        _ => None,
+    };
+    match (mid_match, seq_match) {
+        (Some(false), _) | (_, Some(false)) => false,
+        (Some(true), _) | (_, Some(true)) => true,
+        (None, None) => false,
+    }
+}
+
+fn validate_edit_target(
+    edit: &crate::thrift::product::MessageEdit,
+    orig: &MessageEvent,
+) -> Result<(), SdkError> {
+    if let (Some(target_mid), Some(orig_mid)) =
+        (edit.message_id.as_deref(), orig.message_id.as_deref())
+    {
+        if target_mid != orig_mid {
+            return Err(SdkError::InvalidInput(format!(
+                "reply_to_edit_event targets message_id '{target_mid}' but the original message \
+                 has message_id '{orig_mid}'"
+            )));
+        }
+    }
+    if let (Some(target_seq), Some(orig_seq)) = (
+        edit.message_sequence_id.as_deref(),
+        orig.sequence_id.as_deref(),
+    ) {
+        if target_seq != orig_seq {
+            return Err(SdkError::InvalidInput(format!(
+                "reply_to_edit_event targets message_sequence_id '{target_seq}' but the original \
+                 message has sequence_id '{orig_seq}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Compare two optional sequence IDs, ordering numeric decimal strings by
+/// numeric value (`"9"` < `"10"`) and falling back to lexicographical order
+/// for non-numeric identifiers.
+fn compare_sequence_ids(a: Option<&str>, b: Option<&str>) -> std::cmp::Ordering {
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => std::cmp::Ordering::Less,
+        (Some(_), None) => std::cmp::Ordering::Greater,
+        (Some(a), Some(b)) => {
+            let a_digits = !a.is_empty() && a.bytes().all(|c| c.is_ascii_digit());
+            let b_digits = !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit());
+            if a_digits && b_digits {
+                let a_trim = a.trim_start_matches('0');
+                let b_trim = b.trim_start_matches('0');
+                (a_trim.len(), a_trim).cmp(&(b_trim.len(), b_trim))
+            } else {
+                a.cmp(b)
+            }
+        }
+    }
 }
