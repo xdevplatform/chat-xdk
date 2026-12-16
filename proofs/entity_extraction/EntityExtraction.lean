@@ -134,7 +134,8 @@ theorem utf16Offset_no_surrogate_split (s : List Nat) (i : Nat) :
     have hsucc := utf16Offset_succ s k hk
     omega
 
-/-- Valid UTF-16 half-open span predicate, matching `validate_entity_offsets`. -/
+/-- Valid UTF-16 half-open span predicate: non-empty, in bounds, and neither
+    endpoint splits a UTF-16 surrogate pair. -/
 def validUtf16Span (s : List Nat) (start finish : Nat) : Prop :=
   start < finish ∧
   finish ≤ utf16Len s ∧
@@ -167,8 +168,7 @@ structure Span where
   kind : EntityKind
   deriving DecidableEq, Repr
 
-/-- Stable merge sort by `Span.start` ascending (models both Java's TimSort and
-    Rust's `slice::sort_by_key`). -/
+/-- Stable merge sort by `Span.start` ascending. -/
 def mergeByStart : List Span → List Span → List Span
   | [], ys => ys
   | xs, [] => xs
@@ -634,8 +634,8 @@ theorem mention_spec_valid_utf16 (s : List Nat) {atIdx finish : Nat}
     | inr hlist => omega
   exact charSpan_valid_utf16 s hlt h3
 
-/-- Balanced-parentheses grammar up to 2 nested levels (`URL_BALANCED_PARENS`),
-    parameterized by a general-path-character predicate `isGen`. -/
+/-- Balanced-parentheses grammar up to 2 nested levels, parameterized by a
+    general-path-character predicate `isGen`. -/
 def refBalancedParens (isGen : Nat → Bool) (xs : List Nat) : Prop :=
   (∃ inner, inner.length ≥ 1 ∧ (∀ c ∈ inner, isGen c = true) ∧
     xs = 0x28 :: inner ++ [0x29]) ∨
@@ -645,7 +645,7 @@ def refBalancedParens (isGen : Nat → Bool) (xs : List Nat) : Prop :=
     (∀ c ∈ post, isGen c = true) ∧
     xs = 0x28 :: pre ++ (0x28 :: mid ++ [0x29]) ++ post ++ [0x29])
 
-/-- Functional model of maximal `URL_VALID_GENERAL_PATH_CHARS` scan. -/
+/-- Functional model of a maximal run of general path characters. -/
 def takeWhileGen (isGen : Nat → Bool) : List Nat → List Nat × List Nat
   | [] => ([], [])
   | c :: cs =>
@@ -783,8 +783,8 @@ theorem rustBalancedParens_sound (isGen : Nat → Bool) (xs m : List Nat)
           · simp [hc2, hc2'] at h
     · simp [hc] at h
 
-/-- Reference URL length bound check (adds 8 code units for schemeless URLs,
-    matching `URL_GROUP_PROTOCOL_LENGTH = "https://".length()`). -/
+/-- URL length bound check (adds 8 code units for the implicit `"https://"`
+    prefix on schemeless URLs). -/
 def urlLengthWithinLimit (urlLen punycodeHostLen origHostLen : Nat) (hasProtocol : Bool) : Bool :=
   let adjusted := urlLen + punycodeHostLen - origHostLen
   let withProto := adjusted + if hasProtocol then 0 else 8

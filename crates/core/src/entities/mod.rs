@@ -1,8 +1,7 @@
 //! Rich-text entity extraction (emails, URLs, hashtags, mentions, cashtags).
 //!
 //! All offsets are returned as half-open `[start, end)` ranges measured in
-//! UTF-16 code units, matching [`EntityDescriptor`] and
-//! [`crate::pipeline::build_thrift_entities`].
+//! UTF-16 code units on valid scalar-value boundaries.
 
 mod tlds;
 mod unicode_tables;
@@ -146,10 +145,6 @@ fn remove_overlapping(entities: &mut Vec<RawEntity>) {
     }
     entities.truncate(write);
 }
-
-// ---------------------------------------------------------------------------
-// Character predicates
-// ---------------------------------------------------------------------------
 
 #[inline]
 fn is_ascii_word_email_local(ch: char) -> bool {
@@ -401,10 +396,6 @@ fn starts_with_colon_slash_slash(chars: &[CharPos], idx: usize) -> bool {
         && chars[idx + 2].ch == '/'
 }
 
-// ---------------------------------------------------------------------------
-// 1. Emails
-// ---------------------------------------------------------------------------
-
 /// Match `[a-zA-Z0-9+._%-]{1,256}@[a-zA-Z0-9][a-zA-Z0-9-]{0,64}(\.[a-zA-Z0-9][a-zA-Z0-9-]{1,63})+`.
 fn extract_emails(chars: &[CharPos], total_utf16: usize) -> Vec<RawEntity> {
     if !chars.iter().any(|c| c.ch == '@') {
@@ -477,11 +468,7 @@ fn match_email_at(chars: &[CharPos], start: usize) -> Option<usize> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 2. Mentions and lists
-// ---------------------------------------------------------------------------
-
-/// Match `VALID_MENTION_OR_LIST` and reject `INVALID_MENTION_MATCH_END`.
+/// Extract `@mention` (and `@user/list`) spans with valid leading and trailing boundaries.
 fn extract_mentions(chars: &[CharPos], total_utf16: usize) -> Vec<RawEntity> {
     if !chars.iter().any(|c| is_at_sign(c.ch)) {
         return Vec::new();
@@ -523,9 +510,8 @@ fn is_valid_rt_before_char(ch: char) -> bool {
     !ch.is_ascii_alphanumeric() && !matches!(ch, '_' | '+' | '~' | '.' | '-')
 }
 
-/// Try matching `VALID_MENTION_OR_LIST` anchored at `pos`, preserving the
-/// exact alternation order of group 1:
-/// `[^a-z0-9_!#$%&*@＠] | ^ | (?:^|[^a-z0-9_+~.-])RT:?`.
+/// Try matching a mention anchored at `pos`, preserving left-to-right prefix
+/// alternation order (`[^a-z0-9_!#$%&*@＠] | ^ | (?:^|[^a-z0-9_+~.-])RT:?`).
 fn match_mention_at(chars: &[CharPos], pos: usize) -> Option<(usize, usize)> {
     let n = chars.len();
     if pos >= n {
@@ -625,11 +611,7 @@ fn is_invalid_mention_match_end(chars: &[CharPos], idx: usize) -> bool {
     is_at_sign(ch) || is_latin_accent(ch) || starts_with_colon_slash_slash(chars, idx)
 }
 
-// ---------------------------------------------------------------------------
-// 3. Hashtags
-// ---------------------------------------------------------------------------
-
-/// Match `VALID_HASHTAG` and reject `INVALID_HASHTAG_MATCH_END`.
+/// Extract `#hashtag` spans with valid leading and trailing boundaries.
 fn extract_hashtags(chars: &[CharPos], total_utf16: usize) -> Vec<RawEntity> {
     if !chars.iter().any(|c| is_hash_sign(c.ch)) {
         return Vec::new();
@@ -671,7 +653,7 @@ fn match_hashtag_at(chars: &[CharPos], pos: usize) -> Option<(usize, usize)> {
         return None;
     }
 
-    // Group 1: ^ | \uFE0E | \uFE0F | [^&<HASHTAG_LETTERS_NUMERALS>]
+    // Preceding boundary: start of text, variation selector U+FE0E/U+FE0F, or a non-word character other than '&'.
     if pos == 0 {
         if let Some(m) = match_hashtag_body(chars, 0) {
             return Some(m);
@@ -721,10 +703,6 @@ fn is_invalid_hashtag_match_end(chars: &[CharPos], idx: usize) -> bool {
     }
     is_hash_sign(chars[idx].ch) || starts_with_colon_slash_slash(chars, idx)
 }
-
-// ---------------------------------------------------------------------------
-// 4. Cashtags
-// ---------------------------------------------------------------------------
 
 /// Match `(^|UNICODE_SPACES|DIRECTIONAL)(\$)([a-z]{1,20}(?:[._][a-z]{1,2})?)(?=$|\s|\p{Punct})`.
 fn extract_cashtags(chars: &[CharPos], total_utf16: usize) -> Vec<RawEntity> {
@@ -834,11 +812,8 @@ fn is_cashtag_end_ok(chars: &[CharPos], idx: usize) -> bool {
     is_ascii_whitespace_java(ch) || is_ascii_punct_java(ch)
 }
 
-// ---------------------------------------------------------------------------
-// 5. Timestamps (used internally for overlap resolution before filtering)
-// ---------------------------------------------------------------------------
-
-/// Match `VALID_TIMESTAMP`.
+/// Extract `HH:MM` and `H:MM:SS` timestamp spans used during overlap resolution
+/// before timestamps are filtered out.
 fn extract_timestamps(chars: &[CharPos], total_utf16: usize) -> Vec<RawEntity> {
     if !chars.iter().any(|c| c.ch == ':') {
         return Vec::new();
@@ -911,7 +886,7 @@ fn match_timestamp_body(chars: &[CharPos], idx: usize) -> Option<(usize, usize)>
     }
 
     // Branch 1: (\d|[0-5]\d):([0-5]\d)
-    // Try single digit first (matches Java's \d|[0-5]\d alternation order).
+    // Try a single digit first so left-to-right alternation prefers the shorter branch when both match.
     if chars[idx + 1].ch == ':'
         && idx + 4 <= n
         && is_digit_0_5(chars[idx + 2].ch)
@@ -960,10 +935,6 @@ fn match_timestamp_body(chars: &[CharPos], idx: usize) -> Option<(usize, usize)>
 
     None
 }
-
-// ---------------------------------------------------------------------------
-// 6. URLs
-// ---------------------------------------------------------------------------
 
 struct UrlMatch {
     before_char: Option<char>,
@@ -1038,8 +1009,7 @@ fn match_url_at(text: &str, chars: &[CharPos], pos: usize) -> Option<UrlMatch> {
         return None;
     }
 
-    // Group 2: URL_VALID_PRECEDING_CHARS = [^a-z0-9@＠$#＃\uFFFE\uFFFF] | DIRECTIONAL | ^
-    // Branch A: single preceding char (tried before ^, matching Java's alternation order).
+    // Try a preceding character before start-of-string so the longer prefix wins when both apply.
     if is_url_valid_preceding_char(chars[pos].ch) {
         if let Some(mut m) = match_url_body(text, chars, pos + 1) {
             m.before_char = Some(chars[pos].ch);
@@ -1103,7 +1073,7 @@ fn match_url_body(text: &str, chars: &[CharPos], url_start: usize) -> Option<Url
         }
     }
 
-    // Optional path: (/(URL_VALID_PATH)*+)?
+    // Optional path segment chain.
     if i < n && chars[i].ch == '/' {
         i += 1;
         while let Some(next_i) = match_url_path_unit(chars, i) {
@@ -1114,7 +1084,7 @@ fn match_url_body(text: &str, chars: &[CharPos], url_start: usize) -> Option<Url
         }
     }
 
-    // Optional query string: (\?URL_VALID_URL_QUERY_CHARS* URL_VALID_URL_QUERY_ENDING_CHARS)?
+    // Optional query string.
     if i < n && chars[i].ch == '?' {
         let mut q = i + 1;
         let mut last_ending: Option<usize> = None;
@@ -1139,7 +1109,7 @@ fn match_url_body(text: &str, chars: &[CharPos], url_start: usize) -> Option<Url
     })
 }
 
-/// Match `URL_VALID_DOMAIN` at `start`.
+/// Match a valid domain (ASCII/Latin subdomains + TLD/Punycode, or Unicode domain + TLD) at `start`.
 fn match_url_domain(
     text: &str,
     chars: &[CharPos],
@@ -1159,8 +1129,7 @@ fn match_url_domain(
     None
 }
 
-/// Branch 1 of `URL_VALID_DOMAIN`:
-/// `URL_VALID_SUBDOMAIN* URL_VALID_DOMAIN_NAME (GTLD | CCTLD | PUNYCODE)`.
+/// Match zero or more subdomain labels, a final domain label without `_`, and a TLD or Punycode label.
 fn match_standard_domain(text: &str, chars: &[CharPos], start: usize) -> Option<usize> {
     let n = chars.len();
     // Collect maximal chain of dot-terminated subdomain labels.
@@ -1178,7 +1147,7 @@ fn match_standard_domain(text: &str, chars: &[CharPos], start: usize) -> Option<
 
     // Backtrack greedily from longest chain of labels down to 1 label.
     for &(after_dot, has_underscore) in labels.iter().rev() {
-        // The final label before the TLD must match URL_VALID_DOMAIN_NAME (no '_').
+        // The final label before the TLD cannot contain '_'.
         if has_underscore {
             continue;
         }
@@ -1210,7 +1179,7 @@ fn match_subdomain_label(chars: &[CharPos], idx: usize) -> Option<(usize, bool)>
             break;
         }
     }
-    // Label must end with a URL_VALID_CHAR immediately followed by '.'.
+    // Label must end with a domain character immediately followed by '.'.
     if i > idx && i < n && chars[i].ch == '.' && is_url_valid_char(chars[i - 1].ch) {
         Some((i + 1, has_underscore))
     } else {
@@ -1218,8 +1187,7 @@ fn match_subdomain_label(chars: &[CharPos], idx: usize) -> Option<(usize, bool)>
     }
 }
 
-/// Branch 2 (second half) of `URL_VALID_DOMAIN`:
-/// `URL_VALID_UNICODE_DOMAIN_NAME (URL_VALID_GTLD | URL_VALID_CCTLD)`.
+/// Match a Unicode domain label followed by a dot and a known TLD.
 fn match_unicode_domain(text: &str, chars: &[CharPos], start: usize) -> Option<usize> {
     let n = chars.len();
     if start >= n || !is_url_valid_unicode_char(chars[start].ch) {
@@ -1335,8 +1303,7 @@ fn match_punycode_tld(chars: &[CharPos], idx: usize) -> Option<usize> {
     }
 }
 
-/// Match `URL_BALANCED_PARENS` at `idx` (up to two nested levels of balanced
-/// parentheses containing `URL_VALID_GENERAL_PATH_CHARS`).
+/// Match up to two nested levels of balanced parentheses containing path characters at `idx`.
 fn match_balanced_parens(chars: &[CharPos], idx: usize) -> Option<usize> {
     let n = chars.len();
     if idx >= n || chars[idx].ch != '(' {
@@ -1373,7 +1340,7 @@ fn match_balanced_parens(chars: &[CharPos], idx: usize) -> Option<usize> {
     None
 }
 
-/// Match one `URL_VALID_PATH` unit greedily at `pos`.
+/// Match one URL path unit greedily at `pos`.
 fn match_url_path_unit(chars: &[CharPos], pos: usize) -> Option<usize> {
     let n = chars.len();
     if pos >= n {
@@ -1471,8 +1438,8 @@ fn match_tco_url(chars: &[CharPos], start: usize, end: usize) -> Option<TcoMatch
     })
 }
 
-/// Validate host name via IDNA/Punycode ASCII conversion and `VALID_DOMAIN`
-/// check, and enforce `MAX_URL_LENGTH`.
+/// Validate host name via IDNA/Punycode ASCII conversion and domain rules,
+/// and enforce `MAX_URL_LENGTH`.
 fn is_valid_host_and_length(
     original_url_utf16_len: usize,
     has_protocol: bool,
@@ -1503,8 +1470,8 @@ fn is_valid_host_and_length(
     url_len_with_proto <= MAX_URL_LENGTH
 }
 
-/// Check that the entire ASCII/punycode `host` matches `URL_VALID_DOMAIN`
-/// without a preceding `https?://` lookbehind.
+/// Check that the entire ASCII/punycode `host` is a valid domain without a
+/// preceding protocol.
 fn is_exact_valid_domain(host: &str) -> bool {
     let (chars, _) = index_chars(host);
     match_standard_domain(host, &chars, 0) == Some(chars.len())
