@@ -88,7 +88,10 @@ Python/Rust, PascalCase in .NET/Go):
    `is_message_request` on the incoming X API webhook payload (or send
    response); the SDK's decrypted event does not carry it.
 5. **Reply** — `encryptMessage({conversationId, text})` or
-   `encryptReply({conversationId, text, replyToEvent})` → POST `requestBody`
+   `encryptReply({conversationId, text, replyToEvents})` (pass every raw event
+   held for the target message — original, edits, key changes — in any order;
+   rich-text entities like `@mentions` and URLs are extracted automatically
+   unless overridden) → POST `requestBody`
    directly to `/2/chat/conversations/${restConversationId}/messages` (every
    send and prepare result returns `requestBody` and `restConversationId`). If a
    send is rejected with `ConversationKeyOutOfDate` or `RecipientKeyChanged`

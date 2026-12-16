@@ -2530,18 +2530,26 @@ message reads back with those fields. A forward with an empty
 `forwarded_text` and no attachments, or with `entities` but no `text`, fails
 with `InvalidInput`.
 
-**Replies are event-based.** The preferred form of `EncryptReplyParams` adds
-`reply_to_event` — the base64 raw signed event being replied to. The SDK
+**Replies are event-based.** The simplest form of `EncryptReplyParams` passes
+`reply_to_events` (`replyToEvents` in JS, on the JVM, and in PHP;
+`ReplyToEvents` in Go and .NET) — every raw base64 event held for the target
+message, in any order (the original, any edits, and any key-change events;
+extra events are ignored). The SDK identifies the original message, selects
+the latest edit of that target by the original's sender (highest
+`sequence_id`), uses any key-change events as fallback keys after the cache,
 derives the reply preview (sequence id, message id, sender, text, entities,
-attachments) from it and embeds the raw event in the outgoing message so
-recipients can
-validate the preview (see
-[CRYPTO.md — Reply preview validation](CRYPTO.md#reply-preview-validation)).
-Two companions cover the edge cases: `reply_to_edit_event` carries the raw
-edit event when the original was edited, and `reply_to_ckces` carries the raw
-key-change events needed to decrypt an original that was encrypted under a
-different key version than this reply; the reply doesn't embed them, since
-recipients open the original with their own keys. When the original or its
+attachments), and embeds the raw events so recipients can validate the preview
+(see [CRYPTO.md — Reply preview validation](CRYPTO.md#reply-preview-validation)).
+If several messages are present and `reply_to_event` is unset, the SDK picks
+the one the edits target or returns an invalid-input error when ambiguous.
+
+The individual event fields — `reply_to_event` (the raw original),
+`reply_to_edit_event` (the raw edit when edited), and `reply_to_ckces` (raw
+key-change events for an older key version; never embedded, since recipients
+open the original with their own keys) — remain supported and override what
+`reply_to_events` derives; contradictions such as an explicit edit targeting a
+different message or sent by a different sender fail with an invalid-input
+error. When the original or its
 edit is encrypted under a per-message key, the reply also carries that key
 so recipients can open it. The explicit preview fields —
 `reply_to_sequence_id`, `reply_to_message_id`, `reply_to_sender_id`,
@@ -2689,8 +2697,10 @@ instead.
 `updated_text` — the replacement message text — plus the same target choice
 as a reaction: `target_event` (the base64 raw event of the message being
 edited) or the explicit `conversation_id` / `target_message_sequence_id`
-pair. Optional `entities` describe rich text in the replacement text;
-omitting them clears any entities the original carried. A v1 edit also
+pair. Optional `entities` describe rich text in the replacement text: leaving
+`entities` unset auto-extracts entities from `updated_text`, an explicit list
+overrides extraction, and an explicit empty list (`[]`) sends no entities
+(clearing any entities the original carried). A v1 edit also
 names the original's signed message id, which receivers need to tie an edit
 to a message encrypted under a per-message key: the SDK derives it from
 `target_event`, and an edit built from the explicit pair sets it as
@@ -3498,6 +3508,16 @@ Common helpers exported as module-level functions (Rust crate root / JS module /
 | 48 | **encrypted_file_size** | `(plaintext_size: u64) → Option<u64>` | `encryptedFileSize(plaintextSize: number) → number` | `encrypted_file_size(plaintext_size: int) → int` | `EncryptedFileSize(plaintextSize uint64) (uint64, error)` | `ChatXdkUtilities.encryptedFileSize(long)` → `long` | `ChatXdkUtilities.EncryptedFileSize(ulong)` → `ulong` | `ChatXdk.encrypted_file_size(plaintext_size)` → `Integer` | `ChatXdkUtilities::encryptedFileSize(int)` → `int` |
 | 49 | **utf8_byte_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `utf8_byte_offset_to_utf16(str, int) → int` | `UTF8ByteOffsetToUTF16(text string, byteOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.utf8_byte_offset_to_utf16(text, byte_offset)` → `Integer` | `ChatXdkUtilities::utf8ByteOffsetToUtf16(string, int)` → `int` |
 | 50 | **code_point_offset_to_utf16** | `(&str, usize) → Option<i32>` | — (native UTF-16) | `code_point_offset_to_utf16(str, int) → int` | `CodePointOffsetToUTF16(text string, codePointOffset int) (int, error)` | — (native UTF-16) | — (native UTF-16) | `ChatXdk.code_point_offset_to_utf16(text, code_point_offset)` → `Integer` | `ChatXdkUtilities::codePointOffsetToUtf16(string, int)` → `int` |
+| 51 | **extract_entities** | `(&str) → Vec<EntityDescriptor>` | `extractEntities(text: string) → EntityTuple[]` | `extract_entities(text: str) → list[tuple[int, int, str]]` | `ExtractEntities(text string) ([]EntityTuple, error)` | `ChatXdkUtilities.extractEntities(String)` → `List<EntityDescriptor>` | `ChatXdkUtilities.ExtractEntities(string)` → `List<EntityDescriptor>` | `ChatXdk.extract_entities(text)` → `Array<EntityDescriptor>` | `ChatXdkUtilities::extractEntities(string)` → `list<EntityDescriptor>` |
+
+`extract_entities` finds emails, URLs, hashtags, mentions, and cashtags in
+`text` and returns them sorted by start, strictly non-overlapping, with
+half-open UTF-16 code-unit offsets ready to pass as `entities`. Every message
+encryption call (`encrypt_message`, `encrypt_reply`, `encrypt_forward` for
+both `forwarded_entities` and comment `entities`, and `encrypt_edit`) runs
+`extract_entities` automatically whenever `entities` is left unset; pass an
+explicit list to override extraction, or an explicit empty list (`[]`) to send
+no entities.
 
 `encrypted_file_size` returns the exact byte length that `encrypt_file` or
 `file_encryptor` will produce, without encrypting or requiring a key:
@@ -4559,7 +4579,9 @@ pub struct SendPayload {
 
 ### EntityDescriptor (Rust, .NET, JVM, Ruby, PHP) / EntityTuple (Go, JS) / tuple (Python)
 
-Describes a rich-text entity to embed in a message. `start` and `end` are a non-empty half-open range `[start, end)` of UTF-16 code units into the text the entity indexes (a message's `text`, a forward's `forwarded_text`, or an edit's `updated_text`), so `0 <= start < end <=` the text's length in UTF-16 code units, and neither offset may split a UTF-16 surrogate pair. Offsets outside that range, empty ranges (`start >= end`), or offsets that split a surrogate pair fail the call with an invalid-input error naming them, in every binding (for example `Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units` or `Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair`). A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their sign and order (`0 <= start < end`) are checked. JavaScript, Java/Kotlin, and .NET string indices (`indexOf` / `IndexOf`, `length` / `Length`) are UTF-16 code-unit offsets already; in Rust, Go, Python, Ruby, and PHP, use `utf8_byte_offset_to_utf16` (`UTF8ByteOffsetToUTF16` in Go, `ChatXdkUtilities::utf8ByteOffsetToUtf16` in PHP) to convert a UTF-8 byte offset or `code_point_offset_to_utf16` (`CodePointOffsetToUTF16` in Go, `ChatXdkUtilities::codePointOffsetToUtf16` in PHP) to convert a code-point index. Rust, .NET, JVM, Ruby, and PHP expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET, JVM, Ruby, and PHP constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
+Describes a rich-text entity to embed in a message. Callers normally do not need to construct these manually: leaving `entities` (and `forwarded_entities` on forwards) unset auto-extracts emails, URLs, hashtags, mentions, and cashtags from the text, while passing an explicit list overrides extraction and passing an explicit empty list (`[]`, or non-nil `[]EntityTuple{}` in Go) sends no entities. Call `extract_entities` (`extractEntities` / `ExtractEntities`) to inspect the extracted entities ahead of time.
+
+`start` and `end` are a non-empty half-open range `[start, end)` of UTF-16 code units into the text the entity indexes (a message's `text`, a forward's `forwarded_text`, or an edit's `updated_text`), so `0 <= start < end <=` the text's length in UTF-16 code units, and neither offset may split a UTF-16 surrogate pair. Offsets outside that range, empty ranges (`start >= end`), or offsets that split a surrogate pair fail the call with an invalid-input error naming them, in every binding (for example `Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units` or `Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair`). A reply preview's `reply_to_entities` index the quoted message's text, which the preview may carry only the start of, so only their sign and order (`0 <= start < end`) are checked. JavaScript, Java/Kotlin, and .NET string indices (`indexOf` / `IndexOf`, `length` / `Length`) are UTF-16 code-unit offsets already; in Rust, Go, Python, Ruby, and PHP, use `utf8_byte_offset_to_utf16` (`UTF8ByteOffsetToUTF16` in Go, `ChatXdkUtilities::utf8ByteOffsetToUtf16` in PHP) to convert a UTF-8 byte offset or `code_point_offset_to_utf16` (`CodePointOffsetToUTF16` in Go, `ChatXdkUtilities::codePointOffsetToUtf16` in PHP) to convert a code-point index. Rust, .NET, JVM, Ruby, and PHP expose an `EntityDescriptor` struct/class, built from its start, end and type (`EntityDescriptor::new`, and the .NET, JVM, Ruby, and PHP constructors); Go and JS use an `EntityTuple` (`[start, end, type]`); Python takes plain `(start, end, entity_type)` tuples.
 
 ```rust
 // Rust

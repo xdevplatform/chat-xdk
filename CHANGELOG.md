@@ -2,8 +2,42 @@
 
 ## [Unreleased]
 
+### Added
+
+- All bindings (Rust, C ABI/FFI, Python, JS/WASM browser and server, Go, .NET,
+  JVM, Ruby, PHP):
+  - Added `extract_entities` (`extractEntities` in JS/Java/PHP,
+    `ExtractEntities` in Go/.NET, `chat_xdk_extract_entities` in C ABI) to
+    extract emails, URLs, hashtags, mentions, and cashtags with non-overlapping
+    UTF-16 code-unit offsets. Backed by a differential test corpus
+    (`tests/fixtures/entity_extraction_corpus.json`) and a Lean 4 formal proof
+    (`proofs/entity_extraction/EntityExtraction.lean`, checked via
+    `scripts/check_lean.sh`).
+  - Added `reply_to_events` (`replyToEvents` in JS/Java/PHP, `ReplyToEvents` in
+    Go/.NET) to `EncryptReplyParams`. Pass every raw base64 event held for the
+    target message in any order (original, edits, and any key-change events;
+    extra events are ignored) and the SDK selects the original message, the
+    latest edit by the original's sender (highest `sequence_id`), and any
+    fallback key-change events. Existing `reply_to_event`,
+    `reply_to_edit_event`, and `reply_to_ckces` remain supported and override
+    what `reply_to_events` derives; contradictions such as an explicit edit from
+    a different sender or targeting a different message now fail with
+    `InvalidInput`.
+- Go (`go/chatxdk`): added typed `EditContent` decoding in
+  `MessageContent.UnmarshalJSON` (populating `MessageContent.EditContent` when
+  `ContentType == "Edit"`), and custom `MarshalJSON` on `EncryptMessageParams`,
+  `EncryptForwardParams`, `EncryptReplyParams`, and `EncryptEditParams` so
+  `nil` (auto-extract) and non-nil empty `[]EntityTuple{}` (send no entities)
+  are distinguishable on the wire.
+
 ### Changed
 
+- **Automatic rich-text entities on by default** across all bindings: on
+  `encrypt_message`, `encrypt_reply`, `encrypt_forward` (both `entities` and
+  `forwarded_entities`), and `encrypt_edit`, leaving `entities` unset now
+  automatically extracts rich-text entities from the text. Passing an explicit
+  list overrides extraction, and passing an explicit empty list (`[]`, or
+  `[]EntityTuple{}` in Go) sends no entities (and clears entities on an edit).
 - JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
   `https://maven.x.com`, with the same signed files on both. The sources jar no
   longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main

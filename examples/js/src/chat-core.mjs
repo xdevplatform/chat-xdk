@@ -253,7 +253,8 @@ export class ChatCore {
    * a *threaded* reply and derives the preview from the signed original;
    * without it this sends a fresh message. The conversation key pair is
    * optional once the cache is enabled. `entities` are `[start, end, type]`
-   * byte ranges; `attachments` are attachment descriptors, each file naming
+   * UTF-16 code-unit ranges (extracted automatically when omitted; pass `[]`
+   * to send none); `attachments` are attachment descriptors, each file naming
    * the media hash key its upload started with; `quickReply` offers
    * selectable options or answers them; `ttlMsec` makes the message
    * disappear after the given lifetime. `replyToAttachmentId` replies to one
@@ -270,6 +271,7 @@ export class ChatCore {
     conversationKey,
     conversationKeyVersion,
     replyToEvent,
+    replyToEvents,
     replyToAttachmentId,
     entities,
     attachments,
@@ -289,8 +291,8 @@ export class ChatCore {
       senderId,
     };
     const payload =
-      replyToEvent || replyToAttachmentId
-        ? this.#chat.encryptReply({ ...params, replyToEvent, replyToAttachmentId })
+      replyToEvent || (replyToEvents && replyToEvents.length > 0) || replyToAttachmentId
+        ? this.#chat.encryptReply({ ...params, replyToEvent, replyToEvents, replyToAttachmentId })
         : this.#chat.encryptMessage(params);
     return {
       requestBody: payload.requestBody,
