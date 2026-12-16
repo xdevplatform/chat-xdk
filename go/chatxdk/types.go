@@ -663,7 +663,7 @@ type EncryptMessageParams struct {
 	// Entities are rich-text entities to embed. When nil, the SDK extracts
 	// them automatically from Text; an explicit slice overrides extraction,
 	// and a non-nil empty slice ([]EntityTuple{}) sends no entities.
-	Entities               []EntityTuple          `json:"-"`
+	Entities               []EntityTuple          `json:"entities,omitempty"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
 	QuickReply             *QuickReply            `json:"quick_reply,omitempty"`
 	CTAs                   []CallToAction         `json:"ctas,omitempty"`
@@ -701,12 +701,12 @@ type EncryptForwardParams struct {
 	ForwardedText          string                 `json:"forwarded_text"`
 	// ForwardedEntities are rich-text entities of ForwardedText. When nil,
 	// extracted automatically; a non-nil empty slice sends no entities.
-	ForwardedEntities      []EntityTuple          `json:"-"`
+	ForwardedEntities      []EntityTuple          `json:"forwarded_entities,omitempty"`
 	Text                   string                 `json:"text,omitempty"`
 	// Entities are rich-text entities of the comment Text. When nil and
 	// Text is non-empty, extracted automatically; a non-nil empty slice
 	// sends no entities.
-	Entities               []EntityTuple          `json:"-"`
+	Entities               []EntityTuple          `json:"entities,omitempty"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
 	SenderID               string                 `json:"sender_id,omitempty"`                // empty = session identity
 	SigningKeyVersion      string                 `json:"signing_key_version,omitempty"`      // empty = session identity
@@ -901,9 +901,9 @@ type EncryptReplyParams struct {
 	ReplyToText            *string                `json:"reply_to_text,omitempty"`
 	// Entities are rich-text entities for the reply body. When nil,
 	// extracted automatically from Text; a non-nil empty slice sends none.
-	Entities               []EntityTuple          `json:"-"`
+	Entities               []EntityTuple          `json:"entities,omitempty"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
-	ReplyToEntities        []EntityTuple          `json:"-"`
+	ReplyToEntities        []EntityTuple          `json:"reply_to_entities,omitempty"`
 	ReplyToAttachments     []AttachmentDescriptor `json:"reply_to_attachments,omitempty"`
 	// ReplyToAttachmentID is the attachment_id of the one attachment of the
 	// original being replied to; empty replies to the whole message. It
@@ -986,7 +986,7 @@ type EncryptEditParams struct {
 	// Entities are rich-text entities for the replacement text. When nil,
 	// extracted automatically from UpdatedText; a non-nil empty slice
 	// ([]EntityTuple{}) sends none and clears any entities the original carried.
-	Entities                []EntityTuple       `json:"-"`
+	Entities                []EntityTuple       `json:"entities,omitempty"`
 	ConversationID          string              `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
 	TargetMessageSequenceID string              `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
 	TargetMessageID         string              `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent

@@ -1201,9 +1201,7 @@ fn match_subdomain_label(chars: &[CharPos], idx: usize) -> Option<(usize, bool)>
     let mut has_underscore = false;
     while i < n {
         let ch = chars[i].ch;
-        if is_url_valid_char(ch) {
-            i += 1;
-        } else if ch == '-' {
+        if is_url_valid_char(ch) || ch == '-' {
             i += 1;
         } else if ch == '_' {
             has_underscore = true;
