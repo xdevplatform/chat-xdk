@@ -1601,20 +1601,15 @@ async function main() {
   );
   {
     const c = new Chat();
-    c.importKeys({ keys: base64ToBytes(v.keys_blob_b64), signingKeyVersion: v.event_signing_key_version });
-    c.setIdentity({ userId: v.event_sender_id, signingKeyVersion: v.event_signing_key_version });
-    const ckey = base64ToBytes(v.conversation_key_b64);
-    const ckeyVer = v.event_conversation_key_version;
-    const convId = v.event_conversation_id;
-    const skeys = [{
-      userId: v.event_sender_id,
-      publicKey: v.event_signing_public_key_b64,
-      publicKeyVersion: v.event_signing_key_version,
-    }];
+    c.importKeys({ keys: base64ToBytes(v.private_keys_concat_b64) });
+    c.setIdentity({ userId: "111", signingKeyVersion: "1" });
+    const ckey = convKey;
+    const ckeyVer = "1";
+    const convId = "conv-1";
     const dec = (eventB64) => c.decryptEvent({
       eventB64,
       conversationKeys: { [ckeyVer]: ckey },
-      signingKeys: skeys,
+      signingKeys: ownSigningKeys,
     });
     const withSeq = (eventB64, seq) => {
       const raw = base64ToBytes(eventB64);

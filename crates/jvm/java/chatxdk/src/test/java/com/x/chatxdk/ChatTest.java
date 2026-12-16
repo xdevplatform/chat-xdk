@@ -3032,7 +3032,7 @@ class ChatTest {
         String ckeyVer = v.get("event_conversation_key_version").asText();
 
         try (Chat chat = new Chat()) {
-            chat.importKeys(new ImportKeysParams(b64(v, "keys_blob_b64"), v.get("event_signing_key_version").asText()));
+            chat.importKeys(new ImportKeysParams(b64(v, "private_keys_concat_b64"), v.get("event_signing_key_version").asText()));
             chat.setIdentity(new SetIdentityParams(v.get("event_sender_id").asText(), v.get("event_signing_key_version").asText()));
 
             EncryptMessageParams autoParams = new EncryptMessageParams(convId, "hi @bob visit https://x.com");
@@ -3073,8 +3073,8 @@ class ChatTest {
             replyParams.conversationKeyVersion = ckeyVer;
             SendPayload reply = chat.encryptReply(replyParams);
 
-            DecryptEventParams decParams = new DecryptEventParams(reply.eventB64);
-            decParams.conversationKeys = Collections.singletonMap(ckeyVer, ckey);
+            DecryptEventParams decParams = new DecryptEventParams(
+                    reply.eventB64, Collections.singletonMap(ckeyVer, ckey));
             decParams.signingKeys = eventSigningKeys(v);
             JsonNode replyDec = chat.decryptEvent(decParams);
             assertEquals("Valid", replyDec.get("reply_preview_validation").asText());
