@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-16
+
 ### Changed
 
 - JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
@@ -1671,7 +1673,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
