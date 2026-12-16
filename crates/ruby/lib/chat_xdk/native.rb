@@ -187,7 +187,6 @@ module ChatXdk
     attach_function :chat_xdk_hex_to_bytes, [:pointer], FfiResult.by_value
     attach_function :chat_xdk_detect_mime_type, [:pointer, :size_t], FfiResult.by_value
     attach_function :chat_xdk_detect_image_dimensions, [:pointer, :size_t], FfiResult.by_value
-    attach_function :chat_xdk_extract_entities, [:pointer], FfiResult.by_value
 
     # Internal feature-switch hooks (not part of the public API).
     attach_function :chat_xdk_internal_feature_start, [:pointer], FfiResult.by_value

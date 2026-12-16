@@ -10,7 +10,6 @@ import init, {
   detectMimeType,
   detectImageDimensions,
   encryptedFileSize,
-  extractEntities,
 } from "../pkg/chat_xdk_wasm.js";
 import { createChat } from "../index.js";
 import { featureServer, keepOffline, reading, v1Chat, waitForV1 } from "./feature_server.mjs";
@@ -1588,17 +1587,7 @@ async function main() {
   // (conversationKeyOutOfDate, recipientKeyChanged).
   await conversationKeyTests((options) => createChat(options));
 
-  // 11. extractEntities, default-on auto-entities (unset vs []), and replyToEvents.
-  assert.deepEqual(
-    extractEntities("😂 @alice see https://x.com #news $AAPL bob@x.com"),
-    [
-      [3, 9, "mention"],
-      [14, 27, "url"],
-      [28, 33, "hashtag"],
-      [34, 39, "cashtag"],
-      [40, 49, "email"],
-    ],
-  );
+  // 11. Default-on auto-entities (unset vs []) and replyToEvents.
   {
     const c = new Chat();
     c.importKeys({ keys: base64ToBytes(v.private_keys_concat_b64) });

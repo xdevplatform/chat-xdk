@@ -16,7 +16,6 @@ struct FfiResult chat_xdk_bytes_to_hex(const uint8_t *data, uintptr_t data_len);
 struct FfiResult chat_xdk_hex_to_bytes(const char *hex);
 struct FfiResult chat_xdk_detect_mime_type(const uint8_t *data, uintptr_t data_len);
 struct FfiResult chat_xdk_detect_image_dimensions(const uint8_t *data, uintptr_t data_len);
-struct FfiResult chat_xdk_extract_entities(const char *text);
 
 struct FfiResult chat_xdk_new(const char *juicebox_config_json, struct ChatHandle **out_chat);
 struct FfiResult chat_xdk_update_config(const struct ChatHandle *handle, const char *config_json);

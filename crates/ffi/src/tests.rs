@@ -1961,20 +1961,7 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
 }
 
 #[test]
-fn extract_entities_auto_entities_and_reply_to_events_over_ffi() {
-    let text = c("😂 @alice see https://x.com #news $AAPL bob@x.com");
-    let extracted = document(chat_xdk_extract_entities(text.as_ptr()));
-    assert_eq!(
-        extracted,
-        serde_json::json!([
-            [3, 9, "mention"],
-            [14, 27, "url"],
-            [28, 33, "hashtag"],
-            [34, 39, "cashtag"],
-            [40, 49, "email"]
-        ])
-    );
-
+fn auto_entities_and_reply_to_events_over_ffi() {
     let (alice, alice_pk) = party("100");
     let (bob, bob_pk) = party("200");
     let bob_records = c(&serde_json::json!({ "200": [public_key_record(&bob_pk)] }).to_string());

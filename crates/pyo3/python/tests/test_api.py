@@ -2598,7 +2598,7 @@ class TestApiShapes(unittest.TestCase):
                 MessageDeleteParams("1234-5678", ["seq-1"], False, sender_id="1234")
             )
 
-    def test_extract_entities_auto_entities_and_reply_to_events(self):
+    def test_auto_entities_and_reply_to_events(self):
         from chat_xdk import (
             DecryptEventParams,
             EncryptEditParams,
@@ -2606,19 +2606,6 @@ class TestApiShapes(unittest.TestCase):
             EncryptMessageParams,
             EncryptReplyParams,
             SetIdentityParams,
-            extract_entities,
-        )
-
-        extracted = extract_entities("😂 @alice see https://x.com #news $AAPL bob@x.com")
-        self.assertEqual(
-            extracted,
-            [
-                (3, 9, "mention"),
-                (14, 27, "url"),
-                (28, 33, "hashtag"),
-                (34, 39, "cashtag"),
-                (40, 49, "email"),
-            ],
         )
 
         chat, v = self._unlocked_chat()

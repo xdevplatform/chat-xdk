@@ -1,15 +1,11 @@
 package com.x.chatxdk;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.List;
 import java.util.Objects;
 
-import com.x.chatxdk.Types.EntityDescriptor;
 import com.x.chatxdk.Types.ImageDimensions;
 
 /**
@@ -103,31 +99,5 @@ public final class ChatXdkUtilities {
             return null;
         }
         return ChatJson.MAPPER.readValue(s, ImageDimensions.class);
-    }
-
-    /**
-     * Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags) from {@code text}.
-     * Returned descriptors are sorted by start, non-overlapping, and carry half-open UTF-16
-     * code-unit offsets.
-     */
-    public static List<EntityDescriptor> extractEntities(String text) {
-        Objects.requireNonNull(text, "text");
-        String json;
-        try (Memory z = FfiStrings.utf8(text)) {
-            json = FfiStrings.consume(ChatNative.INSTANCE.chat_xdk_extract_entities(z));
-        }
-        try {
-            JsonNode arr = ChatJson.MAPPER.readTree(json);
-            List<EntityDescriptor> out = new ArrayList<EntityDescriptor>(arr.size());
-            for (JsonNode item : arr) {
-                out.add(new EntityDescriptor(
-                        item.get(0).asInt(),
-                        item.get(1).asInt(),
-                        item.get(2).asText()));
-            }
-            return out;
-        } catch (Exception e) {
-            throw new ChatXdkException(ChatXdkException.Kind.INTERNAL, "Failed to parse extracted entities: " + e.getMessage());
-        }
     }
 }

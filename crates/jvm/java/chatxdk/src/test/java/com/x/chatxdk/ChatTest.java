@@ -3014,18 +3014,7 @@ class ChatTest {
     }
 
     @Test
-    void extractEntitiesAutoEntitiesAndReplyToEvents() throws Exception {
-        List<EntityDescriptor> extracted = ChatXdkUtilities.extractEntities(
-                "\uD83D\uDE02 @alice see https://x.com #news $AAPL bob@x.com");
-        assertEquals(5, extracted.size());
-        assertEquals(3, extracted.get(0).start);
-        assertEquals(9, extracted.get(0).end);
-        assertEquals("mention", extracted.get(0).entityType);
-        assertEquals("url", extracted.get(1).entityType);
-        assertEquals("hashtag", extracted.get(2).entityType);
-        assertEquals("cashtag", extracted.get(3).entityType);
-        assertEquals("email", extracted.get(4).entityType);
-
+    void autoEntitiesAndReplyToEvents() throws Exception {
         JsonNode v = loadVectors();
         String convId = v.get("event_conversation_id").asText();
         byte[] ckey = b64(v, "conversation_key_b64");

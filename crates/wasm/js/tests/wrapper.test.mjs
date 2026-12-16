@@ -1012,7 +1012,6 @@ async function publicExportsTests() {
     "detectImageDimensions",
     "detectMimeType",
     "encryptedFileSize",
-    "extractEntities",
     "hexToBytes",
   ]);
   assertNoKeyExport(ChatWithJuicebox.prototype);

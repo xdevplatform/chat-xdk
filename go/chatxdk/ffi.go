@@ -112,12 +112,6 @@ func ffiDetectImageDimensions(data []byte) (string, error) {
 	return ffiResult(C.chat_xdk_detect_image_dimensions(ptr, C.uintptr_t(len(data))))
 }
 
-func ffiExtractEntities(text string) (string, error) {
-	c := C.CString(text)
-	defer C.free(unsafe.Pointer(c))
-	return ffiResult(C.chat_xdk_extract_entities(c))
-}
-
 // lifecycle / state
 
 func ffiNew(juiceboxConfigJSON *string) (handle, error) {

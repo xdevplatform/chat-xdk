@@ -109,7 +109,6 @@ from chat_xdk._native import (
     detect_image_dimensions,
     detect_mime_type,
     encrypted_file_size,
-    extract_entities,
     hex_to_bytes,
     utf8_byte_offset_to_utf16,
 )
@@ -1399,7 +1398,6 @@ __all__ = [
     "detect_image_dimensions",
     "detect_mime_type",
     "encrypted_file_size",
-    "extract_entities",
     "hex_to_bytes",
     "utf8_byte_offset_to_utf16",
 ]

@@ -5615,27 +5615,7 @@ func TestEncryptForwardCarriesTheOriginalAndTheComment(t *testing.T) {
 	}
 }
 
-func TestExtractEntitiesAutoEntitiesReplyToEventsAndEditContent(t *testing.T) {
-	entities, err := ExtractEntities("😂 @alice see https://x.com #news $AAPL bob@x.com")
-	if err != nil {
-		t.Fatalf("ExtractEntities: %v", err)
-	}
-	want := []EntityTuple{
-		NewEntity(3, 9, "mention"),
-		NewEntity(14, 27, "url"),
-		NewEntity(28, 33, "hashtag"),
-		NewEntity(34, 39, "cashtag"),
-		NewEntity(40, 49, "email"),
-	}
-	if len(entities) != len(want) {
-		t.Fatalf("ExtractEntities len=%d want=%d: %#v", len(entities), len(want), entities)
-	}
-	for i := range want {
-		if entities[i] != want[i] {
-			t.Fatalf("ExtractEntities[%d]=%#v want=%#v", i, entities[i], want[i])
-		}
-	}
-
+func TestAutoEntitiesReplyToEventsAndEditContent(t *testing.T) {
 	v := loadVectors(t)
 	chat := New()
 	defer chat.Close()

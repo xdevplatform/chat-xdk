@@ -1248,7 +1248,6 @@ async function juiceboxRuntime(options, getAuthToken) {
 // Re-export utility functions.
 export {
   encryptedFileSize,
-  extractEntities,
   bytesToBase64,
   base64ToBytes,
   bytesToHex,

@@ -76,29 +76,6 @@ final class ChatXdkUtilities
     }
 
     /**
-     * Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
-     * from $text. Returned descriptors are sorted by start, non-overlapping,
-     * and carry half-open UTF-16 code-unit offsets.
-     *
-     * @return list<EntityDescriptor>
-     */
-    public static function extractEntities(string $text): array
-    {
-        $json = Native::consume(Native::ffi()->chat_xdk_extract_entities(Native::cstr($text)));
-        $decoded = Native::jsonDecode($json);
-        if (!is_array($decoded)) {
-            return [];
-        }
-        $out = [];
-        foreach ($decoded as $item) {
-            if (is_array($item) && count($item) === 3) {
-                $out[] = new EntityDescriptor((int) $item[0], (int) $item[1], (string) $item[2]);
-            }
-        }
-        return $out;
-    }
-
-    /**
      * Convert a UTF-8 byte offset in $text (e.g., from strpos()/strlen()) to a
      * UTF-16 code-unit offset for EntityDescriptor.
      */

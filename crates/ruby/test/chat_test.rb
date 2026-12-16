@@ -1219,15 +1219,7 @@ class ChatTest < Minitest::Test
     end
   end
 
-  def test_extract_entities_auto_entities_and_reply_to_events
-    extracted = ChatXdk.extract_entities("😂 @alice see https://x.com #news $AAPL bob@x.com")
-    assert_equal 5, extracted.length
-    assert_equal [3, 9, "mention"], [extracted[0].start, extracted[0].end, extracted[0].entity_type]
-    assert_equal [14, 27, "url"], [extracted[1].start, extracted[1].end, extracted[1].entity_type]
-    assert_equal [28, 33, "hashtag"], [extracted[2].start, extracted[2].end, extracted[2].entity_type]
-    assert_equal [34, 39, "cashtag"], [extracted[3].start, extracted[3].end, extracted[3].entity_type]
-    assert_equal [40, 49, "email"], [extracted[4].start, extracted[4].end, extracted[4].entity_type]
-
+  def test_auto_entities_and_reply_to_events
     alice = Party.new("1001", set_identity: true, cache_keys: true)
     bob = Party.new("2002", set_identity: true, cache_keys: true)
     begin

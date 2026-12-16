@@ -330,24 +330,6 @@ pub extern "C" fn chat_xdk_detect_image_dimensions(data: *const u8, data_len: us
     })
 }
 
-/// Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
-/// from `text`. On success, `data` holds a JSON array of
-/// `[start, end, "entity_type"]` tuples with half-open UTF-16 code-unit offsets.
-#[no_mangle]
-pub extern "C" fn chat_xdk_extract_entities(text: *const c_char) -> FfiResult {
-    catch_ffi(|| {
-        let s = try_str!(text);
-        let tuples: Vec<(i32, i32, String)> = chat_xdk_core::extract_entities(s)
-            .into_iter()
-            .map(|e| (e.start, e.end, e.entity_type))
-            .collect();
-        match serde_json::to_string(&tuples) {
-            Ok(json) => ok_data(&json),
-            Err(e) => internal_error(e),
-        }
-    })
-}
-
 // Lifecycle functions
 
 /// Create a new Chat SDK instance and write its handle to `out_chat`.

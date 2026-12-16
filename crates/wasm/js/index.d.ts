@@ -2756,12 +2756,6 @@ export declare function createChat(options?: CreateChatOptions): Promise<ChatWit
 /** Return the exact size of a file once encrypted: the size its upload declares before the file is encrypted. */
 export declare function encryptedFileSize(plaintextSize: number): number;
 
-/**
- * Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags) from `text`.
- * Returned tuples are sorted by start, non-overlapping, and carry half-open UTF-16 code-unit offsets.
- */
-export declare function extractEntities(text: string): EntityTuple[];
-
 /** Encode bytes to base64 string. */
 export declare function bytesToBase64(bytes: Uint8Array): string;
 

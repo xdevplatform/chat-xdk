@@ -66,7 +66,7 @@ struct RawEntity {
 /// Returned [`EntityDescriptor`]s are sorted by `start` ascending, strictly
 /// non-overlapping, and carry half-open `[start, end)` offsets in UTF-16 code
 /// units on valid scalar-value boundaries.
-pub fn extract_entities(text: &str) -> Vec<EntityDescriptor> {
+pub(crate) fn extract_entities(text: &str) -> Vec<EntityDescriptor> {
     if text.is_empty() {
         return Vec::new();
     }

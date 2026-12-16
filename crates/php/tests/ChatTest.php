@@ -628,16 +628,8 @@ final class ChatTest extends TestCase
         }
     }
 
-    public function testExtractEntitiesAutoEntitiesAndReplyToEvents(): void
+    public function testAutoEntitiesAndReplyToEvents(): void
     {
-        $extracted = ChatXdkUtilities::extractEntities('😂 @alice see https://x.com #news $AAPL bob@x.com');
-        $this->assertCount(5, $extracted);
-        $this->assertSame([3, 9, 'mention'], [$extracted[0]->start, $extracted[0]->end, $extracted[0]->entityType]);
-        $this->assertSame([14, 27, 'url'], [$extracted[1]->start, $extracted[1]->end, $extracted[1]->entityType]);
-        $this->assertSame([28, 33, 'hashtag'], [$extracted[2]->start, $extracted[2]->end, $extracted[2]->entityType]);
-        $this->assertSame([34, 39, 'cashtag'], [$extracted[3]->start, $extracted[3]->end, $extracted[3]->entityType]);
-        $this->assertSame([40, 49, 'email'], [$extracted[4]->start, $extracted[4]->end, $extracted[4]->entityType]);
-
         $alice = new Party('5001', setIdentity: true, cacheKeys: true);
         $bob = new Party('5002', setIdentity: true, cacheKeys: true);
         try {

@@ -6,13 +6,6 @@
 
 - All bindings (Rust, C ABI/FFI, Python, JS/WASM browser and server, Go, .NET,
   JVM, Ruby, PHP):
-  - Added `extract_entities` (`extractEntities` in JS/Java/PHP,
-    `ExtractEntities` in Go/.NET, `chat_xdk_extract_entities` in C ABI) to
-    extract emails, URLs, hashtags, mentions, and cashtags with non-overlapping
-    UTF-16 code-unit offsets. Backed by a differential test corpus
-    (`tests/fixtures/entity_extraction_corpus.json`) and a Lean 4 formal proof
-    (`proofs/entity_extraction/EntityExtraction.lean`, checked via
-    `scripts/check_lean.sh`).
   - Added `reply_to_events` (`replyToEvents` in JS/Java/PHP, `ReplyToEvents` in
     Go/.NET) to `EncryptReplyParams`. Pass every raw base64 event held for the
     target message in any order (original, edits, and any key-change events;

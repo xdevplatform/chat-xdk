@@ -162,33 +162,3 @@ func DetectImageDimensions(data []byte) (*ImageDimensions, error) {
 	}
 	return &d, nil
 }
-
-// ExtractEntities extracts rich-text entities (emails, URLs, hashtags,
-// mentions, cashtags) from text. Returned EntityTuples are sorted by start,
-// non-overlapping, and carry half-open UTF-16 code-unit offsets.
-func ExtractEntities(text string) ([]EntityTuple, error) {
-	s, err := ffiExtractEntities(text)
-	if err != nil {
-		return nil, err
-	}
-	var raw [][3]json.RawMessage
-	if err := json.Unmarshal([]byte(s), &raw); err != nil {
-		return nil, err
-	}
-	out := make([]EntityTuple, 0, len(raw))
-	for _, tuple := range raw {
-		var start, end int
-		var entityType string
-		if err := json.Unmarshal(tuple[0], &start); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(tuple[1], &end); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(tuple[2], &entityType); err != nil {
-			return nil, err
-		}
-		out = append(out, NewEntity(start, end, entityType))
-	}
-	return out, nil
-}

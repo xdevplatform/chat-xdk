@@ -185,6 +185,4 @@ public interface ChatNative extends Library {
     FfiResult.ByValue chat_xdk_detect_mime_type(Pointer data, long dataLen);
 
     FfiResult.ByValue chat_xdk_detect_image_dimensions(Pointer data, long dataLen);
-
-    FfiResult.ByValue chat_xdk_extract_entities(Pointer text);
 }

@@ -3426,16 +3426,8 @@ namespace ChatXdk.Tests
         }
 
         [Fact]
-        public void ExtractEntities_AutoEntities_And_ReplyToEvents()
+        public void AutoEntities_And_ReplyToEvents()
         {
-            var extracted = ChatXdkUtilities.ExtractEntities("😂 @alice see https://x.com #news $AAPL bob@x.com");
-            Assert.Equal(5, extracted.Count);
-            Assert.Equal((3, 9, "mention"), (extracted[0].Start, extracted[0].End, extracted[0].EntityType));
-            Assert.Equal((14, 27, "url"), (extracted[1].Start, extracted[1].End, extracted[1].EntityType));
-            Assert.Equal((28, 33, "hashtag"), (extracted[2].Start, extracted[2].End, extracted[2].EntityType));
-            Assert.Equal((34, 39, "cashtag"), (extracted[3].Start, extracted[3].End, extracted[3].EntityType));
-            Assert.Equal((40, 49, "email"), (extracted[4].Start, extracted[4].End, extracted[4].EntityType));
-
             var v = LoadVectors();
             using var chat = QuickReplyChat(v);
             var key = Convert.FromBase64String(v.ConversationKeyB64);
