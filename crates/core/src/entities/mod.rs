@@ -1496,7 +1496,12 @@ fn is_valid_host_and_length(
 
     let punycode_len = punycode_host.len();
     let url_len = original_url_utf16_len + punycode_len - original_host_utf16_len;
-    let url_len_with_proto = url_len + if has_protocol { 0 } else { URL_GROUP_PROTOCOL_LENGTH };
+    let url_len_with_proto = url_len
+        + if has_protocol {
+            0
+        } else {
+            URL_GROUP_PROTOCOL_LENGTH
+        };
     url_len_with_proto <= MAX_URL_LENGTH
 }
 
@@ -1530,9 +1535,7 @@ fn idn_to_ascii(host: &str) -> Option<String> {
                 .chars()
                 .flat_map(|ch| {
                     let mapped = match ch {
-                        '\u{FF01}'..='\u{FF5E}' => {
-                            char::from((ch as u32 - 0xFF01 + 0x21) as u8)
-                        }
+                        '\u{FF01}'..='\u{FF5E}' => char::from((ch as u32 - 0xFF01 + 0x21) as u8),
                         '\u{3002}' | '\u{FF61}' => '.',
                         other => other,
                     };

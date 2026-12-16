@@ -1,5 +1,6 @@
 //! Sorted inclusive Unicode scalar-value range tables for entity extraction.
 
+#[rustfmt::skip]
 pub(super) const HASHTAG_LETTERS_AND_MARKS: &[(u32, u32)] = &[
     (0x0041, 0x005A),
     (0x0061, 0x007A),
@@ -657,6 +658,7 @@ pub(super) const HASHTAG_LETTERS_AND_MARKS: &[(u32, u32)] = &[
     (0xE0100, 0xE01EF),
 ];
 
+#[rustfmt::skip]
 pub(super) const HASHTAG_NUMERALS: &[(u32, u32)] = &[
     (0x0030, 0x0039),
     (0x0660, 0x0669),
@@ -715,6 +717,7 @@ pub(super) const HASHTAG_NUMERALS: &[(u32, u32)] = &[
     (0x1E950, 0x1E959),
 ];
 
+#[rustfmt::skip]
 pub(super) const UNICODE_SEPARATORS: &[(u32, u32)] = &[
     (0x0020, 0x0020),
     (0x00A0, 0x00A0),

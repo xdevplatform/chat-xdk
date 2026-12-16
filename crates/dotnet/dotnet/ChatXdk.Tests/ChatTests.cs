@@ -3436,11 +3436,9 @@ namespace ChatXdk.Tests
             Assert.Equal((34, 39, "cashtag"), (extracted[3].Start, extracted[3].End, extracted[3].EntityType));
             Assert.Equal((40, 49, "email"), (extracted[4].Start, extracted[4].End, extracted[4].EntityType));
 
-            var v = Vectors.Load();
-            using var chat = new Chat();
-            chat.ImportKeys(new ImportKeysParams(v.KeysBlob) { SigningKeyVersion = v.EventSigningKeyVersion });
-            chat.SetIdentity(new SetIdentityParams(v.EventSenderId, v.EventSigningKeyVersion));
-            var key = v.EventConversationKeyBytes;
+            var v = LoadVectors();
+            using var chat = QuickReplyChat(v);
+            var key = Convert.FromBase64String(v.ConversationKeyB64);
 
             var autoMsg = chat.EncryptMessage(new EncryptMessageParams(v.EventConversationId, "hi @bob visit https://x.com")
             {
@@ -3488,10 +3486,11 @@ namespace ChatXdk.Tests
                 ConversationKey = key,
                 ConversationKeyVersion = v.EventConversationKeyVersion,
             });
-            var replyDec = chat.DecryptEvent(new DecryptEventParams(reply.EventB64)
+            var replyDec = chat.DecryptEvent(new DecryptEventParams(
+                reply.EventB64,
+                new Dictionary<string, byte[]> { [v.EventConversationKeyVersion] = key })
             {
-                ConversationKeys = new Dictionary<string, byte[]> { [v.EventConversationKeyVersion] = key },
-                SigningKeys = v.EventSigningKeys,
+                SigningKeys = EventSigningKeys(v),
             });
             Assert.Equal("Valid", replyDec.GetProperty("reply_preview_validation").GetString());
             var replyContent = replyDec.GetProperty("content");

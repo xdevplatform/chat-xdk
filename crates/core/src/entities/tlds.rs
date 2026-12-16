@@ -3,6 +3,7 @@
 //! ASCII lists are sorted for binary search; non-ASCII IDN lists preserve
 //! longest-prefix-first matching order.
 
+#[rustfmt::skip]
 pub(super) const ASCII_GTLDS: &[&str] = &[
     "aaa",
     "aarp",
@@ -1174,6 +1175,7 @@ pub(super) const ASCII_GTLDS: &[&str] = &[
     "zuerich",
 ];
 
+#[rustfmt::skip]
 pub(super) const IDN_GTLDS: &[&str] = &[
     "삼성",
     "닷컴",
@@ -1274,6 +1276,7 @@ pub(super) const IDN_GTLDS: &[&str] = &[
     "vermögensberater",
 ];
 
+#[rustfmt::skip]
 pub(super) const ASCII_CTLDS: &[&str] = &[
     "ac",
     "ad",
@@ -1532,6 +1535,7 @@ pub(super) const ASCII_CTLDS: &[&str] = &[
     "zw",
 ];
 
+#[rustfmt::skip]
 pub(super) const IDN_CTLDS: &[&str] = &[
     "한국",
     "香港",

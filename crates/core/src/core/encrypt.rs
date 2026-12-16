@@ -1155,7 +1155,10 @@ impl ChatCore {
                 if !matches!(ev.detail, Some(MessageEventDetail::MessageCreateEvent(_))) {
                     continue;
                 }
-                if seen_events.iter().any(|prev| same_event_identity(prev, &ev)) {
+                if seen_events
+                    .iter()
+                    .any(|prev| same_event_identity(prev, &ev))
+                {
                     continue;
                 }
                 seen_events.push(ev.clone());
@@ -1747,10 +1750,7 @@ fn same_event_identity(a: &MessageEvent, b: &MessageEvent) -> bool {
     }
 }
 
-fn edit_targets_original(
-    edit: &crate::thrift::product::MessageEdit,
-    orig: &MessageEvent,
-) -> bool {
+fn edit_targets_original(edit: &crate::thrift::product::MessageEdit, orig: &MessageEvent) -> bool {
     let mid_match = match (edit.message_id.as_deref(), orig.message_id.as_deref()) {
         (Some(eid), Some(oid)) => Some(eid == oid),
         _ => None,

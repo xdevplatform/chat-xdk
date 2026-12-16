@@ -969,14 +969,7 @@ fn forged_preview_attachment_id_is_marked_invalid() {
 fn reply_to_events_classifies_original_latest_edit_and_ignores_extras() {
     let (core, ckey, signing_keys) = reply_test_setup();
     let orig_b64 = original_event_b64(&core, &ckey, "initial @alice text");
-    let edit_early = edit_event_b64(
-        &core,
-        &ckey,
-        "4002",
-        &orig_b64,
-        "second draft",
-        "9",
-    );
+    let edit_early = edit_event_b64(&core, &ckey, "4002", &orig_b64, "second draft", "9");
     let edit_latest_payload = core
         .encrypt_edit(
             &crate::EncryptEditParams::new(&*orig_b64, "final @bob https://x.com")
@@ -994,14 +987,7 @@ fn reply_to_events_classifies_original_latest_edit_and_ignores_extras() {
         )
         .unwrap();
     let react_b64 = wrap_signed_payload_with_seq(&react_payload, "4001", "conv-1", "11");
-    let other_sender_edit = edit_event_b64(
-        &core,
-        &ckey,
-        "4001",
-        &orig_b64,
-        "spoofed",
-        "99",
-    );
+    let other_sender_edit = edit_event_b64(&core, &ckey, "4001", &orig_b64, "spoofed", "99");
 
     // Pass events in scrambled order: latest edit, extra reaction, other-sender
     // edit, early edit, original. Numeric order puts "10" > "9".
@@ -1078,7 +1064,14 @@ fn reply_to_events_disambiguates_multiple_messages_via_edits_or_errors() {
         )
         .unwrap();
     let msg_b = wrap_signed_payload_with_seq(&payload_b, "4002", "conv-1", "seq-b");
-    let edit_b = edit_event_b64(&core, &ckey, "4002", &msg_b, "message B edited", "seq-b-edit");
+    let edit_b = edit_event_b64(
+        &core,
+        &ckey,
+        "4002",
+        &msg_b,
+        "message B edited",
+        "seq-b-edit",
+    );
 
     // Two originals + an edit targeting B -> resolves B + edit_b cleanly.
     let resolved = crate::EncryptReplyParams::new("conv-1", "reply", "")
@@ -1247,7 +1240,10 @@ fn auto_entities_default_override_and_explicit_empty_across_encrypt_calls() {
 
     let decrypt = |payload: &SendPayload, seq: &str| {
         let b64 = wrap_signed_payload_with_seq(payload, "4001", "conv-1", seq);
-        match core.decrypt_event_with(&b64, &conv_keys, &signing_keys).unwrap() {
+        match core
+            .decrypt_event_with(&b64, &conv_keys, &signing_keys)
+            .unwrap()
+        {
             Event::Message(m) => m.content,
             other => panic!("expected Message, got {other:?}"),
         }
@@ -1265,7 +1261,10 @@ fn auto_entities_default_override_and_explicit_empty_across_encrypt_calls() {
         let ents = entities.expect("auto entities");
         assert_eq!(ents.len(), 2);
         assert_eq!((ents[0].start_index, ents[0].end_index), (Some(3), Some(9)));
-        assert_eq!((ents[1].start_index, ents[1].end_index), (Some(14), Some(27)));
+        assert_eq!(
+            (ents[1].start_index, ents[1].end_index),
+            (Some(14), Some(27))
+        );
     } else {
         panic!("expected Text");
     }
@@ -1279,7 +1278,10 @@ fn auto_entities_default_override_and_explicit_empty_across_encrypt_calls() {
         )
         .unwrap();
     if let MessageContent::Text { entities, .. } = decrypt(&empty_msg, "s2") {
-        assert!(entities.is_none(), "explicit empty list must send no entities");
+        assert!(
+            entities.is_none(),
+            "explicit empty list must send no entities"
+        );
     } else {
         panic!("expected Text");
     }
@@ -1365,7 +1367,10 @@ fn auto_entities_default_override_and_explicit_empty_across_encrypt_calls() {
         )
         .unwrap();
     if let MessageContent::Edit { entities, .. } = decrypt(&empty_edit, "s7") {
-        assert!(entities.is_none(), "explicit empty list on edit must clear entities");
+        assert!(
+            entities.is_none(),
+            "explicit empty list on edit must clear entities"
+        );
     } else {
         panic!("expected Edit");
     }
