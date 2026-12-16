@@ -13,6 +13,7 @@ final class EncryptReplyParams
      * @param list<EntityDescriptor>|null $replyToEntities
      * @param list<AttachmentDescriptor>|null $replyToAttachments
      * @param list<CallToAction>|null $ctas
+     * @param list<string>|null $replyToEvents
      */
     public function __construct(
         public string $conversationId,
@@ -37,6 +38,7 @@ final class EncryptReplyParams
         public ?array $ctas = null,
         public ?bool $shouldNotify = null,
         public ?int $ttlMsec = null,
+        public ?array $replyToEvents = null,
     ) {
         if ($this->replyToEvent === '') {
             $this->replyToEvent = null;

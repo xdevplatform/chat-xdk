@@ -1595,11 +1595,12 @@ module ChatXdk
 
   # Parameters for {Chat#encrypt_reply}.
   class EncryptReplyParams
-    attr_accessor :conversation_id, :text, :reply_to_event, :reply_to_edit_event,
-                  :reply_to_ckces, :sender_id, :signing_key_version,
-                  :conversation_key, :conversation_key_version,
-                  :reply_to_sequence_id, :reply_to_message_id, :reply_to_sender_id,
-                  :reply_to_text, :entities, :attachments, :reply_to_entities,
+    attr_accessor :conversation_id, :text, :reply_to_event, :reply_to_events,
+                  :reply_to_edit_event, :reply_to_ckces, :sender_id,
+                  :signing_key_version, :conversation_key,
+                  :conversation_key_version, :reply_to_sequence_id,
+                  :reply_to_message_id, :reply_to_sender_id, :reply_to_text,
+                  :entities, :attachments, :reply_to_entities,
                   :reply_to_attachments, :reply_to_attachment_id, :quick_reply,
                   :ctas, :should_notify, :ttl_msec
 
@@ -1607,6 +1608,7 @@ module ChatXdk
       conversation_id:,
       text:,
       reply_to_event: nil,
+      reply_to_events: nil,
       reply_to_edit_event: nil,
       reply_to_ckces: nil,
       sender_id: nil,
@@ -1630,6 +1632,7 @@ module ChatXdk
       @conversation_id = conversation_id
       @text = text
       @reply_to_event = reply_to_event.nil? || reply_to_event.empty? ? nil : reply_to_event
+      @reply_to_events = reply_to_events
       @reply_to_edit_event = reply_to_edit_event
       @reply_to_ckces = reply_to_ckces
       @sender_id = sender_id

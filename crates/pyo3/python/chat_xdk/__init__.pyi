@@ -516,6 +516,7 @@ class EncryptReplyParams:
     conversation_id: str
     text: str
     reply_to_event: Optional[str]
+    reply_to_events: Optional[list[str]]
     reply_to_edit_event: Optional[str]
     reply_to_ckces: Optional[list[str]]
     sender_id: Optional[str]
@@ -541,6 +542,7 @@ class EncryptReplyParams:
         text: str,
         reply_to_event: Optional[str] = None,
         *,
+        reply_to_events: Optional[list[str]] = None,
         reply_to_edit_event: Optional[str] = None,
         reply_to_ckces: Optional[list[str]] = None,
         sender_id: Optional[str] = None,
@@ -1294,3 +1296,4 @@ def detect_mime_type(bytes: bytes) -> Optional[str]: ...
 def detect_image_dimensions(bytes: bytes) -> Optional[tuple[int, int]]: ...
 def utf8_byte_offset_to_utf16(text: str, byte_offset: int) -> int: ...
 def code_point_offset_to_utf16(text: str, code_point_offset: int) -> int: ...
+def extract_entities(text: str) -> list[tuple[int, int, str]]: ...

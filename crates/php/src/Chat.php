@@ -894,6 +894,9 @@ final class Chat
         if ($params->replyToEvent !== null) {
             $doc['reply_to_event'] = $params->replyToEvent;
         }
+        if ($params->replyToEvents !== null) {
+            $doc['reply_to_events'] = array_values($params->replyToEvents);
+        }
         if ($params->replyToEditEvent !== null) {
             $doc['reply_to_edit_event'] = $params->replyToEditEvent;
         }

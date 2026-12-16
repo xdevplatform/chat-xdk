@@ -729,7 +729,11 @@ export interface EncryptMessageParams {
   conversationKey?: Uint8Array | null;
   /** Version of the conversation key used for encryption; resolves from the key cache when omitted. */
   conversationKeyVersion?: string | null;
-  /** Optional rich-text entities (URLs, mentions, etc.) to embed. */
+  /**
+   * Rich-text entities (URLs, mentions, hashtags, cashtags, emails) to embed.
+   * Extracted automatically from `text` when omitted/null; an explicit list
+   * overrides extraction, and an empty list `[]` sends none.
+   */
   entities?: EntityTuple[] | null;
   /**
    * Optional attachments: posts, links, and files (media, and link-card
@@ -763,11 +767,17 @@ export interface EncryptForwardParams {
   conversationId: string;
   /** The full text of the message being forwarded; `""` when it has none. */
   forwardedText: string;
-  /** Optional rich-text entities of the forwarded message, as offsets into forwardedText. */
+  /**
+   * Rich-text entities of the forwarded message, as offsets into `forwardedText`.
+   * Extracted automatically when omitted/null; `[]` sends none.
+   */
   forwardedEntities?: EntityTuple[] | null;
   /** Optional comment sent with the forward. */
   text?: string | null;
-  /** Optional rich-text entities of the comment, as offsets into text. */
+  /**
+   * Rich-text entities of the comment, as offsets into `text`. Extracted
+   * automatically when omitted/null and `text` is present; `[]` sends none.
+   */
   entities?: EntityTuple[] | null;
   /**
    * Optional attachments of the forwarded message, each file uploaded again
@@ -809,6 +819,16 @@ export interface EncryptReplyParams {
    * validate the preview.
    */
   replyToEvent?: string | null;
+  /**
+   * Base64 of every raw event held for the target message, in any order
+   * (original message, edits, and any key-change events; extra events are
+   * ignored). The SDK identifies the original message, selects the latest
+   * edit of that target by the original's sender (highest `sequence_id`),
+   * and uses any key-change events as fallback keys after the cache.
+   * Explicit `replyToEvent`, `replyToEditEvent`, and `replyToCkces` override
+   * what `replyToEvents` derives.
+   */
+  replyToEvents?: string[] | null;
   /** Base64 of the raw signed edit event, when the original was edited. */
   replyToEditEvent?: string | null;
   /**
@@ -845,7 +865,11 @@ export interface EncryptReplyParams {
   replyToSenderId?: string | null;
   /** The text of the message being replied to (for preview); derived from replyToEvent when omitted. */
   replyToText?: string | null;
-  /** Optional rich-text entities (URLs, mentions, etc.) to embed in the outgoing message. */
+  /**
+   * Rich-text entities to embed in the outgoing reply. Extracted automatically
+   * from `text` when omitted/null; an explicit list overrides extraction, and
+   * `[]` sends none.
+   */
   entities?: EntityTuple[] | null;
   /** Optional attachments for the reply, as in `EncryptMessageParams.attachments`. */
   attachments?: AttachmentDescriptor[] | null;
@@ -916,7 +940,11 @@ export interface EncryptReactionParams {
 export interface EncryptEditParams {
   /** The replacement message text. */
   updatedText: string;
-  /** Rich-text entities for the replacement text; omitting clears any entities the original carried. */
+  /**
+   * Rich-text entities for the replacement text. Extracted automatically from
+   * `updatedText` when omitted/null; an explicit list overrides extraction,
+   * and `[]` sends none (clearing any entities the original carried).
+   */
   entities?: EntityTuple[] | null;
   /**
    * Base64 of the raw event being edited; the conversation id, the target
@@ -2727,6 +2755,12 @@ export declare function createChat(options?: CreateChatOptions): Promise<ChatWit
 
 /** Return the exact size of a file once encrypted: the size its upload declares before the file is encrypted. */
 export declare function encryptedFileSize(plaintextSize: number): number;
+
+/**
+ * Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags) from `text`.
+ * Returned tuples are sorted by start, non-overlapping, and carry half-open UTF-16 code-unit offsets.
+ */
+export declare function extractEntities(text: string): EntityTuple[];
 
 /** Encode bytes to base64 string. */
 export declare function bytesToBase64(bytes: Uint8Array): string;

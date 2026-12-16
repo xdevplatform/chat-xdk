@@ -129,6 +129,13 @@ struct FfiResult chat_xdk_detect_mime_type(const uint8_t *data, uintptr_t data_l
 struct FfiResult chat_xdk_detect_image_dimensions(const uint8_t *data, uintptr_t data_len);
 
 /**
+ * Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+ * from `text`. On success, `data` holds a JSON array of
+ * `[start, end, "entity_type"]` tuples with half-open UTF-16 code-unit offsets.
+ */
+struct FfiResult chat_xdk_extract_entities(const char *text);
+
+/**
  * Create a new Chat SDK instance and write its handle to `out_chat`.
  *
  * `juicebox_config_json` is the Juicebox configuration JSON the X API

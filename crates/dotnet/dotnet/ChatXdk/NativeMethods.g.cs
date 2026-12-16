@@ -69,6 +69,14 @@ namespace ChatXdk
         internal static extern FfiResult chat_xdk_detect_image_dimensions(byte* data, nuint data_len);
 
         /// <summary>
+        ///  Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+        ///  from `text`. On success, `data` holds a JSON array of
+        ///  `[start, end, "entity_type"]` tuples with half-open UTF-16 code-unit offsets.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "chat_xdk_extract_entities", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern FfiResult chat_xdk_extract_entities(byte* text);
+
+        /// <summary>
         ///  Create a new Chat SDK instance and write its handle to `out_chat`.
         ///
         ///  `juicebox_config_json` is the Juicebox configuration JSON the X API

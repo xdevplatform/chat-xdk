@@ -1959,3 +1959,128 @@ fn conversation_keys_and_send_recovery_roundtrip_over_ffi() {
     chat_xdk_free(alice);
     chat_xdk_free(bob);
 }
+
+#[test]
+fn extract_entities_auto_entities_and_reply_to_events_over_ffi() {
+    let text = c("😂 @alice see https://x.com #news $AAPL bob@x.com");
+    let extracted = document(chat_xdk_extract_entities(text.as_ptr()));
+    assert_eq!(
+        extracted,
+        serde_json::json!([
+            [3, 9, "mention"],
+            [14, 27, "url"],
+            [28, 33, "hashtag"],
+            [34, 39, "cashtag"],
+            [40, 49, "email"]
+        ])
+    );
+
+    let (alice, alice_pk) = party("100");
+    let (bob, bob_pk) = party("200");
+    let bob_records = c(&serde_json::json!({ "200": [public_key_record(&bob_pk)] }).to_string());
+    let alice_records =
+        c(&serde_json::json!({ "100": [public_key_record(&alice_pk)] }).to_string());
+    data(chat_xdk_add_public_keys(alice, alice_records.as_ptr()));
+    data(chat_xdk_add_public_keys(alice, bob_records.as_ptr()));
+    data(chat_xdk_add_public_keys(bob, alice_records.as_ptr()));
+    data(chat_xdk_add_public_keys(bob, bob_records.as_ptr()));
+
+    let kc = document(prepare::chat_xdk_prepare_conversation_key_change(
+        alice,
+        c(&serde_json::json!({
+            "conversation_id": "100:200",
+            "key_version": "1",
+        })
+        .to_string())
+        .as_ptr(),
+    ));
+    let ckey_b64 = kc["conversation_key"].as_str().unwrap().to_string();
+
+    // Auto-extracted entities when `entities` is omitted; none when `entities: []`.
+    let msg_auto = document(chat_xdk_encrypt_message(
+        alice,
+        c(&serde_json::json!({
+            "conversation_id": "100:200",
+            "text": "hi @bob",
+            "conversation_key": ckey_b64,
+            "conversation_key_version": "1",
+        })
+        .to_string())
+        .as_ptr(),
+    ));
+    let msg_empty = document(chat_xdk_encrypt_message(
+        alice,
+        c(&serde_json::json!({
+            "conversation_id": "100:200",
+            "text": "hi @bob",
+            "entities": [],
+            "conversation_key": ckey_b64,
+            "conversation_key_version": "1",
+        })
+        .to_string())
+        .as_ptr(),
+    ));
+
+    let dec = |ev_b64: &str| {
+        document(events::chat_xdk_decrypt_event(
+            bob,
+            c(&serde_json::json!({
+                "event_b64": ev_b64,
+                "conversation_keys": { "1": ckey_b64 },
+                "signing_keys": [alice_pk.clone(), bob_pk.clone()]
+            })
+            .to_string())
+            .as_ptr(),
+        ))
+    };
+
+    let d_auto = dec(msg_auto["event_b64"].as_str().unwrap());
+    assert_eq!(d_auto["content"]["entities"].as_array().unwrap().len(), 1);
+    let d_empty = dec(msg_empty["event_b64"].as_str().unwrap());
+    assert!(d_empty["content"].get("entities").is_none());
+
+    // Edit the message, then reply via reply_to_events (no reply_to_event or reply_to_edit_event).
+    let with_seq = |event_b64: &str, seq: &str| -> String {
+        let mut event: Vec<u8> = vec![11, 0, 1];
+        event.extend((seq.len() as u32).to_be_bytes());
+        event.extend(seq.as_bytes());
+        event.extend(BASE64.decode(event_b64).unwrap());
+        BASE64.encode(event)
+    };
+    let orig_with_seq = with_seq(msg_auto["event_b64"].as_str().unwrap(), "10");
+    let edit_payload = document(chat_xdk_encrypt_edit(
+        alice,
+        c(&serde_json::json!({
+            "target_event": orig_with_seq,
+            "updated_text": "edited https://x.com",
+            "conversation_key": ckey_b64,
+            "conversation_key_version": "1",
+        })
+        .to_string())
+        .as_ptr(),
+    ));
+    let edit_with_seq = with_seq(edit_payload["event_b64"].as_str().unwrap(), "11");
+
+    let reply_payload = document(chat_xdk_encrypt_reply(
+        bob,
+        c(&serde_json::json!({
+            "conversation_id": "100:200",
+            "text": "got it @alice",
+            "reply_to_events": [edit_with_seq, orig_with_seq],
+            "conversation_key": ckey_b64,
+            "conversation_key_version": "1",
+        })
+        .to_string())
+        .as_ptr(),
+    ));
+    let d_reply = dec(reply_payload["event_b64"].as_str().unwrap());
+    assert_eq!(d_reply["reply_preview_validation"], "Valid");
+    assert_eq!(
+        d_reply["content"]["replying_to_preview"]["message_text"],
+        "edited https://x.com"
+    );
+    assert_eq!(d_reply["content"]["entities"].as_array().unwrap().len(), 1);
+
+    chat_xdk_free(alice);
+    chat_xdk_free(bob);
+}

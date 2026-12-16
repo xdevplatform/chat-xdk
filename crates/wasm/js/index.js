@@ -10,6 +10,7 @@ export {
   ChatWithJuicebox,
   createChat,
   encryptedFileSize,
+  extractEntities,
   bytesToBase64,
   base64ToBytes,
   bytesToHex,

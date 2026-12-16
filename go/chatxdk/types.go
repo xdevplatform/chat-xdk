@@ -660,12 +660,32 @@ type EncryptMessageParams struct {
 	SigningKeyVersion      string                 `json:"signing_key_version,omitempty"`      // empty = session identity
 	ConversationKey        []byte                 `json:"conversation_key,omitempty"`         // raw 32-byte key; nil = key cache
 	ConversationKeyVersion string                 `json:"conversation_key_version,omitempty"` // empty = key cache
-	Entities               []EntityTuple          `json:"entities,omitempty"`
+	// Entities are rich-text entities to embed. When nil, the SDK extracts
+	// them automatically from Text; an explicit slice overrides extraction,
+	// and a non-nil empty slice ([]EntityTuple{}) sends no entities.
+	Entities               []EntityTuple          `json:"-"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
 	QuickReply             *QuickReply            `json:"quick_reply,omitempty"`
 	CTAs                   []CallToAction         `json:"ctas,omitempty"`
 	ShouldNotify           *bool                  `json:"should_notify,omitempty"`
 	TTLMsec                *int64                 `json:"ttl_msec,omitempty"`
+}
+
+// MarshalJSON preserves the distinction between a nil Entities slice (omitted,
+// auto-extract) and a non-nil empty slice ([]EntityTuple{}, send no entities).
+func (p EncryptMessageParams) MarshalJSON() ([]byte, error) {
+	type alias EncryptMessageParams
+	var entities *[]EntityTuple
+	if p.Entities != nil {
+		entities = &p.Entities
+	}
+	return json.Marshal(struct {
+		alias
+		Entities *[]EntityTuple `json:"entities,omitempty"`
+	}{
+		alias:    alias(p),
+		Entities: entities,
+	})
 }
 
 // EncryptForwardParams are the parameters for EncryptForward.
@@ -679,9 +699,14 @@ type EncryptMessageParams struct {
 type EncryptForwardParams struct {
 	ConversationID         string                 `json:"conversation_id"`
 	ForwardedText          string                 `json:"forwarded_text"`
-	ForwardedEntities      []EntityTuple          `json:"forwarded_entities,omitempty"`
+	// ForwardedEntities are rich-text entities of ForwardedText. When nil,
+	// extracted automatically; a non-nil empty slice sends no entities.
+	ForwardedEntities      []EntityTuple          `json:"-"`
 	Text                   string                 `json:"text,omitempty"`
-	Entities               []EntityTuple          `json:"entities,omitempty"`
+	// Entities are rich-text entities of the comment Text. When nil and
+	// Text is non-empty, extracted automatically; a non-nil empty slice
+	// sends no entities.
+	Entities               []EntityTuple          `json:"-"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
 	SenderID               string                 `json:"sender_id,omitempty"`                // empty = session identity
 	SigningKeyVersion      string                 `json:"signing_key_version,omitempty"`      // empty = session identity
@@ -689,6 +714,28 @@ type EncryptForwardParams struct {
 	ConversationKeyVersion string                 `json:"conversation_key_version,omitempty"` // empty = key cache
 	ShouldNotify           *bool                  `json:"should_notify,omitempty"`
 	TTLMsec                *int64                 `json:"ttl_msec,omitempty"`
+}
+
+// MarshalJSON preserves the distinction between nil and non-nil empty slices
+// for ForwardedEntities and Entities.
+func (p EncryptForwardParams) MarshalJSON() ([]byte, error) {
+	type alias EncryptForwardParams
+	var forwardedEntities, entities *[]EntityTuple
+	if p.ForwardedEntities != nil {
+		forwardedEntities = &p.ForwardedEntities
+	}
+	if p.Entities != nil {
+		entities = &p.Entities
+	}
+	return json.Marshal(struct {
+		alias
+		ForwardedEntities *[]EntityTuple `json:"forwarded_entities,omitempty"`
+		Entities          *[]EntityTuple `json:"entities,omitempty"`
+	}{
+		alias:             alias(p),
+		ForwardedEntities: forwardedEntities,
+		Entities:          entities,
+	})
 }
 
 // EntityTuple represents a text entity: [start, end, type]. start and end
@@ -831,6 +878,12 @@ type EncryptReplyParams struct {
 	Text           string `json:"text"`
 	// ReplyToEvent is the base64 raw signed event being replied to.
 	ReplyToEvent string `json:"reply_to_event,omitempty"`
+	// ReplyToEvents are base64 raw events held for the target message, in
+	// any order (original, edits, and any key-change events; extra events
+	// are ignored). The SDK classifies them, picking the original and the
+	// latest edit by the original's sender. Explicit ReplyToEvent,
+	// ReplyToEditEvent, and ReplyToCkces override what ReplyToEvents derives.
+	ReplyToEvents []string `json:"reply_to_events,omitempty"`
 	// ReplyToEditEvent is the base64 raw signed edit event, when the
 	// original was edited.
 	ReplyToEditEvent string `json:"reply_to_edit_event,omitempty"`
@@ -846,9 +899,11 @@ type EncryptReplyParams struct {
 	ReplyToMessageID       string                 `json:"reply_to_message_id,omitempty"`      // empty = derived from ReplyToEvent
 	ReplyToSenderID        string                 `json:"reply_to_sender_id,omitempty"`       // digits; empty = derived from ReplyToEvent
 	ReplyToText            *string                `json:"reply_to_text,omitempty"`
-	Entities               []EntityTuple          `json:"entities,omitempty"`
+	// Entities are rich-text entities for the reply body. When nil,
+	// extracted automatically from Text; a non-nil empty slice sends none.
+	Entities               []EntityTuple          `json:"-"`
 	Attachments            []AttachmentDescriptor `json:"attachments,omitempty"`
-	ReplyToEntities        []EntityTuple          `json:"reply_to_entities,omitempty"`
+	ReplyToEntities        []EntityTuple          `json:"-"`
 	ReplyToAttachments     []AttachmentDescriptor `json:"reply_to_attachments,omitempty"`
 	// ReplyToAttachmentID is the attachment_id of the one attachment of the
 	// original being replied to; empty replies to the whole message. It
@@ -859,6 +914,28 @@ type EncryptReplyParams struct {
 	CTAs                []CallToAction      `json:"ctas,omitempty"`
 	ShouldNotify        *bool               `json:"should_notify,omitempty"`
 	TTLMsec             *int64              `json:"ttl_msec,omitempty"`
+}
+
+// MarshalJSON preserves the distinction between nil and non-nil empty slices
+// for Entities and ReplyToEntities.
+func (p EncryptReplyParams) MarshalJSON() ([]byte, error) {
+	type alias EncryptReplyParams
+	var entities, replyToEntities *[]EntityTuple
+	if p.Entities != nil {
+		entities = &p.Entities
+	}
+	if p.ReplyToEntities != nil {
+		replyToEntities = &p.ReplyToEntities
+	}
+	return json.Marshal(struct {
+		alias
+		Entities        *[]EntityTuple `json:"entities,omitempty"`
+		ReplyToEntities *[]EntityTuple `json:"reply_to_entities,omitempty"`
+	}{
+		alias:           alias(p),
+		Entities:        entities,
+		ReplyToEntities: replyToEntities,
+	})
 }
 
 // EncryptReactionParams are the parameters for EncryptAddReaction/EncryptRemoveReaction.
@@ -906,9 +983,10 @@ type EncryptEditParams struct {
 	// TargetEvent is the base64 raw event being edited.
 	TargetEvent string `json:"target_event,omitempty"`
 	UpdatedText string `json:"updated_text"`
-	// Entities are rich-text entities for the replacement text; nil clears
-	// any entities the original carried.
-	Entities                []EntityTuple       `json:"entities,omitempty"`
+	// Entities are rich-text entities for the replacement text. When nil,
+	// extracted automatically from UpdatedText; a non-nil empty slice
+	// ([]EntityTuple{}) sends none and clears any entities the original carried.
+	Entities                []EntityTuple       `json:"-"`
 	ConversationID          string              `json:"conversation_id,omitempty"`            // empty = derived from TargetEvent
 	TargetMessageSequenceID string              `json:"target_message_sequence_id,omitempty"` // empty = derived from TargetEvent
 	TargetMessageID         string              `json:"target_message_id,omitempty"`          // empty = derived from TargetEvent
@@ -916,6 +994,23 @@ type EncryptEditParams struct {
 	SigningKeyVersion       string              `json:"signing_key_version,omitempty"`        // empty = session identity
 	ConversationKey         []byte              `json:"conversation_key,omitempty"`           // raw 32-byte key; nil = key cache
 	ConversationKeyVersion  string              `json:"conversation_key_version,omitempty"`   // empty = key cache
+}
+
+// MarshalJSON preserves the distinction between a nil Entities slice (omitted,
+// auto-extract) and a non-nil empty slice ([]EntityTuple{}, clear entities).
+func (p EncryptEditParams) MarshalJSON() ([]byte, error) {
+	type alias EncryptEditParams
+	var entities *[]EntityTuple
+	if p.Entities != nil {
+		entities = &p.Entities
+	}
+	return json.Marshal(struct {
+		alias
+		Entities *[]EntityTuple `json:"entities,omitempty"`
+	}{
+		alias:    alias(p),
+		Entities: entities,
+	})
 }
 
 // ScreenCaptureChange is the setting signed by PrepareScreenCapture.
@@ -1436,12 +1531,14 @@ func (m *Message) Text() string {
 
 // MessageContent wraps the content of a decrypted message.
 type MessageContent struct {
-	// ContentType is the discriminator: "Text", "Reaction", "ReactionRemoved", …
+	// ContentType is the discriminator: "Text", "Reaction", "ReactionRemoved", "Edit", …
 	ContentType string `json:"content_type"`
 	// Populated for Text messages
 	TextContent *TextContent `json:"-"`
 	// Populated for Reaction messages
 	ReactionContent *ReactionContent `json:"-"`
+	// Populated for Edit messages
+	EditContent *EditContent `json:"-"`
 	// Raw JSON for custom decoding
 	raw json.RawMessage
 }
@@ -1468,8 +1565,21 @@ func (mc *MessageContent) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(data, &rc); err == nil {
 			mc.ReactionContent = &rc
 		}
+	case "Edit":
+		var ec EditContent
+		if err := json.Unmarshal(data, &ec); err == nil {
+			mc.EditContent = &ec
+		}
 	}
 	return nil
+}
+
+// EditContent contains the fields for a message edit.
+type EditContent struct {
+	TargetMessageSequenceID string          `json:"target_message_sequence_id"`
+	TargetMessageID         string          `json:"target_message_id,omitempty"`
+	UpdatedText             string          `json:"updated_text"`
+	Entities                json.RawMessage `json:"entities,omitempty"`
 }
 
 // TextContent contains the fields for a text message.

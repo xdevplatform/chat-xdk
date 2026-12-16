@@ -419,6 +419,19 @@ fn detect_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     chat_xdk_core::utils::detect_image_dimensions(bytes).map(|d| (d.width, d.height))
 }
 
+/// Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+/// from ``text``.
+///
+/// Returns a list of ``(start, end, entity_type)`` tuples sorted by ``start``,
+/// non-overlapping, with half-open UTF-16 code-unit offsets.
+#[pyfunction]
+fn extract_entities(text: &str) -> Vec<(i32, i32, String)> {
+    chat_xdk_core::extract_entities(text)
+        .into_iter()
+        .map(|e| (e.start, e.end, e.entity_type))
+        .collect()
+}
+
 /// Incremental encryptor for one file of an outgoing message.
 ///
 /// Feed the file with ``push``; call ``finish`` once to emit the final frame.
@@ -631,6 +644,7 @@ fn _native(m: &Bound<'_, pyo3::types::PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(hex_to_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(detect_mime_type, m)?)?;
     m.add_function(wrap_pyfunction!(detect_image_dimensions, m)?)?;
+    m.add_function(wrap_pyfunction!(extract_entities, m)?)?;
     m.add_function(wrap_pyfunction!(feature_set_starter, m)?)?;
     m.add_function(wrap_pyfunction!(feature_complete, m)?)?;
     m.add_function(wrap_pyfunction!(feature_restart, m)?)?;

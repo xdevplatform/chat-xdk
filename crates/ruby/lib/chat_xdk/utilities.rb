@@ -137,6 +137,20 @@ module ChatXdk
 
       ImageDimensions.from_h(JSON.parse(json))
     end
+
+    # Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+    # from +text+. Returned descriptors are sorted by start, non-overlapping,
+    # and carry half-open UTF-16 code-unit offsets.
+    #
+    # @param text [String]
+    # @return [Array<EntityDescriptor>]
+    def extract_entities(text)
+      raise TypeError, "text must be a String" unless text.is_a?(String)
+
+      utf8 = utf8_text(text)
+      json = Native.with_cstr(utf8) { |ptr| Native.consume(Native.chat_xdk_extract_entities(ptr)) }
+      JSON.parse(json).map { |start_i, end_i, entity_type| EntityDescriptor.new(start_i, end_i, entity_type) }
+    end
   end
 
   extend Utilities

@@ -11,6 +11,7 @@ export {
   ChatXdkError,
   ChatWithJuicebox,
   encryptedFileSize,
+  extractEntities,
   bytesToBase64,
   base64ToBytes,
   bytesToHex,

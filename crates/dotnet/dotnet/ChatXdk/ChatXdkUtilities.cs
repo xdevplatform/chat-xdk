@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -104,6 +105,30 @@ namespace ChatXdk
             }
             if (s == "null") return null;
             return JsonSerializer.Deserialize<ImageDimensions>(s, JsonOpts);
+        }
+
+        /// <summary>
+        /// Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+        /// from <paramref name="text"/>. Returned descriptors are sorted by start,
+        /// non-overlapping, and carry half-open UTF-16 code-unit offsets.
+        /// </summary>
+        public static List<EntityDescriptor> ExtractEntities(string text)
+        {
+            if (text is null) throw new ArgumentNullException(nameof(text));
+            var z = Utf8Z(text);
+            string json;
+            fixed (byte* p = z)
+                json = Consume(NativeMethods.chat_xdk_extract_entities(p));
+            using var doc = JsonDocument.Parse(json);
+            var list = new List<EntityDescriptor>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                list.Add(new EntityDescriptor(
+                    item[0].GetInt32(),
+                    item[1].GetInt32(),
+                    item[2].GetString()!));
+            }
+            return list;
         }
     }
 }

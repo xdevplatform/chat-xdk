@@ -10,6 +10,7 @@ import init, {
   detectMimeType,
   detectImageDimensions,
   encryptedFileSize,
+  extractEntities,
 } from "../pkg/chat_xdk_wasm.js";
 import { createChat } from "../index.js";
 import { featureServer, keepOffline, reading, v1Chat, waitForV1 } from "./feature_server.mjs";
@@ -1586,6 +1587,102 @@ async function main() {
   // 10. Conversation keys and send-problem recovery
   // (conversationKeyOutOfDate, recipientKeyChanged).
   await conversationKeyTests((options) => createChat(options));
+
+  // 11. extractEntities, default-on auto-entities (unset vs []), and replyToEvents.
+  assert.deepEqual(
+    extractEntities("😂 @alice see https://x.com #news $AAPL bob@x.com"),
+    [
+      [3, 9, "mention"],
+      [14, 27, "url"],
+      [28, 33, "hashtag"],
+      [34, 39, "cashtag"],
+      [40, 49, "email"],
+    ],
+  );
+  {
+    const c = new Chat();
+    c.importKeys({ keys: base64ToBytes(v.keys_blob_b64), signingKeyVersion: v.event_signing_key_version });
+    c.setIdentity({ userId: v.event_sender_id, signingKeyVersion: v.event_signing_key_version });
+    const ckey = base64ToBytes(v.conversation_key_b64);
+    const ckeyVer = v.event_conversation_key_version;
+    const convId = v.event_conversation_id;
+    const skeys = [{
+      userId: v.event_sender_id,
+      publicKey: v.event_signing_public_key_b64,
+      publicKeyVersion: v.event_signing_key_version,
+    }];
+    const dec = (eventB64) => c.decryptEvent({
+      eventB64,
+      conversationKeys: { [ckeyVer]: ckey },
+      signingKeys: skeys,
+    });
+    const withSeq = (eventB64, seq) => {
+      const raw = base64ToBytes(eventB64);
+      const seqBytes = new TextEncoder().encode(seq);
+      const out = new Uint8Array(7 + seqBytes.length + raw.length);
+      out[0] = 11;
+      out[1] = 0;
+      out[2] = 1;
+      new DataView(out.buffer).setUint32(3, seqBytes.length, false);
+      out.set(seqBytes, 7);
+      out.set(raw, 7 + seqBytes.length);
+      return bytesToBase64(out);
+    };
+
+    const autoMsg = c.encryptMessage({
+      conversationId: convId,
+      text: "hi @bob visit https://x.com",
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    assert.equal(dec(autoMsg.eventB64).content.entities.length, 2);
+
+    const emptyMsg = c.encryptMessage({
+      conversationId: convId,
+      text: "hi @bob visit https://x.com",
+      entities: [],
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    assert.equal(dec(emptyMsg.eventB64).content.entities, undefined);
+
+    const origSeq = withSeq(autoMsg.eventB64, "100");
+    const edit1 = c.encryptEdit({
+      targetEvent: origSeq,
+      updatedText: "first edit",
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    const edit2 = c.encryptEdit({
+      targetEvent: origSeq,
+      updatedText: "final @alice https://x.com",
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    assert.equal(dec(edit2.eventB64).content.entities.length, 2);
+
+    const clearEdit = c.encryptEdit({
+      targetEvent: origSeq,
+      updatedText: "cleared @alice",
+      entities: [],
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    assert.equal(dec(clearEdit.eventB64).content.entities, undefined);
+
+    const reply = c.encryptReply({
+      conversationId: convId,
+      text: "replying @alice",
+      replyToEvents: [withSeq(edit2.eventB64, "102"), origSeq, withSeq(edit1.eventB64, "101")],
+      conversationKey: ckey,
+      conversationKeyVersion: ckeyVer,
+    });
+    const dReply = dec(reply.eventB64);
+    assert.equal(dReply.replyPreviewValidation, "valid");
+    assert.equal(dReply.content.entities.length, 1);
+    assert.equal(dReply.content.replyingToPreview.messageText, "final @alice https://x.com");
+    c.free();
+  }
 
   console.log("api.test.mjs: all assertions passed");
 }

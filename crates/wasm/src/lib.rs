@@ -71,6 +71,20 @@ pub fn encrypted_file_size(plaintext_size: f64) -> Result<f64, JsValue> {
     Ok(encrypted_size as f64)
 }
 
+/// Extract rich-text entities (emails, URLs, hashtags, mentions, cashtags)
+/// from `text`.
+///
+/// Returns an array of `[start, end, entityType]` tuples sorted by `start`,
+/// non-overlapping, with half-open UTF-16 code-unit offsets.
+#[wasm_bindgen(js_name = extractEntities)]
+pub fn extract_entities(text: &str) -> Result<JsValue, JsValue> {
+    let tuples: Vec<(i32, i32, String)> = chat_xdk_core::extract_entities(text)
+        .into_iter()
+        .map(|e| (e.start, e.end, e.entity_type))
+        .collect();
+    to_js_value(&tuples)
+}
+
 /// Encode bytes to base64 string.
 #[wasm_bindgen(js_name = bytesToBase64)]
 pub fn bytes_to_base64(bytes: &[u8]) -> String {
@@ -994,6 +1008,7 @@ impl Chat {
             p.text,
             p.reply_to_event.unwrap_or_default(),
         );
+        core_params.reply_to_events = p.reply_to_events;
         core_params.reply_to_edit_event = p.reply_to_edit_event;
         core_params.reply_to_ckces = p.reply_to_ckces;
         core_params.sender_id = p.sender_id;
@@ -2037,6 +2052,7 @@ struct JsEncryptReplyParams {
     conversation_id: String,
     text: String,
     reply_to_event: Option<String>,
+    reply_to_events: Option<Vec<String>>,
     reply_to_edit_event: Option<String>,
     reply_to_ckces: Option<Vec<String>>,
     sender_id: Option<String>,
