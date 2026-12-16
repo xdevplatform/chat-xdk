@@ -989,8 +989,8 @@ fn legacy_user_key_with_present_but_invalid_signature_is_still_rejected() {
 }
 
 #[test]
-fn user_key_at_cutoff_or_non_timestamp_without_signature_is_rejected() {
-    for version in [ENFORCED_PUBLIC_KEY_VERSION, "1"] {
+fn user_key_without_signature_decrypts_for_post_2026_versions_and_rejects_malformed_keys() {
+    for version in ["1798761600000", ENFORCED_PUBLIC_KEY_VERSION, "1"] {
         let sender = party_at_version("6021", version);
         let recipient_user = party_at_version("6022", ENFORCED_PUBLIC_KEY_VERSION);
         let (change, message) = signed_enforced_pair(
@@ -1006,7 +1006,7 @@ fn user_key_at_cutoff_or_non_timestamp_without_signature_is_rejected() {
             ],
             "6021:6022",
             "1790000000002",
-            "must reject",
+            "unsigned user key ok",
         );
 
         let mut unsigned_key = sender.entry.clone();
@@ -1016,18 +1016,16 @@ fn user_key_at_cutoff_or_non_timestamp_without_signature_is_rejected() {
             .core
             .decrypt_events_with(&[&change, &message], std::slice::from_ref(&unsigned_key));
         assert!(
-            result.events.is_empty(),
-            "version {version} without signature must be rejected"
+            result.errors.is_empty(),
+            "version {version} without signature should decrypt: {:?}",
+            result.errors
         );
-        assert_eq!(result.rejected_signing_keys.len(), 1);
-        assert_eq!(
-            result.unverified_key_changes[&0].reason,
-            UnverifiedKeyChangeReason::RejectedSigningKey
-        );
-        assert!(result.unverified_key_changes[&0].key_dropped);
+        assert!(result.rejected_signing_keys.is_empty());
+        assert!(result.unverified_key_changes.is_empty());
+        assert_eq!(message_texts(&result), vec!["unsigned user key ok"]);
     }
 
-    // Even below the cutoff, malformed public key bytes with empty signature fail closed.
+    // Malformed public key bytes with an empty signature still fail closed.
     let reader = Party::new("6023");
     let malformed = SigningKeyEntry::new(
         "6024",
@@ -1054,7 +1052,7 @@ fn connected_app_key_without_signature_is_always_rejected_even_with_legacy_versi
         .unwrap();
 
     // A connected app entry missing identity_public_key_signature is skipped
-    // on key-change preparation even if its public_key_version is below the cutoff.
+    // on key-change preparation regardless of its public_key_version.
     let unsigned_app = ConnectedApp::new(
         "90002",
         "6033",

@@ -61,20 +61,6 @@ pub use public_keys::{KeyChangeCall, ResolvePublicKeys, PUBLIC_KEYS_RETRY_MS};
 /// everywhere) once that history no longer needs to be decrypted.
 const CKEY_SIG_V6_ENFORCE_AFTER_SEQ: i64 = 2070276095283454002;
 
-/// Public key version (Unix epoch milliseconds, `2026-04-01T00:00:00Z`) at or
-/// above which a user's public key must carry a valid
-/// `identity_public_key_signature`.
-///
-/// Early user key registrations predated identity-key binding signatures and
-/// omit `identity_public_key_signature`. A user key whose `public_key_version`
-/// is a 13-digit Unix epoch millisecond timestamp strictly below this cutoff
-/// and whose `identity_public_key_signature` is empty is accepted without a
-/// binding signature. Any present `identity_public_key_signature` is always
-/// verified and rejected if invalid, non-timestamp versions fail closed, and
-/// connected-app keys always require a valid binding signature regardless of
-/// version.
-const IDENTITY_KEY_SIG_ENFORCE_AFTER_VERSION_MS: i64 = 1_775_001_600_000;
-
 /// Platform-agnostic encryption core.
 ///
 /// Holds raw key state and exposes all crypto operations.  No Juicebox,
@@ -564,16 +550,11 @@ impl ChatCore {
     ///
     /// Any present `identity_public_key_signature` is verified with
     /// [`Self::verify_key_binding`] and rejected on mismatch. An empty
-    /// `identity_public_key_signature` is accepted only when
-    /// `public_key_version` is a 13-digit Unix epoch millisecond timestamp
-    /// strictly below [`IDENTITY_KEY_SIG_ENFORCE_AFTER_VERSION_MS`] and both
+    /// `identity_public_key_signature` is accepted on user keys as long as both
     /// public keys decode as valid P-256 keys.
     pub(super) fn user_key_binding_valid(&self, entry: &SigningKeyEntry) -> bool {
         if entry.identity_public_key_signature.is_empty() {
-            let is_legacy_version = key_cache::key_version_timestamp_ms(&entry.public_key_version)
-                .is_some_and(|ms| ms < IDENTITY_KEY_SIG_ENFORCE_AFTER_VERSION_MS);
-            return is_legacy_version
-                && Self::is_valid_public_key(&entry.identity_public_key, KeypairPurpose::Identity)
+            return Self::is_valid_public_key(&entry.identity_public_key, KeypairPurpose::Identity)
                 && Self::is_valid_public_key(&entry.public_key, KeypairPurpose::Signing);
         }
         self.verify_key_binding(
