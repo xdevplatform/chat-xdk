@@ -3007,12 +3007,13 @@ connected-app session never falls back to signing as the app owner:
 
   **Current X API limits for connected apps in groups:** the SDK signs all group
   sends, actions, and key changes uniformly, but the X API currently rejects
-  connected-app group message deletes with `deleteForAll: true` (delete-for-self
-  in groups and both delete modes in non-self 1:1s work) and does not yet
-  support connected-app group key creation, key rotation, or member add/remove
-  (group key changes also omit `connected_app_conversation_keys`). Use a
-  direct-account session without `clientAppId` for those operations until the
-  X API enables them.
+  connected-app group archive and unarchive, connected-app group message deletes
+  with `deleteForAll: true` (delete-for-self in groups and both delete modes and
+  archive/unarchive in non-self 1:1s work), and does not yet support
+  connected-app group key creation, key rotation, or member add/remove (group
+  key changes also omit `connected_app_conversation_keys`). Use a direct-account
+  session without `clientAppId` for those operations until the X API enables
+  them.
 
 #### 1. Set up the connected app's session once
 

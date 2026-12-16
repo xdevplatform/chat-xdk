@@ -109,10 +109,11 @@ jobs:
           cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
       - name: Strip (deterministic archives)
         run: |
-          # -D pins GNU deterministic-archive mode (zeroed member dates) even if
-          # a runner's binutils is not configured with it as the default.
-          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
-          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          # -D pins GNU deterministic-archive mode (zeroed member dates) and
+          # -R .comment removes host GCC patch-version strings from C objects
+          # so archives stay identical across runner image patch levels.
+          strip -D --strip-debug -R .comment "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug -R .comment "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
       - name: Must match committed archives
         shell: bash
         run: |
@@ -193,8 +194,8 @@ jobs:
           cargo build -p chat-xdk-ffi --release --target "${{ matrix.rust_target_musl }}"
       - name: Strip (deterministic archives)
         run: |
-          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
-          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug -R .comment "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug -R .comment "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
           mkdir -p "staged/${{ matrix.lib_gnu }}" "staged/${{ matrix.lib_musl }}"
           cp -f "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a" "staged/${{ matrix.lib_gnu }}/"
           cp -f "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a" "staged/${{ matrix.lib_musl }}/"

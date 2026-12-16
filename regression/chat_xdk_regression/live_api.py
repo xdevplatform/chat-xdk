@@ -48,6 +48,7 @@ class LiveCaseSpec:
     expected_statuses: tuple[int, ...]
     require_recipient_verify: bool = False
     deliberate_rejection: bool = False
+    expected_error_substring: str = ""
     description: str = ""
 
 
@@ -125,9 +126,9 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.1on1.self_dm_archive_rejected", "connected_app", "1on1", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.browser.reject_unverified", "connected_app", "1on1", (200,), require_recipient_verify=True, description="Browser WASM reject_unverified=True rejects live event without signing keys"),
         # Connected-app mode — groups:
-        # Group sends and group key-change routes deliberately reject
-        # third_party_app_signature with HTTP 400 (unsigned group CKCEs would
-        # lock out recipients); non-key-change group actions are expected to succeed.
+        # Group sends, group key-change routes, and group archive/unarchive
+        # deliberately reject third_party_app_signature with HTTP 400; other
+        # non-key-change group actions are expected to succeed.
         LiveCaseSpec("connected_app.group.create", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.send_message", "connected_app", "group", (400,), deliberate_rejection=True),
         LiveCaseSpec("connected_app.group.edit_title", "connected_app", "group", (200, 201)),
@@ -139,8 +140,22 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.group.mark_read", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.mute", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.unmute", "connected_app", "group", (200, 201)),
-        LiveCaseSpec("connected_app.group.archive", "connected_app", "group", (200, 201)),
-        LiveCaseSpec("connected_app.group.unarchive", "connected_app", "group", (200, 201)),
+        LiveCaseSpec(
+            "connected_app.group.archive",
+            "connected_app",
+            "group",
+            (400,),
+            deliberate_rejection=True,
+            expected_error_substring="Invalid action signature",
+        ),
+        LiveCaseSpec(
+            "connected_app.group.unarchive",
+            "connected_app",
+            "group",
+            (400,),
+            deliberate_rejection=True,
+            expected_error_substring="Invalid action signature",
+        ),
         LiveCaseSpec("connected_app.group.message_ttl_set", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.message_ttl_remove", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.delete_for_self", "connected_app", "group", (200, 201)),
@@ -187,11 +202,20 @@ def evaluate_live_observations(
 
         status_ok = status in spec.expected_statuses
         if spec.deliberate_rejection:
-            passed = status_ok
-            fail_reason = (
-                f"expected HTTP {list(spec.expected_statuses)}, got HTTP {status} "
-                f"(trace={trace_id}): {note}"
+            error_ok = (not spec.expected_error_substring) or (
+                spec.expected_error_substring in note
             )
+            passed = status_ok and error_ok
+            if not status_ok:
+                fail_reason = (
+                    f"expected HTTP {list(spec.expected_statuses)}, got HTTP {status} "
+                    f"(trace={trace_id}): {note}"
+                )
+            else:
+                fail_reason = (
+                    f"expected error containing {spec.expected_error_substring!r}, "
+                    f"got HTTP {status} (trace={trace_id}): {note}"
+                )
         else:
             recip_passed = (not spec.require_recipient_verify) or (recip_ok is True)
             passed = status_ok and not api_error and recip_passed

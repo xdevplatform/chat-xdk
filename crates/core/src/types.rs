@@ -1582,6 +1582,13 @@ pub struct PublicKeyRegistration {
 
 /// A signing key entry for `decrypt_event` and `decrypt_events`.
 ///
+fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Pass the full set of known signing keys for participants; the SDK selects
 /// the one matching the `public_key_version` embedded in the message signature.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1597,6 +1604,7 @@ pub struct SigningKeyEntry {
     pub identity_public_key: String,
     /// Base64-encoded raw r||s signature proving the signing key is bound
     /// to the identity key. Returned by the X API on the public key response.
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub identity_public_key_signature: String,
     /// Connected apps authorized for this user (`connected_apps`).
     ///
@@ -1677,6 +1685,7 @@ pub struct JsSigningKeyEntry {
     pub public_key_version: String,
     pub public_key: String,
     pub identity_public_key: String,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub identity_public_key_signature: String,
     #[serde(
         default,
