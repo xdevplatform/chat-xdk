@@ -168,7 +168,8 @@ final class Native
             return $fn(null, 0);
         }
 
-        $buf = \FFI::new("uint8_t[{$len}]");
+        // Allocate through the loaded handle: PHP 8.3 deprecates the static FFI::new().
+        $buf = self::ffi()->new("uint8_t[{$len}]");
         \FFI::memcpy($buf, $bytes, $len);
         try {
             return $fn($buf, $len);
