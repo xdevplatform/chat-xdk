@@ -111,8 +111,8 @@ jobs:
         run: |
           # -D pins GNU deterministic-archive mode (zeroed member dates) even if
           # a runner's binutils is not configured with it as the default.
-          strip -D --strip-debug "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
-          strip -D --strip-debug "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_gnu }}/release/libchat_xdk_ffi.a"
+          strip -D --strip-debug --remove-section=.comment "target/${{ matrix.rust_target_musl }}/release/libchat_xdk_ffi.a"
       - name: Must match committed archives
         shell: bash
         run: |
