@@ -49,6 +49,16 @@ class LiveCaseSpec:
     require_recipient_verify: bool = False
     deliberate_rejection: bool = False
     description: str = ""
+    # Error detail of an HTTP 400 that passes this case as well as `expected_statuses`:
+    # a rejection the X API is rolling out sender by sender, so one test account gets
+    # it while another does not. Any other 400 still fails.
+    ramping_rejection: str = ""
+
+
+# What the X API answers a connected app's group archive or unarchive with for some
+# senders, where it answers 200 for others. On a group the request's only signature is
+# the app's `third_party_app_signature`.
+GROUP_ARCHIVE_REJECTION = "Invalid action signature"
 
 
 def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSpec]:
@@ -61,7 +71,8 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
     connected-app group operations are expected to succeed (with recipient-side
     cryptographic verification on direct sends and key changes), while
     connected-app group sends and group key-change routes are expected to be
-    rejected with HTTP 400.
+    rejected with HTTP 400. Connected-app group archive and unarchive pass either
+    way: they succeed, or are rejected with `GROUP_ARCHIVE_REJECTION`.
     """
     app_1on1_verified_status = (200, 201) if app_allowlisted else (400,)
     app_1on1_read_status = (200, 201) if app_allowlisted else (400, 403)
@@ -139,8 +150,8 @@ def build_expected_behavior_table(app_allowlisted: bool) -> dict[str, LiveCaseSp
         LiveCaseSpec("connected_app.group.mark_read", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.mute", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.unmute", "connected_app", "group", (200, 201)),
-        LiveCaseSpec("connected_app.group.archive", "connected_app", "group", (200, 201)),
-        LiveCaseSpec("connected_app.group.unarchive", "connected_app", "group", (200, 201)),
+        LiveCaseSpec("connected_app.group.archive", "connected_app", "group", (200, 201), ramping_rejection=GROUP_ARCHIVE_REJECTION),
+        LiveCaseSpec("connected_app.group.unarchive", "connected_app", "group", (200, 201), ramping_rejection=GROUP_ARCHIVE_REJECTION),
         LiveCaseSpec("connected_app.group.message_ttl_set", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.message_ttl_remove", "connected_app", "group", (200, 201)),
         LiveCaseSpec("connected_app.group.delete_for_self", "connected_app", "group", (200, 201)),
@@ -186,12 +197,16 @@ def evaluate_live_observations(
         note = str(row.get("note", ""))
 
         status_ok = status in spec.expected_statuses
+        ramp_rejected = bool(spec.ramping_rejection) and status == 400 and spec.ramping_rejection in note
         if spec.deliberate_rejection:
             passed = status_ok
             fail_reason = (
                 f"expected HTTP {list(spec.expected_statuses)}, got HTTP {status} "
                 f"(trace={trace_id}): {note}"
             )
+        elif ramp_rejected:
+            passed = True
+            fail_reason = ""
         else:
             recip_passed = (not spec.require_recipient_verify) or (recip_ok is True)
             passed = status_ok and not api_error and recip_passed
@@ -216,6 +231,7 @@ def evaluate_live_observations(
                 "status": status,
                 "expected": list(spec.expected_statuses),
                 "deliberate_rejection": spec.deliberate_rejection,
+                "ramping_rejection": ramp_rejected,
                 "recipient_verified": recip_ok,
                 "trace_id": trace_id,
                 "pass": passed,

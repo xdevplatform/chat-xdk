@@ -112,7 +112,10 @@ Provide credentials via generic environment variables (or a local JSON file via
   `regression/chat_xdk_regression/live_api.py` (declares expected HTTP statuses,
   deliberate protocol rejections, and recipient-verification requirements for
   every 1:1 and group case in both modes; real backend failures always report as
-  `FAIL` with their trace ID).
+  `FAIL` with their trace ID). A case can also name one `ramping_rejection`: a
+  400 the X API is rolling out sender by sender, which passes alongside the
+  expected statuses, so the result does not depend on which test account a
+  binding sends from. Connected-app group archive and unarchive name one.
 
 ## Quick start
 

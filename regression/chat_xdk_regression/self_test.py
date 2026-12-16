@@ -112,6 +112,7 @@ def run_self_tests(repo_root: Path) -> tuple[list[Finding], list[dict[str, Any]]
     # 1) deliberate expected-400 -> PASS
     # 2) HTTP 201 with recipient keyDropped -> FAIL (LIVE_RECIPIENT_VERIFY_FAILED)
     # 3) unexpected HTTP 503 on expected-400 -> FAIL (LIVE_UNEXPECTED_RESPONSE)
+    # 4) the 400 a case names as its ramping rejection -> PASS; any other 400 on it -> FAIL
     table = build_expected_behavior_table(app_allowlisted=False)
     live_cases = [
         (
@@ -135,6 +136,18 @@ def run_self_tests(repo_root: Path) -> tuple[list[Finding], list[dict[str, Any]]
         (
             "live-table-503-instead-of-expected-400-fails",
             [{"case_id": "connected_app.1on1.archive", "status": 503, "trace_id": "t3", "api_error": True, "recipient_verified": None, "note": "Service Unavailable"}],
+            Verdict.FAIL,
+            ["LIVE_UNEXPECTED_RESPONSE"],
+        ),
+        (
+            "live-table-ramping-rejection-400-passes",
+            [{"case_id": "connected_app.group.archive", "status": 400, "trace_id": "t4", "api_error": True, "recipient_verified": None, "note": "Invalid action signature"}],
+            Verdict.PASS,
+            [],
+        ),
+        (
+            "live-table-other-400-on-ramping-rejection-case-fails",
+            [{"case_id": "connected_app.group.unarchive", "status": 400, "trace_id": "t5", "api_error": True, "recipient_verified": None, "note": "Archiving conversations is turned off"}],
             Verdict.FAIL,
             ["LIVE_UNEXPECTED_RESPONSE"],
         ),
