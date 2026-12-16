@@ -403,13 +403,7 @@ impl ChatCore {
             .into_iter()
             .enumerate()
         {
-            let bound = self
-                .verify_key_binding(
-                    &key.identity_public_key,
-                    &key.public_key,
-                    &key.identity_public_key_signature,
-                )
-                .unwrap_or(false);
+            let bound = self.user_key_binding_valid(&key);
             if bound {
                 if let Some(apps) = key.connected_apps.take() {
                     let mut verified_apps = Vec::new();

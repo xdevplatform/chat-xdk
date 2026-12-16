@@ -534,6 +534,37 @@ impl ChatCore {
         self.verify(signing_public_key_b64, &sig_bytes, &identity_bytes)
     }
 
+    fn is_valid_public_key(public_key_b64: &str, purpose: KeypairPurpose) -> bool {
+        let Ok(pk_bytes) = base64_decode(public_key_b64) else {
+            return false;
+        };
+        let raw_pk = if pk_bytes.len() == 91 {
+            &pk_bytes[26..]
+        } else {
+            &pk_bytes
+        };
+        KeyFactory::reconstruct_public_key(raw_pk, purpose).is_ok()
+    }
+
+    /// Whether a user's `SigningKeyEntry` satisfies identity-binding checks.
+    ///
+    /// Any present `identity_public_key_signature` is verified with
+    /// [`Self::verify_key_binding`] and rejected on mismatch. An empty
+    /// `identity_public_key_signature` is accepted on user keys as long as both
+    /// public keys decode as valid P-256 keys.
+    pub(super) fn user_key_binding_valid(&self, entry: &SigningKeyEntry) -> bool {
+        if entry.identity_public_key_signature.is_empty() {
+            return Self::is_valid_public_key(&entry.identity_public_key, KeypairPurpose::Identity)
+                && Self::is_valid_public_key(&entry.public_key, KeypairPurpose::Signing);
+        }
+        self.verify_key_binding(
+            &entry.identity_public_key,
+            &entry.public_key,
+            &entry.identity_public_key_signature,
+        )
+        .unwrap_or(false)
+    }
+
     /// Report whether the loaded identity public key is the key in
     /// `public_key_b64`.
     ///
