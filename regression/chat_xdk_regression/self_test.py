@@ -138,6 +138,24 @@ def run_self_tests(repo_root: Path) -> tuple[list[Finding], list[dict[str, Any]]
             Verdict.FAIL,
             ["LIVE_UNEXPECTED_RESPONSE"],
         ),
+        (
+            "live-table-connected-app-group-archive-400-invalid-sig-passes",
+            [{"case_id": "connected_app.group.archive", "status": 400, "trace_id": "t4", "api_error": True, "recipient_verified": None, "note": "Invalid action signature"}],
+            Verdict.PASS,
+            [],
+        ),
+        (
+            "live-table-connected-app-group-archive-200-fails",
+            [{"case_id": "connected_app.group.archive", "status": 200, "trace_id": "t5", "api_error": False, "recipient_verified": None, "note": ""}],
+            Verdict.FAIL,
+            ["LIVE_UNEXPECTED_RESPONSE"],
+        ),
+        (
+            "live-table-connected-app-group-unarchive-400-wrong-msg-fails",
+            [{"case_id": "connected_app.group.unarchive", "status": 400, "trace_id": "t6", "api_error": True, "recipient_verified": None, "note": "Other error"}],
+            Verdict.FAIL,
+            ["LIVE_UNEXPECTED_RESPONSE"],
+        ),
     ]
     for cid, obs_list, exp_v, exp_codes in live_cases:
         lf, _ = evaluate_live_observations(obs_list, table)
