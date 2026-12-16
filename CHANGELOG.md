@@ -9,6 +9,14 @@
   longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
   jar.
 
+### Fixed
+
+- PHP: passing bytes to the SDK no longer raises `Calling FFI::new()
+  statically is deprecated` on PHP 8.3 and later. Every call that hands a
+  non-empty byte string to the native library raised it, which filled error
+  logs and made the call fail in an application that turns deprecations into
+  exceptions.
+
 ## [0.8.2] - 2026-12-09
 
 ### Added
