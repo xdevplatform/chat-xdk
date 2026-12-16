@@ -141,6 +141,47 @@ final class NativeInstallerTest extends TestCase
         }
     }
 
+    public function testHttpDownloadRaisesNoDeprecation(): void
+    {
+        $tmpRoot = sys_get_temp_dir() . '/chat_xdk_installer_http_' . getmypid() . '_' . bin2hex(random_bytes(4));
+        $destDir = $tmpRoot . '/native';
+        mkdir($tmpRoot, 0755, true);
+
+        $fakeBinary = 'chat-xdk-http-lib-' . str_repeat('C', 2048);
+        // The stub answers every path with the same body, so it stands in for a release mirror.
+        $server = new FeatureServer(200, $fakeBinary);
+        try {
+            $manifestPath = $tmpRoot . '/native-checksums.json';
+            $manifest = [
+                'version' => Version::VERSION,
+                'assets' => [
+                    'linux-x64' => [
+                        'file' => 'libchat_xdk_ffi.so',
+                        'asset' => 'chat-xdk-ffi-linux-x64.so',
+                        'sha256' => hash('sha256', $fakeBinary),
+                    ],
+                ],
+            ];
+            file_put_contents($manifestPath, json_encode($manifest, \JSON_THROW_ON_ERROR));
+
+            $installed = TestHelper::withDeprecationsAsExceptions(
+                static fn (): array => NativeInstaller::install(
+                    rid: 'linux-x64',
+                    baseUrl: $server->endpoint,
+                    targetDir: $destDir,
+                    manifestPath: $manifestPath,
+                ),
+            );
+
+            $expectedPath = $destDir . '/linux-x64/libchat_xdk_ffi.so';
+            $this->assertSame(['linux-x64' => $expectedPath], $installed);
+            $this->assertSame($fakeBinary, file_get_contents($expectedPath));
+        } finally {
+            $server->close();
+            self::rmTree($tmpRoot);
+        }
+    }
+
     private static function rmTree(string $dir): void
     {
         if (!is_dir($dir)) {
