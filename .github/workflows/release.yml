@@ -25,12 +25,18 @@
 # one, with no environment. Maven Central has no OIDC; it requires a Central
 # Portal user token.
 #
+# `java` builds one signed Maven repository tarball, attaches it to the GitHub
+# Release (which syncs it to https://maven.x.com), and uploads the same files
+# to Maven Central unless the repository variable MAVEN_CENTRAL_PUBLISH is
+# `false`. publish-java-maven-central.yml publishes an existing release's
+# tarball to Central on its own.
+#
 # Required secrets:
 #   - NUGET_USER                  NuGet.org profile name the trusted publishing policy is registered under
 #   - SONATYPE_USERNAME           Maven Central (Sonatype Central Portal token username)
 #   - SONATYPE_TOKEN              Maven Central (Sonatype Central Portal token)
-#   - MAVEN_GPG_PRIVATE_KEY       Maven Central artifact signing
-#   - MAVEN_GPG_PASSPHRASE        Maven Central artifact signing
+#   - MAVEN_GPG_PRIVATE_KEY       Maven artifact signing
+#   - MAVEN_GPG_PASSPHRASE        Maven artifact signing
 #   - RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY   chat-xdk-release GitHub App (ruleset bypass; pushes to protected main)
 #   - PREBUILT_SYNC_PAT           fallback push credential if the App secrets are absent
 #   - CARGO_REGISTRY_TOKEN        crates.io (unused while publishing is gated on thrift 0.24 — see the rust job; crates.io also supports trusted publishing when ungated)
@@ -673,7 +679,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   java:
-    name: Publish Java (Maven Central)
+    name: Publish Java (maven.x.com + Maven Central)
     needs: [prepare, dotnet-build, tag]
     # `tag` is skipped on dry runs, so success is only required on real ones.
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.dotnet-build.result == 'success' && (inputs.dry_run || needs.tag.result == 'success') && contains(fromJSON('["java","all"]'), inputs.binding) }}
@@ -688,9 +694,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          server-id: central
-          server-username: SONATYPE_USERNAME
-          server-password: SONATYPE_TOKEN
           gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
       - name: Stamp release version
@@ -712,11 +715,8 @@ jobs:
             cp artifacts/dotnet-native-"$rid"/* "$base/$rid/"
           done
           find "$base" -type f
-      # Maven 3.10 stages a maven-metadata-local.xml that
-      # central-publishing-maven-plugin 0.11.0 leaves in the upload bundle, and
-      # Central rejects the bundle ("Bundle has content that does NOT have a
-      # .pom file"). Republishing an existing tag builds that tag's pom, so the
-      # Maven version is pinned here rather than in the pom.
+      # Republishing an existing tag builds that tag's pom, so the Maven
+      # version is pinned here rather than in the pom.
       - name: Install Maven 3.9.16
         run: |
           set -euo pipefail
@@ -806,19 +806,17 @@ jobs:
               --title "$tag" \
               --generate-notes
           fi
+      # Uploads the tarball attached above, so Central and maven.x.com serve
+      # the same signed files. On by default; set the repository variable
+      # MAVEN_CENTRAL_PUBLISH to `false` to skip Central (maven.x.com still
+      # publishes) and later run publish-java-maven-central.yml for the tag.
       - name: Publish to Maven Central (Central Portal)
-        if: ${{ !inputs.dry_run && vars.MAVEN_CENTRAL_PUBLISH == 'true' }}
+        if: ${{ !inputs.dry_run && vars.MAVEN_CENTRAL_PUBLISH != 'false' }}
         env:
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_TOKEN: ${{ secrets.SONATYPE_TOKEN }}
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          if [ -z "${SONATYPE_USERNAME}" ] || [ -z "${SONATYPE_TOKEN}" ]; then
-            echo "::error::Maven publish skipped on a non-dry-run release: SONATYPE_USERNAME / SONATYPE_TOKEN secrets are not configured. Configure a Central Portal token (SONATYPE_USERNAME + SONATYPE_TOKEN) and MAVEN_GPG_PRIVATE_KEY / MAVEN_GPG_PASSPHRASE, then re-run."
-            exit 1
-          fi
-          mvn -B -DskipTests -Prelease -f crates/jvm/java/chatxdk/pom.xml deploy
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./scripts/publish-maven-central.sh "maven-repo-${VERSION}.tar.gz" "$VERSION"
 
   # ---------------------------------------------------------------------------
   ruby:

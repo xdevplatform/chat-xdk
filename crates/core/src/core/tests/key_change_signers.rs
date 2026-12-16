@@ -784,3 +784,379 @@ fn key_change_this_chat_cannot_decrypt_is_reported_with_why() {
         "{error}"
     );
 }
+
+const LEGACY_PUBLIC_KEY_VERSION: &str = "1749000000000";
+const ENFORCED_PUBLIC_KEY_VERSION: &str = "1775001600000";
+
+/// Build a synthetic `Party` whose registered key carries `key_version`.
+fn party_at_version(user_id: &str, key_version: &str) -> Party {
+    let mut party = Party::new(user_id);
+    party.entry.public_key_version = key_version.to_string();
+    party
+        .core
+        .set_identity(&SetIdentityParams::new(user_id, key_version))
+        .unwrap();
+    party
+}
+
+/// Build an enforced v7 key change + v7 encrypted message signed by `sender` at
+/// `sender_key_version` in `conversation_id`, wrapping `public_keys`.
+fn signed_enforced_pair(
+    sender: &Party,
+    sender_key_version: &str,
+    public_keys: Vec<PublicKeyInput>,
+    conversation_id: &str,
+    ckey_version: &str,
+    text: &str,
+) -> (String, String) {
+    let prepared = sender
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(public_keys)
+                .with_conversation_id(conversation_id)
+                .with_identity(sender.user_id.as_str(), sender_key_version),
+            ckey_version,
+        )
+        .unwrap();
+    let action = &prepared.action_signatures[0];
+    let mut raw = TBinaryInputProtocol::new(
+        Cursor::new(base64_decode(&action.encoded_message_event_detail).unwrap()),
+        true,
+    );
+    let mut protocol = BoundedProtocol::new(&mut raw);
+    let detail = ThriftDetail::read_from_in_protocol(&mut protocol).unwrap();
+    let signed = &action.message_event_signature;
+    let kc_event = ThriftMessageEvent {
+        sequence_id: Some(ENFORCED_SEQUENCE.to_string()),
+        message_id: Some(action.message_id.clone()),
+        sender_id: Some(sender.user_id.clone()),
+        conversation_id: Some(conversation_id.to_string()),
+        detail: Some(detail),
+        message_event_signature: Some(crate::thrift::event::MessageEventSignature {
+            signature: Some(signed.signature.clone()),
+            public_key_version: Some(signed.public_key_version.clone()),
+            signature_version: Some(signed.signature_version.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ckey = prepared.conversation_key.unwrap();
+    let payload = sender
+        .core
+        .encrypt_message(
+            &crate::EncryptMessageParams::new(conversation_id, text)
+                .with_identity(sender.user_id.as_str(), sender_key_version)
+                .with_conversation_key(ckey.to_bytes(), ckey_version),
+        )
+        .unwrap();
+    let mut msg_event = parse_message_event(&base64_decode(&payload.event_b64).unwrap()).unwrap();
+    msg_event.sequence_id = Some("2100000000000000001".to_string());
+    (frame(&kc_event), frame(&msg_event))
+}
+
+#[test]
+fn legacy_user_key_without_identity_signature_decrypts_enforced_key_change() {
+    let sender = party_at_version("6001", LEGACY_PUBLIC_KEY_VERSION);
+    let recipient_user = party_at_version("6002", ENFORCED_PUBLIC_KEY_VERSION);
+    let app_owner = party_at_version("6003", ENFORCED_PUBLIC_KEY_VERSION);
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new("6003", ENFORCED_PUBLIC_KEY_VERSION)
+                .with_client_app_id("90001"),
+        )
+        .unwrap();
+
+    let conv_id = "6001:6002";
+    let app_entry = ConnectedApp::new(
+        "90001",
+        "6003",
+        app_owner.entry.identity_public_key.as_str(),
+        ENFORCED_PUBLIC_KEY_VERSION,
+        app_owner.entry.public_key.as_str(),
+        app_owner.entry.identity_public_key_signature.as_str(),
+    );
+    let recipient_input = PublicKeyInput::new(
+        "6002",
+        recipient_user.entry.identity_public_key.as_str(),
+        ENFORCED_PUBLIC_KEY_VERSION,
+    )
+    .with_connected_apps(vec![app_entry]);
+    let sender_input = PublicKeyInput::new(
+        "6001",
+        sender.entry.identity_public_key.as_str(),
+        LEGACY_PUBLIC_KEY_VERSION,
+    );
+
+    let (change, message) = signed_enforced_pair(
+        &sender,
+        LEGACY_PUBLIC_KEY_VERSION,
+        vec![sender_input, recipient_input],
+        conv_id,
+        "1790000000000",
+        "legacy sender hello",
+    );
+
+    // Strip the binding signature as early key registrations omit it.
+    let mut legacy_sender_key = sender.entry.clone();
+    legacy_sender_key.identity_public_key_signature.clear();
+
+    // Direct recipient mode decrypts and verifies with passed signing keys.
+    let direct_res = recipient_user.core.decrypt_events_with(
+        &[&change, &message],
+        std::slice::from_ref(&legacy_sender_key),
+    );
+    assert!(direct_res.errors.is_empty(), "{:?}", direct_res.errors);
+    assert!(direct_res.rejected_signing_keys.is_empty());
+    assert!(direct_res.unverified_key_changes.is_empty());
+    assert!(direct_res.undecryptable_key_changes.is_empty());
+    assert_eq!(message_texts(&direct_res), vec!["legacy sender hello"]);
+    assert_eq!(
+        direct_res.conversation_keys.latest_version.as_deref(),
+        Some("1790000000000")
+    );
+
+    // Connected-app mode decrypts the same enforced v7 key change + message
+    // via stored public keys (add_public_keys with empty signature).
+    let legacy_record = PublicKeyRecord::new(
+        LEGACY_PUBLIC_KEY_VERSION,
+        sender.entry.identity_public_key.as_str(),
+        sender.entry.public_key.as_str(),
+        "",
+    );
+    app_owner
+        .core
+        .add_public_keys(&HashMap::from([("6001".to_string(), vec![legacy_record])]));
+    let app_res = app_owner
+        .core
+        .decrypt_events_with(&[&change, &message], &[]);
+    assert!(app_res.errors.is_empty(), "{:?}", app_res.errors);
+    assert!(app_res.rejected_signing_keys.is_empty());
+    assert!(app_res.unverified_key_changes.is_empty());
+    assert!(app_res.undecryptable_key_changes.is_empty());
+    assert_eq!(message_texts(&app_res), vec!["legacy sender hello"]);
+    assert!(matches!(
+        app_res
+            .events
+            .iter()
+            .find(|e| matches!(e.event, Event::Message(_))),
+        Some(DecryptedEvent {
+            event: Event::Message(m),
+            ..
+        }) if m.verified
+    ));
+}
+
+#[test]
+fn legacy_user_key_with_present_but_invalid_signature_is_still_rejected() {
+    let sender = party_at_version("6011", LEGACY_PUBLIC_KEY_VERSION);
+    let recipient_user = party_at_version("6012", ENFORCED_PUBLIC_KEY_VERSION);
+    let (change, message) = signed_enforced_pair(
+        &sender,
+        LEGACY_PUBLIC_KEY_VERSION,
+        vec![
+            PublicKeyInput::new(
+                "6011",
+                sender.entry.identity_public_key.as_str(),
+                LEGACY_PUBLIC_KEY_VERSION,
+            ),
+            PublicKeyInput::new(
+                "6012",
+                recipient_user.entry.identity_public_key.as_str(),
+                ENFORCED_PUBLIC_KEY_VERSION,
+            ),
+        ],
+        "6011:6012",
+        "1790000000001",
+        "tampered binding",
+    );
+
+    let mut bad_key = sender.entry.clone();
+    let mut sig = base64_decode(&bad_key.identity_public_key_signature).unwrap();
+    sig[0] ^= 0xff;
+    bad_key.identity_public_key_signature = base64_encode(&sig);
+
+    let result = recipient_user
+        .core
+        .decrypt_events_with(&[&change, &message], std::slice::from_ref(&bad_key));
+    assert!(result.events.is_empty());
+    assert_eq!(result.rejected_signing_keys.len(), 1);
+    assert_eq!(
+        result.unverified_key_changes[&0].reason,
+        UnverifiedKeyChangeReason::RejectedSigningKey
+    );
+    assert!(result.unverified_key_changes[&0].key_dropped);
+}
+
+#[test]
+fn user_key_without_signature_decrypts_for_post_2026_versions_and_rejects_malformed_keys() {
+    for version in ["1798761600000", ENFORCED_PUBLIC_KEY_VERSION, "1"] {
+        let sender = party_at_version("6021", version);
+        let recipient_user = party_at_version("6022", ENFORCED_PUBLIC_KEY_VERSION);
+        let (change, message) = signed_enforced_pair(
+            &sender,
+            version,
+            vec![
+                PublicKeyInput::new("6021", sender.entry.identity_public_key.as_str(), version),
+                PublicKeyInput::new(
+                    "6022",
+                    recipient_user.entry.identity_public_key.as_str(),
+                    ENFORCED_PUBLIC_KEY_VERSION,
+                ),
+            ],
+            "6021:6022",
+            "1790000000002",
+            "unsigned user key ok",
+        );
+
+        let mut unsigned_key = sender.entry.clone();
+        unsigned_key.identity_public_key_signature.clear();
+
+        let result = recipient_user
+            .core
+            .decrypt_events_with(&[&change, &message], std::slice::from_ref(&unsigned_key));
+        assert!(
+            result.errors.is_empty(),
+            "version {version} without signature should decrypt: {:?}",
+            result.errors
+        );
+        assert!(result.rejected_signing_keys.is_empty());
+        assert!(result.unverified_key_changes.is_empty());
+        assert_eq!(message_texts(&result), vec!["unsigned user key ok"]);
+    }
+
+    // Malformed public key bytes with an empty signature still fail closed.
+    let reader = Party::new("6023");
+    let malformed = SigningKeyEntry::new(
+        "6024",
+        LEGACY_PUBLIC_KEY_VERSION,
+        "not-a-valid-key",
+        "not-a-valid-key",
+        "",
+    );
+    let checked = reader.core.checked_signing_keys(&[malformed]);
+    assert!(checked.verified.is_empty());
+    assert_eq!(checked.rejected.len(), 1);
+}
+
+#[test]
+fn connected_app_key_without_signature_is_always_rejected_even_with_legacy_version() {
+    let customer = party_at_version("6031", LEGACY_PUBLIC_KEY_VERSION);
+    let peer = party_at_version("6032", ENFORCED_PUBLIC_KEY_VERSION);
+    let app_owner = party_at_version("6033", LEGACY_PUBLIC_KEY_VERSION);
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new("6033", LEGACY_PUBLIC_KEY_VERSION).with_client_app_id("90002"),
+        )
+        .unwrap();
+
+    // A connected app entry missing identity_public_key_signature is skipped
+    // on key-change preparation regardless of its public_key_version.
+    let unsigned_app = ConnectedApp::new(
+        "90002",
+        "6033",
+        app_owner.entry.identity_public_key.as_str(),
+        LEGACY_PUBLIC_KEY_VERSION,
+        app_owner.entry.public_key.as_str(),
+        "",
+    );
+    let prepared = peer
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(vec![
+                PublicKeyInput::new(
+                    "6031",
+                    customer.entry.identity_public_key.as_str(),
+                    LEGACY_PUBLIC_KEY_VERSION,
+                )
+                .with_connected_apps(vec![unsigned_app.clone()]),
+                PublicKeyInput::new(
+                    "6032",
+                    peer.entry.identity_public_key.as_str(),
+                    ENFORCED_PUBLIC_KEY_VERSION,
+                ),
+            ])
+            .with_conversation_id("6031:6032")
+            .with_identity("6032", ENFORCED_PUBLIC_KEY_VERSION),
+            "1790000000003",
+        )
+        .unwrap();
+    assert!(prepared.connected_app_conversation_keys.is_empty());
+    assert_eq!(prepared.skipped_connected_apps.len(), 1);
+    assert_eq!(prepared.skipped_connected_apps[0].client_app_id, "90002");
+
+    // And a connected app entry without identity_public_key_signature is rejected
+    // when verifying a ThirdPartyAppSignature on decrypt, even when the user's
+    // own legacy key has no binding signature and is accepted.
+    let mut legacy_customer_entry = customer.entry.clone();
+    legacy_customer_entry.identity_public_key_signature.clear();
+    legacy_customer_entry.connected_apps = Some(vec![unsigned_app]);
+    let checked = peer.core.checked_signing_keys(&[legacy_customer_entry]);
+    assert_eq!(checked.verified.len(), 1);
+    assert!(checked.verified[0].connected_apps.is_none());
+}
+
+#[test]
+fn legacy_user_key_works_in_stored_public_keys_and_connected_app_sender_resolution() {
+    let legacy_customer = party_at_version("6041", LEGACY_PUBLIC_KEY_VERSION);
+    let peer = party_at_version("6042", ENFORCED_PUBLIC_KEY_VERSION);
+    let app_owner = party_at_version("6043", ENFORCED_PUBLIC_KEY_VERSION);
+    app_owner
+        .core
+        .set_identity(
+            &SetIdentityParams::new("6043", ENFORCED_PUBLIC_KEY_VERSION)
+                .with_client_app_id("90003"),
+        )
+        .unwrap();
+
+    let valid_app = ConnectedApp::new(
+        "90003",
+        "6043",
+        app_owner.entry.identity_public_key.as_str(),
+        ENFORCED_PUBLIC_KEY_VERSION,
+        app_owner.entry.public_key.as_str(),
+        app_owner.entry.identity_public_key_signature.as_str(),
+    );
+    let customer_record = PublicKeyRecord::new(
+        LEGACY_PUBLIC_KEY_VERSION,
+        legacy_customer.entry.identity_public_key.as_str(),
+        legacy_customer.entry.public_key.as_str(),
+        "",
+    )
+    .with_connected_apps(vec![valid_app]);
+    let peer_record = PublicKeyRecord::new(
+        ENFORCED_PUBLIC_KEY_VERSION,
+        peer.entry.identity_public_key.as_str(),
+        peer.entry.public_key.as_str(),
+        peer.entry.identity_public_key_signature.as_str(),
+    );
+
+    app_owner.core.add_public_keys(&HashMap::from([
+        ("6041".to_string(), vec![customer_record]),
+        ("6042".to_string(), vec![peer_record]),
+    ]));
+
+    let prepared = app_owner
+        .core
+        .prepare_conversation_key_change_with_version(
+            &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("6041:6042"),
+            "1790000000004",
+        )
+        .unwrap();
+    assert_eq!(prepared.conversation_participant_keys.len(), 2);
+    assert_eq!(prepared.connected_app_conversation_keys.len(), 1);
+    assert_eq!(prepared.connected_app_conversation_keys[0].user_id, "6043");
+
+    // SigningKeyEntry deserializes omitted or null identity_public_key_signature as empty.
+    let from_null: SigningKeyEntry = serde_json::from_value(serde_json::json!({
+        "user_id": "6041",
+        "public_key_version": LEGACY_PUBLIC_KEY_VERSION,
+        "public_key": legacy_customer.entry.public_key,
+        "identity_public_key": legacy_customer.entry.identity_public_key,
+        "identity_public_key_signature": null,
+    }))
+    .unwrap();
+    assert!(from_null.identity_public_key_signature.is_empty());
+    assert!(app_owner.core.user_key_binding_valid(&from_null));
+}

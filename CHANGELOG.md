@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Changed
+
+- JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
+  `https://maven.x.com`, with the same signed files on both. The sources jar no
+  longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
+  jar.
+
+### Fixed
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  accept user public keys with an absent or empty
+  `identity_public_key_signature` when both public keys decode as valid P-256
+  keys, instead of rejecting them as unbound keys and dropping their
+  conversation keys and signed events. Present-but-invalid binding signatures
+  and all connected-app keys without a valid binding signature remain rejected.
+- PHP: passing bytes to the SDK no longer raises `Calling FFI::new()
+  statically is deprecated` on PHP 8.3 and later. Every call that hands a
+  non-empty byte string to the native library raised it, which filled error
+  logs and made the call fail in an application that turns deprecations into
+  exceptions.
+
 ## [0.8.2] - 2026-12-09
 
 ### Added
