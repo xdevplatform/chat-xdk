@@ -7,6 +7,10 @@ on:
     branches: ["**"]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('regression-pr-{0}', github.event.pull_request.number) || format('regression-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   hermetic-core:
     name: hermetic core & interop bundles
@@ -239,6 +243,7 @@ jobs:
       actions: read
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         binding: [rust, python, js_node, js_browser, go, php, jvm, dotnet, ruby]
     concurrency:

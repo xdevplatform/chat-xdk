@@ -18,16 +18,20 @@ report as FAIL with their trace ID.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +40,80 @@ from .binding_exec import ALL_LIVE_BINDINGS, prepare_binding_drivers
 from .models import Finding, Verdict
 
 DEFAULT_API_BASE = "https://api.x.com"
+_RETRYABLE_READ_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRYABLE_WRITE_STATUSES = frozenset({429, 502, 503, 504})
+_RETRYABLE_TRANSPORT_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    http.client.HTTPException,
+    OSError,
+)
+
+
+def _compute_retry_delay(
+    attempt: int,
+    status: int | None,
+    headers: dict[str, str] | None = None,
+    *,
+    max_delay: float = 30.0,
+    now_fn: Callable[[], float] = time.time,
+    jitter_fn: Callable[[], float] = lambda: random.uniform(0.0, 0.5),
+) -> float:
+    hdrs = {k.lower(): v for k, v in (headers or {}).items()}
+    if status == 429:
+        retry_after = hdrs.get("retry-after", "").strip()
+        if retry_after:
+            try:
+                return min(max_delay, max(1.0, float(retry_after))) + jitter_fn()
+            except ValueError:
+                pass
+        reset_raw = hdrs.get("x-rate-limit-reset", "").strip()
+        if reset_raw:
+            try:
+                wait = float(reset_raw) - now_fn()
+                if wait > 0:
+                    return min(max_delay, max(1.0, wait + 0.5)) + jitter_fn()
+            except ValueError:
+                pass
+        return min(max_delay, 2.0 * (2**attempt)) + jitter_fn()
+    return min(max_delay, 1.5 * (2**attempt)) + jitter_fn()
+
+
+def _open_json_with_retry(
+    opener: urllib.request.OpenerDirector,
+    req_factory: Callable[[], urllib.request.Request],
+    *,
+    timeout: float = 20.0,
+    max_attempts: int = 5,
+    retry_statuses: frozenset[int] = _RETRYABLE_READ_STATUSES,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[int, dict[str, Any]]:
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        req = req_factory()
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as exc:
+            hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
+            raw = exc.read().decode("utf-8", errors="replace")
+            if exc.code in retry_statuses and attempt + 1 < max_attempts:
+                sleep_fn(_compute_retry_delay(attempt, exc.code, hdrs))
+                continue
+            try:
+                parsed = json.loads(raw) if raw.strip() else {}
+            except json.JSONDecodeError:
+                parsed = {"raw": raw[:300]}
+            return exc.code, parsed
+        except _RETRYABLE_TRANSPORT_ERRORS as exc:
+            last_exc = exc
+            if attempt + 1 < max_attempts:
+                sleep_fn(_compute_retry_delay(attempt, None))
+                continue
+            raise
+    assert last_exc is not None
+    raise last_exc
 
 
 @dataclass(frozen=True)
@@ -365,11 +443,16 @@ def _exchange_refresh_token(
         headers["Authorization"] = "Basic " + base64.b64encode(
             f"{client_id}:{client_secret}".encode("utf-8")
         ).decode("ascii")
-    req = urllib.request.Request(
-        f"{api_base.rstrip('/')}/2/oauth2/token", data=form, method="POST", headers=headers
+    status, tok = _open_json_with_retry(
+        opener,
+        lambda: urllib.request.Request(
+            f"{api_base.rstrip('/')}/2/oauth2/token", data=form, method="POST", headers=headers
+        ),
+        timeout=20,
+        retry_statuses=_RETRYABLE_WRITE_STATUSES,
     )
-    with opener.open(req, timeout=20) as resp:
-        tok = json.loads(resp.read().decode("utf-8"))
+    if status < 200 or status >= 300:
+        raise RuntimeError(f"OAuth 2.0 token refresh failed with HTTP {status}")
     access = str(tok.get("access_token") or "")
     rotated = str(tok.get("refresh_token") or "")
     if not access:
@@ -428,15 +511,15 @@ def _resolve_user(
     oauth_app = cfg.get("oauth_app", "")
 
     def users_me(t: str) -> tuple[int, dict[str, Any]]:
-        req = urllib.request.Request(
-            f"{api_base.rstrip('/')}/2/users/me",
-            headers={"Authorization": f"Bearer {t}", "Accept": "application/json", **extra_headers},
+        return _open_json_with_retry(
+            opener,
+            lambda: urllib.request.Request(
+                f"{api_base.rstrip('/')}/2/users/me",
+                headers={"Authorization": f"Bearer {t}", "Accept": "application/json", **extra_headers},
+            ),
+            timeout=15,
+            retry_statuses=_RETRYABLE_READ_STATUSES,
         )
-        try:
-            with opener.open(req, timeout=15) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            return exc.code, {}
 
     tok = env_tok
     handle = ucfg.get("handle", role)
@@ -521,14 +604,17 @@ def _resolve_pool_account(
     tok = str(entry["token"]).strip()
     priv_b64 = str(entry["private_keys_b64"]).strip()
     key_ver = str(entry["key_version"]).strip()
-    req = urllib.request.Request(
-        f"{api_base}/2/users/me",
-        headers={"Authorization": f"Bearer {tok}", "Accept": "application/json", **extra_headers},
+    status, me = _open_json_with_retry(
+        opener,
+        lambda: urllib.request.Request(
+            f"{api_base}/2/users/me",
+            headers={"Authorization": f"Bearer {tok}", "Accept": "application/json", **extra_headers},
+        ),
+        timeout=20,
+        retry_statuses=_RETRYABLE_READ_STATUSES,
     )
-    with opener.open(req, timeout=20) as resp:
-        me = json.loads(resp.read().decode("utf-8"))
-    if not me.get("data", {}).get("id"):
-        raise RuntimeError("Failed resolving pool account via GET /2/users/me")
+    if status != 200 or not me.get("data", {}).get("id"):
+        raise RuntimeError(f"Failed resolving pool account via GET /2/users/me (HTTP {status})")
     return {
         "id": str(me["data"]["id"]),
         "token": tok,
