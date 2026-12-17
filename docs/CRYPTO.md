@@ -1111,7 +1111,7 @@ key map is empty. Its guardrails:
   identity-binding checks run against the stored entries exactly as they do
   for caller-passed keys. A signing key whose identity binding does not
   verify is left out of verification; `decrypt_events` reports it in
-  `rejected_signing_keys`.   For user public keys only, an empty `identity_public_key_signature` is
+  `rejected_signing_keys`. For user public keys only, an empty `identity_public_key_signature` is
   accepted when both public keys decode as valid P-256 keys, so key
   registrations without an identity-key binding signature remain usable; any
   present signature is always verified and rejected on mismatch, and
@@ -1119,7 +1119,7 @@ key map is empty. Its guardrails:
 - Public keys a `resolve_public_keys` hook returns enter that store through
   `add_public_keys` and get the same checks. A prepare call that is passed
   no public keys encrypts its conversation key only to a stored identity key
-  whose binding verifies. The binding ties an identity key to a signing key;
+  that passes the same identity-binding check. The binding ties an identity key to a signing key;
   that the pair belongs to the user it was fetched for is the X API's word,
   as it is for keys the caller passes. The hook runs in the host language:
   the core calls no code but its own, and only asks which users' keys are

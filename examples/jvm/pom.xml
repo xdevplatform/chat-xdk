@@ -25,8 +25,8 @@
   </repositories>
 
   <dependencies>
-    <!-- Published 0.8.0+ artifacts resolve from https://maven.x.com; for local
-         source builds, run `cd ../../crates/jvm/java/chatxdk && mvn install`. -->
+    <!-- Published artifacts resolve from Maven Central (mirrored at https://maven.x.com);
+         for local source builds, run `cd ../../crates/jvm/java/chatxdk && mvn install`. -->
     <dependency>
       <groupId>com.x</groupId>
       <artifactId>chatxdk</artifactId>

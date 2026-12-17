@@ -22,8 +22,9 @@ are generated + registered on first run); conversation state is in memory.
 ## Prerequisites
 
 - JDK 17+ and Maven
-- For published `0.8.0+` releases, `pom.xml` resolves `com.x:chatxdk` from
-  `https://maven.x.com` (the published jar bundles `chat_xdk_ffi`).
+- Published releases resolve `com.x:chatxdk` from Maven Central (with
+  `https://maven.x.com` as an identical mirror; the published jar bundles
+  `chat_xdk_ffi`).
 - When building from source in this repo, build the native `chat_xdk_ffi`
   library and install the `chatxdk` artifact locally:
 

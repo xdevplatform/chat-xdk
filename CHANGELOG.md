@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-16
+
 ### Added
 
 - All bindings (Rust, C ABI/FFI, Python, JS/WASM browser and server, Go, .NET,
@@ -25,16 +27,27 @@
 
 ### Changed
 
+- **Default encrypted sends to v1 (per-message keys)** across all bindings:
+  encrypted sends (and action signatures that follow the send format) now
+  default to v1 (`SendVersion::V1`, per-message keys and signature version
+  `10`) immediately without waiting on `GET /2/chat/features`. The background
+  feature-switch read remains active as a rollback path: an explicit
+  `{"features":{"v1_send":false}}` response switches sends back to v0
+  (signature version `7`), and a later response setting `v1_send` to `true` or
+  omitting it returns to v1.
 - **Automatic rich-text entities on by default** across all bindings: on
   `encrypt_message`, `encrypt_reply`, `encrypt_forward` (both `entities` and
   `forwarded_entities`), and `encrypt_edit`, leaving `entities` unset now
-  automatically extracts rich-text entities from the text. Passing an explicit
-  list overrides extraction, and passing an explicit empty list (`[]`, or
+  automatically extracts rich-text entities (emails, URLs, hashtags, mentions,
+  and cashtags) with UTF-16 code-unit offsets. Passing an explicit list
+  overrides extraction, and passing an explicit empty list (`[]`, or non-nil
   `[]EntityTuple{}` in Go) sends no entities (and clears entities on an edit).
 - JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
   `https://maven.x.com`, with the same signed files on both. The sources jar no
   longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
   jar.
+- JVM (`com.x:chatxdk`): updated `jackson-databind` from `2.17.2` to `2.23.1`
+  to resolve known CVEs.
 
 ### Fixed
 
@@ -56,6 +69,10 @@
   deprecations into exceptions, the download failed, and the feature-switch
   read failed like any other failed read, so every switch stayed off. The
   `examples/php` X API client raised it on every request and no longer does.
+- CI and regression harness: pull Docker test images from AWS Public ECR
+  mirrors with exponential-backoff retries (falling back to Docker Hub), and
+  harden live X API regression HTTP retries, public-key lookup retries, and
+  propagation polling.
 
 ## [0.8.2] - 2026-12-09
 
@@ -1711,7 +1728,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0

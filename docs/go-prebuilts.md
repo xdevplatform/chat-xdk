@@ -78,8 +78,9 @@ committed archive:
 
 - `RUSTFLAGS=-C codegen-units=1` — parallel codegen makes the macOS object code
   vary run-to-run; a single codegen unit is deterministic. (Linux is already
-  reproducible with the default profile; its strip step passes `-D` to pin GNU
-  deterministic-archive mode explicitly.)
+  reproducible with the default profile; its strip step passes `-D -R .comment`
+  to pin GNU deterministic-archive mode and drop compiler-version comment
+  sections.)
 - `ZERO_AR_DATE=1` is exported for the build and strip steps so cctools
   `ar`/`ranlib`/`libtool`/`strip` write zeroed member dates instead of the
   build time.
