@@ -626,11 +626,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/interop"
+          IMAGE="$(scripts/docker-pull.sh --platform "linux/${{ matrix.arch }}" \
+            public.ecr.aws/docker/library/golang:1.22-alpine \
+            golang:1.22-alpine)"
           docker run --rm --platform "linux/${{ matrix.arch }}" \
             -v "$PWD:/work" \
             -v "$RUNNER_TEMP/interop:/interop" \
             -w /work \
-            golang:1.22-alpine \
+            "$IMAGE" \
             sh -ceu '
               apk add --no-cache gcc musl-dev
               cd /work/go/chatxdk
