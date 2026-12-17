@@ -102,7 +102,7 @@ class ChatCoreExampleTest < Minitest::Test
 
       # Archive and unarchive signatures verify against the expected payload.
       arch = alice_core.prepare_conversation_archive(kc.conversation_id, true).action_signatures.first
-      arch_payload = "ConversationMetadataChangeEvent.ArchiveConversation,#{arch.message_id},1001,#{kc.conversation_id}"
+      arch_payload = "ConversationMetadataChangeEvent.ArchiveConversation,#{arch.message_id},1001,#{kc.conversation_id},signature_version=10"
       assert alice_core.verify(
         arch.message_event_signature.signing_public_key,
         b64_decode(arch.message_event_signature.signature),
@@ -110,7 +110,7 @@ class ChatCoreExampleTest < Minitest::Test
       )
 
       unarch = alice_core.prepare_conversation_archive(kc.conversation_id, false).action_signatures.first
-      unarch_payload = "ConversationMetadataChangeEvent.UnarchiveConversation,#{unarch.message_id},1001,#{kc.conversation_id}"
+      unarch_payload = "ConversationMetadataChangeEvent.UnarchiveConversation,#{unarch.message_id},1001,#{kc.conversation_id},signature_version=10"
       assert alice_core.verify(
         unarch.message_event_signature.signing_public_key,
         b64_decode(unarch.message_event_signature.signature),

@@ -14,7 +14,7 @@ import time
 import urllib.parse
 
 # Nothing listens here: a chat no test points at a server of its own reads its
-# feature switches from this endpoint, fails, and stays on v0.
+# feature switches from this endpoint, fails, and stays on default v1.
 OFFLINE = "http://127.0.0.1:9/2/chat/features"
 
 
@@ -40,7 +40,7 @@ def wait_for(predicate, timeout=10.0):
 _server_ids = itertools.count(1)
 
 
-# The path of a FeatureServer that answers that v1_send is on.
+# The path of a FeatureServer that answers that v1_send is off.
 REDIRECT_TARGET = "/followed/2/chat/features"
 
 
@@ -52,7 +52,7 @@ class FeatureServer:
     port, gets a 404 and is not recorded. With ``tls``, a certificate file
     and its key file, it serves HTTPS."""
 
-    def __init__(self, body='{"features":{"v1_send":true}}', tls=None):
+    def __init__(self, body='{"features":{"v1_send":false}}', tls=None):
         self.status = 200
         self.body = body
         self.delay = 0.0
@@ -68,7 +68,7 @@ class FeatureServer:
                 path = urllib.parse.urlparse(self.path).path
                 if path == REDIRECT_TARGET:
                     server.followed += 1
-                    answer = b'{"features":{"v1_send":true}}'
+                    answer = b'{"features":{"v1_send":false}}'
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(answer)))
                     self.end_headers()
@@ -229,23 +229,43 @@ def reading(url, timeout=2.0, refresh=300.0):
     return Chat._reading_features_from(url, timeout, refresh)
 
 
-_v1_server = None
+_v0_server = None
+
+
+def v0_chat():
+    """A chat whose feature switches explicitly turn v1_send off (v0 sends)."""
+    global _v0_server
+    if _v0_server is None:
+        _v0_server = FeatureServer('{"features":{"v1_send":false}}')
+    return reading(_v0_server.url)
+
+
+def wait_for_v0(chat, **identity):
+    """Send from ``chat``, which has keys, until a send is v0. ``identity`` is
+    the ``sender_id`` / ``signing_key_version`` of a chat without a session
+    identity."""
+    from chat_xdk import EncryptMessageParams
+
+    params = EncryptMessageParams(
+        "feature-switches",
+        "wait for v0",
+        conversation_key=bytes(32),
+        conversation_key_version="1",
+        **identity,
+    )
+    turned_off = wait_for(lambda: chat.encrypt_message(params).signature_info.signature_version == "7")
+    assert turned_off, "v1_send never turned off"
 
 
 def v1_chat():
-    """A chat whose feature switches turn v1_send on, as the X API would: it
-    reads them from a local server that answers so. ``wait_for_v1`` waits for
-    the answer."""
-    global _v1_server
-    if _v1_server is None:
-        _v1_server = FeatureServer()
-    return reading(_v1_server.url)
+    """A chat that sends v1 (the default)."""
+    from chat_xdk import Chat
+
+    return Chat()
 
 
 def wait_for_v1(chat, **identity):
-    """Send from ``chat``, which has keys, until a send is v1. ``identity`` is
-    the ``sender_id`` / ``signing_key_version`` of a chat without a session
-    identity."""
+    """Send from ``chat``, which has keys, until a send is v1."""
     from chat_xdk import EncryptMessageParams
 
     params = EncryptMessageParams(

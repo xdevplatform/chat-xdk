@@ -94,11 +94,11 @@ async function aChatReadsItsSendersBucketOnceItsIdentityIsSet(v, server) {
   const chat = newChat(v, server.endpoint);
   await waitFor("the request", () => server.queries.length === 1);
   assert.equal(server.queries[0], "", "no identity: no bucket");
-  await waitFor("v1", () => send(chat, v) === "10");
+  await waitFor("v0", () => send(chat, v) === "7");
   chat.setIdentity({ userId: "1234561001", signingKeyVersion: "1" });
   await waitFor("the bucket's request", () => server.queries.length === 2);
   assert.equal(server.queries[1], "bucket=1001", "the user id's last four digits");
-  await waitFor("v1 for the bucket", () => send(chat, v) === "10");
+  await waitFor("v0 for the bucket", () => send(chat, v) === "7");
   chat.setIdentity({ userId: "9991001", signingKeyVersion: "1" });
   for (let i = 0; i < 5; i++) send(chat, v);
   await sleep(300);
@@ -109,7 +109,7 @@ async function aChatReadsItsSendersBucketOnceItsIdentityIsSet(v, server) {
 async function chatsOfOneSenderShareTheirBucketsRead(v, server) {
   server.delayMs = 500;
   const chats = ["1001", "51001", "2002"].map((userId) => newChat(v, server.endpoint, { userId }));
-  await waitFor("v1 everywhere", () => chats.every((chat) => send(chat, v) === "10"));
+  await waitFor("v0 everywhere", () => chats.every((chat) => send(chat, v) === "7"));
   const bucketed = server.queries.filter((query) => query !== "").sort();
   assert.deepEqual(bucketed, ["bucket=1001", "bucket=2002"], server.queries.join());
   for (const chat of chats) chat.free();
@@ -117,11 +117,11 @@ async function chatsOfOneSenderShareTheirBucketsRead(v, server) {
 
 async function aRefreshReachesARunningChat(v, server) {
   const chat = newChat(v, server.endpoint, { refreshMs: 300 });
-  await waitFor("v1", () => send(chat, v) === "10");
+  await waitFor("v0", () => send(chat, v) === "7");
   server.body = '{"features":{}}';
-  await waitFor("v0 after the refresh", () => send(chat, v) === "7");
-  server.body = '{"features":{"v1_send":true}}';
-  await waitFor("v1 again", () => send(chat, v) === "10");
+  await waitFor("v1 after the refresh", () => send(chat, v) === "10");
+  server.body = '{"features":{"v1_send":false}}';
+  await waitFor("v0 again", () => send(chat, v) === "7");
   chat.free();
 }
 
@@ -133,7 +133,7 @@ async function createChatReadsTheSwitches(v, server) {
     await waitFor("the request", () => server.queries.length === 1);
     created.generateKeypairs();
     created.setIdentity({ userId: "111", signingKeyVersion: "1" });
-    await waitFor("v1", () => send(created, v) === "10");
+    await waitFor("v0", () => send(created, v) === "7");
     created.free();
   } finally {
     keepOffline();
@@ -149,7 +149,7 @@ async function theEnvironmentsApiBaseUrlNamesTheEndpoint(v, server) {
     const created = await createChat({ getAuthToken: async () => "", juiceboxModule });
     created.generateKeypairs();
     created.setIdentity({ userId: "1234561001", signingKeyVersion: "1" });
-    await waitFor("v1", () => send(created, v) === "10");
+    await waitFor("v0", () => send(created, v) === "7");
     assert.ok(server.queries.includes("bucket=1001"), server.queries.join());
     created.free();
   } finally {
@@ -162,7 +162,7 @@ async function aSendNeverWaitsForTheRequest(v, server) {
   server.delayMs = 2000;
   const chat = newChat(v, server.endpoint, { timeoutMs: 3000 });
   const started = Date.now();
-  assert.equal(send(chat, v), "7");
+  assert.equal(send(chat, v), "10");
   assert.ok(Date.now() - started < 1000);
   chat.free();
 }
@@ -170,11 +170,11 @@ async function aSendNeverWaitsForTheRequest(v, server) {
 async function chatsCreatedWhileARequestIsInFlightShareIt(v, server) {
   server.delayMs = 800;
   const chats = [0, 1, 2, 3].map(() => newChat(v, server.endpoint));
-  await waitFor("v1 everywhere", () => chats.every((chat) => send(chat, v) === "10"));
+  await waitFor("v0 everywhere", () => chats.every((chat) => send(chat, v) === "7"));
   assert.equal(server.queries.length, 1, server.queries.join());
 
   const later = newChat(v, server.endpoint);
-  assert.equal(send(later, v), "10", "a later chat takes the latest answer at once");
+  assert.equal(send(later, v), "7", "a later chat takes the latest answer at once");
   await sleep(200);
   assert.equal(server.queries.length, 1, server.queries.join());
   for (const chat of [...chats, later]) chat.free();
@@ -182,26 +182,26 @@ async function chatsCreatedWhileARequestIsInFlightShareIt(v, server) {
 
 async function theAnswerHoldsUntilTheNextRefresh(v, server) {
   const chat = newChat(v, server.endpoint);
-  await waitFor("v1", () => send(chat, v) === "10");
+  await waitFor("v0", () => send(chat, v) === "7");
   server.body = '{"features":{}}';
   const other = newChat(v, server.endpoint);
   await sleep(300);
   assert.equal(server.queries.length, 1, server.queries.join());
-  assert.equal(send(other, v), "10", "the later chat takes the latest answer");
-  assert.equal(send(chat, v), "10", "the answer holds until the refresh");
+  assert.equal(send(other, v), "7", "the later chat takes the latest answer");
+  assert.equal(send(chat, v), "7", "the answer holds until the refresh");
   chat.free();
   other.free();
 }
 
-async function anyFailureLeavesSendsOnV0(v) {
+async function anyFailureLeavesSendsOnV1(v) {
   const cases = [
-    [404, '{"features":{"v1_send":true}}', 0],
-    [500, '{"features":{"v1_send":true}}', 0],
+    [404, '{"features":{"v1_send":false}}', 0],
+    [500, '{"features":{"v1_send":false}}', 0],
     [200, "not json", 0],
-    [200, '{"v1_send":true}', 0],
-    [200, '{"features":{"v1_send":"true"}}', 0],
-    [200, '{"features":{"v1_send":true}}' + " ".repeat(64 * 1024), 0],
-    [200, '{"features":{"v1_send":true}}', 1000],
+    [200, '{"v1_send":false}', 0],
+    [200, '{"features":{"v1_send":"false"}}', 0],
+    [200, '{"features":{"v1_send":false}}' + " ".repeat(64 * 1024), 0],
+    [200, '{"features":{"v1_send":false}}', 1000],
   ];
   for (const [status, body, delayMs] of cases) {
     const label = `${status} ${body.slice(0, 40)} (${body.length} bytes) ${delayMs}`;
@@ -211,7 +211,7 @@ async function anyFailureLeavesSendsOnV0(v) {
       const chat = newChat(v, server.endpoint, { timeoutMs: 500 });
       await waitFor(`the request (${label})`, () => server.queries.length === 1);
       await sleep(delayMs + 200);
-      assert.equal(send(chat, v), "7", label);
+      assert.equal(send(chat, v), "10", label);
       chat.free();
     } finally {
       await server.close();
@@ -219,23 +219,23 @@ async function anyFailureLeavesSendsOnV0(v) {
   }
 }
 
-async function aFailedReadIsRetriedAndTheRetrysAnswerTurnsV1On(v, server) {
+async function aFailedReadIsRetriedAndTheRetrysAnswerApplies(v, server) {
   server.status = 503;
   const chat = newChat(v, server.endpoint);
   await waitFor("the first request", () => server.queries.length === 1);
   server.status = 200;
-  assert.equal(send(chat, v), "7", "the failed read leaves sends on v0");
-  await waitFor("v1 from the retry", () => send(chat, v) === "10");
+  assert.equal(send(chat, v), "10", "the failed read keeps default v1");
+  await waitFor("v0 from the retry", () => send(chat, v) === "7");
   assert.equal(server.queries.length, 2, server.queries.join());
   chat.free();
 }
 
-async function anUnreachableEndpointLeavesSendsOnV0(v, server) {
+async function anUnreachableEndpointLeavesSendsOnV1(v, server) {
   const endpoint = server.endpoint;
   await server.close();
   const chat = newChat(v, endpoint, { timeoutMs: 500 });
   await sleep(700);
-  assert.equal(send(chat, v), "7");
+  assert.equal(send(chat, v), "10");
   chat.free();
 }
 
@@ -243,7 +243,7 @@ async function aRequestStillOpenAtItsTimeoutFails(v, server) {
   server.delayMs = 3000;
   const chat = newChat(v, server.endpoint, { timeoutMs: 300 });
   await sleep(1000);
-  assert.equal(send(chat, v), "7");
+  assert.equal(send(chat, v), "10");
   assert.equal(server.queries.length, 1);
   chat.free();
 }
@@ -252,7 +252,7 @@ async function aRequestEndsSafelyForAFreedChat(v, server) {
   server.delayMs = 800;
   newChat(v, server.endpoint).free();
   const kept = newChat(v, server.endpoint);
-  await waitFor("v1", () => send(kept, v) === "10");
+  await waitFor("v0", () => send(kept, v) === "7");
   assert.equal(server.queries.length, 1);
   kept.free();
 }
@@ -260,12 +260,12 @@ async function aRequestEndsSafelyForAFreedChat(v, server) {
 async function aChatCreatedAfterTheLastOneIsGoneTakesItsAnswer(v, server) {
   server.delayMs = 1000;
   const first = newChat(v, server.endpoint);
-  assert.equal(send(first, v), "7", "sent before the answer");
+  assert.equal(send(first, v), "10", "sent before the answer");
   first.free();
   await sleep(1500);
   for (let i = 0; i < 5; i++) {
     const chat = newChat(v, server.endpoint);
-    assert.equal(send(chat, v), "10", "the first send of a chat created after the answer");
+    assert.equal(send(chat, v), "7", "the first send of a chat created after the answer");
     chat.free();
   }
   await sleep(200);
@@ -277,10 +277,10 @@ async function aChatThatTakesAKeptAnswerFollowsItsRefresh(v, server) {
   newChat(v, server.endpoint, { refreshMs: 2000 }).free();
   await sleep(600);
   const chat = newChat(v, server.endpoint, { refreshMs: 2000 });
-  assert.equal(send(chat, v), "10", "the kept answer");
+  assert.equal(send(chat, v), "7", "the kept answer");
   assert.equal(server.queries.length, 1, "no request before the refresh is due");
   server.body = '{"features":{}}';
-  await waitFor("v0 after the refresh", () => send(chat, v) === "7");
+  await waitFor("v1 after the refresh", () => send(chat, v) === "10");
   assert.equal(server.queries.length, 2);
   chat.free();
 }
@@ -291,8 +291,8 @@ async function aKeptAnswerAgesOutAtTheRefreshInterval(v, server) {
   await sleep(2000);
   assert.equal(server.queries.length, 1, "no chat, no refresh");
   const late = newChat(v, server.endpoint, { refreshMs: 500 });
-  assert.equal(send(late, v), "7", "an answer older than the refresh interval is none");
-  await waitFor("v1 from its own read", () => send(late, v) === "10");
+  assert.equal(send(late, v), "10", "an answer older than the refresh interval is none");
+  await waitFor("v0 from its own read", () => send(late, v) === "7");
   assert.equal(server.queries.length, 2);
   late.free();
 }
@@ -326,7 +326,7 @@ async function theFetchReadCapsTheBodyWhileItStreams(v) {
   const getBuiltinModule = process.getBuiltinModule;
   const realFetch = globalThis.fetch;
   process.getBuiltinModule = undefined;
-  const enabled = '{"features":{"v1_send":true}}';
+  const disabled = '{"features":{"v1_send":false}}';
   let pulled = 0;
   let readWhole = 0;
   const streamed = (chunks) => ({
@@ -349,14 +349,14 @@ async function theFetchReadCapsTheBodyWhileItStreams(v) {
     body: undefined,
     arrayBuffer: async () => {
       readWhole += 1;
-      return new TextEncoder().encode(enabled).buffer;
+      return new TextEncoder().encode(disabled).buffer;
     },
   };
   try {
     const cases = [
-      ["a body that fits", () => streamed([enabled]), "10"],
-      ["an oversized body", () => streamed([enabled, ...Array(200).fill(" ".repeat(1024))]), "7"],
-      ["a body that cannot stream", () => unstreamable, "7"],
+      ["a body that fits", () => streamed([disabled]), "7"],
+      ["an oversized body", () => streamed([disabled, ...Array(200).fill(" ".repeat(1024))]), "10"],
+      ["a body that cannot stream", () => unstreamable, "10"],
     ];
     for (const [index, [label, response, expected]] of cases.entries()) {
       globalThis.fetch = async () => response();
@@ -396,7 +396,7 @@ async function theReadSendsNoCookiesOrCredentials(v) {
     server.setCookie = "session=from-the-first-answer; Path=/";
     try {
       const chat = newChat(v, server.endpoint, { refreshMs: 200 });
-      await waitFor(`the first answer (${path})`, () => send(chat, v) === "10");
+      await waitFor(`the first answer (${path})`, () => send(chat, v) === "7");
       await waitFor(`a refresh after the cookie (${path})`, () => server.queries.length >= 2);
       chat.free();
       for (const headers of server.headers) {
@@ -417,7 +417,7 @@ async function aRedirectIsNotFollowed(v) {
       const chat = newChat(v, server.endpoint, { timeoutMs: 500 });
       await waitFor(`the request (${path})`, () => server.queries.length === 1);
       await sleep(700);
-      assert.equal(send(chat, v), "7", `a redirect is a failed read (${path})`);
+      assert.equal(send(chat, v), "10", `a redirect is a failed read (${path})`);
       assert.equal(server.followed, 0, `the redirect is not followed (${path})`);
       chat.free();
     } finally {
@@ -442,10 +442,10 @@ async function main() {
     (server) => aSendNeverWaitsForTheRequest(v, server),
     (server) => chatsCreatedWhileARequestIsInFlightShareIt(v, server),
     (server) => theAnswerHoldsUntilTheNextRefresh(v, server),
-    () => anyFailureLeavesSendsOnV0(v),
-    (server) => aFailedReadIsRetriedAndTheRetrysAnswerTurnsV1On(v, server),
+    () => anyFailureLeavesSendsOnV1(v),
+    (server) => aFailedReadIsRetriedAndTheRetrysAnswerApplies(v, server),
     () => theFetchReadCapsTheBodyWhileItStreams(v),
-    (server) => anUnreachableEndpointLeavesSendsOnV0(v, server),
+    (server) => anUnreachableEndpointLeavesSendsOnV1(v, server),
     (server) => aRequestStillOpenAtItsTimeoutFails(v, server),
     (server) => aRequestEndsSafelyForAFreedChat(v, server),
     (server) => aChatCreatedAfterTheLastOneIsGoneTakesItsAnswer(v, server),

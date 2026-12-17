@@ -20,7 +20,7 @@ import (
 )
 
 // offlineFeatures is an endpoint nothing listens on: a chat no test points at
-// a server of its own reads from it, fails, and stays on v0.
+// a server of its own reads from it, fails, and stays on default v1.
 const offlineFeatures = "http://127.0.0.1:9/2/chat/features"
 
 func TestMain(m *testing.M) {
@@ -110,13 +110,13 @@ const redirectTarget = "/followed/2/chat/features"
 
 func newFeatureServer(t *testing.T) *featureServer {
 	t.Helper()
-	s := &featureServer{id: featureServerIDs.Add(1), status: http.StatusOK, body: `{"features":{"v1_send":true}}`}
+	s := &featureServer{id: featureServerIDs.Add(1), status: http.StatusOK, body: `{"features":{"v1_send":false}}`}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == redirectTarget {
 			s.mu.Lock()
 			s.followed++
 			s.mu.Unlock()
-			_, _ = w.Write([]byte(`{"features":{"v1_send":true}}`))
+			_, _ = w.Write([]byte(`{"features":{"v1_send":false}}`))
 			return
 		}
 		if r.URL.Path != s.path() {
@@ -297,13 +297,13 @@ func TestAChatReadsItsSendersBucketOnceItsIdentityIsSet(t *testing.T) {
 	if got := server.seen()[0]; got != "" {
 		t.Fatalf("query %q, want none: no identity, no bucket", got)
 	}
-	waitFor(t, "v1", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0", func() bool { return sendVersion(t, chat, v) == "7" })
 	setIdentity(t, chat, v, "1234561001")
 	waitFor(t, "the bucket's request", func() bool { return len(server.seen()) == 2 })
 	if got := server.seen()[1]; got != "bucket=1001" {
 		t.Fatalf("query %q, want bucket=1001: the user ID's last four digits", got)
 	}
-	waitFor(t, "v1 for the bucket", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0 for the bucket", func() bool { return sendVersion(t, chat, v) == "7" })
 	setIdentity(t, chat, v, "9991001")
 	for i := 0; i < 5; i++ {
 		sendVersion(t, chat, v)
@@ -324,9 +324,9 @@ func TestChatsOfOneSenderShareTheirBucketsRead(t *testing.T) {
 	setIdentity(t, first, v, "1001")
 	setIdentity(t, second, v, "51001")
 	setIdentity(t, other, v, "2002")
-	waitFor(t, "v1 everywhere", func() bool {
+	waitFor(t, "v0 everywhere", func() bool {
 		for _, chat := range []*Chat{first, second, other} {
-			if sendVersion(t, chat, v) != "10" {
+			if sendVersion(t, chat, v) != "7" {
 				return false
 			}
 		}
@@ -348,11 +348,11 @@ func TestARefreshReachesARunningChat(t *testing.T) {
 	v := loadVectors(t)
 	server := newFeatureServer(t)
 	chat := featureChatEvery(t, v, server.endpoint(), 2*time.Second, 300*time.Millisecond)
-	waitFor(t, "v1", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0", func() bool { return sendVersion(t, chat, v) == "7" })
 	server.set(http.StatusOK, `{"features":{}}`)
-	waitFor(t, "v0 after the refresh", func() bool { return sendVersion(t, chat, v) == "7" })
-	server.set(http.StatusOK, `{"features":{"v1_send":true}}`)
-	waitFor(t, "v1 again", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v1 after the refresh", func() bool { return sendVersion(t, chat, v) == "10" })
+	server.set(http.StatusOK, `{"features":{"v1_send":false}}`)
+	waitFor(t, "v0 again", func() bool { return sendVersion(t, chat, v) == "7" })
 }
 
 func TestNewReadsTheDefaultEndpoint(t *testing.T) {
@@ -375,7 +375,7 @@ func TestNewReadsTheDefaultEndpoint(t *testing.T) {
 	if err := chat.SetIdentity(SetIdentityParams{UserID: v.EventSenderID, SigningKeyVersion: v.EventSigningKeyVersion}); err != nil {
 		t.Fatalf("SetIdentity failed: %v", err)
 	}
-	waitFor(t, "v1", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0", func() bool { return sendVersion(t, chat, v) == "7" })
 }
 
 func TestTheEnvironmentsAPIBaseURLNamesTheEndpoint(t *testing.T) {
@@ -399,7 +399,7 @@ func TestTheEnvironmentsAPIBaseURLNamesTheEndpoint(t *testing.T) {
 	if err := chat.SetIdentity(SetIdentityParams{UserID: "1234561001", SigningKeyVersion: v.EventSigningKeyVersion}); err != nil {
 		t.Fatalf("SetIdentity failed: %v", err)
 	}
-	waitFor(t, "v1", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0", func() bool { return sendVersion(t, chat, v) == "7" })
 	if seen := strings.Join(server.seen(), ","); !strings.Contains(seen, "bucket=1001") {
 		t.Fatalf("the sender's bucket was not read from the environment's base URL: %q", seen)
 	}
@@ -411,8 +411,8 @@ func TestASendNeverWaitsForTheRequest(t *testing.T) {
 	server.setDelay(2 * time.Second)
 	chat := featureChat(t, v, server.endpoint(), 3*time.Second)
 	started := time.Now()
-	if got := sendVersion(t, chat, v); got != "7" {
-		t.Fatalf("send is %q, want 7", got)
+	if got := sendVersion(t, chat, v); got != "10" {
+		t.Fatalf("send is %q, want 10", got)
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("the send took %v", elapsed)
@@ -427,9 +427,9 @@ func TestChatsCreatedWhileARequestIsInFlightShareIt(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		chats = append(chats, featureChat(t, v, server.endpoint(), 2*time.Second))
 	}
-	waitFor(t, "v1 everywhere", func() bool {
+	waitFor(t, "v0 everywhere", func() bool {
 		for _, chat := range chats {
-			if sendVersion(t, chat, v) != "10" {
+			if sendVersion(t, chat, v) != "7" {
 				return false
 			}
 		}
@@ -440,8 +440,8 @@ func TestChatsCreatedWhileARequestIsInFlightShareIt(t *testing.T) {
 	}
 
 	later := featureChat(t, v, server.endpoint(), 2*time.Second)
-	if got := sendVersion(t, later, v); got != "10" {
-		t.Fatalf("the later chat sends %q, want 10: it takes the latest answer at once", got)
+	if got := sendVersion(t, later, v); got != "7" {
+		t.Fatalf("the later chat sends %q, want 7: it takes the latest answer at once", got)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if got := server.seen(); len(got) != 1 {
@@ -453,7 +453,7 @@ func TestTheAnswerHoldsUntilTheNextRefresh(t *testing.T) {
 	v := loadVectors(t)
 	server := newFeatureServer(t)
 	chat := featureChat(t, v, server.endpoint(), 2*time.Second)
-	waitFor(t, "v1", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0", func() bool { return sendVersion(t, chat, v) == "7" })
 
 	server.set(http.StatusOK, `{"features":{}}`)
 	other := featureChat(t, v, server.endpoint(), 2*time.Second)
@@ -461,28 +461,28 @@ func TestTheAnswerHoldsUntilTheNextRefresh(t *testing.T) {
 	if got := server.seen(); len(got) != 1 {
 		t.Fatalf("requests: %d, want 1", len(got))
 	}
-	if got := sendVersion(t, other, v); got != "10" {
-		t.Fatalf("the later chat sends %q, want 10: it takes the latest answer", got)
+	if got := sendVersion(t, other, v); got != "7" {
+		t.Fatalf("the later chat sends %q, want 7: it takes the latest answer", got)
 	}
-	if got := sendVersion(t, chat, v); got != "10" {
-		t.Fatalf("the first chat sends %q, want 10: its answer holds until the refresh", got)
+	if got := sendVersion(t, chat, v); got != "7" {
+		t.Fatalf("the first chat sends %q, want 7: its answer holds until the refresh", got)
 	}
 }
 
-func TestAnyFailureLeavesSendsOnV0(t *testing.T) {
+func TestAnyFailureLeavesSendsOnV1(t *testing.T) {
 	v := loadVectors(t)
 	cases := []struct {
 		status int
 		body   string
 		delay  time.Duration
 	}{
-		{404, `{"features":{"v1_send":true}}`, 0},
-		{500, `{"features":{"v1_send":true}}`, 0},
+		{404, `{"features":{"v1_send":false}}`, 0},
+		{500, `{"features":{"v1_send":false}}`, 0},
 		{200, "not json", 0},
-		{200, `{"v1_send":true}`, 0},
-		{200, `{"features":{"v1_send":"true"}}`, 0},
-		{200, `{"features":{"v1_send":true}}` + strings.Repeat(" ", 64*1024), 0},
-		{200, `{"features":{"v1_send":true}}`, time.Second},
+		{200, `{"v1_send":false}`, 0},
+		{200, `{"features":{"v1_send":"false"}}`, 0},
+		{200, `{"features":{"v1_send":false}}` + strings.Repeat(" ", 64*1024), 0},
+		{200, `{"features":{"v1_send":false}}`, time.Second},
 	}
 	for _, c := range cases {
 		t.Run(strconv.Itoa(c.status)+"/"+strconv.Itoa(len(c.body))+"/"+c.delay.String(), func(t *testing.T) {
@@ -492,38 +492,38 @@ func TestAnyFailureLeavesSendsOnV0(t *testing.T) {
 			chat := featureChat(t, v, server.endpoint(), 500*time.Millisecond)
 			waitFor(t, "the request", func() bool { return len(server.seen()) == 1 })
 			time.Sleep(c.delay + 200*time.Millisecond)
-			if got := sendVersion(t, chat, v); got != "7" {
-				t.Fatalf("send is %q, want 7", got)
+			if got := sendVersion(t, chat, v); got != "10" {
+				t.Fatalf("send is %q, want 10", got)
 			}
 		})
 	}
 }
 
-func TestAFailedReadIsRetriedAndTheRetrysAnswerTurnsV1On(t *testing.T) {
+func TestAFailedReadIsRetriedAndTheRetrysAnswerApplies(t *testing.T) {
 	v := loadVectors(t)
 	server := newFeatureServer(t)
-	server.set(http.StatusServiceUnavailable, `{"features":{"v1_send":true}}`)
+	server.set(http.StatusServiceUnavailable, `{"features":{"v1_send":false}}`)
 	chat := featureChat(t, v, server.endpoint(), 2*time.Second)
 	waitFor(t, "the first request", func() bool { return len(server.seen()) == 1 })
-	server.set(http.StatusOK, `{"features":{"v1_send":true}}`)
-	if got := sendVersion(t, chat, v); got != "7" {
-		t.Fatalf("send is %q, want 7: the failed read leaves sends on v0", got)
+	server.set(http.StatusOK, `{"features":{"v1_send":false}}`)
+	if got := sendVersion(t, chat, v); got != "10" {
+		t.Fatalf("send is %q, want 10: the failed read keeps default v1", got)
 	}
-	waitFor(t, "v1 from the retry", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "v0 from the retry", func() bool { return sendVersion(t, chat, v) == "7" })
 	if got := server.seen(); len(got) != 2 {
 		t.Fatalf("requests: %d, want 2", len(got))
 	}
 }
 
-func TestAnUnreachableEndpointLeavesSendsOnV0(t *testing.T) {
+func TestAnUnreachableEndpointLeavesSendsOnV1(t *testing.T) {
 	v := loadVectors(t)
 	server := newFeatureServer(t)
 	endpoint := server.endpoint()
 	server.Close()
 	chat := featureChat(t, v, endpoint, 500*time.Millisecond)
 	time.Sleep(700 * time.Millisecond)
-	if got := sendVersion(t, chat, v); got != "7" {
-		t.Fatalf("send is %q, want 7", got)
+	if got := sendVersion(t, chat, v); got != "10" {
+		t.Fatalf("send is %q, want 10", got)
 	}
 }
 
@@ -533,8 +533,8 @@ func TestARequestStillOpenAtItsTimeoutFails(t *testing.T) {
 	server.setDelay(3 * time.Second)
 	chat := featureChat(t, v, server.endpoint(), 300*time.Millisecond)
 	time.Sleep(time.Second)
-	if got := sendVersion(t, chat, v); got != "7" {
-		t.Fatalf("send is %q, want 7", got)
+	if got := sendVersion(t, chat, v); got != "10" {
+		t.Fatalf("send is %q, want 10", got)
 	}
 	if got := server.seen(); len(got) != 1 {
 		t.Fatalf("requests: %d, want 1", len(got))
@@ -559,7 +559,7 @@ func TestARequestEndsSafelyForAClosedOrCollectedChat(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	kept := featureChat(t, v, server.endpoint(), 2*time.Second)
-	waitFor(t, "v1 for the chat still open", func() bool { return sendVersion(t, kept, v) == "10" })
+	waitFor(t, "v0 for the chat still open", func() bool { return sendVersion(t, kept, v) == "7" })
 	if got := server.seen(); len(got) != 1 {
 		t.Fatalf("requests: %d, want 1", len(got))
 	}
@@ -570,15 +570,15 @@ func TestAChatCreatedAfterTheLastOneIsGoneTakesItsAnswer(t *testing.T) {
 	server := newFeatureServer(t)
 	server.setDelay(time.Second)
 	first := featureChat(t, v, server.endpoint(), 2*time.Second)
-	if got := sendVersion(t, first, v); got != "7" {
-		t.Fatalf("sent %s before the answer, want 7", got)
+	if got := sendVersion(t, first, v); got != "10" {
+		t.Fatalf("sent %s before the answer, want 10", got)
 	}
 	first.Close()
 	time.Sleep(1500 * time.Millisecond)
 	for i := 0; i < 5; i++ {
 		chat := featureChat(t, v, server.endpoint(), 2*time.Second)
-		if got := sendVersion(t, chat, v); got != "10" {
-			t.Fatalf("the first send of a chat created after the answer is %s, want 10", got)
+		if got := sendVersion(t, chat, v); got != "7" {
+			t.Fatalf("the first send of a chat created after the answer is %s, want 7", got)
 		}
 		chat.Close()
 	}
@@ -595,14 +595,14 @@ func TestAChatThatTakesAKeptAnswerFollowsItsRefresh(t *testing.T) {
 	featureChatEvery(t, v, server.endpoint(), 2*time.Second, 2*time.Second).Close()
 	time.Sleep(600 * time.Millisecond)
 	chat := featureChatEvery(t, v, server.endpoint(), 2*time.Second, 2*time.Second)
-	if got := sendVersion(t, chat, v); got != "10" {
-		t.Fatalf("sent %s, want 10: the kept answer", got)
+	if got := sendVersion(t, chat, v); got != "7" {
+		t.Fatalf("sent %s, want 7: the kept answer", got)
 	}
 	if got := server.seen(); len(got) != 1 {
 		t.Fatalf("requests: %d, want 1: none before the refresh is due", len(got))
 	}
 	server.set(http.StatusOK, `{"features":{}}`)
-	waitFor(t, "v0 after the refresh", func() bool { return sendVersion(t, chat, v) == "7" })
+	waitFor(t, "v1 after the refresh", func() bool { return sendVersion(t, chat, v) == "10" })
 	if got := server.seen(); len(got) != 2 {
 		t.Fatalf("requests: %d, want 2", len(got))
 	}
@@ -618,10 +618,10 @@ func TestAKeptAnswerAgesOutAtTheRefreshInterval(t *testing.T) {
 		t.Fatalf("requests: %d, want 1: no chat, no refresh", len(got))
 	}
 	late := featureChatEvery(t, v, server.endpoint(), 2*time.Second, 500*time.Millisecond)
-	if got := sendVersion(t, late, v); got != "7" {
-		t.Fatalf("sent %s, want 7: an answer older than the refresh interval is none", got)
+	if got := sendVersion(t, late, v); got != "10" {
+		t.Fatalf("sent %s, want 10: an answer older than the refresh interval is none", got)
 	}
-	waitFor(t, "v1 from its own read", func() bool { return sendVersion(t, late, v) == "10" })
+	waitFor(t, "v0 from its own read", func() bool { return sendVersion(t, late, v) == "7" })
 	if got := server.seen(); len(got) != 2 {
 		t.Fatalf("requests: %d, want 2", len(got))
 	}
@@ -634,7 +634,7 @@ func TestTheReadSendsNoCookiesOrCredentials(t *testing.T) {
 	server.setCookie = "session=from-the-first-answer; Path=/"
 	server.mu.Unlock()
 	chat := featureChatEvery(t, v, server.endpoint(), 2*time.Second, 200*time.Millisecond)
-	waitFor(t, "the first answer", func() bool { return sendVersion(t, chat, v) == "10" })
+	waitFor(t, "the first answer", func() bool { return sendVersion(t, chat, v) == "7" })
 	waitFor(t, "a refresh after the cookie", func() bool { return len(server.seen()) >= 2 })
 	for i, header := range server.seenHeaders() {
 		for _, name := range []string{"Cookie", "Authorization"} {
@@ -654,8 +654,8 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	chat := featureChat(t, v, server.endpoint(), 500*time.Millisecond)
 	waitFor(t, "the request", func() bool { return len(server.seen()) == 1 })
 	time.Sleep(700 * time.Millisecond)
-	if got := sendVersion(t, chat, v); got != "7" {
-		t.Fatalf("send is %q, want 7: a redirect is a failed read", got)
+	if got := sendVersion(t, chat, v); got != "10" {
+		t.Fatalf("send is %q, want 10: a redirect is a failed read", got)
 	}
 	if got := server.followedRedirects(); got != 0 {
 		t.Fatalf("the redirect was followed %d times", got)

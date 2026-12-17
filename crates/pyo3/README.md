@@ -299,17 +299,16 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends.
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends).
 
 The request goes through the `http://` proxy that `HTTPS_PROXY` (or
 `ALL_PROXY`) names, unless `NO_PROXY` exempts `api.x.com`. A process that
 reaches the X API under another host name sets the `CHAT_XDK_API_BASE_URL`
 environment variable to its base URL before it creates its chats: with
 `https://api.example.com` there, the request goes to
-`https://api.example.com/2/chat/features`. A process that
-creates a chat, sends once and exits has no answer yet, so it sends v0: keep
-one chat alive, or one process running, to follow the switch.
+`https://api.example.com/2/chat/features`. Keep one chat alive, or one
+process running, to follow remote switch updates.
 
 Requests run on daemon threads. A process that forks with `os.fork` (gunicorn
 with `--preload`, a Celery prefork pool, `multiprocessing`) waits for the

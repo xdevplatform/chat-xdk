@@ -75,11 +75,11 @@ namespace ChatXdk.Tests
             using var chat = NewChat(server.Endpoint);
             await WaitFor("the request", () => server.Queries.Count == 1);
             Assert.Equal("", server.Queries[0]);
-            await WaitFor("v1", () => SendVersion(chat) == "10");
+            await WaitFor("v0", () => SendVersion(chat) == "7");
             chat.SetIdentity(new SetIdentityParams("1234561001", "1"));
             await WaitFor("the bucket's request", () => server.Queries.Count == 2);
             Assert.Equal("bucket=1001", server.Queries[1]);
-            await WaitFor("v1 for the bucket", () => SendVersion(chat) == "10");
+            await WaitFor("v0 for the bucket", () => SendVersion(chat) == "7");
             chat.SetIdentity(new SetIdentityParams("9991001", "1"));
             for (var i = 0; i < 5; i++) SendVersion(chat);
             await Task.Delay(300);
@@ -90,14 +90,14 @@ namespace ChatXdk.Tests
         public async Task ChatsOfOneSenderShareTheirBucketsRead()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 500);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 500);
             using var first = NewChat(server.Endpoint);
             using var second = NewChat(server.Endpoint);
             using var other = NewChat(server.Endpoint);
             first.SetIdentity(new SetIdentityParams("1001", "1"));
             second.SetIdentity(new SetIdentityParams("51001", "1"));
             other.SetIdentity(new SetIdentityParams("2002", "1"));
-            await WaitFor("v1 everywhere", () => new[] { first, second, other }.All(chat => SendVersion(chat) == "10"));
+            await WaitFor("v0 everywhere", () => new[] { first, second, other }.All(chat => SendVersion(chat) == "7"));
             Assert.Equal(
                 new[] { "bucket=1001", "bucket=2002" },
                 server.Queries.Where(query => query.Length > 0).OrderBy(query => query, StringComparer.Ordinal));
@@ -108,21 +108,21 @@ namespace ChatXdk.Tests
         {
             using var server = new FeatureServer();
             using var chat = NewChat(server.Endpoint, refresh: TimeSpan.FromMilliseconds(300));
-            await WaitFor("v1", () => SendVersion(chat) == "10");
+            await WaitFor("v0", () => SendVersion(chat) == "7");
             server.Set(200, "{\"features\":{}}");
-            await WaitFor("v0 after the refresh", () => SendVersion(chat) == "7");
-            server.Set(200, "{\"features\":{\"v1_send\":true}}");
-            await WaitFor("v1 again", () => SendVersion(chat) == "10");
+            await WaitFor("v1 after the refresh", () => SendVersion(chat) == "10");
+            server.Set(200, "{\"features\":{\"v1_send\":false}}");
+            await WaitFor("v0 again", () => SendVersion(chat) == "7");
         }
 
         [Fact]
         public void ASendNeverWaitsForTheRequest()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 2000);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 2000);
             using var chat = NewChat(server.Endpoint, timeoutMs: 3000);
             var started = DateTime.UtcNow;
-            Assert.Equal("7", SendVersion(chat));
+            Assert.Equal("10", SendVersion(chat));
             Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(1));
         }
 
@@ -130,15 +130,15 @@ namespace ChatXdk.Tests
         public async Task ChatsCreatedWhileARequestIsInFlightShareIt()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 800);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 800);
             var chats = Enumerable.Range(0, 4).Select(_ => NewChat(server.Endpoint)).ToList();
             try
             {
-                await WaitFor("v1 everywhere", () => chats.All(chat => SendVersion(chat) == "10"));
+                await WaitFor("v0 everywhere", () => chats.All(chat => SendVersion(chat) == "7"));
                 Assert.Single(server.Queries);
 
                 using var later = NewChat(server.Endpoint);
-                Assert.Equal("10", SendVersion(later));
+                Assert.Equal("7", SendVersion(later));
                 await Task.Delay(200);
                 Assert.Single(server.Queries);
             }
@@ -153,27 +153,27 @@ namespace ChatXdk.Tests
         {
             using var server = new FeatureServer();
             using var chat = NewChat(server.Endpoint);
-            await WaitFor("v1", () => SendVersion(chat) == "10");
+            await WaitFor("v0", () => SendVersion(chat) == "7");
             server.Set(200, "{\"features\":{}}");
             using var other = NewChat(server.Endpoint);
             await Task.Delay(300);
             Assert.Single(server.Queries);
-            Assert.Equal("10", SendVersion(other));
-            Assert.Equal("10", SendVersion(chat));
+            Assert.Equal("7", SendVersion(other));
+            Assert.Equal("7", SendVersion(chat));
         }
 
         [Fact]
-        public async Task AnyFailureLeavesSendsOnV0()
+        public async Task AnyFailureLeavesSendsOnV1()
         {
             var cases = new (int Status, string Body, int DelayMs)[]
             {
-                (404, "{\"features\":{\"v1_send\":true}}", 0),
-                (500, "{\"features\":{\"v1_send\":true}}", 0),
+                (404, "{\"features\":{\"v1_send\":false}}", 0),
+                (500, "{\"features\":{\"v1_send\":false}}", 0),
                 (200, "not json", 0),
-                (200, "{\"v1_send\":true}", 0),
-                (200, "{\"features\":{\"v1_send\":\"true\"}}", 0),
-                (200, "{\"features\":{\"v1_send\":true}}" + new string(' ', 64 * 1024), 0),
-                (200, "{\"features\":{\"v1_send\":true}}", 1000),
+                (200, "{\"v1_send\":false}", 0),
+                (200, "{\"features\":{\"v1_send\":\"false\"}}", 0),
+                (200, "{\"features\":{\"v1_send\":false}}" + new string(' ', 64 * 1024), 0),
+                (200, "{\"features\":{\"v1_send\":false}}", 1000),
             };
             foreach (var (status, body, delayMs) in cases)
             {
@@ -182,41 +182,41 @@ namespace ChatXdk.Tests
                 using var chat = NewChat(server.Endpoint, timeoutMs: 500);
                 await WaitFor("the request", () => server.Queries.Count == 1);
                 await Task.Delay(delayMs + 200);
-                Assert.Equal("7", SendVersion(chat));
+                Assert.Equal("10", SendVersion(chat));
             }
         }
 
         [Fact]
-        public async Task AFailedReadIsRetriedAndTheRetrysAnswerTurnsV1On()
+        public async Task AFailedReadIsRetriedAndTheRetrysAnswerApplies()
         {
             using var server = new FeatureServer();
-            server.Set(503, "{\"features\":{\"v1_send\":true}}");
+            server.Set(503, "{\"features\":{\"v1_send\":false}}");
             using var chat = NewChat(server.Endpoint);
             await WaitFor("the first request", () => server.Queries.Count == 1);
-            server.Set(200, "{\"features\":{\"v1_send\":true}}");
-            Assert.Equal("7", SendVersion(chat));
-            await WaitFor("v1 from the retry", () => SendVersion(chat) == "10");
+            server.Set(200, "{\"features\":{\"v1_send\":false}}");
+            Assert.Equal("10", SendVersion(chat));
+            await WaitFor("v0 from the retry", () => SendVersion(chat) == "7");
             Assert.Equal(2, server.Queries.Count);
         }
 
         [Fact]
-        public async Task AnUnreachableEndpointLeavesSendsOnV0()
+        public async Task AnUnreachableEndpointLeavesSendsOnV1()
         {
             string endpoint;
             using (var server = new FeatureServer()) endpoint = server.Endpoint;
             using var chat = NewChat(endpoint, timeoutMs: 500);
             await Task.Delay(700);
-            Assert.Equal("7", SendVersion(chat));
+            Assert.Equal("10", SendVersion(chat));
         }
 
         [Fact]
         public async Task ARequestStillOpenAtItsTimeoutFails()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 3000);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 3000);
             using var chat = NewChat(server.Endpoint, timeoutMs: 300);
             await Task.Delay(1000);
-            Assert.Equal("7", SendVersion(chat));
+            Assert.Equal("10", SendVersion(chat));
             Assert.Single(server.Queries);
         }
 
@@ -227,13 +227,13 @@ namespace ChatXdk.Tests
         public async Task ARequestEndsSafelyForADisposedOrFinalizedChat()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 800);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 800);
             NewChat(server.Endpoint).Dispose();
             StartUnreferencedChat(server.Endpoint);
             GC.Collect();
             GC.WaitForPendingFinalizers();
             using var kept = NewChat(server.Endpoint);
-            await WaitFor("v1", () => SendVersion(kept) == "10");
+            await WaitFor("v0", () => SendVersion(kept) == "7");
             Assert.Single(server.Queries);
         }
 
@@ -241,17 +241,17 @@ namespace ChatXdk.Tests
         public async Task AChatCreatedAfterTheLastOneIsGoneTakesItsAnswer()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 400);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 400);
             using (var first = NewChat(server.Endpoint, timeoutMs: 5000))
             {
-                Assert.Equal("7", SendVersion(first));
+                Assert.Equal("10", SendVersion(first));
             }
             await WaitFor("first query", () => server.Queries.Count == 1);
             await Task.Delay(1000);
             for (var i = 0; i < 5; i++)
             {
                 using var chat = NewChat(server.Endpoint);
-                Assert.Equal("10", SendVersion(chat));
+                Assert.Equal("7", SendVersion(chat));
             }
             await Task.Delay(200);
             Assert.Single(server.Queries);
@@ -261,14 +261,14 @@ namespace ChatXdk.Tests
         public async Task AChatThatTakesAKeptAnswerFollowsItsRefresh()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 200);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 200);
             NewChat(server.Endpoint, refresh: TimeSpan.FromSeconds(2)).Dispose();
             await Task.Delay(600);
             using var chat = NewChat(server.Endpoint, refresh: TimeSpan.FromSeconds(2));
-            Assert.Equal("10", SendVersion(chat));
+            Assert.Equal("7", SendVersion(chat));
             Assert.Single(server.Queries);
             server.Set(200, "{\"features\":{}}");
-            await WaitFor("v0 after the refresh", () => SendVersion(chat) == "7");
+            await WaitFor("v1 after the refresh", () => SendVersion(chat) == "10");
             Assert.Equal(2, server.Queries.Count);
         }
 
@@ -276,13 +276,13 @@ namespace ChatXdk.Tests
         public async Task AKeptAnswerAgesOutAtTheRefreshInterval()
         {
             using var server = new FeatureServer();
-            server.Set(200, "{\"features\":{\"v1_send\":true}}", delayMs: 800);
+            server.Set(200, "{\"features\":{\"v1_send\":false}}", delayMs: 800);
             NewChat(server.Endpoint, refresh: TimeSpan.FromMilliseconds(500)).Dispose();
             await Task.Delay(2000);
             Assert.Single(server.Queries);
             using var late = NewChat(server.Endpoint, refresh: TimeSpan.FromMilliseconds(500));
-            Assert.Equal("7", SendVersion(late));
-            await WaitFor("v1 from its own read", () => SendVersion(late) == "10");
+            Assert.Equal("10", SendVersion(late));
+            await WaitFor("v0 from its own read", () => SendVersion(late) == "7");
             Assert.Equal(2, server.Queries.Count);
         }
 
@@ -293,7 +293,7 @@ namespace ChatXdk.Tests
             server.SetCookie("session=from-the-first-answer; Path=/");
             using (var chat = NewChat(server.Endpoint, refresh: TimeSpan.FromMilliseconds(200)))
             {
-                await WaitFor("the first answer", () => SendVersion(chat) == "10");
+                await WaitFor("the first answer", () => SendVersion(chat) == "7");
                 await WaitFor("a refresh after the cookie", () => server.Queries.Count >= 2);
             }
             foreach (var head in server.RequestHeads)
@@ -311,7 +311,7 @@ namespace ChatXdk.Tests
             using var chat = NewChat(server.Endpoint, timeoutMs: 500);
             await WaitFor("the request", () => server.Queries.Count == 1);
             await Task.Delay(700);
-            Assert.Equal("7", SendVersion(chat));
+            Assert.Equal("10", SendVersion(chat));
             Assert.Equal(0, server.FollowedRedirects);
         }
     }

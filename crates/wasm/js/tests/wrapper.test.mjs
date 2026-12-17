@@ -355,7 +355,7 @@ async function delegationTests() {
     b64ToBytes(create.messageEventSignature.signature),
     new TextEncoder().encode(
       `GroupChangeEvent.GroupCreate,${create.messageId},910002,${groupPrep.conversationKeyVersion},` +
-      `910002,910005,null,${groupPrep.encryptedTitle},null`,
+      `910002,910005,null,${groupPrep.encryptedTitle},null,null,null,signature_version=10`,
     ),
   ));
 
@@ -376,7 +376,7 @@ async function delegationTests() {
     b64ToBytes(add.messageEventSignature.signature),
     new TextEncoder().encode(
       `GroupChangeEvent.GroupMemberAddChange,${add.messageId},910002,g-1,910005,910002,910002,` +
-      `null,null,null,${membersPrep.conversationKeyVersion},null`,
+      `null,null,null,${membersPrep.conversationKeyVersion},null,null,signature_version=10`,
     ),
   ));
 
@@ -412,7 +412,7 @@ async function delegationTests() {
     conversationKeyVersion: "1",
     signingKeyVersion: "1",
   });
-  assert.equal(sendPayload.signatureInfo.signatureVersion, "7");
+  assert.equal(sendPayload.signatureInfo.signatureVersion, "10");
   assert.ok(sendPayload.messageId.length > 0);
   const replyPayload = chat.encryptReply({
     senderId: "111",
@@ -581,7 +581,7 @@ async function delegationTests() {
     assert.equal(result.actionSignatures.length, 1, event);
     const [action] = result.actionSignatures;
     const signedFields = typeof fields === "function" ? fields(result) : fields;
-    assert.ok(signs(action, `${event},${action.messageId}${signedFields}`), event);
+    assert.ok(signs(action, `${event},${action.messageId}${signedFields},signature_version=10`), event);
   }
   const removal = chat.prepareGroupMembersRemove({
     ...group,
@@ -591,12 +591,12 @@ async function delegationTests() {
   assert.equal(removal.actionSignatures.length, 2);
   const [removed] = removal.actionSignatures;
   assert.ok(signs(removed,
-    `GroupChangeEvent.GroupMemberRemoveChange,${removed.messageId},111,g100,910007`));
+    `GroupChangeEvent.GroupMemberRemoveChange,${removed.messageId},111,g100,910007,signature_version=10`));
   const left = chat.prepareGroupLeave({ ...group, promoteAdminId: "910008", conversationKeyVersion: "7" });
   assert.equal(left.actionSignatures.length, 3);
   const [, promoted, deleted] = left.actionSignatures;
-  assert.ok(signs(promoted, `GroupChangeEvent.GroupAdminAddChange,${promoted.messageId},111,g100,910008`));
-  assert.ok(signs(deleted, `ConversationDeleteEvent,${deleted.messageId},111,g100`));
+  assert.ok(signs(promoted, `GroupChangeEvent.GroupAdminAddChange,${promoted.messageId},111,g100,910008,signature_version=10`));
+  assert.ok(signs(deleted, `ConversationDeleteEvent,${deleted.messageId},111,g100,signature_version=10`));
 
   // changePin re-registers through the stub with the new PIN.
   await chat.changePin("2580", "1359");

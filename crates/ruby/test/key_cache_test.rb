@@ -94,7 +94,7 @@ class KeyCacheTest < Minitest::Test
         ChatXdk::GroupAvatarChangeParams.new(conversation_id: GROUP, new_avatar_url: AVATAR_URL)
       )
       sig = avatar_res.action_signatures.first
-      expected_payload = "GroupChangeEvent.GroupAvatarUrlChange,#{sig.message_id},6001,#{GROUP},#{created.conversation_key_version},#{AVATAR_URL}"
+      expected_payload = "GroupChangeEvent.GroupAvatarUrlChange,#{sig.message_id},6001,#{GROUP},#{created.conversation_key_version},#{AVATAR_URL},signature_version=10"
       assert TestHelpers.signs?(admin.chat, sig, expected_payload)
 
       # Encrypt/decrypt file + incremental file_encryptor/file_decryptor using cache.

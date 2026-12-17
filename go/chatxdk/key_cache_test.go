@@ -305,7 +305,7 @@ func TestPrepareGroupAvatarChangeSignsTheNewestCachedVersion(t *testing.T) {
 		prepared, err := admin.chat.PrepareGroupAvatarChange(params)
 		signature := onlyAction(t, prepared, err)
 		return signedOver(t, admin.chat, signature, "GroupChangeEvent.GroupAvatarUrlChange,"+signature.MessageID+
-			","+admin.userID+","+signerGroup+","+version+","+avatarURL)
+			","+admin.userID+","+signerGroup+","+version+","+avatarURL+",signature_version=10")
 	}
 	omitted := GroupAvatarChangeParams{ConversationID: signerGroup, NewAvatarURL: avatarURL}
 

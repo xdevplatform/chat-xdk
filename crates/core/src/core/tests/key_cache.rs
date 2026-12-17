@@ -359,10 +359,16 @@ fn avatar_change_signs_the_newest_cached_version_when_none_is_passed() {
         prepared.action_signatures[0].signature_payload.clone()
     };
     let payload = signed(&omitted);
-    assert!(payload.ends_with(&format!(",4002,{url}")), "{payload}");
+    assert!(
+        payload.ends_with(&format!(",4002,{url},signature_version=10")),
+        "{payload}"
+    );
     // A version that is passed is signed as is.
     let payload = signed(&GroupAvatarChangeParams::new(GROUP, url, "4001"));
-    assert!(payload.ends_with(&format!(",4001,{url}")), "{payload}");
+    assert!(
+        payload.ends_with(&format!(",4001,{url},signature_version=10")),
+        "{payload}"
+    );
 }
 
 #[test]

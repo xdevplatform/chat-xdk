@@ -42,8 +42,9 @@ new bucket, and 5 minutes after each answer, and retries a read that fails
 with backoff (1 s, doubling, at most 5 minutes apart) while a chat waits for
 it. A URL's answer stays for 5 minutes after it arrives, so a chat created in
 that time takes it and reads when its refresh is due, not at once. It never
-blocks or fails an SDK call, and is fail-closed: until an answer
-arrives, every switch stays off, so the chat's sends stay v0. Don't widen it: no
+blocks or fails an SDK call: sends default to v1 unless an answer explicitly
+sets `v1_send` to `false` (rolling back to v0), and other switches stay off
+until turned on. Don't widen it: no
 other endpoint, no auth, no user data past the bucket, no read more often
 than that schedule, nothing whose failure can change a call's result, and no
 fetch policy in a binding.

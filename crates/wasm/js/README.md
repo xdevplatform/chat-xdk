@@ -402,8 +402,8 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends. From Node 20.16 these requests, and the waits before
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends). From Node 20.16 these requests, and the waits before
 them, never keep the process alive; before it, a request in flight can delay
 exit until it ends, at most 2 seconds. In a browser, the request is a simple
 cross-origin GET made with `fetch`. A Node process that reaches the X API
