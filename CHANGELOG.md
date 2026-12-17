@@ -4,8 +4,44 @@
 
 ## [0.8.3] - 2026-12-16
 
+### Added
+
+- All bindings (Rust, C ABI/FFI, Python, JS/WASM browser and server, Go, .NET,
+  JVM, Ruby, PHP):
+  - Added `reply_to_events` (`replyToEvents` in JS/Java/PHP, `ReplyToEvents` in
+    Go/.NET) to `EncryptReplyParams`. Pass every raw base64 event held for the
+    target message in any order (original, edits, and any key-change events;
+    extra events are ignored) and the SDK selects the original message, the
+    latest edit by the original's sender (highest `sequence_id`), and any
+    fallback key-change events. Existing `reply_to_event`,
+    `reply_to_edit_event`, and `reply_to_ckces` remain supported and override
+    what `reply_to_events` derives; contradictions such as an explicit edit from
+    a different sender or targeting a different message now fail with
+    `InvalidInput`.
+- Go (`go/chatxdk`): added typed `EditContent` decoding in
+  `MessageContent.UnmarshalJSON` (populating `MessageContent.EditContent` when
+  `ContentType == "Edit"`), and custom `MarshalJSON` on `EncryptMessageParams`,
+  `EncryptForwardParams`, `EncryptReplyParams`, and `EncryptEditParams` so
+  `nil` (auto-extract) and non-nil empty `[]EntityTuple{}` (send no entities)
+  are distinguishable on the wire.
+
 ### Changed
 
+- **Default encrypted sends to v1 (per-message keys)** across all bindings:
+  encrypted sends (and action signatures that follow the send format) now
+  default to v1 (`SendVersion::V1`, per-message keys and signature version
+  `10`) immediately without waiting on `GET /2/chat/features`. The background
+  feature-switch read remains active as a rollback path: an explicit
+  `{"features":{"v1_send":false}}` response switches sends back to v0
+  (signature version `7`), and a later response setting `v1_send` to `true` or
+  omitting it returns to v1.
+- **Automatic rich-text entities on by default** across all bindings: on
+  `encrypt_message`, `encrypt_reply`, `encrypt_forward` (both `entities` and
+  `forwarded_entities`), and `encrypt_edit`, leaving `entities` unset now
+  automatically extracts rich-text entities (emails, URLs, hashtags, mentions,
+  and cashtags) with UTF-16 code-unit offsets. Passing an explicit list
+  overrides extraction, and passing an explicit empty list (`[]`, or non-nil
+  `[]EntityTuple{}` in Go) sends no entities (and clears entities on an edit).
 - JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
   `https://maven.x.com`, with the same signed files on both. The sources jar no
   longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
@@ -33,6 +69,10 @@
   deprecations into exceptions, the download failed, and the feature-switch
   read failed like any other failed read, so every switch stayed off. The
   `examples/php` X API client raised it on every request and no longer does.
+- CI and regression harness: pull Docker test images from AWS Public ECR
+  mirrors with exponential-backoff retries (falling back to Docker Hub), and
+  harden live X API regression HTTP retries, public-key lookup retries, and
+  propagation polling.
 
 ## [0.8.2] - 2026-12-09
 
