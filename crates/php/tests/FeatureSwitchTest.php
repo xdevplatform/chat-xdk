@@ -87,6 +87,28 @@ final class FeatureSwitchTest extends TestCase
         }
     }
 
+    public function testSwitchArrivesWhenDeprecationsAreExceptions(): void
+    {
+        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        try {
+            $version = TestHelper::withDeprecationsAsExceptions(function () use ($server): string {
+                $chat = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint);
+                try {
+                    $chat->generateKeypairs();
+                    return $this->sendVersion($chat);
+                } finally {
+                    $chat->close();
+                }
+            });
+
+            // A deprecation raised during the read is caught with every other read failure and
+            // leaves the switch off, so only the send version shows it.
+            $this->assertSame('10', $version);
+        } finally {
+            $server->close();
+        }
+    }
+
     public function testRefreshReachesRunningChat(): void
     {
         $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
