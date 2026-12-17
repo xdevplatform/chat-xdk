@@ -4,6 +4,7 @@ import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
 import java.util.Base64;
+import java.util.Objects;
 
 import com.x.chatxdk.Types.ImageDimensions;
 

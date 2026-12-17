@@ -89,12 +89,13 @@ module ChatBot
       )
     end
 
-    def encrypt_reply(conversation_id, text, reply_to_event)
+    def encrypt_reply(conversation_id, text, reply_to_events)
+      events = reply_to_events.is_a?(Array) ? reply_to_events : [reply_to_events]
       @chat.encrypt_reply(
         ChatXdk::EncryptReplyParams.new(
           conversation_id: conversation_id,
           text: text,
-          reply_to_event: reply_to_event
+          reply_to_events: events
         )
       )
     end

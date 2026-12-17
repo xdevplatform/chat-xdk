@@ -323,6 +323,7 @@ class ChatCore:
         conversation_key: bytes | None = None,
         conversation_key_version: str | None = None,
         reply_to_event: str | None = None,
+        reply_to_events: list[str] | None = None,
         reply_to_ckces: list[str] | None = None,
         reply_to_sequence_id: str | None = None,
         reply_to_message_id: str | None = None,
@@ -347,7 +348,9 @@ class ChatCore:
         ``attachment_id``, which the preview quotes alone. Omit the
         conversation key pair to resolve it from the SDK's verified-key cache
         (``set_cache_keys``).
-        ``entities`` are ``(start, end, type)`` byte ranges; ``attachments``
+        ``entities`` are ``(start, end, type)`` UTF-16 code-unit ranges
+        (extracted automatically when ``None``; pass ``[]`` to send none);
+        ``attachments``
         are attachment descriptors, each file naming the media hash key its
         upload started with; ``quick_reply`` offers selectable options or
         answers them; ``ttl_msec`` makes the message disappear after the
@@ -357,7 +360,12 @@ class ChatCore:
         event: it is not sent, but ``encrypt_media`` takes it to encrypt the
         message's files.
         """
-        if reply_to_event is None and reply_to_sequence_id is None and reply_to_attachment_id is None:
+        if (
+            reply_to_event is None
+            and not reply_to_events
+            and reply_to_sequence_id is None
+            and reply_to_attachment_id is None
+        ):
             payload = self.chat.encrypt_message(
                 EncryptMessageParams(
                     conversation_id,
@@ -376,6 +384,7 @@ class ChatCore:
                     conversation_id,
                     text,
                     reply_to_event,
+                    reply_to_events=reply_to_events,
                     reply_to_ckces=reply_to_ckces,
                     reply_to_sequence_id=reply_to_sequence_id,
                     reply_to_message_id=reply_to_message_id,

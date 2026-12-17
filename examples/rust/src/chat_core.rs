@@ -38,9 +38,14 @@ use serde_json::Value;
 #[derive(Debug, Clone, Default)]
 pub struct ReplyOptions {
     /// Base64 raw event of the message to thread the reply under; `None`
-    /// sends a fresh (unthreaded) message. The SDK derives the reply preview
-    /// from it and embeds it so recipients can validate the preview.
+    /// sends a fresh (unthreaded) message unless `reply_to_events` is set.
+    /// The SDK derives the reply preview from it and embeds it so recipients
+    /// can validate the preview.
     pub reply_to_event: Option<String>,
+    /// Base64 raw events held for the target message (original, edits, and
+    /// any key-change events), in any order. The SDK classifies them, picking
+    /// the original and the latest edit by the original's sender.
+    pub reply_to_events: Option<Vec<String>>,
     /// Base64 raw key-change events, needed when the original message was
     /// encrypted under a different key version than the reply.
     pub reply_to_ckces: Option<Vec<String>>,
@@ -48,7 +53,9 @@ pub struct ReplyOptions {
     /// to, such as one photo of an album; the preview quotes only that
     /// attachment. `None` replies to the whole message.
     pub reply_to_attachment_id: Option<String>,
-    /// Rich-text entities (mentions, URLs, etc.) as byte ranges in the text.
+    /// Rich-text entities (mentions, URLs, etc.) as UTF-16 code-unit ranges in
+    /// the text. Extracted automatically when `None`; pass `Some(vec![])` to
+    /// send no entities.
     pub entities: Option<Vec<EntityDescriptor>>,
     /// Attachment descriptors to embed. Each file names the media hash key
     /// its upload started with; encrypt the files afterwards with
@@ -74,12 +81,15 @@ impl ReplyOptions {
 /// Optional extras for [`ChatCore::encrypt_forward`].
 #[derive(Debug, Clone, Default)]
 pub struct ForwardOptions {
-    /// Rich-text entities of the message being forwarded, as byte ranges in
-    /// its text.
+    /// Rich-text entities of the message being forwarded, as UTF-16 code-unit
+    /// ranges in its text. Extracted automatically when `None`; pass
+    /// `Some(vec![])` to send no entities.
     pub forwarded_entities: Option<Vec<EntityDescriptor>>,
     /// A comment sent with the forward.
     pub text: Option<String>,
-    /// Rich-text entities of the comment, as byte ranges in `text`.
+    /// Rich-text entities of the comment, as UTF-16 code-unit ranges in `text`.
+    /// Extracted automatically when `None` and `text` is present; pass
+    /// `Some(vec![])` to send no entities.
     pub entities: Option<Vec<EntityDescriptor>>,
     /// The original's attachments, each file uploaded again to this
     /// conversation and named by the media hash key that upload started
@@ -371,13 +381,14 @@ impl ChatCore {
 
     /// Encrypt + sign a message, returning fields ready for the X API send.
     ///
-    /// Without `reply_to_event` this sends a fresh message via
-    /// `encrypt_message`; with it, the SDK's `encrypt_reply` builds a
-    /// *threaded* reply whose preview is derived from that raw event.
-    /// `entities` are byte ranges into the text; `attachments` are attachment
-    /// descriptors (e.g. a media reference); `quick_reply` offers selectable
-    /// options or answers them; `ttl_msec` makes the message disappear after
-    /// the given lifetime. The sender identity comes from
+    /// Without `reply_to_events` or `reply_to_event` this sends a fresh message
+    /// via `encrypt_message`; with either, the SDK's `encrypt_reply` builds a
+    /// *threaded* reply whose preview is derived from the target's raw events.
+    /// `entities` are UTF-16 code-unit ranges into the text (extracted
+    /// automatically when `None`; pass `Some(vec![])` for none); `attachments`
+    /// are attachment descriptors (e.g. a media reference); `quick_reply`
+    /// offers selectable options or answers them; `ttl_msec` makes the message
+    /// disappear after the given lifetime. The sender identity comes from
     /// [`ChatCore::set_identity`], and the conversation key from the SDK's
     /// cache unless `options` sets one.
     pub fn encrypt_reply(
@@ -390,22 +401,25 @@ impl ChatCore {
             Some((key, version)) => (Some(key.to_bytes()), Some(version)),
             None => (None, None),
         };
-        let payload =
-            if options.reply_to_event.is_none() && options.reply_to_attachment_id.is_none() {
-                let mut params = EncryptMessageParams::new(conversation_id, text);
-                params.conversation_key = conversation_key;
-                params.conversation_key_version = conversation_key_version;
-                params.entities = options.entities;
-                params.attachments = options.attachments;
-                params.quick_reply = options.quick_reply;
-                params.ttl_msec = options.ttl_msec;
-                self.inner.encrypt_message(&params)?
-            } else {
-                let mut params = EncryptReplyParams::new(
-                    conversation_id,
-                    text,
-                    options.reply_to_event.unwrap_or_default(),
-                );
+        let payload = if options.reply_to_event.is_none()
+            && options.reply_to_events.is_none()
+            && options.reply_to_attachment_id.is_none()
+        {
+            let mut params = EncryptMessageParams::new(conversation_id, text);
+            params.conversation_key = conversation_key;
+            params.conversation_key_version = conversation_key_version;
+            params.entities = options.entities;
+            params.attachments = options.attachments;
+            params.quick_reply = options.quick_reply;
+            params.ttl_msec = options.ttl_msec;
+            self.inner.encrypt_message(&params)?
+        } else {
+            let mut params = EncryptReplyParams::new(
+                conversation_id,
+                text,
+                options.reply_to_event.unwrap_or_default(),
+            );
+            params.reply_to_events = options.reply_to_events;
                 params.conversation_key = conversation_key;
                 params.conversation_key_version = conversation_key_version;
                 params.reply_to_ckces = options.reply_to_ckces;

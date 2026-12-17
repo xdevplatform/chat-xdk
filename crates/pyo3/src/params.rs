@@ -232,6 +232,9 @@ pub struct EncryptReplyParams {
     pub(crate) text: String,
     /// Base64 raw signed event being replied to.
     pub(crate) reply_to_event: Option<String>,
+    /// Base64 raw events held for the target message, in any order (original,
+    /// edits, and any key-change events; extra events are ignored).
+    pub(crate) reply_to_events: Option<Py<PyAny>>,
     /// Base64 raw signed edit event, when the original was edited.
     pub(crate) reply_to_edit_event: Option<String>,
     /// Base64 raw key-change events needed to decrypt the original when it
@@ -293,11 +296,12 @@ pub struct EncryptReplyParams {
 impl EncryptReplyParams {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
+    #[pyo3(signature = (conversation_id, text, reply_to_event=None, *, reply_to_events=None, reply_to_edit_event=None, reply_to_ckces=None, sender_id=None, signing_key_version=None, conversation_key=None, conversation_key_version=None, reply_to_sequence_id=None, reply_to_message_id=None, reply_to_sender_id=None, reply_to_text=None, entities=None, attachments=None, reply_to_entities=None, reply_to_attachments=None, reply_to_attachment_id=None, quick_reply=None, ctas=None, should_notify=None, ttl_msec=None))]
     pub(crate) fn new(
         conversation_id: String,
         text: String,
         reply_to_event: Option<String>,
+        reply_to_events: Option<Py<PyAny>>,
         reply_to_edit_event: Option<String>,
         reply_to_ckces: Option<Py<PyAny>>,
         sender_id: Option<String>,
@@ -322,6 +326,7 @@ impl EncryptReplyParams {
             conversation_id,
             text,
             reply_to_event,
+            reply_to_events,
             reply_to_edit_event,
             reply_to_ckces,
             sender_id,
@@ -352,6 +357,8 @@ impl EncryptReplyParams {
             self.text.as_str(),
             self.reply_to_event.clone().unwrap_or_default(),
         );
+        params.reply_to_events =
+            extract_optional_field::<Vec<String>>(py, &self.reply_to_events, "reply_to_events")?;
         params.reply_to_edit_event = self.reply_to_edit_event.clone();
         params.reply_to_ckces =
             extract_optional_field::<Vec<String>>(py, &self.reply_to_ckces, "reply_to_ckces")?;
@@ -476,8 +483,10 @@ pub struct EncryptEditParams {
     pub(crate) target_event: Option<String>,
     /// The replacement message text.
     pub(crate) updated_text: String,
-    /// ``(start, end, entity_type)`` tuples for rich text in the replacement
-    /// text; ``None`` clears any entities the original carried.
+    /// Rich-text entities for the replacement text. Extracted automatically
+    /// from ``updated_text`` when ``None``; an explicit list overrides
+    /// extraction, and ``[]`` sends none (clearing any entities the original
+    /// carried).
     pub(crate) entities: Option<Py<PyAny>>,
     /// ID of the conversation; derived from ``target_event`` when ``None``.
     pub(crate) conversation_id: Option<String>,

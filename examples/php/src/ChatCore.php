@@ -141,12 +141,16 @@ final class ChatCore
         ));
     }
 
-    public function encryptReply(string $conversationId, string $text, string $replyToEvent): SendPayload
+    /**
+     * @param string|list<string> $replyToEvents
+     */
+    public function encryptReply(string $conversationId, string $text, string|array $replyToEvents): SendPayload
     {
+        $events = is_array($replyToEvents) ? $replyToEvents : [$replyToEvents];
         return $this->chat->encryptReply(new EncryptReplyParams(
             conversationId: $conversationId,
             text: $text,
-            replyToEvent: $replyToEvent,
+            replyToEvents: $events,
         ));
     }
 

@@ -627,4 +627,102 @@ final class ChatTest extends TestCase
             $bob->close();
         }
     }
+
+    public function testAutoEntitiesAndReplyToEvents(): void
+    {
+        $alice = new Party('5001', setIdentity: true, cacheKeys: true);
+        $bob = new Party('5002', setIdentity: true, cacheKeys: true);
+        try {
+            $kc = new KeyChange($alice, [$alice, $bob], '5001:5002');
+            $ckMap = [$kc->version => $kc->key];
+            $skeys = [$alice->signingKey(), $bob->signingKey()];
+
+            $autoMsg = $alice->chat->encryptMessage(new EncryptMessageParams(
+                conversationId: '5001:5002',
+                text: 'hi @bob visit https://x.com',
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+            ));
+            $decAuto = $bob->chat->decryptEvent(new DecryptEventParams(
+                eventB64: $autoMsg->eventB64,
+                conversationKeys: $ckMap,
+                signingKeys: $skeys,
+            ));
+            $this->assertCount(2, $decAuto['content']['entities']);
+
+            $emptyMsg = $alice->chat->encryptMessage(new EncryptMessageParams(
+                conversationId: '5001:5002',
+                text: 'hi @bob visit https://x.com',
+                entities: [],
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+            ));
+            $decEmpty = $bob->chat->decryptEvent(new DecryptEventParams(
+                eventB64: $emptyMsg->eventB64,
+                conversationKeys: $ckMap,
+                signingKeys: $skeys,
+            ));
+            $this->assertArrayNotHasKey('entities', $decEmpty['content']);
+
+            $prependSeq = static function (string $b64, string $seq): string {
+                $raw = base64_decode($b64, true);
+                assert(is_string($raw));
+                $header = pack('CnN', 11, 1, strlen($seq)) . $seq;
+                return base64_encode($header . $raw);
+            };
+            $origSeq = $prependSeq($autoMsg->eventB64, '100');
+
+            $edit1 = $alice->chat->encryptEdit(new EncryptEditParams(
+                targetEvent: $origSeq,
+                updatedText: 'first edit',
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+            ));
+            $edit2 = $alice->chat->encryptEdit(new EncryptEditParams(
+                targetEvent: $origSeq,
+                updatedText: 'final @alice https://x.com',
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+            ));
+            $decEdit2 = $bob->chat->decryptEvent(new DecryptEventParams(
+                eventB64: $edit2->eventB64,
+                conversationKeys: $ckMap,
+                signingKeys: $skeys,
+            ));
+            $this->assertCount(2, $decEdit2['content']['entities']);
+
+            $clearEdit = $alice->chat->encryptEdit(new EncryptEditParams(
+                targetEvent: $origSeq,
+                updatedText: 'cleared @alice',
+                entities: [],
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+            ));
+            $decClear = $bob->chat->decryptEvent(new DecryptEventParams(
+                eventB64: $clearEdit->eventB64,
+                conversationKeys: $ckMap,
+                signingKeys: $skeys,
+            ));
+            $this->assertArrayNotHasKey('entities', $decClear['content']);
+
+            $reply = $bob->chat->encryptReply(new EncryptReplyParams(
+                conversationId: '5001:5002',
+                text: 'replying @alice',
+                conversationKey: $kc->key,
+                conversationKeyVersion: $kc->version,
+                replyToEvents: [$prependSeq($edit2->eventB64, '102'), $origSeq, $prependSeq($edit1->eventB64, '101')],
+            ));
+            $decReply = $alice->chat->decryptEvent(new DecryptEventParams(
+                eventB64: $reply->eventB64,
+                conversationKeys: $ckMap,
+                signingKeys: $skeys,
+            ));
+            $this->assertSame('Valid', $decReply['reply_preview_validation']);
+            $this->assertCount(1, $decReply['content']['entities']);
+            $this->assertSame('final @alice https://x.com', $decReply['content']['replying_to_preview']['message_text']);
+        } finally {
+            $alice->close();
+            $bob->close();
+        }
+    }
 }

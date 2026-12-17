@@ -71,6 +71,8 @@ pub(crate) struct FfiEncryptReplyParams {
     #[serde(default)]
     pub(crate) reply_to_event: Option<String>,
     #[serde(default)]
+    pub(crate) reply_to_events: Option<Vec<String>>,
+    #[serde(default)]
     pub(crate) reply_to_edit_event: Option<String>,
     #[serde(default)]
     pub(crate) reply_to_ckces: Option<Vec<String>>,

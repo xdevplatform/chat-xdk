@@ -3012,4 +3012,64 @@ class ChatTest {
             }
         }
     }
+
+    @Test
+    void autoEntitiesAndReplyToEvents() throws Exception {
+        JsonNode v = loadVectors();
+        String convId = v.get("event_conversation_id").asText();
+        byte[] ckey = b64(v, "conversation_key_b64");
+        String ckeyVer = v.get("event_conversation_key_version").asText();
+
+        try (Chat chat = new Chat()) {
+            chat.importKeys(new ImportKeysParams(b64(v, "private_keys_concat_b64"), v.get("event_signing_key_version").asText()));
+            chat.setIdentity(new SetIdentityParams(v.get("event_sender_id").asText(), v.get("event_signing_key_version").asText()));
+
+            EncryptMessageParams autoParams = new EncryptMessageParams(convId, "hi @bob visit https://x.com");
+            autoParams.conversationKey = ckey;
+            autoParams.conversationKeyVersion = ckeyVer;
+            SendPayload autoMsg = chat.encryptMessage(autoParams);
+            assertEquals(2, decryptOwnContent(chat, v, autoMsg).path("entities").size());
+
+            EncryptMessageParams emptyParams = new EncryptMessageParams(convId, "hi @bob visit https://x.com");
+            emptyParams.entities = Collections.emptyList();
+            emptyParams.conversationKey = ckey;
+            emptyParams.conversationKeyVersion = ckeyVer;
+            SendPayload emptyMsg = chat.encryptMessage(emptyParams);
+            assertTrue(decryptOwnContent(chat, v, emptyMsg).path("entities").isMissingNode());
+
+            String origWithSeq = delivered(autoMsg.eventB64, "100");
+            EncryptEditParams edit1Params = new EncryptEditParams(origWithSeq, "first edit");
+            edit1Params.conversationKey = ckey;
+            edit1Params.conversationKeyVersion = ckeyVer;
+            SendPayload edit1 = chat.encryptEdit(edit1Params);
+
+            EncryptEditParams edit2Params = new EncryptEditParams(origWithSeq, "final @alice https://x.com");
+            edit2Params.conversationKey = ckey;
+            edit2Params.conversationKeyVersion = ckeyVer;
+            SendPayload edit2 = chat.encryptEdit(edit2Params);
+            assertEquals(2, decryptOwnContent(chat, v, edit2).path("entities").size());
+
+            EncryptEditParams clearEditParams = new EncryptEditParams(origWithSeq, "cleared @alice");
+            clearEditParams.entities = Collections.emptyList();
+            clearEditParams.conversationKey = ckey;
+            clearEditParams.conversationKeyVersion = ckeyVer;
+            assertTrue(decryptOwnContent(chat, v, chat.encryptEdit(clearEditParams)).path("entities").isMissingNode());
+
+            EncryptReplyParams replyParams = new EncryptReplyParams(convId, "replying @alice");
+            replyParams.replyToEvents = Arrays.asList(
+                    delivered(edit2.eventB64, "102"), origWithSeq, delivered(edit1.eventB64, "101"));
+            replyParams.conversationKey = ckey;
+            replyParams.conversationKeyVersion = ckeyVer;
+            SendPayload reply = chat.encryptReply(replyParams);
+
+            DecryptEventParams decParams = new DecryptEventParams(
+                    reply.eventB64, Collections.singletonMap(ckeyVer, ckey));
+            decParams.signingKeys = eventSigningKeys(v);
+            JsonNode replyDec = chat.decryptEvent(decParams);
+            assertEquals("Valid", replyDec.get("reply_preview_validation").asText());
+            assertEquals(1, replyDec.path("content").path("entities").size());
+            assertEquals("final @alice https://x.com",
+                    replyDec.path("content").path("replying_to_preview").path("message_text").asText());
+        }
+    }
 }

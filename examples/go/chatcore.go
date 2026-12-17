@@ -228,11 +228,15 @@ type ReplyOptions struct {
 	// ReplyToCkces are raw base64 key-change events needed to decrypt the
 	// original when it used a different key version than this reply.
 	ReplyToCkces []string
+	// ReplyToEvents are base64 raw events held for the target message
+	// (original, edits, and any key-change events), in any order.
+	ReplyToEvents []string
 	// ReplyToAttachmentID is the attachment_id of the one attachment of
 	// ReplyToEvent to reply to, such as one photo of an album; the preview
 	// quotes only that attachment. Empty replies to the whole message.
 	ReplyToAttachmentID string
-	// Entities are (start, end, type) byte ranges within the text.
+	// Entities are (start, end, type) UTF-16 code-unit ranges within the text.
+	// Extracted automatically when nil; pass []chatxdk.EntityTuple{} to send none.
 	Entities []chatxdk.EntityTuple
 	// Attachments are attachment descriptors. Each file names the media
 	// hash key its upload started with; encrypt the files afterwards with
@@ -265,7 +269,7 @@ func (c *ChatCore) EncryptReply(conversationID, text string, opts *ReplyOptions)
 	}
 	var payload *chatxdk.SendPayload
 	var err error
-	if opts.ReplyToEvent == "" && opts.ReplyToAttachmentID == "" {
+	if opts.ReplyToEvent == "" && len(opts.ReplyToEvents) == 0 && opts.ReplyToAttachmentID == "" {
 		payload, err = c.chat.EncryptMessage(chatxdk.EncryptMessageParams{
 			ConversationID:         conversationID,
 			Text:                   text,
@@ -281,6 +285,7 @@ func (c *ChatCore) EncryptReply(conversationID, text string, opts *ReplyOptions)
 			ConversationID:         conversationID,
 			Text:                   text,
 			ReplyToEvent:           opts.ReplyToEvent,
+			ReplyToEvents:          opts.ReplyToEvents,
 			ReplyToCkces:           opts.ReplyToCkces,
 			ReplyToAttachmentID:    opts.ReplyToAttachmentID,
 			ConversationKey:        opts.ConversationKey,
@@ -299,10 +304,12 @@ func (c *ChatCore) EncryptReply(conversationID, text string, opts *ReplyOptions)
 
 // ForwardOptions are the optional parameters for EncryptForward.
 type ForwardOptions struct {
-	// ForwardedEntities are the (start, end, type) byte ranges of the
-	// forwarded message's text.
+	// ForwardedEntities are the (start, end, type) UTF-16 code-unit ranges of
+	// the forwarded message's text. Extracted automatically when nil; pass
+	// []chatxdk.EntityTuple{} to send none.
 	ForwardedEntities []chatxdk.EntityTuple
-	// Text is a comment sent with the forward; Entities are its byte ranges.
+	// Text is a comment sent with the forward; Entities are its UTF-16
+	// code-unit ranges (extracted automatically when nil).
 	Text     string
 	Entities []chatxdk.EntityTuple
 	// Attachments are the original's attachments, each file uploaded again

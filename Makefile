@@ -62,7 +62,7 @@ prebuilt: go-lib
 		ZERO_AR_DATE=1 strip -S go/chatxdk/libs/$(HOST_OS)_$(HOST_ARCH)/libchat_xdk_ffi.a; \
 		python3 scripts/normalize_ar_dates.py go/chatxdk/libs/$(HOST_OS)_$(HOST_ARCH)/libchat_xdk_ffi.a; \
 	else \
-		strip -D --strip-debug go/chatxdk/libs/$(HOST_OS)_$(HOST_ARCH)/libchat_xdk_ffi.a 2>/dev/null || true; \
+		strip -D --strip-debug --remove-section=.comment go/chatxdk/libs/$(HOST_OS)_$(HOST_ARCH)/libchat_xdk_ffi.a 2>/dev/null || true; \
 	fi
 	@echo "Done. Commit go/chatxdk/libs/$(HOST_OS)_$(HOST_ARCH)/libchat_xdk_ffi.a"
 

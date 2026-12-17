@@ -962,6 +962,7 @@ module ChatXdk
         "text" => params.text
       }
       doc["reply_to_event"] = params.reply_to_event unless params.reply_to_event.nil?
+      doc["reply_to_events"] = params.reply_to_events unless params.reply_to_events.nil?
       doc["reply_to_edit_event"] = params.reply_to_edit_event unless params.reply_to_edit_event.nil?
       doc["reply_to_ckces"] = params.reply_to_ckces unless params.reply_to_ckces.nil?
       put_identity_and_key(
