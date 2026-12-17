@@ -5613,3 +5613,151 @@ func TestEncryptForwardCarriesTheOriginalAndTheComment(t *testing.T) {
 		t.Fatalf("expected an invalid-input error for an empty forward, got %v", err)
 	}
 }
+
+func TestAutoEntitiesReplyToEventsAndEditContent(t *testing.T) {
+	v := loadVectors(t)
+	chat := New()
+	defer chat.Close()
+	if err := chat.ImportKeys(ImportKeysParams{Keys: v.privateKeys(t), SigningKeyVersion: v.EventSigningKeyVersion}); err != nil {
+		t.Fatalf("ImportKeys: %v", err)
+	}
+	if err := chat.SetIdentity(SetIdentityParams{UserID: v.EventSenderID, SigningKeyVersion: v.EventSigningKeyVersion}); err != nil {
+		t.Fatalf("SetIdentity: %v", err)
+	}
+	ckey := v.conversationKey(t)
+
+	decEvent := func(eventB64 string) *Message {
+		t.Helper()
+		ev, err := chat.DecryptEvent(DecryptEventParams{
+			EventB64:         eventB64,
+			ConversationKeys: v.conversationKeys(t),
+			SigningKeys:      v.eventSigningKeys(),
+		})
+		if err != nil {
+			t.Fatalf("DecryptEvent: %v", err)
+		}
+		m := ev.AsMessage()
+		if m == nil || !m.Verified {
+			t.Fatalf("expected verified message, got %s", ev.Raw())
+		}
+		return m
+	}
+
+	// 1. Auto-entities on EncryptMessage when Entities is nil; none when Entities is []EntityTuple{}.
+	autoPayload, err := chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "hi @bob visit https://x.com",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage (auto): %v", err)
+	}
+	autoMsg := decEvent(autoPayload.EventB64)
+	var ents []json.RawMessage
+	if err := json.Unmarshal(autoMsg.Content.TextContent.Entities, &ents); err != nil || len(ents) != 2 {
+		t.Fatalf("expected 2 auto entities, got %s (err=%v)", autoMsg.Content.TextContent.Entities, err)
+	}
+
+	emptyPayload, err := chat.EncryptMessage(EncryptMessageParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "hi @bob visit https://x.com",
+		Entities:               []EntityTuple{},
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptMessage (empty): %v", err)
+	}
+	emptyMsg := decEvent(emptyPayload.EventB64)
+	if len(emptyMsg.Content.TextContent.Entities) != 0 {
+		t.Fatalf("expected no entities for explicit empty slice, got %s", emptyMsg.Content.TextContent.Entities)
+	}
+
+	// 2. Auto-entities and explicit empty on EncryptEdit + typed EditContent decode.
+	prependSeq := func(eventB64, seq string) string {
+		raw, err := base64.StdEncoding.DecodeString(eventB64)
+		if err != nil {
+			t.Fatalf("base64 decode: %v", err)
+		}
+		out := []byte{11, 0, 1, byte(len(seq) >> 24), byte(len(seq) >> 16), byte(len(seq) >> 8), byte(len(seq))}
+		out = append(out, []byte(seq)...)
+		out = append(out, raw...)
+		return base64.StdEncoding.EncodeToString(out)
+	}
+	origWithSeq := prependSeq(autoPayload.EventB64, "100")
+
+	edit1Payload, err := chat.EncryptEdit(EncryptEditParams{
+		TargetEvent:            origWithSeq,
+		UpdatedText:            "first edit",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptEdit 1: %v", err)
+	}
+	edit2Payload, err := chat.EncryptEdit(EncryptEditParams{
+		TargetEvent:            origWithSeq,
+		UpdatedText:            "final @alice https://x.com",
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptEdit 2: %v", err)
+	}
+	editMsg := decEvent(edit2Payload.EventB64)
+	if editMsg.Content.ContentType != "Edit" || editMsg.Content.EditContent == nil {
+		t.Fatalf("expected typed EditContent, got %#v", editMsg.Content)
+	}
+	if editMsg.Content.EditContent.UpdatedText != "final @alice https://x.com" ||
+		editMsg.Content.EditContent.TargetMessageSequenceID != "100" {
+		t.Fatalf("unexpected EditContent: %#v", editMsg.Content.EditContent)
+	}
+	var editEnts []json.RawMessage
+	if err := json.Unmarshal(editMsg.Content.EditContent.Entities, &editEnts); err != nil || len(editEnts) != 2 {
+		t.Fatalf("expected 2 auto entities on edit, got %s", editMsg.Content.EditContent.Entities)
+	}
+
+	clearEditPayload, err := chat.EncryptEdit(EncryptEditParams{
+		TargetEvent:            origWithSeq,
+		UpdatedText:            "cleared @alice",
+		Entities:               []EntityTuple{},
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptEdit (clear): %v", err)
+	}
+	clearEditMsg := decEvent(clearEditPayload.EventB64)
+	if clearEditMsg.Content.EditContent == nil || len(clearEditMsg.Content.EditContent.Entities) != 0 {
+		t.Fatalf("expected cleared entities on edit, got %#v", clearEditMsg.Content.EditContent)
+	}
+
+	// 3. ReplyToEvents picks original + latest edit (numeric seq "102" > "101") in any order.
+	edit1WithSeq := prependSeq(edit1Payload.EventB64, "101")
+	edit2WithSeq := prependSeq(edit2Payload.EventB64, "102")
+	replyPayload, err := chat.EncryptReply(EncryptReplyParams{
+		ConversationID:         v.EventConversationID,
+		Text:                   "replying to @alice",
+		ReplyToEvents:          []string{edit2WithSeq, origWithSeq, edit1WithSeq},
+		ConversationKey:        ckey,
+		ConversationKeyVersion: v.EventConversationKeyVersion,
+	})
+	if err != nil {
+		t.Fatalf("EncryptReply (ReplyToEvents): %v", err)
+	}
+	replyMsg := decEvent(replyPayload.EventB64)
+	if replyMsg.ReplyPreviewValidation != "Valid" {
+		t.Fatalf("expected valid reply preview, got %q", replyMsg.ReplyPreviewValidation)
+	}
+	var preview struct {
+		MessageText string            `json:"message_text"`
+		Entities    []json.RawMessage `json:"entities"`
+	}
+	if err := json.Unmarshal(replyMsg.Content.TextContent.ReplyingToPreview, &preview); err != nil {
+		t.Fatalf("unmarshal preview: %v", err)
+	}
+	if preview.MessageText != "final @alice https://x.com" || len(preview.Entities) != 2 {
+		t.Fatalf("unexpected reply preview: %+v", preview)
+	}
+}

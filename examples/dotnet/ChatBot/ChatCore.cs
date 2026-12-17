@@ -212,7 +212,8 @@ public sealed class ChatCore : IDisposable
     /// <paramref name="replyToEvent"/> this sends a fresh message via
     /// <c>EncryptMessage</c>; with it, the SDK's <c>EncryptReply</c> builds a
     /// *threaded* reply whose preview is derived from that raw signed event.
-    /// <paramref name="entities"/> are (start, end, type) byte ranges;
+    /// <paramref name="entities"/> are (start, end, type) UTF-16 code-unit ranges
+    /// (extracted automatically when null; pass an empty list to send none);
     /// <paramref name="attachments"/> are attachment descriptors, each file
     /// naming the media hash key its upload started with (encrypt the files
     /// afterwards with <see cref="EncryptMedia"/> and the returned body's
@@ -236,9 +237,10 @@ public sealed class ChatCore : IDisposable
         long? ttlMsec = null,
         IReadOnlyList<string>? replyToCkces = null,
         QuickReply? quickReply = null,
-        string? replyToAttachmentId = null)
+        string? replyToAttachmentId = null,
+        IReadOnlyList<string>? replyToEvents = null)
     {
-        var payload = replyToEvent is null && replyToAttachmentId is null
+        var payload = replyToEvent is null && (replyToEvents is null || replyToEvents.Count == 0) && replyToAttachmentId is null
             ? _chat.EncryptMessage(new EncryptMessageParams(conversationId, text)
             {
                 ConversationKey = conversationKey,
@@ -252,6 +254,7 @@ public sealed class ChatCore : IDisposable
             {
                 ConversationKey = conversationKey,
                 ConversationKeyVersion = conversationKeyVersion,
+                ReplyToEvents = replyToEvents,
                 // Key-change events for the original's key version, when it
                 // differs from this reply's version.
                 ReplyToCkces = replyToCkces,

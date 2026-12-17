@@ -1858,6 +1858,7 @@ namespace ChatXdk
                 ["conversation_id"] = p.ConversationId,
                 ["text"] = p.Text,
                 ["reply_to_event"] = p.ReplyToEvent,
+                ["reply_to_events"] = p.ReplyToEvents,
                 ["reply_to_edit_event"] = p.ReplyToEditEvent,
                 ["reply_to_ckces"] = p.ReplyToCkces,
                 ["sender_id"] = p.SenderId,

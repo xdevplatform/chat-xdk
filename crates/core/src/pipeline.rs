@@ -608,9 +608,7 @@ pub fn build_message_edit_content(
     target_message_id: Option<&str>,
 ) -> Result<Vec<u8>, SdkError> {
     // MessageEdit carries entities unboxed, unlike MessageContents.
-    let entities = entities
-        .map(|entities| build_thrift_entities(entities, Some(updated_text)))
-        .transpose()?
+    let entities = resolve_thrift_entities(entities, updated_text)?
         .map(|entities| entities.into_iter().map(|e| *e).collect::<Vec<_>>());
     let content = MessageEdit::new(
         Some(target_message_sequence_id.to_string()),
@@ -642,6 +640,30 @@ pub fn build_reaction_remove_content(
 }
 
 // Entity / Attachment descriptor → Thrift converters
+
+/// Resolve rich-text entities for `text`:
+/// - `Some(&[])`: explicit empty list — embed no entities (`Ok(None)`).
+/// - `Some(descs)`: validate and convert the caller-supplied entities.
+/// - `None`: extract entities automatically from `text`, returning `Ok(None)`
+///   when none are found.
+#[allow(clippy::vec_box)]
+pub fn resolve_thrift_entities(
+    explicit: Option<&[EntityDescriptor]>,
+    text: &str,
+) -> Result<Option<Vec<Box<ThriftRichTextEntity>>>, SdkError> {
+    match explicit {
+        Some([]) => Ok(None),
+        Some(descs) => Ok(Some(build_thrift_entities(descs, Some(text))?)),
+        None => {
+            let extracted = crate::entities::extract_entities(text);
+            if extracted.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(build_thrift_entities(&extracted, Some(text))?))
+            }
+        }
+    }
+}
 
 /// Convert [`EntityDescriptor`]s into Thrift `RichTextEntity` objects. An
 /// entity type the protocol doesn't have, an empty one included, fails with

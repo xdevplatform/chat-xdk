@@ -1323,7 +1323,11 @@ namespace ChatXdk
         public byte[]? ConversationKey { get; init; }
         /// <summary>Version of the conversation key; resolves from the key cache when null.</summary>
         public string? ConversationKeyVersion { get; init; }
-        /// <summary>Optional rich-text entities (URLs, mentions, hashtags) in the text.</summary>
+        /// <summary>
+        /// Rich-text entities (URLs, mentions, hashtags, cashtags, emails) to embed.
+        /// Extracted automatically from <see cref="Text"/> when null; an explicit list
+        /// overrides extraction, and an empty list sends none.
+        /// </summary>
         public IReadOnlyList<EntityDescriptor>? Entities { get; init; }
         /// <summary>
         /// Optional attachments: posts, links, and files (media, and link-card images). Each
@@ -1366,11 +1370,17 @@ namespace ChatXdk
         public string ConversationId { get; }
         /// <summary>The full text of the message being forwarded; empty when it has none.</summary>
         public string ForwardedText { get; }
-        /// <summary>Optional rich-text entities of the forwarded message, as offsets into <see cref="ForwardedText"/>.</summary>
+        /// <summary>
+        /// Rich-text entities of the forwarded message, as offsets into <see cref="ForwardedText"/>.
+        /// Extracted automatically when null; an explicit list overrides extraction, and an empty list sends none.
+        /// </summary>
         public IReadOnlyList<EntityDescriptor>? ForwardedEntities { get; init; }
         /// <summary>Optional comment sent with the forward.</summary>
         public string? Text { get; init; }
-        /// <summary>Optional rich-text entities of the comment, as offsets into <see cref="Text"/>.</summary>
+        /// <summary>
+        /// Rich-text entities of the comment, as offsets into <see cref="Text"/>.
+        /// Extracted automatically when null and <see cref="Text"/> is present; an empty list sends none.
+        /// </summary>
         public IReadOnlyList<EntityDescriptor>? Entities { get; init; }
         /// <summary>
         /// Optional attachments of the forwarded message, each file uploaded again to this
@@ -1408,10 +1418,10 @@ namespace ChatXdk
         /// <param name="conversationId">ID of the conversation the reply belongs to.</param>
         /// <param name="text">Plaintext reply body to encrypt.</param>
         /// <param name="replyToEvent">
-        /// Base64 raw signed event being replied to. Pass null or "" only when
-        /// supplying the <c>ReplyTo*</c> fields directly instead.
+        /// Base64 raw signed event being replied to. Omit or pass null/"" when
+        /// supplying <see cref="ReplyToEvents"/> or the <c>ReplyTo*</c> fields directly.
         /// </param>
-        public EncryptReplyParams(string conversationId, string text, string? replyToEvent)
+        public EncryptReplyParams(string conversationId, string text, string? replyToEvent = null)
         {
             ConversationId = conversationId;
             Text = text;
@@ -1429,6 +1439,15 @@ namespace ChatXdk
         /// validate the preview.
         /// </summary>
         public string? ReplyToEvent { get; }
+        /// <summary>
+        /// Base64 raw events held for the target message, in any order (original,
+        /// edits, and any key-change events; extra events are ignored). The SDK
+        /// classifies them, picking the original and the latest edit by the
+        /// original's sender. Explicit <see cref="ReplyToEvent"/>,
+        /// <see cref="ReplyToEditEvent"/>, and <see cref="ReplyToCkces"/> override
+        /// what <see cref="ReplyToEvents"/> derives.
+        /// </summary>
+        public IReadOnlyList<string>? ReplyToEvents { get; init; }
         /// <summary>Base64 raw signed edit event, when the original was edited.</summary>
         public string? ReplyToEditEvent { get; init; }
         /// <summary>
@@ -1462,7 +1481,11 @@ namespace ChatXdk
         public string? ReplyToSenderId { get; init; }
         /// <summary>Text of the message being replied to (for the preview); derived from <see cref="ReplyToEvent"/> when null.</summary>
         public string? ReplyToText { get; init; }
-        /// <summary>Optional rich-text entities in the reply text.</summary>
+        /// <summary>
+        /// Rich-text entities in the reply text. Extracted automatically from
+        /// <see cref="Text"/> when null; an explicit list overrides extraction,
+        /// and an empty list sends none.
+        /// </summary>
         public IReadOnlyList<EntityDescriptor>? Entities { get; init; }
         /// <summary>Optional attachments on the reply, as in <see cref="EncryptMessageParams.Attachments"/>.</summary>
         public IReadOnlyList<AttachmentDescriptor>? Attachments { get; init; }
@@ -1565,7 +1588,12 @@ namespace ChatXdk
         public string? TargetEvent { get; }
         /// <summary>The replacement message text.</summary>
         public string UpdatedText { get; }
-        /// <summary>Rich-text entities for the replacement text; null clears any entities the original carried.</summary>
+        /// <summary>
+        /// Rich-text entities for the replacement text. Extracted automatically
+        /// from <see cref="UpdatedText"/> when null; an explicit list overrides
+        /// extraction, and an empty list sends none (clearing any entities the
+        /// original carried).
+        /// </summary>
         public IReadOnlyList<EntityDescriptor>? Entities { get; init; }
         /// <summary>ID of the conversation the edit belongs to; derived from <see cref="TargetEvent"/> when null.</summary>
         public string? ConversationId { get; init; }

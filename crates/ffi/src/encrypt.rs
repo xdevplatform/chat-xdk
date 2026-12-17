@@ -234,6 +234,7 @@ pub extern "C" fn chat_xdk_encrypt_reply(
             p.text,
             p.reply_to_event.unwrap_or_default(),
         );
+        params.reply_to_events = p.reply_to_events;
         params.reply_to_edit_event = p.reply_to_edit_event;
         params.reply_to_ckces = p.reply_to_ckces;
         params.sender_id = p.sender_id;

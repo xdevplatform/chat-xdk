@@ -1207,4 +1207,82 @@ class ChatTest < Minitest::Test
       bob.close
     end
   end
+
+  def test_auto_entities_and_reply_to_events
+    alice = Party.new("1001", set_identity: true, cache_keys: true)
+    bob = Party.new("2002", set_identity: true, cache_keys: true)
+    begin
+      kc = alice.chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [alice.public_key, bob.public_key])
+      )
+      ck_map = { kc.conversation_key_version => kc.conversation_key }
+      skeys = [alice.signing_key, bob.signing_key]
+
+      # Unset entities auto-extracts; explicit [] sends none.
+      auto_msg = alice.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(conversation_id: kc.conversation_id, text: "hi @bob visit https://x.com")
+      )
+      dec_auto = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: auto_msg.event_b64, conversation_keys: ck_map, signing_keys: skeys)
+      )
+      assert_equal 2, dec_auto.dig("content", "entities").length
+
+      empty_msg = alice.chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(
+          conversation_id: kc.conversation_id,
+          text: "hi @bob visit https://x.com",
+          entities: []
+        )
+      )
+      dec_empty = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: empty_msg.event_b64, conversation_keys: ck_map, signing_keys: skeys)
+      )
+      assert_nil dec_empty.dig("content", "entities")
+
+      # Edit auto-extracts when unset and clears when []; reply_to_events picks latest edit.
+      prepend_seq = lambda do |b64, seq|
+        raw = Base64.strict_decode64(b64)
+        header = [11, 1, seq.bytesize].pack("CnN") + seq.b
+        Base64.strict_encode64(header + raw)
+      end
+      orig_seq = prepend_seq.call(auto_msg.event_b64, "100")
+      edit1 = alice.chat.encrypt_edit(
+        ChatXdk::EncryptEditParams.new(target_event: orig_seq, updated_text: "first edit")
+      )
+      edit2 = alice.chat.encrypt_edit(
+        ChatXdk::EncryptEditParams.new(target_event: orig_seq, updated_text: "final @alice https://x.com")
+      )
+      dec_edit2 = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: edit2.event_b64, conversation_keys: ck_map, signing_keys: skeys)
+      )
+      assert_equal 2, dec_edit2.dig("content", "entities").length
+
+      clear_edit = alice.chat.encrypt_edit(
+        ChatXdk::EncryptEditParams.new(target_event: orig_seq, updated_text: "cleared @alice", entities: [])
+      )
+      dec_clear = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: clear_edit.event_b64, conversation_keys: ck_map, signing_keys: skeys)
+      )
+      assert_nil dec_clear.dig("content", "entities")
+
+      reply = bob.chat.encrypt_reply(
+        ChatXdk::EncryptReplyParams.new(
+          conversation_id: kc.conversation_id,
+          text: "replying @alice",
+          reply_to_events: [prepend_seq.call(edit2.event_b64, "102"), orig_seq, prepend_seq.call(edit1.event_b64, "101")],
+          conversation_key: kc.conversation_key,
+          conversation_key_version: kc.conversation_key_version
+        )
+      )
+      dec_reply = alice.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: reply.event_b64, conversation_keys: ck_map, signing_keys: skeys)
+      )
+      assert_equal "Valid", dec_reply["reply_preview_validation"]
+      assert_equal 1, dec_reply.dig("content", "entities").length
+      assert_equal "final @alice https://x.com", dec_reply.dig("content", "replying_to_preview", "message_text")
+    ensure
+      alice.close
+      bob.close
+    end
+  end
 end

@@ -994,6 +994,7 @@ impl Chat {
             p.text,
             p.reply_to_event.unwrap_or_default(),
         );
+        core_params.reply_to_events = p.reply_to_events;
         core_params.reply_to_edit_event = p.reply_to_edit_event;
         core_params.reply_to_ckces = p.reply_to_ckces;
         core_params.sender_id = p.sender_id;
@@ -2037,6 +2038,7 @@ struct JsEncryptReplyParams {
     conversation_id: String,
     text: String,
     reply_to_event: Option<String>,
+    reply_to_events: Option<Vec<String>>,
     reply_to_edit_event: Option<String>,
     reply_to_ckces: Option<Vec<String>>,
     sender_id: Option<String>,

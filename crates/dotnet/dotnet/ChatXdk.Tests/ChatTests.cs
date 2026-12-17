@@ -3426,5 +3426,70 @@ namespace ChatXdk.Tests
                 Assert.Contains("Invalid CTA", ex.Message);
             }
         }
+
+        [Fact]
+        public void AutoEntities_And_ReplyToEvents()
+        {
+            var v = LoadVectors();
+            using var chat = QuickReplyChat(v);
+            var key = Convert.FromBase64String(v.ConversationKeyB64);
+
+            var autoMsg = chat.EncryptMessage(new EncryptMessageParams(v.EventConversationId, "hi @bob visit https://x.com")
+            {
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var autoContent = DecryptOwnContent(chat, v, autoMsg);
+            Assert.Equal(2, autoContent.GetProperty("entities").GetArrayLength());
+
+            var emptyMsg = chat.EncryptMessage(new EncryptMessageParams(v.EventConversationId, "hi @bob visit https://x.com")
+            {
+                Entities = Array.Empty<EntityDescriptor>(),
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var emptyContent = DecryptOwnContent(chat, v, emptyMsg);
+            Assert.False(emptyContent.TryGetProperty("entities", out _));
+
+            var origWithSeq = Delivered(autoMsg.EventB64, "100");
+            var edit1 = chat.EncryptEdit(new EncryptEditParams(origWithSeq, "first edit")
+            {
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var edit2 = chat.EncryptEdit(new EncryptEditParams(origWithSeq, "final @alice https://x.com")
+            {
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var edit2Content = DecryptOwnContent(chat, v, edit2);
+            Assert.Equal(2, edit2Content.GetProperty("entities").GetArrayLength());
+
+            var clearEdit = chat.EncryptEdit(new EncryptEditParams(origWithSeq, "cleared @alice")
+            {
+                Entities = Array.Empty<EntityDescriptor>(),
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var clearEditContent = DecryptOwnContent(chat, v, clearEdit);
+            Assert.False(clearEditContent.TryGetProperty("entities", out _));
+
+            var reply = chat.EncryptReply(new EncryptReplyParams(v.EventConversationId, "replying @alice")
+            {
+                ReplyToEvents = new[] { Delivered(edit2.EventB64, "102"), origWithSeq, Delivered(edit1.EventB64, "101") },
+                ConversationKey = key,
+                ConversationKeyVersion = v.EventConversationKeyVersion,
+            });
+            var replyDec = chat.DecryptEvent(new DecryptEventParams(
+                reply.EventB64,
+                new Dictionary<string, byte[]> { [v.EventConversationKeyVersion] = key })
+            {
+                SigningKeys = EventSigningKeys(v),
+            });
+            Assert.Equal("Valid", replyDec.GetProperty("reply_preview_validation").GetString());
+            var replyContent = replyDec.GetProperty("content");
+            Assert.Equal(1, replyContent.GetProperty("entities").GetArrayLength());
+            Assert.Equal("final @alice https://x.com", replyContent.GetProperty("replying_to_preview").GetProperty("message_text").GetString());
+        }
     }
 }

@@ -94,6 +94,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo deny check licenses
 
+      - name: Verify Lean 4 entity-extraction proof
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          curl -fsSL -L "https://github.com/leanprover/lean4/releases/download/v4.14.0/lean-4.14.0-linux.zip" -o "$RUNNER_TEMP/lean4.zip"
+          unzip -q -o "$RUNNER_TEMP/lean4.zip" -d "$RUNNER_TEMP/lean4"
+          LEAN_BIN="$RUNNER_TEMP/lean4/lean-4.14.0-linux/bin/lean" ./scripts/check_lean.sh
+
       - name: Test (Rust workspace)
         run: cargo test --workspace
 

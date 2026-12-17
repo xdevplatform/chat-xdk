@@ -179,6 +179,7 @@ pub mod bindings;
 
 // Internal modules — not part of the public API.
 // Users interact with ChatCore / Chat, not these directly.
+pub(crate) mod entities;
 pub(crate) mod pipeline;
 pub(crate) mod protocol;
 pub(crate) mod thrift;

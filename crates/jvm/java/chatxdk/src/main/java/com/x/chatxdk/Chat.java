@@ -1967,6 +1967,9 @@ public final class Chat implements AutoCloseable {
         if (p.replyToEvent != null) {
             n.put("reply_to_event", p.replyToEvent);
         }
+        if (p.replyToEvents != null) {
+            n.set("reply_to_events", ChatJson.MAPPER.valueToTree(p.replyToEvents));
+        }
         if (p.replyToEditEvent != null) {
             n.put("reply_to_edit_event", p.replyToEditEvent);
         }

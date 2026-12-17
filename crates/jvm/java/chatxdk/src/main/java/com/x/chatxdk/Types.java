@@ -1429,7 +1429,11 @@ public final class Types {
         /** Version of the conversation key; resolves from the key cache when null. */
         public String conversationKeyVersion;
 
-        /** Optional rich-text entities (URLs, mentions, hashtags, etc.). */
+        /**
+         * Rich-text entities (URLs, mentions, hashtags, cashtags, emails) to embed.
+         * Extracted automatically from {@link #text} when null; an explicit list overrides
+         * extraction, and an empty list sends none.
+         */
         public List<EntityDescriptor> entities;
 
         /**
@@ -1480,13 +1484,20 @@ public final class Types {
         /** The full text of the message being forwarded; empty when it has none. */
         public final String forwardedText;
 
-        /** Optional rich-text entities of the forwarded message, as offsets into {@link #forwardedText}. */
+        /**
+         * Rich-text entities of the forwarded message, as offsets into {@link #forwardedText}.
+         * Extracted automatically when null; an explicit list overrides extraction, and an empty
+         * list sends none.
+         */
         public List<EntityDescriptor> forwardedEntities;
 
         /** Optional comment sent with the forward. */
         public String text;
 
-        /** Optional rich-text entities of the comment, as offsets into {@link #text}. */
+        /**
+         * Rich-text entities of the comment, as offsets into {@link #text}.
+         * Extracted automatically when null and {@link #text} is present; an empty list sends none.
+         */
         public List<EntityDescriptor> entities;
 
         /**
@@ -1552,6 +1563,15 @@ public final class Types {
          */
         public final String replyToEvent;
 
+        /**
+         * Base64 raw events held for the target message, in any order (original, edits, and
+         * any key-change events; extra events are ignored). The SDK classifies them, picking
+         * the original and the latest edit by the original's sender. Explicit
+         * {@link #replyToEvent}, {@link #replyToEditEvent}, and {@link #replyToCkces} override
+         * what {@link #replyToEvents} derives.
+         */
+        public List<String> replyToEvents;
+
         /** Base64 raw signed edit event, when the original was edited. */
         public String replyToEditEvent;
 
@@ -1595,7 +1615,10 @@ public final class Types {
         /** Text of the message being replied to (for the preview); derived from {@link #replyToEvent} when null. */
         public String replyToText;
 
-        /** Optional rich-text entities for the reply body. */
+        /**
+         * Rich-text entities for the reply body. Extracted automatically from {@link #text}
+         * when null; an explicit list overrides extraction, and an empty list sends none.
+         */
         public List<EntityDescriptor> entities;
 
         /** Optional attachments for the reply body, as in {@link EncryptMessageParams#attachments}. */
@@ -1639,6 +1662,11 @@ public final class Types {
             this.conversationId = conversationId;
             this.text = text;
             this.replyToEvent = replyToEvent == null || replyToEvent.isEmpty() ? null : replyToEvent;
+        }
+
+        /** Create params with no single {@code replyToEvent}, e.g. when passing {@link #replyToEvents}. */
+        public EncryptReplyParams(String conversationId, String text) {
+            this(conversationId, text, null);
         }
     }
 
@@ -1719,7 +1747,11 @@ public final class Types {
         /** The replacement message text. */
         public final String updatedText;
 
-        /** Rich-text entities for the replacement text; null clears any entities the original carried. */
+        /**
+         * Rich-text entities for the replacement text. Extracted automatically from
+         * {@link #updatedText} when null; an explicit list overrides extraction, and an empty
+         * list sends none (clearing any entities the original carried).
+         */
         public List<EntityDescriptor> entities;
 
         /** ID of the conversation the edit belongs to; derived from {@link #targetEvent} when null. */

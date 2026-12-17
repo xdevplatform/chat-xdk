@@ -2618,6 +2618,138 @@ class TestApiShapes(unittest.TestCase):
                 MessageDeleteParams("1234-5678", ["seq-1"], False, sender_id="1234")
             )
 
+    def test_auto_entities_and_reply_to_events(self):
+        from chat_xdk import (
+            DecryptEventParams,
+            EncryptEditParams,
+            EncryptForwardParams,
+            EncryptMessageParams,
+            EncryptReplyParams,
+            SetIdentityParams,
+        )
+
+        chat, v = self._unlocked_chat()
+        chat.set_identity(SetIdentityParams(v["event_sender_id"], v["event_signing_key_version"]))
+        conv_id = v["event_conversation_id"]
+        ckey = base64.b64decode(v["conversation_key_b64"])
+        ckey_ver = v["event_conversation_key_version"]
+        skeys = [self._signing_key(v["event_sender_id"], v["event_signing_key_version"])]
+
+        def decrypt(ev_b64):
+            return chat.decrypt_event(
+                DecryptEventParams(ev_b64, {ckey_ver: ckey}, signing_keys=skeys)
+            )
+
+        def with_seq(ev_b64, seq):
+            raw = base64.b64decode(ev_b64)
+            seq_bytes = seq.encode("utf-8")
+            header = bytes([11, 0, 1]) + len(seq_bytes).to_bytes(4, "big") + seq_bytes
+            return base64.b64encode(header + raw).decode("ascii")
+
+        # 1. encrypt_message: None auto-extracts, [] sends none, explicit wins.
+        auto_msg = chat.encrypt_message(
+            EncryptMessageParams(
+                conv_id,
+                "hi @bob visit https://x.com",
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        self.assertEqual(len(decrypt(auto_msg.event_b64)["content"]["entities"]), 2)
+
+        empty_msg = chat.encrypt_message(
+            EncryptMessageParams(
+                conv_id,
+                "hi @bob visit https://x.com",
+                entities=[],
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        self.assertNotIn("entities", decrypt(empty_msg.event_b64)["content"])
+
+        # 2. encrypt_forward: both forwarded_entities and comment entities auto-extract and accept [].
+        auto_fwd = chat.encrypt_forward(
+            EncryptForwardParams(
+                conv_id,
+                "check https://x.com",
+                text="cc @bob",
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        d_fwd = decrypt(auto_fwd.event_b64)["content"]
+        self.assertEqual(len(d_fwd["entities"]), 1)
+        self.assertEqual(len(d_fwd["forwarded_message"]["entities"]), 1)
+
+        empty_fwd = chat.encrypt_forward(
+            EncryptForwardParams(
+                conv_id,
+                "check https://x.com",
+                forwarded_entities=[],
+                text="cc @bob",
+                entities=[],
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        d_efwd = decrypt(empty_fwd.event_b64)["content"]
+        self.assertNotIn("entities", d_efwd)
+        self.assertIsNone(d_efwd["forwarded_message"].get("entities"))
+
+        # 3. encrypt_edit: None auto-extracts, [] clears.
+        orig_seq = with_seq(auto_msg.event_b64, "100")
+        edit1 = chat.encrypt_edit(
+            EncryptEditParams(
+                orig_seq,
+                "first edit",
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        edit2 = chat.encrypt_edit(
+            EncryptEditParams(
+                orig_seq,
+                "final @alice https://x.com",
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        self.assertEqual(len(decrypt(edit2.event_b64)["content"]["entities"]), 2)
+
+        clear_edit = chat.encrypt_edit(
+            EncryptEditParams(
+                orig_seq,
+                "cleared @alice",
+                entities=[],
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        self.assertNotIn("entities", decrypt(clear_edit.event_b64)["content"])
+
+        # 4. reply_to_events: classifies original + latest edit in any order.
+        reply = chat.encrypt_reply(
+            EncryptReplyParams(
+                conv_id,
+                "replying @alice",
+                reply_to_events=[
+                    with_seq(edit2.event_b64, "102"),
+                    orig_seq,
+                    with_seq(edit1.event_b64, "101"),
+                ],
+                conversation_key=ckey,
+                conversation_key_version=ckey_ver,
+            )
+        )
+        d_reply = decrypt(reply.event_b64)
+        self.assertEqual(d_reply["reply_preview_validation"], "Valid")
+        self.assertEqual(len(d_reply["content"]["entities"]), 1)
+        self.assertEqual(
+            d_reply["content"]["replying_to_preview"]["message_text"],
+            "final @alice https://x.com",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
