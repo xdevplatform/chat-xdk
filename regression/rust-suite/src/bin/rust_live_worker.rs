@@ -435,6 +435,7 @@ fn main() {
                             );
                             params.remaining_member_ids = str_list(&req, "remaining_member_ids");
                             params.title = opt_str(&req, "title");
+                            params.description = opt_str(&req, "description");
                             params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_members_remove(&params)
@@ -457,6 +458,7 @@ fn main() {
                                 str_list(&req, "current_pending_member_ids"),
                             );
                             params.current_title = opt_str(&req, "current_title");
+                            params.current_description = opt_str(&req, "current_description");
                             params.sender_id = opt_str(&req, "sender_id");
                             let p = chats.get(cid).ok_or("unknown chat_id")?
                                 .prepare_group_members_change(&params)

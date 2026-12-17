@@ -7,7 +7,7 @@ import { Chat, __featureSetDefaultEndpoint } from "../pkg/chat_xdk_wasm.js";
 import { ChatWithJuicebox } from "../index.js";
 
 // Nothing listens here: a chat no test points at a server of its own reads its
-// feature switches from this endpoint, fails, and stays on v0.
+// feature switches from this endpoint, fails, and stays on default v1.
 export const OFFLINE = "http://127.0.0.1:9/2/chat/features";
 
 /** Point every chat that does not set its own endpoint at OFFLINE. */
@@ -31,7 +31,7 @@ export async function waitFor(what, predicate, timeoutMs = 10_000) {
 // came before it.
 let lastServerId = 0;
 
-/** The path of a featureServer that answers that v1_send is on. */
+/** The path of a featureServer that answers that v1_send is off. */
 export const REDIRECT_TARGET = "/followed/2/chat/features";
 
 /**
@@ -41,14 +41,14 @@ export const REDIRECT_TARGET = "/followed/2/chat/features";
  * as a retried read meant for an earlier server on this port, gets a 404 and
  * is not recorded.
  */
-export async function featureServer(body = '{"features":{"v1_send":true}}') {
+export async function featureServer(body = '{"features":{"v1_send":false}}') {
   const state = { status: 200, body, delayMs: 0, location: null, setCookie: null, queries: [], headers: [], followed: 0 };
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, "http://localhost").pathname;
     if (path === REDIRECT_TARGET) {
       state.followed++;
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end('{"features":{"v1_send":true}}');
+      res.end('{"features":{"v1_send":false}}');
       return;
     }
     if (path !== state.path) {
@@ -100,19 +100,28 @@ export function reading(endpoint, timeoutMs = 2000, refreshMs = 300_000) {
   return chat;
 }
 
-let v1Server;
+let v0Server;
 
 /**
- * A wasm Chat whose feature switches turn v1_send on, as the X API would: it
- * reads them from a local server that answers so. `waitForV1` waits for the
- * answer.
+ * A wasm Chat whose feature switches explicitly turn v1_send off (v0 sends).
+ * `waitForV0` waits for the answer.
  */
-export async function v1Chat() {
-  if (!v1Server) {
-    v1Server = await featureServer();
-    v1Server.unref();
+export async function v0Chat() {
+  if (!v0Server) {
+    v0Server = await featureServer('{"features":{"v1_send":false}}');
+    v0Server.unref();
   }
-  return reading(v1Server.endpoint);
+  return reading(v0Server.endpoint);
+}
+
+/** Call `send()` until a send is v0. */
+export async function waitForV0(send) {
+  await waitFor("v1_send off", () => send().signatureInfo.signatureVersion === "7");
+}
+
+/** A wasm Chat that sends v1 (the default). */
+export async function v1Chat() {
+  return new Chat();
 }
 
 /** Call `send()` until a send is v1. */

@@ -62,19 +62,19 @@ final class FeatureSwitchTest extends TestCase
         }
     }
 
-    public function testReadsSendersBucketOnSetIdentityAndSwitchesToV1(): void
+    public function testReadsSendersBucketOnSetIdentityAndSwitchesToV0(): void
     {
-        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        $server = new FeatureServer(200, '{"features":{"v1_send":false}}');
         try {
             $chat = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint);
             try {
                 $chat->generateKeypairs();
                 $this->assertSame([''], $server->queries());
-                $this->assertSame('10', $this->sendVersion($chat));
+                $this->assertSame('7', $this->sendVersion($chat));
 
                 $chat->setIdentity(new SetIdentityParams('1234561001', '1'));
                 $this->assertSame(['', 'bucket=1001'], $server->queries());
-                $this->assertSame('10', $this->sendVersion($chat));
+                $this->assertSame('7', $this->sendVersion($chat));
 
                 // Same bucket (last 4 digits 1001) makes no extra request.
                 $chat->setIdentity(new SetIdentityParams('9991001', '1'));
@@ -89,7 +89,7 @@ final class FeatureSwitchTest extends TestCase
 
     public function testSwitchArrivesWhenDeprecationsAreExceptions(): void
     {
-        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        $server = new FeatureServer(200, '{"features":{"v1_send":false}}');
         try {
             $version = TestHelper::withDeprecationsAsExceptions(function () use ($server): string {
                 $chat = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint);
@@ -102,8 +102,8 @@ final class FeatureSwitchTest extends TestCase
             });
 
             // A deprecation raised during the read is caught with every other read failure and
-            // leaves the switch off, so only the send version shows it.
-            $this->assertSame('10', $version);
+            // keeps the default v1 send version, so only the v0 send version proves the answer arrived.
+            $this->assertSame('7', $version);
         } finally {
             $server->close();
         }
@@ -111,20 +111,20 @@ final class FeatureSwitchTest extends TestCase
 
     public function testRefreshReachesRunningChat(): void
     {
-        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        $server = new FeatureServer(200, '{"features":{"v1_send":false}}');
         try {
             $chat = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint, timeoutMs: 2000, refreshMs: 250);
             try {
                 $chat->generateKeypairs();
-                $this->assertSame('10', $this->sendVersion($chat));
+                $this->assertSame('7', $this->sendVersion($chat));
 
                 $server->set(200, '{"features":{}}');
                 usleep(320_000);
-                $this->assertSame('7', $this->sendVersion($chat));
-
-                $server->set(200, '{"features":{"v1_send":true}}');
-                usleep(320_000);
                 $this->assertSame('10', $this->sendVersion($chat));
+
+                $server->set(200, '{"features":{"v1_send":false}}');
+                usleep(320_000);
+                $this->assertSame('7', $this->sendVersion($chat));
             } finally {
                 $chat->close();
             }
@@ -133,15 +133,15 @@ final class FeatureSwitchTest extends TestCase
         }
     }
 
-    public function testFailClosedOnErrorOversizedMalformedAndTimeout(): void
+    public function testKeepsDefaultV1OnErrorOversizedMalformedAndTimeout(): void
     {
         $cases = [
-            [500, '{"features":{"v1_send":true}}', 0],
-            [404, '{"features":{"v1_send":true}}', 0],
+            [500, '{"features":{"v1_send":false}}', 0],
+            [404, '{"features":{"v1_send":false}}', 0],
             [200, 'not valid json', 0],
-            [200, '{"v1_send":true}', 0],
-            [200, '{"features":{"v1_send":true}}' . str_repeat(' ', 65536), 0],
-            [200, '{"features":{"v1_send":true}}', 500],
+            [200, '{"v1_send":false}', 0],
+            [200, '{"features":{"v1_send":false}}' . str_repeat(' ', 65536), 0],
+            [200, '{"features":{"v1_send":false}}', 500],
         ];
 
         foreach ($cases as [$status, $body, $delayMs]) {
@@ -154,7 +154,7 @@ final class FeatureSwitchTest extends TestCase
                 );
                 try {
                     $chat->generateKeypairs();
-                    $this->assertSame('7', $this->sendVersion($chat), "Expected v0 (fail-closed) for status={$status} delay={$delayMs}");
+                    $this->assertSame('10', $this->sendVersion($chat), "Expected default v1 for status={$status} delay={$delayMs}");
                 } finally {
                     $chat->close();
                 }
@@ -166,13 +166,13 @@ final class FeatureSwitchTest extends TestCase
 
     public function testCrossRequestFileCacheAvoidsRedundantFetchesAcrossProcesses(): void
     {
-        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        $server = new FeatureServer(200, '{"features":{"v1_send":false}}');
         try {
             // Request 1 populates the file cache.
             $chat1 = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint, timeoutMs: 2000, refreshMs: 60_000);
             try {
                 $chat1->generateKeypairs();
-                $this->assertSame('10', $this->sendVersion($chat1));
+                $this->assertSame('7', $this->sendVersion($chat1));
             } finally {
                 $chat1->close();
             }
@@ -206,7 +206,7 @@ final class FeatureSwitchTest extends TestCase
             $rc = 0;
             exec($cmd . ' 2>/dev/null', $out, $rc);
             if ($rc === 0) {
-                $this->assertSame('10', implode('', $out));
+                $this->assertSame('7', implode('', $out));
                 // Still only 1 HTTP request total — second process served from file cache!
                 $this->assertCount(1, $server->queries());
             } else {
@@ -214,7 +214,7 @@ final class FeatureSwitchTest extends TestCase
                 $cached = FeatureCache::get($server->endpoint, microtime(true));
                 $this->assertNotNull($cached);
                 $this->assertSame(200, $cached['status']);
-                $this->assertSame('{"features":{"v1_send":true}}', $cached['body']);
+                $this->assertSame('{"features":{"v1_send":false}}', $cached['body']);
             }
         } finally {
             $server->close();
@@ -232,13 +232,13 @@ final class FeatureSwitchTest extends TestCase
         FeatureCache::setTestConfig(null, forceFileBackend: false);
         $this->assertTrue(FeatureCache::isUsingApcu());
 
-        $server = new FeatureServer(200, '{"features":{"v1_send":true}}');
+        $server = new FeatureServer(200, '{"features":{"v1_send":false}}');
         try {
             FeatureCache::delete($server->endpoint);
             $chat = TestHelper::newChatWithCustomSwitchEndpoint($server->endpoint, timeoutMs: 2000, refreshMs: 60_000);
             try {
                 $chat->generateKeypairs();
-                $this->assertSame('10', $this->sendVersion($chat));
+                $this->assertSame('7', $this->sendVersion($chat));
             } finally {
                 $chat->close();
             }

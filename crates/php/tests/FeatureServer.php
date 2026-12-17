@@ -17,7 +17,7 @@ final class FeatureServer
     private mixed $proc;
     public readonly string $endpoint;
 
-    public function __construct(int $status = 200, string $body = '{"features":{"v1_send":true}}', int $delayMs = 0)
+    public function __construct(int $status = 200, string $body = '{"features":{"v1_send":false}}', int $delayMs = 0)
     {
         $this->tmpDir = sys_get_temp_dir() . '/chat_xdk_fsvr_' . getmypid() . '_' . bin2hex(random_bytes(4));
         mkdir($this->tmpDir, 0700, true);

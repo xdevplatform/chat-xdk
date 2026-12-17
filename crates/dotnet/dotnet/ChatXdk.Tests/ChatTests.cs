@@ -682,7 +682,7 @@ namespace ChatXdk.Tests
             Assert.NotEmpty(payload.Signature);
             Assert.NotEmpty(payload.EncodedMessageEventSignature);
             Assert.Equal("1", payload.ConversationKeyVersion);
-            Assert.Equal("7", payload.SignatureInfo.SignatureVersion);
+            Assert.Equal("10", payload.SignatureInfo.SignatureVersion);
             Assert.True(payload.ShouldNotify);
             Assert.NotEmpty(payload.XdkVersion);
             // The SDK generates and returns the message id.
@@ -1002,7 +1002,7 @@ namespace ChatXdk.Tests
                     Assert.Equal("1", sig.MessageEventSignature.PublicKeyVersion);
                     Assert.Equal(chat.GetPublicKeys().Signing, sig.MessageEventSignature.SigningPublicKey);
                     Assert.True(Signs(chat, sig,
-                        $"ConversationMetadataChangeEvent.{eventName},{sig.MessageId},111,111:111,{mutedId}"));
+                        $"ConversationMetadataChangeEvent.{eventName},{sig.MessageId},111,111:111,{mutedId},signature_version=10"));
                 }
             }
         }
@@ -1017,7 +1017,7 @@ namespace ChatXdk.Tests
 
             Assert.Equal("7", sig.MessageEventSignature.PublicKeyVersion);
             Assert.True(Signs(chat, sig,
-                $"ConversationMetadataChangeEvent.MuteConversation,{sig.MessageId},111,111:111,g999"));
+                $"ConversationMetadataChangeEvent.MuteConversation,{sig.MessageId},111,111:111,g999,signature_version=10"));
         }
 
         [Fact]
@@ -1055,7 +1055,7 @@ namespace ChatXdk.Tests
             Assert.NotEmpty(sig.EncodedMessageEventDetail);
             // The signature is nested as the request's action_signatures carry it.
             Assert.NotEmpty(sig.MessageEventSignature.Signature);
-            Assert.Equal("7", sig.MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", sig.MessageEventSignature.SignatureVersion);
             Assert.Equal("1", sig.MessageEventSignature.PublicKeyVersion);
             Assert.Equal(chat.GetPublicKeys().Signing, sig.MessageEventSignature.SigningPublicKey);
             var entry = JsonSerializer.SerializeToElement(prepared).GetProperty("action_signatures")[0];
@@ -1063,7 +1063,7 @@ namespace ChatXdk.Tests
             Assert.Equal(
                 sig.MessageEventSignature.SigningPublicKey,
                 entry.GetProperty("message_event_signature").GetProperty("signing_public_key").GetString());
-            Assert.True(Signs(chat, sig, $"MessageDeleteEvent,{sig.MessageId},111,111:222,2,seq-10,seq-11"));
+            Assert.True(Signs(chat, sig, $"MessageDeleteEvent,{sig.MessageId},111,111:222,2,seq-10,seq-11,signature_version=10"));
         }
 
         [Fact]
@@ -1083,9 +1083,9 @@ namespace ChatXdk.Tests
             Assert.Equal(32, rotated.ConversationKey.Length);
             Assert.Single(rotated.ConversationParticipantKeys);
             Assert.Equal(2, rotated.ActionSignatures.Count);
-            Assert.Equal("7", rotated.ActionSignatures[0].MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", rotated.ActionSignatures[0].MessageEventSignature.SignatureVersion);
             var removal = rotated.ActionSignatures[0];
-            Assert.True(Signs(chat, removal, $"GroupChangeEvent.GroupMemberRemoveChange,{removal.MessageId},111,g100,910007"));
+            Assert.True(Signs(chat, removal, $"GroupChangeEvent.GroupMemberRemoveChange,{removal.MessageId},111,g100,910007,signature_version=10"));
             var noKeys = Assert.Throws<ChatXdkException>(() => chat.PrepareGroupMembersRemove(
                 new GroupMembersRemoveParams(Array.Empty<PublicKeyInput>(), "g100", new[] { "910007" })
                 {
@@ -1103,24 +1103,24 @@ namespace ChatXdk.Tests
             });
             Assert.Equal(3, left.ActionSignatures.Count);
             var (leaving, promoting, deleting) = (left.ActionSignatures[0], left.ActionSignatures[1], left.ActionSignatures[2]);
-            Assert.Equal("7", leaving.MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", leaving.MessageEventSignature.SignatureVersion);
             Assert.True(Signs(chat, leaving,
-                $"GroupChangeEvent.GroupMemberRemoveChange,{leaving.MessageId},111,g100,111"));
+                $"GroupChangeEvent.GroupMemberRemoveChange,{leaving.MessageId},111,g100,111,signature_version=10"));
 
-            using (var v1 = FeatureTestEnvironment.V1Chat())
+            using (var v0 = FeatureTestEnvironment.V0Chat())
             {
-                v1.ImportKeys(new ImportKeysParams(chat.ExportKeys()!));
-                FeatureTestEnvironment.WaitForV1(v1);
-                var v1Left = v1.PrepareGroupLeave(new GroupLeaveParams("g100") { SenderId = "111", SigningKeyVersion = "1" });
-                var (v1Removal, v1Delete) = (v1Left.ActionSignatures[0], v1Left.ActionSignatures[1]);
-                Assert.Equal("10", v1Removal.MessageEventSignature.SignatureVersion);
-                Assert.True(Signs(v1, v1Removal,
-                    $"GroupChangeEvent.GroupMemberRemoveChange,{v1Removal.MessageId},111,g100,111,signature_version=10"));
-                Assert.Equal("10", v1Delete.MessageEventSignature.SignatureVersion);
-                Assert.True(Signs(v1, v1Delete, $"ConversationDeleteEvent,{v1Delete.MessageId},111,g100,signature_version=10"));
+                v0.ImportKeys(new ImportKeysParams(chat.ExportKeys()!));
+                FeatureTestEnvironment.WaitForV0(v0);
+                var v0Left = v0.PrepareGroupLeave(new GroupLeaveParams("g100") { SenderId = "111", SigningKeyVersion = "1" });
+                var (v0Removal, v0Delete) = (v0Left.ActionSignatures[0], v0Left.ActionSignatures[1]);
+                Assert.Equal("7", v0Removal.MessageEventSignature.SignatureVersion);
+                Assert.True(Signs(v0, v0Removal,
+                    $"GroupChangeEvent.GroupMemberRemoveChange,{v0Removal.MessageId},111,g100,111"));
+                Assert.Equal("7", v0Delete.MessageEventSignature.SignatureVersion);
+                Assert.True(Signs(v0, v0Delete, $"ConversationDeleteEvent,{v0Delete.MessageId},111,g100"));
             }
-            Assert.True(Signs(chat, promoting, $"GroupChangeEvent.GroupAdminAddChange,{promoting.MessageId},111,g100,910008"));
-            Assert.True(Signs(chat, deleting, $"ConversationDeleteEvent,{deleting.MessageId},111,g100"));
+            Assert.True(Signs(chat, promoting, $"GroupChangeEvent.GroupAdminAddChange,{promoting.MessageId},111,g100,910008,signature_version=10"));
+            Assert.True(Signs(chat, deleting, $"ConversationDeleteEvent,{deleting.MessageId},111,g100,signature_version=10"));
 
             var metadata = new (PreparedGroupMetadataChange Prepared, string Prefix, string Plaintext)[]
             {
@@ -1144,7 +1144,7 @@ namespace ChatXdk.Tests
                 Assert.Equal(rotated.ConversationKeyVersion, prepared.ConversationKeyVersion);
                 var sig = Assert.Single(prepared.ActionSignatures);
                 Assert.True(Signs(chat, sig,
-                    $"{prefix}{sig.MessageId},111,g100,{prepared.ConversationKeyVersion},{prepared.EncryptedValue}"));
+                    $"{prefix}{sig.MessageId},111,g100,{prepared.ConversationKeyVersion},{prepared.EncryptedValue},signature_version=10"));
                 Assert.Equal(plaintext, chat.Decrypt(prepared.EncryptedValue, rotated.ConversationKey));
             }
             const string avatarUrl = "https://ton.x.com/xchat_media/g100/avatar";
@@ -1155,7 +1155,7 @@ namespace ChatXdk.Tests
                     SigningKeyVersion = "1",
                 }));
             Assert.True(Signs(chat, avatar,
-                $"GroupChangeEvent.GroupAvatarUrlChange,{avatar.MessageId},111,g100,{rotated.ConversationKeyVersion},{avatarUrl}"));
+                $"GroupChangeEvent.GroupAvatarUrlChange,{avatar.MessageId},111,g100,{rotated.ConversationKeyVersion},{avatarUrl},signature_version=10"));
             var uncached = Assert.Throws<ChatXdkException>(() => chat.PrepareGroupTitleChange(
                 new GroupTitleChangeParams("g100", "Board") { SenderId = "111", SigningKeyVersion = "1" }));
             Assert.Contains("no cached conversation key for 'g100'", uncached.Message);
@@ -1168,7 +1168,7 @@ namespace ChatXdk.Tests
             });
             Assert.Equal(3, withTitle.ActionSignatures.Count);
             var rotatedTitle = withTitle.ActionSignatures[1];
-            Assert.Equal("7", rotatedTitle.MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", rotatedTitle.MessageEventSignature.SignatureVersion);
             Assert.NotEmpty(rotatedTitle.EncodedMessageEventDetail);
 
             var blocking = OnlyAction(chat.PrepareScreenCapture(new ScreenCaptureParams("g100", ScreenCaptureChange.BlockingEnabled)
@@ -1177,7 +1177,7 @@ namespace ChatXdk.Tests
                 SigningKeyVersion = "1",
             }));
             Assert.True(Signs(chat, blocking,
-                $"ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,{blocking.MessageId},111,g100"));
+                $"ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,{blocking.MessageId},111,g100,signature_version=10"));
         }
 
         // The group and conversation-metadata actions each sign one action at signature
@@ -1230,9 +1230,9 @@ namespace ChatXdk.Tests
             {
                 var (action, fields) = prepare();
                 var sig = action.MessageEventSignature;
-                Assert.Equal("7", sig.SignatureVersion);
+                Assert.Equal("10", sig.SignatureVersion);
                 Assert.Equal(signingKey, sig.SigningPublicKey);
-                var payload = $"{eventName},{action.MessageId},111{fields}";
+                var payload = $"{eventName},{action.MessageId},111{fields},signature_version=10";
                 Assert.True(Signs(chat, action, payload), $"{name}: {payload}");
             }
         }
@@ -1251,7 +1251,7 @@ namespace ChatXdk.Tests
                 SigningKeyVersion = "1",
             }));
 
-            Assert.True(Signs(chat, sig, $"MessageDeleteEvent,{sig.MessageId},111,g999,1,seq-1"));
+            Assert.True(Signs(chat, sig, $"MessageDeleteEvent,{sig.MessageId},111,g999,1,seq-1,signature_version=10"));
         }
 
         // PrepareConversationArchive
@@ -1262,7 +1262,7 @@ namespace ChatXdk.Tests
             using var chat = CreateUnlocked();
 
             // A 1:1 id is signed in its canonical colon form, a group id as it
-            // is; the payload ends at the conversation id.
+            // is.
             foreach (var (conversation, signed) in new[] { ("222-111", "111:222"), ("g999", "g999") })
             {
                 foreach (var (archived, eventName) in new[] { (true, "ArchiveConversation"), (false, "UnarchiveConversation") })
@@ -1278,7 +1278,7 @@ namespace ChatXdk.Tests
                     Assert.Equal("1", sig.MessageEventSignature.PublicKeyVersion);
                     Assert.Equal(chat.GetPublicKeys().Signing, sig.MessageEventSignature.SigningPublicKey);
                     Assert.True(Signs(chat, sig,
-                        $"ConversationMetadataChangeEvent.{eventName},{sig.MessageId},111,{signed}"));
+                        $"ConversationMetadataChangeEvent.{eventName},{sig.MessageId},111,{signed},signature_version=10"));
                 }
             }
         }
@@ -1293,7 +1293,7 @@ namespace ChatXdk.Tests
 
             Assert.Equal("7", sig.MessageEventSignature.PublicKeyVersion);
             Assert.True(Signs(chat, sig,
-                $"ConversationMetadataChangeEvent.ArchiveConversation,{sig.MessageId},111,g999"));
+                $"ConversationMetadataChangeEvent.ArchiveConversation,{sig.MessageId},111,g999,signature_version=10"));
         }
 
         [Fact]
@@ -1332,7 +1332,7 @@ namespace ChatXdk.Tests
             Assert.Equal("1", sig.MessageEventSignature.PublicKeyVersion);
             Assert.Equal(chat.GetPublicKeys().Signing, sig.MessageEventSignature.SigningPublicKey);
             Assert.True(Signs(chat, sig,
-                $"MarkConversationReadEvent,{sig.MessageId},111,111:222,2011626338877079553,1700000000123"));
+                $"MarkConversationReadEvent,{sig.MessageId},111,111:222,2011626338877079553,1700000000123,signature_version=10"));
         }
 
         [Fact]
@@ -1353,7 +1353,7 @@ namespace ChatXdk.Tests
             const long clockSlackMs = 50;
             var signedNow = false;
             for (var seenAt = before - clockSlackMs; seenAt <= after + clockSlackMs && !signedNow; seenAt++)
-                signedNow = Signs(chat, sig, $"{prefix}{seenAt}");
+                signedNow = Signs(chat, sig, $"{prefix}{seenAt},signature_version=10");
             Assert.True(signedNow, $"seen_at in [{before - clockSlackMs}, {after + clockSlackMs}]");
         }
 
@@ -1755,10 +1755,10 @@ namespace ChatXdk.Tests
             var add = prepared.ActionSignatures[1];
             Assert.True(Signs(chat, add,
                 $"GroupChangeEvent.GroupMemberAddChange,{add.MessageId},910002,g123,910006,910002,910002," +
-                $"{prepared.EncryptedTitle},null,null,{prepared.ConversationKeyVersion},null"));
+                $"{prepared.EncryptedTitle},null,null,{prepared.ConversationKeyVersion},null,null,signature_version=10"));
             Assert.Equal("Test Group", chat.Decrypt(prepared.EncryptedTitle!, prepared.ConversationKey));
             Assert.Null(prepared.EncryptedDescription);
-            Assert.Equal("7", add.MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", add.MessageEventSignature.SignatureVersion);
         }
 
         [Fact]
@@ -1784,13 +1784,11 @@ namespace ChatXdk.Tests
             });
 
             Assert.Equal("Ships the app", chat.Decrypt(prepared.EncryptedDescription!, prepared.ConversationKey));
-            // The description is signed at version 8, after the screen-capture slot;
-            // the avatar URL is signed as passed.
             var add = prepared.ActionSignatures[1];
-            Assert.Equal("8", add.MessageEventSignature.SignatureVersion);
+            Assert.Equal("10", add.MessageEventSignature.SignatureVersion);
             Assert.True(Signs(chat, add,
                 $"GroupChangeEvent.GroupMemberAddChange,{add.MessageId},910002,g123,910006,910002,910002," +
-                $"{prepared.EncryptedTitle},{avatarUrl},null,{prepared.ConversationKeyVersion},null,{prepared.EncryptedDescription}"));
+                $"{prepared.EncryptedTitle},{avatarUrl},null,{prepared.ConversationKeyVersion},null,{prepared.EncryptedDescription},signature_version=10"));
         }
 
         [Fact]
@@ -1816,7 +1814,7 @@ namespace ChatXdk.Tests
             var add = prepared.ActionSignatures[1];
             Assert.True(Signs(chat, add,
                 $"GroupChangeEvent.GroupMemberAddChange,{add.MessageId},910002,g123,910006,910002,910002," +
-                $"null,null,null,{prepared.ConversationKeyVersion},true"));
+                $"null,null,null,{prepared.ConversationKeyVersion},true,null,signature_version=10"));
             Assert.NotEmpty(prepared.ActionSignatures[1].EncodedMessageEventDetail);
         }
 
@@ -1847,7 +1845,7 @@ namespace ChatXdk.Tests
             var create = prepared.ActionSignatures[1];
             Assert.True(Signs(chat, create,
                 $"GroupChangeEvent.GroupCreate,{create.MessageId},910002,{prepared.ConversationKeyVersion}," +
-                $"910002,910005,null,{prepared.EncryptedTitle},null"));
+                $"910002,910005,null,{prepared.EncryptedTitle},null,null,null,signature_version=10"));
             Assert.Equal("Test Group", chat.Decrypt(prepared.EncryptedTitle!, prepared.ConversationKey));
             Assert.Null(prepared.EncryptedDescription);
         }
@@ -2166,6 +2164,10 @@ namespace ChatXdk.Tests
             Assert.Equal("ReactionRemoved", removed.GetProperty("content_type").GetString());
             Assert.Equal("1", removed.GetProperty("target_message_sequence_id").GetString());
 
+            var targetId = chat.DecryptEvent(new DecryptEventParams(v.EventMessageB64, ConversationKeys(v))
+            {
+                SigningKeys = EventSigningKeys(v),
+            }).GetProperty("id").GetString();
             var edited = Content(chat.EncryptEdit(new EncryptEditParams(v.EventMessageB64, "fixed")
             {
                 ConversationKey = key,
@@ -2174,7 +2176,7 @@ namespace ChatXdk.Tests
             Assert.Equal("Edit", edited.GetProperty("content_type").GetString());
             Assert.Equal("1", edited.GetProperty("target_message_sequence_id").GetString());
             Assert.Equal("fixed", edited.GetProperty("updated_text").GetString());
-            Assert.False(edited.TryGetProperty("target_message_id", out _));
+            Assert.Equal(targetId, edited.GetProperty("target_message_id").GetString());
         }
 
         // A v1 send built without the original event names it through the explicit fields,
@@ -2876,7 +2878,7 @@ namespace ChatXdk.Tests
                 var create = prepared.ActionSignatures[1];
                 Assert.True(Signs(chat, create,
                     $"GroupChangeEvent.GroupCreate,{create.MessageId},910002,{prepared.ConversationKeyVersion}," +
-                    "910002,910005,null,null,null"));
+                    "910002,910005,null,null,null,null,null,signature_version=10"));
                 Assert.Null(prepared.EncryptedTitle);
             }
         }

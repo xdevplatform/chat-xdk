@@ -81,7 +81,7 @@ def _signs_avatar_version(admin: _Party, prepared: dict, version: str) -> bool:
     signature = signed["signature"]
     payload = (
         f"GroupChangeEvent.GroupAvatarUrlChange,{action['message_id']},"
-        f"{admin.user_id},{GROUP},{version},{AVATAR_URL}"
+        f"{admin.user_id},{GROUP},{version},{AVATAR_URL},signature_version=10"
     )
     return admin.chat.verify(
         signed["signing_public_key"],

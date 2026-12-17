@@ -161,7 +161,7 @@ try {
     assertEq(true, $single['verified']);
 
     $arch = $aliceCore->prepareConversationArchive($kc->conversationId, true)->actionSignatures[0];
-    $archPayload = "ConversationMetadataChangeEvent.ArchiveConversation,{$arch->messageId},1001,{$kc->conversationId}";
+    $archPayload = "ConversationMetadataChangeEvent.ArchiveConversation,{$arch->messageId},1001,{$kc->conversationId},signature_version=10";
     assertTrue($aliceCore->verify(
         $arch->messageEventSignature->signingPublicKey,
         b64Decode($arch->messageEventSignature->signature),
@@ -169,7 +169,7 @@ try {
     ));
 
     $unarch = $aliceCore->prepareConversationArchive($kc->conversationId, false)->actionSignatures[0];
-    $unarchPayload = "ConversationMetadataChangeEvent.UnarchiveConversation,{$unarch->messageId},1001,{$kc->conversationId}";
+    $unarchPayload = "ConversationMetadataChangeEvent.UnarchiveConversation,{$unarch->messageId},1001,{$kc->conversationId},signature_version=10";
     assertTrue($aliceCore->verify(
         $unarch->messageEventSignature->signingPublicKey,
         b64Decode($unarch->messageEventSignature->signature),

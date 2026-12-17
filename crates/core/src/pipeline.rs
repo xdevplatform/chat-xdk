@@ -63,11 +63,11 @@ pub enum SendVersion {
     /// The 0.5.x format, readable by every SDK version: contents encrypted
     /// under the conversation key, no `contents_encryption_version`, signed at
     /// [`SIGNATURE_VERSION`].
-    #[default]
     V0,
     /// Per-message keys: contents encrypted under the key derived from the
     /// conversation key, the sender id, and the message id, marked with
     /// `contents_encryption_version` 1, signed at [`MESSAGE_SIGNATURE_VERSION`].
+    #[default]
     V1,
 }
 
@@ -121,7 +121,7 @@ pub struct EncryptAndSignParams<'a> {
     pub should_notify: Option<bool>,
     /// Optional TTL in milliseconds for disappearing messages.
     pub ttl_msec: Option<i64>,
-    /// Wire format to send in; defaults to [`SendVersion::V0`].
+    /// Wire format to send in; defaults to [`SendVersion::V1`].
     pub send_version: SendVersion,
     /// The signers of the events the contents embed (a reply's quoted
     /// original and edit), listed in a v1 send's signature.
@@ -133,7 +133,7 @@ pub struct EncryptAndSignParams<'a> {
 
 impl<'a> EncryptAndSignParams<'a> {
     /// Create params with required fields; optional fields default to `None`
-    /// and the send version to [`SendVersion::V0`].
+    /// and the send version to [`SendVersion::V1`].
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         conversation_key: &'a XChatConversationKey,
@@ -156,7 +156,7 @@ impl<'a> EncryptAndSignParams<'a> {
             signing_key_version,
             should_notify: None,
             ttl_msec: None,
-            send_version: SendVersion::V0,
+            send_version: SendVersion::V1,
             embedded_signers: Vec::new(),
             connected_app: None,
         }
@@ -168,7 +168,7 @@ impl<'a> EncryptAndSignParams<'a> {
         self
     }
 
-    /// Set the wire format to send in (default: [`SendVersion::V0`]).
+    /// Set the wire format to send in (default: [`SendVersion::V1`]).
     pub fn send_version(mut self, send_version: SendVersion) -> Self {
         self.send_version = send_version;
         self
@@ -2154,7 +2154,7 @@ mod tests {
         );
         let payload = encrypt_and_sign(params).unwrap();
         assert_eq!(payload.signature_info.public_key_version, "3");
-        assert_eq!(payload.signature_info.signature_version, "7");
+        assert_eq!(payload.signature_info.signature_version, "10");
         assert_eq!(payload.conversation_key_version, "5");
         assert!(payload.should_notify); // default
         assert_eq!(payload.xdk_version, crate::XDK_VERSION);
@@ -2169,9 +2169,9 @@ mod tests {
             "5",
             "3",
         )
-        .send_version(SendVersion::V1);
+        .send_version(SendVersion::V0);
         let payload = encrypt_and_sign(params).unwrap();
-        assert_eq!(payload.signature_info.signature_version, "10");
+        assert_eq!(payload.signature_info.signature_version, "7");
     }
 
     #[test]

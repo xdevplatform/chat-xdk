@@ -19,27 +19,28 @@
 //! that read the same URL share one read: a chat that joins it takes the
 //! latest answer at once.
 //!
-//! Every flag is off until an answer turns it on, and each answer replaces
-//! the one before. A read fails when the request fails or outlasts its
-//! timeout (2 s), or when the response's status is not 200, its body is
-//! over 64 KiB, or its body is not a JSON object with a `features` object.
-//! A failed read changes no flag and is retried after
-//! [`RETRY_FIRST_DELAY_MS`], then after twice the previous wait, never more
-//! than [`FEATURES_REFRESH_MS`] apart, with no limit on retries. A flag
-//! whose value is not a boolean reads off.
+//! Each flag uses its default (`v1_send` defaults to on; other flags default
+//! to off) until an answer sets it explicitly, and each answer replaces the
+//! one before. A read fails when the request fails or outlasts its timeout
+//! (2 s), or when the response's status is not 200, its body is over 64 KiB,
+//! or its body is not a JSON object with a `features` object. A failed read
+//! changes no flag and is retried after [`RETRY_FIRST_DELAY_MS`], then after
+//! twice the previous wait, never more than [`FEATURES_REFRESH_MS`] apart,
+//! with no limit on retries. A flag whose value is not a boolean is ignored
+//! and stays at its default.
 //!
 //! Reads stop once no chat waits for them, and the URL's latest answer
 //! stays for [`FEATURES_REFRESH_MS`] after it arrived: a chat created in
 //! that time takes it at once and reads the URL again when its refresh is
 //! due. So an app that creates a chat for each send makes one request per
 //! URL every [`FEATURES_REFRESH_MS`], and only the chats created before the
-//! first answer, or after the latest one aged out, start with every flag
-//! off.
+//! first answer, or after the latest one aged out, start with each flag at
+//! its default.
 
 // Without the bindings that perform the GETs, nothing here starts one.
 #![cfg_attr(not(feature = "bindings"), allow(dead_code))]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use crate::error::SdkError;
@@ -146,13 +147,13 @@ pub struct Fetch {
     pub delay_ms: u64,
 }
 
-/// The flags turned on for one chat, set by each answer to its reads.
-type Flags = RwLock<HashSet<String>>;
+/// The explicit boolean flags for one chat, set by each answer to its reads.
+type Flags = RwLock<HashMap<String, bool>>;
 
-/// The flags an answer turned on, and when it arrived.
+/// The flags an answer carried, and when it arrived.
 #[derive(Debug)]
 struct Answer {
-    on: HashSet<String>,
+    flags: HashMap<String, bool>,
     at: u64,
 }
 
@@ -251,7 +252,7 @@ impl Requests {
             }
             if let Some(answer) = &known.answer {
                 answer
-                    .on
+                    .flags
                     .clone_into(&mut flags.write().unwrap_or_else(PoisonError::into_inner));
             }
             if reading {
@@ -315,11 +316,11 @@ impl Requests {
             None
         };
         let delay_ms = match answer {
-            Some(on) => {
+            Some(flags) => {
                 for chat in request.chats.iter().filter_map(Weak::upgrade) {
-                    on.clone_into(&mut chat.write().unwrap_or_else(PoisonError::into_inner));
+                    flags.clone_into(&mut chat.write().unwrap_or_else(PoisonError::into_inner));
                 }
-                request.answer = Some(Answer { on, at: now });
+                request.answer = Some(Answer { flags, at: now });
                 request.failures = 0;
                 request.refresh_ms
             }
@@ -369,19 +370,13 @@ impl Requests {
     }
 }
 
-/// The flags a 200 response turns on, when its body is a features object no
-/// larger than [`FEATURES_MAX_BODY`].
-fn parse_answer(status: u16, body: &[u8]) -> Option<HashSet<String>> {
+/// The boolean flags a 200 response carries, when its body is a features object
+/// no larger than [`FEATURES_MAX_BODY`].
+fn parse_answer(status: u16, body: &[u8]) -> Option<HashMap<String, bool>> {
     if status != 200 || body.len() > FEATURES_MAX_BODY {
         return None;
     }
-    let flags = parse_features(std::str::from_utf8(body).ok()?).ok()?;
-    Some(
-        flags
-            .into_iter()
-            .filter_map(|(name, enabled)| enabled.then_some(name))
-            .collect(),
-    )
+    parse_features(std::str::from_utf8(body).ok()?).ok()
 }
 
 /// Parse a features response: a JSON object whose `features` member is an
@@ -417,20 +412,29 @@ pub(crate) struct ChatFeatures {
     url: Option<String>,
     flags: Arc<Flags>,
     #[cfg(test)]
-    forced: Option<HashSet<String>>,
+    forced: Option<HashMap<String, bool>>,
 }
 
 impl ChatFeatures {
-    /// Whether the flag `name` is on for this chat.
-    pub(crate) fn enabled(&self, name: &str) -> bool {
+    /// Whether the flag `name` is on for this chat, falling back to `default`
+    /// when no answer has explicitly set it.
+    pub(crate) fn enabled_or(&self, name: &str, default: bool) -> bool {
         #[cfg(test)]
         if let Some(forced) = &self.forced {
-            return forced.contains(name);
+            return forced.get(name).copied().unwrap_or(default);
         }
         self.flags
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(name)
+            .get(name)
+            .copied()
+            .unwrap_or(default)
+    }
+
+    /// Whether the flag `name` is on for this chat (defaults to `false`).
+    #[cfg(test)]
+    pub(crate) fn enabled(&self, name: &str) -> bool {
+        self.enabled_or(name, false)
     }
 
     /// Read `endpoint` within `timeout_ms`, again `refresh_ms` after each
@@ -479,15 +483,20 @@ impl ChatFeatures {
         if self.url.is_some() {
             return;
         }
-        if let Some(on) = parse_answer(status, body) {
-            *self.flags.write().unwrap_or_else(PoisonError::into_inner) = on;
+        if let Some(flags) = parse_answer(status, body) {
+            *self.flags.write().unwrap_or_else(PoisonError::into_inner) = flags;
         }
     }
 
-    /// Read exactly `on` as on, without any fetch.
+    /// Force explicit flag values without any fetch.
     #[cfg(test)]
-    pub(crate) fn force(&mut self, on: &[&str]) {
-        self.forced = Some(on.iter().map(|name| name.to_string()).collect());
+    pub(crate) fn force(&mut self, values: &[(&str, bool)]) {
+        self.forced = Some(
+            values
+                .iter()
+                .map(|(name, enabled)| ((*name).to_string(), *enabled))
+                .collect(),
+        );
     }
 }
 
@@ -599,7 +608,7 @@ mod tests {
     }
 
     fn on(chat: &Flags, name: &str) -> bool {
-        chat.read().unwrap().contains(name)
+        chat.read().unwrap().get(name).copied().unwrap_or(false)
     }
 
     fn join(requests: &mut Requests, chat: &Arc<Flags>, now: u64) -> Option<Fetch> {

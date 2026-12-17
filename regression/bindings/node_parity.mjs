@@ -251,7 +251,7 @@ async function writeBundle(outPath) {
 
   const bundle = {
     producer: "js-wasm",
-    v1_send: false,
+    v1_send: true,
     alice_id: "1111",
     bob_id: "2222",
     app_owner_id: "9999",
@@ -594,6 +594,7 @@ async function runLiveWorker(browserMode) {
             userIds: req.user_ids,
             remainingMemberIds: req.remaining_member_ids,
             ...(req.title ? { title: req.title } : {}),
+            ...(req.description ? { description: req.description } : {}),
             ...(req.sender_id ? { senderId: req.sender_id } : {}),
           });
           result = {
@@ -609,6 +610,7 @@ async function runLiveWorker(browserMode) {
             currentAdminIds: req.current_admin_ids,
             currentPendingMemberIds: req.current_pending_member_ids,
             ...(req.current_title ? { currentTitle: req.current_title } : {}),
+            ...(req.current_description ? { currentDescription: req.current_description } : {}),
             ...(req.sender_id ? { senderId: req.sender_id } : {}),
           });
           result = {
