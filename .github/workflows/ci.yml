@@ -347,6 +347,31 @@ jobs:
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
 
+      # A PHP release deprecates calls that older releases accept (8.5 did so
+      # for curl_close()), so the tests that turn deprecations into exceptions
+      # catch a newly deprecated call only on the newest PHP.
+      - name: Clear PHP 8.1 vendor before PHP 8.5
+        if: runner.os == 'Linux'
+        run: rm -rf vendor composer.lock
+
+      - name: Setup PHP 8.5 (newest PHP)
+        if: runner.os == 'Linux'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: ffi, apcu, curl, json, zlib
+          ini-values: ffi.enable=true, apc.enable_cli=1
+          tools: composer:v2
+
+      - name: Test (PHP / ext-ffi bindings on PHP 8.5)
+        if: runner.os == 'Linux'
+        run: |
+          composer install --no-interaction --prefer-dist
+          vendor/bin/phpunit -c crates/php/phpunit.xml.dist
+          php -d ffi.enable=true -d apc.enable_cli=1 crates/php/tests/run.php
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
   compat-v05:
     # Hard gate for 0.7.0: the released 0.5.x packages read the v0 sends this
     # tree makes with every feature switch off, and open the files it encrypts
