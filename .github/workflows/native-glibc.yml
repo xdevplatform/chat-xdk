@@ -15,6 +15,7 @@ on:
       - ".github/workflows/native-glibc.yml"
       - ".github/workflows/release.yml"
       - "scripts/check-glibc-floor.sh"
+      - "scripts/docker-pull.sh"
       - "scripts/smoke_load_ffi.py"
   push:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - ".github/workflows/native-glibc.yml"
       - ".github/workflows/release.yml"
       - "scripts/check-glibc-floor.sh"
+      - "scripts/docker-pull.sh"
       - "scripts/smoke_load_ffi.py"
   workflow_dispatch:
 
@@ -92,8 +94,12 @@ jobs:
       # Amazon Linux 2 ships glibc 2.26, older than any runner image.
       - name: Smoke-load on Amazon Linux 2 (glibc 2.26)
         run: |
+          set -euo pipefail
+          IMAGE="$(scripts/docker-pull.sh \
+            public.ecr.aws/docker/library/amazonlinux:2 \
+            amazonlinux:2)"
           docker run --rm \
             -v "$PWD/target/${{ matrix.rust_target }}/release:/native:ro" \
             -v "$PWD/scripts:/scripts:ro" \
-            amazonlinux:2 \
+            "$IMAGE" \
             sh -c 'yum install -y -q python3 >/dev/null && python3 /scripts/smoke_load_ffi.py /native/libchat_xdk_ffi.so'
