@@ -21,6 +21,7 @@ on:
       - ".cargo/**"
       - "rust-toolchain.toml"
       - "examples/python/unlock_export_decrypt.py"
+      - "scripts/docker-pull.sh"
       - ".github/workflows/python-wheels.yml"
       - ".github/workflows/release.yml"
 
@@ -120,10 +121,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          IMAGE="$(chat-xdk/scripts/docker-pull.sh public.ecr.aws/lambda/python:3.12)"
           docker run --rm --entrypoint /bin/sh \
             -v "$PWD/wheels:/wheels:ro" \
             -v "$PWD/chat-xdk/examples/python:/example:ro" \
-            public.ecr.aws/lambda/python:3.12 -euc '
+            "$IMAGE" -euc '
               python3.12 -m pip install --no-index --only-binary=:all: --find-links /wheels chatxdk
               python3.12 -c "import chat_xdk, platform, sys; print(\"chatxdk\", chat_xdk.__version__, \"imports on Lambda Python\", sys.version.split()[0], platform.machine(), *platform.libc_ver())"
               python3.12 /example/unlock_export_decrypt.py --self-test
@@ -137,10 +139,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          IMAGE="$(chat-xdk/scripts/docker-pull.sh \
+            public.ecr.aws/docker/library/python:3.12-alpine \
+            python:3.12-alpine)"
           docker run --rm \
             -v "$PWD/wheels:/wheels:ro" \
             -v "$PWD/chat-xdk/examples/python:/example:ro" \
-            python:3.12-alpine sh -euc '
+            "$IMAGE" sh -euc '
               python -m pip install --no-index --find-links /wheels chatxdk
               python -c "import chat_xdk, platform; print(\"chatxdk\", chat_xdk.__version__, \"imports on\", platform.machine(), \"musl\")"
               python /example/unlock_export_decrypt.py --self-test
