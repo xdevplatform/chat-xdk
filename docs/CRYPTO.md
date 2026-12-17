@@ -256,9 +256,9 @@ in one of two formats:
   `contents_encryption_version` unset, and is signed at signature version 7,
   as 0.5.x sends.
 
-A chat sends v1 while the X API's `v1_send` feature switch is on for it, and
-v0 otherwise: the language bindings read the switch themselves, and a Rust
-app or a direct C ABI caller hands a chat the answer with
+A chat sends v1 by default, and switches to v0 only when the X API's `v1_send`
+feature switch explicitly returns `false`: the language bindings read the switch
+themselves, and a Rust app or a direct C ABI caller hands a chat the answer with
 `set_feature_switches` (`chat_xdk_set_feature_switches`). The sender id must be
 the sender's numeric user id, the form the key derivation and recipients use.
 The SDK generates the message id and returns it in the `SendPayload`: one

@@ -392,7 +392,7 @@ class ChatTest {
             assertFalse(payload.signature.isEmpty());
             assertFalse(payload.encodedMessageEventSignature.isEmpty());
             assertEquals("1", payload.conversationKeyVersion);
-            assertEquals("7", payload.signatureInfo.signatureVersion);
+            assertEquals("10", payload.signatureInfo.signatureVersion);
             assertTrue(payload.shouldNotify);
             assertFalse(payload.xdkVersion.isEmpty());
             // The SDK generates and returns the message id.
@@ -663,7 +663,7 @@ class ChatTest {
             assertFalse(payload.signature.isEmpty());
             assertFalse(payload.encodedMessageEventSignature.isEmpty());
             assertEquals("1", payload.conversationKeyVersion);
-            assertEquals("7", payload.signatureInfo.signatureVersion);
+            assertEquals("10", payload.signatureInfo.signatureVersion);
         }
     }
 
@@ -706,7 +706,7 @@ class ChatTest {
             assertFalse(payload.encodedMessageCreateEvent.isEmpty());
             assertFalse(payload.signature.isEmpty());
             assertFalse(payload.encodedMessageEventSignature.isEmpty());
-            assertEquals("7", payload.signatureInfo.signatureVersion);
+            assertEquals("10", payload.signatureInfo.signatureVersion);
         }
     }
 
@@ -725,7 +725,7 @@ class ChatTest {
             assertFalse(payload.encodedMessageCreateEvent.isEmpty());
             assertFalse(payload.signature.isEmpty());
             assertFalse(payload.encodedMessageEventSignature.isEmpty());
-            assertEquals("7", payload.signatureInfo.signatureVersion);
+            assertEquals("10", payload.signatureInfo.signatureVersion);
         }
     }
 
@@ -814,14 +814,14 @@ class ChatTest {
             // The signature is nested as the request's action_signatures carry it.
             MessageEventSignature signed = sig.messageEventSignature;
             assertFalse(signed.signature.isEmpty());
-            assertEquals("7", signed.signatureVersion);
+            assertEquals("10", signed.signatureVersion);
             assertEquals("1", signed.publicKeyVersion);
             assertEquals(chat.getPublicKeys().signing, signed.signingPublicKey);
             JsonNode entry = ChatJson.MAPPER.<JsonNode>valueToTree(prepared).get("action_signatures").get(0);
             assertFalse(entry.has("signature"), entry.toString());
             assertEquals(signed.signingPublicKey,
                     entry.get("message_event_signature").get("signing_public_key").asText());
-            assertTrue(signs(chat, sig, "MessageDeleteEvent," + sig.messageId + ",111,111:222,2,seq-10,seq-11"));
+            assertTrue(signs(chat, sig, "MessageDeleteEvent," + sig.messageId + ",111,111:222,2,seq-10,seq-11,signature_version=10"));
         }
     }
 
@@ -834,7 +834,7 @@ class ChatTest {
             p.senderId = "111";
             p.signingKeyVersion = "1";
             ActionSignature sig = onlyAction(chat.prepareMessageDelete(p));
-            assertTrue(signs(chat, sig, "MessageDeleteEvent," + sig.messageId + ",111,g999,1,seq-1"));
+            assertTrue(signs(chat, sig, "MessageDeleteEvent," + sig.messageId + ",111,g999,1,seq-1,signature_version=10"));
         }
     }
 
@@ -850,10 +850,10 @@ class ChatTest {
             assertEquals(32, rotated.conversationKey.length);
             assertEquals(1, rotated.conversationParticipantKeys.size());
             assertEquals(2, rotated.actionSignatures.size());
-            assertEquals("7", rotated.actionSignatures.get(0).messageEventSignature.signatureVersion);
+            assertEquals("10", rotated.actionSignatures.get(0).messageEventSignature.signatureVersion);
             ActionSignature removed = rotated.actionSignatures.get(0);
             assertTrue(signs(chat, removed, "GroupChangeEvent.GroupMemberRemoveChange," + removed.messageId
-                    + ",111,g100,910007"));
+                    + ",111,g100,910007,signature_version=10"));
 
             GroupMembersRemoveParams noKeys =
                     new GroupMembersRemoveParams(listOf(), "g100", listOf("910007"));
@@ -875,29 +875,29 @@ class ChatTest {
             ActionSignature leaving = left.actionSignatures.get(0);
             ActionSignature promoting = left.actionSignatures.get(1);
             ActionSignature deleting = left.actionSignatures.get(2);
-            assertEquals("7", leaving.messageEventSignature.signatureVersion);
+            assertEquals("10", leaving.messageEventSignature.signatureVersion);
             assertTrue(signs(chat, leaving, "GroupChangeEvent.GroupMemberRemoveChange," + leaving.messageId
-                    + ",111,g100,111"));
+                    + ",111,g100,111,signature_version=10"));
 
-            try (Chat v1 = FeatureServer.v1Chat()) {
-                v1.importKeys(new ImportKeysParams(chat.exportKeys()));
-                FeatureServer.waitForV1(v1);
-                GroupLeaveParams v1Leave = new GroupLeaveParams("g100");
-                v1Leave.senderId = "111";
-                v1Leave.signingKeyVersion = "1";
-                PreparedAction v1Left = v1.prepareGroupLeave(v1Leave);
-                ActionSignature v1Removal = v1Left.actionSignatures.get(0);
-                ActionSignature v1Delete = v1Left.actionSignatures.get(1);
-                assertEquals("10", v1Removal.messageEventSignature.signatureVersion);
-                assertTrue(signs(v1, v1Removal, "GroupChangeEvent.GroupMemberRemoveChange," + v1Removal.messageId
-                        + ",111,g100,111,signature_version=10"));
-                assertEquals("10", v1Delete.messageEventSignature.signatureVersion);
-                assertTrue(signs(v1, v1Delete,
-                        "ConversationDeleteEvent," + v1Delete.messageId + ",111,g100,signature_version=10"));
+            try (Chat v0 = FeatureServer.v0Chat()) {
+                v0.importKeys(new ImportKeysParams(chat.exportKeys()));
+                FeatureServer.waitForV0(v0);
+                GroupLeaveParams v0Leave = new GroupLeaveParams("g100");
+                v0Leave.senderId = "111";
+                v0Leave.signingKeyVersion = "1";
+                PreparedAction v0Left = v0.prepareGroupLeave(v0Leave);
+                ActionSignature v0Removal = v0Left.actionSignatures.get(0);
+                ActionSignature v0Delete = v0Left.actionSignatures.get(1);
+                assertEquals("7", v0Removal.messageEventSignature.signatureVersion);
+                assertTrue(signs(v0, v0Removal, "GroupChangeEvent.GroupMemberRemoveChange," + v0Removal.messageId
+                        + ",111,g100,111"));
+                assertEquals("7", v0Delete.messageEventSignature.signatureVersion);
+                assertTrue(signs(v0, v0Delete,
+                        "ConversationDeleteEvent," + v0Delete.messageId + ",111,g100"));
             }
             assertTrue(signs(chat, promoting,
-                    "GroupChangeEvent.GroupAdminAddChange," + promoting.messageId + ",111,g100,910008"));
-            assertTrue(signs(chat, deleting, "ConversationDeleteEvent," + deleting.messageId + ",111,g100"));
+                    "GroupChangeEvent.GroupAdminAddChange," + promoting.messageId + ",111,g100,910008,signature_version=10"));
+            assertTrue(signs(chat, deleting, "ConversationDeleteEvent," + deleting.messageId + ",111,g100,signature_version=10"));
 
             GroupTitleChangeParams titleParams = new GroupTitleChangeParams("g100", "Board: layoffs, Q3");
             titleParams.senderId = "111";
@@ -909,7 +909,7 @@ class ChatTest {
             assertEquals(1, title.actionSignatures.size());
             ActionSignature titleSig = title.actionSignatures.get(0);
             assertTrue(signs(chat, titleSig, "GroupChangeEvent.GroupTitleChange," + titleSig.messageId
-                    + ",111,g100," + title.conversationKeyVersion + "," + title.encryptedValue));
+                    + ",111,g100," + title.conversationKeyVersion + "," + title.encryptedValue + ",signature_version=10"));
             assertEquals("Board: layoffs, Q3", chat.decrypt(title.encryptedValue, rotated.conversationKey));
 
             String avatarUrl = "https://ton.x.com/xchat_media/g100/avatar";
@@ -921,7 +921,7 @@ class ChatTest {
             assertEquals(1, avatar.actionSignatures.size());
             ActionSignature avatarSig = avatar.actionSignatures.get(0);
             assertTrue(signs(chat, avatarSig, "GroupChangeEvent.GroupAvatarUrlChange," + avatarSig.messageId
-                    + ",111,g100," + rotated.conversationKeyVersion + "," + avatarUrl));
+                    + ",111,g100," + rotated.conversationKeyVersion + "," + avatarUrl + ",signature_version=10"));
 
             GroupDescriptionChangeParams descriptionParams =
                     new GroupDescriptionChangeParams("g100", "Rules: be kind");
@@ -933,7 +933,7 @@ class ChatTest {
             ActionSignature descriptionSig = description.actionSignatures.get(0);
             assertTrue(signs(chat, descriptionSig, "GroupChangeEvent.GroupDescriptionChange,"
                     + descriptionSig.messageId + ",111,g100," + description.conversationKeyVersion + ","
-                    + description.encryptedValue));
+                    + description.encryptedValue + ",signature_version=10"));
             assertEquals("Rules: be kind", chat.decrypt(description.encryptedValue, rotated.conversationKey));
 
             GroupTitleChangeParams uncached = new GroupTitleChangeParams("g100", "Board");
@@ -952,7 +952,7 @@ class ChatTest {
             PreparedConversationChange removedWithTitle = chat.prepareGroupMembersRemove(withTitle);
             assertEquals(3, removedWithTitle.actionSignatures.size());
             ActionSignature rotatedTitle = removedWithTitle.actionSignatures.get(1);
-            assertEquals("7", rotatedTitle.messageEventSignature.signatureVersion);
+            assertEquals("10", rotatedTitle.messageEventSignature.signatureVersion);
             assertFalse(rotatedTitle.encodedMessageEventDetail.isEmpty());
 
             ScreenCaptureParams capture = new ScreenCaptureParams("g100", ScreenCaptureChange.BlockingEnabled);
@@ -960,7 +960,7 @@ class ChatTest {
             capture.signingKeyVersion = "1";
             ActionSignature blocking = onlyAction(chat.prepareScreenCapture(capture));
             assertTrue(signs(chat, blocking,
-                    "ConversationMetadataChangeEvent.EnableScreenCaptureBlocking," + blocking.messageId + ",111,g100"));
+                    "ConversationMetadataChangeEvent.EnableScreenCaptureBlocking," + blocking.messageId + ",111,g100,signature_version=10"));
         }
     }
 
@@ -1052,9 +1052,9 @@ class ChatTest {
                 GroupActionCase c = entry.getValue();
                 SignedAction signed = c.prepare().call();
                 MessageEventSignature sig = signed.action().messageEventSignature;
-                assertEquals("7", sig.signatureVersion, name);
+                assertEquals("10", sig.signatureVersion, name);
                 assertEquals(signingKey, sig.signingPublicKey, name);
-                String payload = c.event() + "," + signed.action().messageId + ",111" + signed.fields();
+                String payload = c.event() + "," + signed.action().messageId + ",111" + signed.fields() + ",signature_version=10";
                 assertTrue(signs(chat, signed.action(), payload), name + ": " + payload);
             }
         }
@@ -1063,8 +1063,7 @@ class ChatTest {
     @Test
     void prepareConversationArchiveSignsArchiveAndUnarchive() throws Exception {
         try (Chat chat = createUnlocked()) {
-            // A 1:1 id is signed in its canonical colon form, a group id as it is; the payload
-            // ends at the conversation id.
+            // A 1:1 id is signed in its canonical colon form, a group id as it is.
             String[][] conversations = {{"222-111", "111:222"}, {"g999", "g999"}};
             for (String[] conversation : conversations) {
                 for (boolean archived : new boolean[] {true, false}) {
@@ -1078,7 +1077,7 @@ class ChatTest {
                     assertEquals(chat.getPublicKeys().signing, sig.messageEventSignature.signingPublicKey);
                     String event = archived ? "ArchiveConversation" : "UnarchiveConversation";
                     assertTrue(signs(chat, sig, "ConversationMetadataChangeEvent." + event + ","
-                            + sig.messageId + ",111," + conversation[1]));
+                            + sig.messageId + ",111," + conversation[1] + ",signature_version=10"));
                 }
             }
         }
@@ -1092,7 +1091,7 @@ class ChatTest {
                     onlyAction(chat.prepareConversationArchive(new ConversationArchiveParams("g999", true)));
             assertEquals("7", sig.messageEventSignature.publicKeyVersion);
             assertTrue(signs(chat, sig, "ConversationMetadataChangeEvent.ArchiveConversation,"
-                    + sig.messageId + ",111,g999"));
+                    + sig.messageId + ",111,g999,signature_version=10"));
         }
     }
 
@@ -1123,7 +1122,7 @@ class ChatTest {
             assertEquals("1", sig.messageEventSignature.publicKeyVersion);
             assertEquals(chat.getPublicKeys().signing, sig.messageEventSignature.signingPublicKey);
             assertTrue(signs(chat, sig, "MarkConversationReadEvent," + sig.messageId
-                    + ",111,111:222,2011626338877079553,1700000000123"));
+                    + ",111,111:222,2011626338877079553,1700000000123,signature_version=10"));
         }
     }
 
@@ -1140,7 +1139,7 @@ class ChatTest {
             String prefix = "MarkConversationReadEvent," + sig.messageId + ",111,g999,seq-1,";
             boolean signedNow = false;
             for (long seenAt = before; seenAt <= after && !signedNow; seenAt++) {
-                signedNow = signs(chat, sig, prefix + seenAt);
+                signedNow = signs(chat, sig, prefix + seenAt + ",signature_version=10");
             }
             assertTrue(signedNow, "seen_at in [" + before + ", " + after + "]");
         }
@@ -1234,7 +1233,7 @@ class ChatTest {
                     assertEquals(chat.getPublicKeys().signing, sig.messageEventSignature.signingPublicKey);
                     String event = muted ? "MuteConversation" : "UnmuteConversation";
                     assertTrue(signs(chat, sig, "ConversationMetadataChangeEvent." + event + ","
-                            + sig.messageId + ",111,111:111," + conversation[1]));
+                            + sig.messageId + ",111,111:111," + conversation[1] + ",signature_version=10"));
                 }
             }
         }
@@ -1248,7 +1247,7 @@ class ChatTest {
                     onlyAction(chat.prepareConversationMute(new ConversationMuteParams("g999", true)));
             assertEquals("7", sig.messageEventSignature.publicKeyVersion);
             assertTrue(signs(chat, sig, "ConversationMetadataChangeEvent.MuteConversation,"
-                    + sig.messageId + ",111,111:111,g999"));
+                    + sig.messageId + ",111,111:111,g999,signature_version=10"));
         }
     }
 
@@ -1357,10 +1356,10 @@ class ChatTest {
             ActionSignature add = prepared.actionSignatures.get(1);
             assertTrue(signs(chat, add, "GroupChangeEvent.GroupMemberAddChange," + add.messageId
                     + ",910002,g123,910006,910002,910002," + prepared.encryptedTitle + ",null,null,"
-                    + prepared.conversationKeyVersion + ",null"));
+                    + prepared.conversationKeyVersion + ",null,null,signature_version=10"));
             assertEquals("Test Group", chat.decrypt(prepared.encryptedTitle, prepared.conversationKey));
             assertNull(prepared.encryptedDescription);
-            assertEquals("7", prepared.actionSignatures.get(1).messageEventSignature.signatureVersion);
+            assertEquals("10", prepared.actionSignatures.get(1).messageEventSignature.signatureVersion);
         }
     }
 
@@ -1379,13 +1378,12 @@ class ChatTest {
             p.currentAvatarUrl = avatarUrl;
             PreparedConversationChange prepared = chat.prepareGroupMembersChange(p);
             assertEquals("Ships the app", chat.decrypt(prepared.encryptedDescription, prepared.conversationKey));
-            // The description is signed at version 8, after the screen-capture slot;
-            // the avatar URL is signed as passed.
             ActionSignature add = prepared.actionSignatures.get(1);
-            assertEquals("8", add.messageEventSignature.signatureVersion);
+            assertEquals("10", add.messageEventSignature.signatureVersion);
             assertTrue(signs(chat, add, "GroupChangeEvent.GroupMemberAddChange," + add.messageId
                     + ",910002,g123,910006,910002,910002," + prepared.encryptedTitle + "," + avatarUrl
-                    + ",null," + prepared.conversationKeyVersion + ",null," + prepared.encryptedDescription));
+                    + ",null," + prepared.conversationKeyVersion + ",null," + prepared.encryptedDescription
+                    + ",signature_version=10"));
         }
     }
 
@@ -1404,7 +1402,7 @@ class ChatTest {
             ActionSignature add = prepared.actionSignatures.get(1);
             assertTrue(signs(chat, add, "GroupChangeEvent.GroupMemberAddChange," + add.messageId
                     + ",910002,g123,910006,910002,910002,null,null,null," + prepared.conversationKeyVersion
-                    + ",true"));
+                    + ",true,null,signature_version=10"));
             assertFalse(prepared.actionSignatures.get(1).encodedMessageEventDetail.isEmpty());
         }
     }
@@ -1429,7 +1427,8 @@ class ChatTest {
             // sends as group_name; the signature covers the ciphertext.
             ActionSignature create = prepared.actionSignatures.get(1);
             assertTrue(signs(chat, create, "GroupChangeEvent.GroupCreate," + create.messageId + ",910002,"
-                    + prepared.conversationKeyVersion + ",910002,910005,null," + prepared.encryptedTitle + ",null"));
+                    + prepared.conversationKeyVersion + ",910002,910005,null," + prepared.encryptedTitle
+                    + ",null,null,null,signature_version=10"));
             assertEquals("Test Group", chat.decrypt(prepared.encryptedTitle, prepared.conversationKey));
             assertNull(prepared.encryptedDescription);
         }
@@ -1661,6 +1660,7 @@ class ChatTest {
             assertEquals("ReactionRemoved", removed.path("content_type").asText());
             assertEquals("1", removed.path("target_message_sequence_id").asText());
 
+            String targetId = decryptedEvent(chat, v, target).path("id").asText();
             EncryptEditParams edit = new EncryptEditParams(target, "fixed");
             edit.conversationKey = key;
             edit.conversationKeyVersion = version;
@@ -1668,7 +1668,7 @@ class ChatTest {
             assertEquals("Edit", edited.path("content_type").asText());
             assertEquals("1", edited.path("target_message_sequence_id").asText());
             assertEquals("fixed", edited.path("updated_text").asText());
-            assertTrue(edited.path("target_message_id").isMissingNode());
+            assertEquals(targetId, edited.path("target_message_id").asText());
         }
     }
 
@@ -2771,7 +2771,7 @@ class ChatTest {
             chat.setIdentity(new SetIdentityParams("910004", "12345"));
             ActionSignature action = onlyAction(chat.prepareMessageTtlRemove(new MessageTtlRemoveParams("g100")));
             assertTrue(signs(chat, action,
-                    "ConversationMetadataChangeEvent.MessageDurationRemove," + action.messageId + ",910004,g100"));
+                    "ConversationMetadataChangeEvent.MessageDurationRemove," + action.messageId + ",910004,g100,signature_version=10"));
             assertEquals("12345", action.messageEventSignature.publicKeyVersion);
 
             byte[] conversationKey = new byte[32];
@@ -2810,7 +2810,7 @@ class ChatTest {
                 // sentinels.
                 ActionSignature create = prepared.actionSignatures.get(1);
                 assertTrue(signs(chat, create, "GroupChangeEvent.GroupCreate," + create.messageId + ",910002,"
-                        + prepared.conversationKeyVersion + ",910002,910005,null,null,null"),
+                        + prepared.conversationKeyVersion + ",910002,910005,null,null,null,null,null,signature_version=10"),
                         "the title and avatar must sign as the null sentinel");
                 assertNull(prepared.encryptedTitle);
             }

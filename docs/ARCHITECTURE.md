@@ -120,7 +120,7 @@ The SDK is a **pure function library**. It transforms data but does not perform 
 │  EXTERNAL I/O (SDK handles):                                                │
 │  ────────────────────────────                                               │
 │  • Juicebox SDK communication (key storage/retrieval)                       │
-│  • GET /2/chat/features, anonymous and fail-closed (bindings only)          │
+│  • GET /2/chat/features, anonymous and non-blocking (bindings only)         │
 │                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -215,20 +215,21 @@ go/chatxdk/                       # Go bindings (cgo over the ffi static archive
 ### Feature Switches
 
 The X API serves boolean feature switches at `GET /2/chat/features`, for
-example `{"features":{"v1_send":false}}`. `v1_send` picks the send format: v0,
-the format 0.5.x sends, while it is off, and v1 (per-message keys) while it
-is on. The core holds the whole policy: what to fetch, when to refresh and
-when to retry, how chats share an answer, response validation and the
-fail-closed default. It never makes the request itself. Each language
-binding performs each GET the core hands it, after the delay the core sets
-for a refresh or a retry, with its own HTTP stack (`fetch` in a browser),
-and hands the status and body back. A Rust app, or code that calls the C ABI
-directly, is its own binding: it GETs the URL `feature_switches_url`
-(`chat_xdk_feature_switches_url`) returns, on the same schedule, and hands
-the status and body to `set_feature_switches` (`chat_xdk_set_feature_switches`
-in the C ABI, whose header defines the endpoint, timeout, body limit and
-refresh interval as `CHAT_XDK_FEATURES_*`), which applies the same
-validation; without it, every switch stays off:
+example `{"features":{"v1_send":false}}`. `v1_send` selects the send format:
+v1 (per-message keys) by default, and v0 (the format 0.5.x sends) only when
+an answer explicitly sets `v1_send` to `false`. The core holds the whole
+policy: what to fetch, when to refresh and when to retry, how chats share an
+answer, response validation and switch defaults. It never makes the request
+itself. Each language binding performs each GET the core hands it, after the
+delay the core sets for a refresh or a retry, with its own HTTP stack (`fetch`
+in a browser), and hands the status and body back. A Rust app, or code that
+calls the C ABI directly, is its own binding: it GETs the URL
+`feature_switches_url` (`chat_xdk_feature_switches_url`) returns, on the same
+schedule, and hands the status and body to `set_feature_switches`
+(`chat_xdk_set_feature_switches` in the C ABI, whose header defines the
+endpoint, timeout, body limit and refresh interval as `CHAT_XDK_FEATURES_*`),
+which applies the same validation; without it, every switch uses its default
+(`v1_send` on, so sends use v1):
 
 - **When:** a chat reads the switches when it is created, again when
   `set_identity` gives it a sender whose bucket differs from the one it
@@ -236,14 +237,15 @@ validation; without it, every switch stays off:
   the X API reaches a running chat. Each answer replaces the one before. Chats
   that read the same URL share one request; a chat that joins it takes the
   latest answer at once. Until an answer for its URL arrives every switch
-  reads off for the chat, so its first sends can be v0.
+  uses its default (`v1_send` on, so sends start in v1).
 - **Short-lived chats:** a URL's latest answer stays for 5 minutes after it
   arrived, also once no chat reads the URL. A chat created in that time takes
   it at once and reads the URL again when the answer's refresh is due. An app
   that creates a chat for each send therefore makes one request per URL every
-  5 minutes, and sends v0 only from the chats it creates before the URL's
-  first answer, or more than 5 minutes after its latest. A process that sends
-  once and exits never has an answer: keep a chat alive to follow the switch.
+  5 minutes, and falls back to defaults only for the chats it creates before
+  the URL's first answer, or more than 5 minutes after its latest. A process
+  that sends once and exits never has an answer: keep a chat alive to follow
+  the switch.
 - **Retries:** a request that fails is retried 1 s later, then after twice
   the previous wait, never more than 5 minutes apart, while a chat still
   waits for its answer. A failure keeps the answer the chats already have.
@@ -253,14 +255,14 @@ validation; without it, every switch stays off:
   the session identity, its URL carries the sender's bucket, the last four
   digits of the user id (`?bucket=1234`), and no other user data; the X API
   buckets a request without one by its address. Every chat of one sender
-  reads the same bucket, so a ramp of `v1_send` turns it on for the same
+  reads the same bucket, so a change to `v1_send` applies to the same
   senders wherever they run. The GET sends and stores no cookies and follows
   no redirect: a 3xx answer is a status other than 200.
-- **Fail-closed:** a network error, a request that takes more than 2 s in
-  all, a status other than 200, a body over 64 KiB, or a body that isn't JSON
-  with a `features` object changes no switch, and the request is retried. A
-  switch whose value isn't a boolean reads off. No request blocks or fails an
-  SDK call.
+- **Non-blocking & error handling:** a network error, a request that takes
+  more than 2 s in all, a status other than 200, a body over 64 KiB, or a
+  body that isn't JSON with a `features` object changes no switch, and the
+  request is retried. A switch whose value isn't a boolean is ignored and
+  keeps its default. No request blocks or fails an SDK call.
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
   waits for the times of the next), a goroutine in Go, a daemon thread in the
@@ -268,7 +270,7 @@ validation; without it, every switch stays off:
   in JavaScript. PHP-FPM has no background threads, so the PHP binding fetches
   per request and shares both answers and retry backoff windows across
   requests via APCu (or atomic files under `sys_get_temp_dir()` when APCu is
-  unavailable), staying fail-closed on any failure. From Node
+  unavailable), keeping the default switch values on any failure. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never
@@ -313,7 +315,8 @@ validation; without it, every switch stays off:
 - **Browsers:** the request is a simple cross-origin GET (an `Accept` header
   and nothing else, so no preflight). A browser app reads the answer only
   while the endpoint sends `Access-Control-Allow-Origin: *`; without it the
-  chat stays on v0 and the browser logs a CORS error for its request.
+  chat keeps its defaults (v1 sends) and the browser logs a CORS error for
+  its request.
 
 **Release gate:** before each release, check that
 `GET https://api.x.com/2/chat/features` still answers with

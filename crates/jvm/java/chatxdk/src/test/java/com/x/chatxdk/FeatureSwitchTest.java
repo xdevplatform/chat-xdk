@@ -110,11 +110,11 @@ class FeatureSwitchTest {
         try (FeatureServer server = new FeatureServer(); Chat chat = newChat(server.endpoint)) {
             waitFor("the request", () -> server.queries().size() == 1);
             assertEquals("", server.queries().get(0), "no identity: no bucket");
-            waitFor("v1", () -> sendVersion(chat).equals("10"));
+            waitFor("v0", () -> sendVersion(chat).equals("7"));
             chat.setIdentity(new SetIdentityParams("1234561001", "1"));
             waitFor("the bucket's request", () -> server.queries().size() == 2);
             assertEquals("bucket=1001", server.queries().get(1), "the user id's last four digits");
-            waitFor("v1 for the bucket", () -> sendVersion(chat).equals("10"));
+            waitFor("v0 for the bucket", () -> sendVersion(chat).equals("7"));
             chat.setIdentity(new SetIdentityParams("9991001", "1"));
             for (int i = 0; i < 5; i++) {
                 sendVersion(chat);
@@ -130,12 +130,12 @@ class FeatureSwitchTest {
                 Chat first = newChat(server.endpoint);
                 Chat second = newChat(server.endpoint);
                 Chat other = newChat(server.endpoint)) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 500);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 500);
             first.setIdentity(new SetIdentityParams("1001", "1"));
             second.setIdentity(new SetIdentityParams("51001", "1"));
             other.setIdentity(new SetIdentityParams("2002", "1"));
-            waitFor("v1 everywhere", () -> listOf(first, second, other).stream()
-                    .allMatch(chat -> sendVersion(chat).equals("10")));
+            waitFor("v0 everywhere", () -> listOf(first, second, other).stream()
+                    .allMatch(chat -> sendVersion(chat).equals("7")));
             List<String> bucketed = server.queries().stream()
                     .filter(query -> !query.isEmpty())
                     .sorted()
@@ -148,11 +148,11 @@ class FeatureSwitchTest {
     void aRefreshReachesARunningChat() throws Exception {
         try (FeatureServer server = new FeatureServer();
                 Chat chat = newChat(server.endpoint, 2000, Duration.ofMillis(300))) {
-            waitFor("v1", () -> sendVersion(chat).equals("10"));
+            waitFor("v0", () -> sendVersion(chat).equals("7"));
             server.set(200, "{\"features\":{}}", 0);
-            waitFor("v0 after the refresh", () -> sendVersion(chat).equals("7"));
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 0);
-            waitFor("v1 again", () -> sendVersion(chat).equals("10"));
+            waitFor("v1 after the refresh", () -> sendVersion(chat).equals("10"));
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 0);
+            waitFor("v0 again", () -> sendVersion(chat).equals("7"));
         }
     }
 
@@ -163,7 +163,7 @@ class FeatureSwitchTest {
             try (Chat chat = new Chat()) {
                 waitFor("the request", () -> server.queries().size() == 1);
                 chat.generateKeypairs();
-                waitFor("v1", () -> sendVersion(chat).equals("10"));
+                waitFor("v0", () -> sendVersion(chat).equals("7"));
             } finally {
                 FeatureServer.keepOffline();
             }
@@ -173,10 +173,10 @@ class FeatureSwitchTest {
     @Test
     void aSendNeverWaitsForTheRequest() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 2000);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 2000);
             try (Chat chat = newChat(server.endpoint, 3000)) {
                 long started = System.nanoTime();
-                assertEquals("7", sendVersion(chat));
+                assertEquals("10", sendVersion(chat));
                 assertTrue(System.nanoTime() - started < Duration.ofSeconds(1).toNanos());
             }
         }
@@ -185,17 +185,17 @@ class FeatureSwitchTest {
     @Test
     void chatsCreatedWhileARequestIsInFlightShareIt() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 800);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 800);
             List<Chat> chats = new ArrayList<>();
             try {
                 for (int i = 0; i < 4; i++) {
                     chats.add(newChat(server.endpoint));
                 }
-                waitFor("v1 everywhere", () -> chats.stream().allMatch(chat -> sendVersion(chat).equals("10")));
+                waitFor("v0 everywhere", () -> chats.stream().allMatch(chat -> sendVersion(chat).equals("7")));
                 assertEquals(1, server.queries().size(), server.queries().toString());
 
                 try (Chat later = newChat(server.endpoint)) {
-                    assertEquals("10", sendVersion(later), "the later chat takes the latest answer at once");
+                    assertEquals("7", sendVersion(later), "the later chat takes the latest answer at once");
                     Thread.sleep(200);
                     assertEquals(1, server.queries().size(), server.queries().toString());
                 }
@@ -208,27 +208,27 @@ class FeatureSwitchTest {
     @Test
     void theAnswerHoldsUntilTheNextRefresh() throws Exception {
         try (FeatureServer server = new FeatureServer(); Chat chat = newChat(server.endpoint)) {
-            waitFor("v1", () -> sendVersion(chat).equals("10"));
+            waitFor("v0", () -> sendVersion(chat).equals("7"));
             server.set(200, "{\"features\":{}}", 0);
             try (Chat other = newChat(server.endpoint)) {
                 Thread.sleep(300);
                 assertEquals(1, server.queries().size(), server.queries().toString());
-                assertEquals("10", sendVersion(other), "the later chat takes the latest answer");
-                assertEquals("10", sendVersion(chat), "the first chat's answer holds until the refresh");
+                assertEquals("7", sendVersion(other), "the later chat takes the latest answer");
+                assertEquals("7", sendVersion(chat), "the first chat's answer holds until the refresh");
             }
         }
     }
 
     @Test
-    void anyFailureLeavesSendsOnV0() throws Exception {
+    void anyFailureLeavesSendsOnV1() throws Exception {
         Object[][] cases = {
-            {404, "{\"features\":{\"v1_send\":true}}", 0L},
-            {500, "{\"features\":{\"v1_send\":true}}", 0L},
+            {404, "{\"features\":{\"v1_send\":false}}", 0L},
+            {500, "{\"features\":{\"v1_send\":false}}", 0L},
             {200, "not json", 0L},
-            {200, "{\"v1_send\":true}", 0L},
-            {200, "{\"features\":{\"v1_send\":\"true\"}}", 0L},
-            {200, "{\"features\":{\"v1_send\":true}}" + repeat(" ", 64 * 1024), 0L},
-            {200, "{\"features\":{\"v1_send\":true}}", 1000L},
+            {200, "{\"v1_send\":false}", 0L},
+            {200, "{\"features\":{\"v1_send\":\"false\"}}", 0L},
+            {200, "{\"features\":{\"v1_send\":false}}" + repeat(" ", 64 * 1024), 0L},
+            {200, "{\"features\":{\"v1_send\":false}}", 1000L},
         };
         for (Object[] c : cases) {
             int status = (int) c[0];
@@ -240,45 +240,45 @@ class FeatureSwitchTest {
                 try (Chat chat = newChat(server.endpoint, 500)) {
                     waitFor("the request (" + label + ")", () -> server.queries().size() == 1);
                     Thread.sleep(delayMs + 200);
-                    assertEquals("7", sendVersion(chat), label);
+                    assertEquals("10", sendVersion(chat), label);
                 }
             }
         }
     }
 
     @Test
-    void aFailedReadIsRetriedAndTheRetrysAnswerTurnsV1On() throws Exception {
+    void aFailedReadIsRetriedAndTheRetrysAnswerApplies() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(503, "{\"features\":{\"v1_send\":true}}", 0);
+            server.set(503, "{\"features\":{\"v1_send\":false}}", 0);
             try (Chat chat = newChat(server.endpoint, 2000)) {
                 waitFor("the first request", () -> server.queries().size() == 1);
-                server.set(200, "{\"features\":{\"v1_send\":true}}", 0);
-                assertEquals("7", sendVersion(chat), "the failed read leaves sends on v0");
-                waitFor("v1 from the retry", () -> "10".equals(sendVersion(chat)));
+                server.set(200, "{\"features\":{\"v1_send\":false}}", 0);
+                assertEquals("10", sendVersion(chat), "the failed read keeps default v1");
+                waitFor("v0 from the retry", () -> "7".equals(sendVersion(chat)));
                 assertEquals(2, server.queries().size(), server.queries().toString());
             }
         }
     }
 
     @Test
-    void anUnreachableEndpointLeavesSendsOnV0() throws Exception {
+    void anUnreachableEndpointLeavesSendsOnV1() throws Exception {
         String endpoint;
         try (FeatureServer server = new FeatureServer()) {
             endpoint = server.endpoint;
         }
         try (Chat chat = newChat(endpoint, 500)) {
             Thread.sleep(700);
-            assertEquals("7", sendVersion(chat));
+            assertEquals("10", sendVersion(chat));
         }
     }
 
     @Test
     void aRequestStillOpenAtItsTimeoutFails() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 3000);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 3000);
             try (Chat chat = newChat(server.endpoint, 300)) {
                 Thread.sleep(1000);
-                assertEquals("7", sendVersion(chat));
+                assertEquals("10", sendVersion(chat));
                 assertEquals(1, server.queries().size());
             }
         }
@@ -292,12 +292,12 @@ class FeatureSwitchTest {
     @Test
     void aRequestEndsSafelyForAClosedOrCollectedChat() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 800);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 800);
             newChat(server.endpoint).close();
             startUnreferencedChat(server.endpoint);
             System.gc();
             try (Chat kept = newChat(server.endpoint)) {
-                waitFor("v1", () -> sendVersion(kept).equals("10"));
+                waitFor("v0", () -> sendVersion(kept).equals("7"));
                 assertEquals(1, server.queries().size());
             }
         }
@@ -306,14 +306,14 @@ class FeatureSwitchTest {
     @Test
     void aChatCreatedAfterTheLastOneIsGoneTakesItsAnswer() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 1000);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 1000);
             try (Chat first = newChat(server.endpoint)) {
-                assertEquals("7", sendVersion(first), "sent before the answer");
+                assertEquals("10", sendVersion(first), "sent before the answer");
             }
             Thread.sleep(1500);
             for (int i = 0; i < 5; i++) {
                 try (Chat chat = newChat(server.endpoint)) {
-                    assertEquals("10", sendVersion(chat), "the first send of a chat created after the answer");
+                    assertEquals("7", sendVersion(chat), "the first send of a chat created after the answer");
                 }
             }
             Thread.sleep(200);
@@ -324,14 +324,14 @@ class FeatureSwitchTest {
     @Test
     void aChatThatTakesAKeptAnswerFollowsItsRefresh() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 200);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 200);
             newChat(server.endpoint, 2000, Duration.ofSeconds(2)).close();
             Thread.sleep(600);
             try (Chat chat = newChat(server.endpoint, 2000, Duration.ofSeconds(2))) {
-                assertEquals("10", sendVersion(chat), "the kept answer");
+                assertEquals("7", sendVersion(chat), "the kept answer");
                 assertEquals(1, server.queries().size(), "no request before the refresh is due");
                 server.set(200, "{\"features\":{}}", 0);
-                waitFor("v0 after the refresh", () -> sendVersion(chat).equals("7"));
+                waitFor("v1 after the refresh", () -> sendVersion(chat).equals("10"));
                 assertEquals(2, server.queries().size());
             }
         }
@@ -340,13 +340,13 @@ class FeatureSwitchTest {
     @Test
     void aKeptAnswerAgesOutAtTheRefreshInterval() throws Exception {
         try (FeatureServer server = new FeatureServer()) {
-            server.set(200, "{\"features\":{\"v1_send\":true}}", 800);
+            server.set(200, "{\"features\":{\"v1_send\":false}}", 800);
             newChat(server.endpoint, 2000, Duration.ofMillis(500)).close();
             Thread.sleep(2000);
             assertEquals(1, server.queries().size(), "no chat, no refresh");
             try (Chat late = newChat(server.endpoint, 2000, Duration.ofMillis(500))) {
-                assertEquals("7", sendVersion(late), "an answer older than the refresh interval is none");
-                waitFor("v1 from its own read", () -> sendVersion(late).equals("10"));
+                assertEquals("10", sendVersion(late), "an answer older than the refresh interval is none");
+                waitFor("v0 from its own read", () -> sendVersion(late).equals("7"));
                 assertEquals(2, server.queries().size());
             }
         }
@@ -357,7 +357,7 @@ class FeatureSwitchTest {
         try (FeatureServer server = new FeatureServer()) {
             server.setCookie("session=from-the-first-answer; Path=/");
             try (Chat chat = newChat(server.endpoint, 2000, Duration.ofMillis(200))) {
-                waitFor("the first answer", () -> sendVersion(chat).equals("10"));
+                waitFor("the first answer", () -> sendVersion(chat).equals("7"));
                 waitFor("a refresh after the cookie", () -> server.queries().size() >= 2);
             }
             for (Headers headers : server.headers()) {
@@ -395,8 +395,8 @@ class FeatureSwitchTest {
                 // the HTTP stack's own, with the Authenticator's credentials.
                 Thread.sleep(500);
                 assertEquals(1, server.queries().size(), "a 401 is a failed read, not one to repeat with credentials");
-                server.set(200, "{\"features\":{\"v1_send\":true}}", 0);
-                waitFor("v1 from the retry, after the answer's cookie", () -> sendVersion(chat).equals("10"));
+                server.set(200, "{\"features\":{\"v1_send\":false}}", 0);
+                waitFor("v0 from the retry, after the answer's cookie", () -> sendVersion(chat).equals("7"));
                 assertEquals(2, server.queries().size(), server.queries().toString());
             }
             assertEquals(0, asked.get(), "the JVM's Authenticator is not asked for credentials");
@@ -423,7 +423,7 @@ class FeatureSwitchTest {
             try (Chat chat = newChat(server.endpoint, 500)) {
                 waitFor("the request", () -> server.queries().size() == 1);
                 Thread.sleep(700);
-                assertEquals("7", sendVersion(chat), "a redirect is a failed read");
+                assertEquals("10", sendVersion(chat), "a redirect is a failed read");
                 assertEquals(0, server.followedRedirects(), "the redirect is not followed");
             }
         }

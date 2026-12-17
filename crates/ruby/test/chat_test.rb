@@ -916,7 +916,7 @@ class ChatTest < Minitest::Test
       assert TestHelpers.signs?(
         alice.chat,
         mute,
-        "ConversationMetadataChangeEvent.MuteConversation,#{mute.message_id},1001,1001:1001,1001:2002"
+        "ConversationMetadataChangeEvent.MuteConversation,#{mute.message_id},1001,1001:1001,1001:2002,signature_version=10"
       )
       unmute = alice.chat.prepare_conversation_mute(
         ChatXdk::ConversationMuteParams.new(conversation_id: "2002-1001", muted: false)
@@ -924,7 +924,7 @@ class ChatTest < Minitest::Test
       assert TestHelpers.signs?(
         alice.chat,
         unmute,
-        "ConversationMetadataChangeEvent.UnmuteConversation,#{unmute.message_id},1001,1001:1001,1001:2002"
+        "ConversationMetadataChangeEvent.UnmuteConversation,#{unmute.message_id},1001,1001:1001,1001:2002,signature_version=10"
       )
 
       # Archive / unarchive.
@@ -934,7 +934,7 @@ class ChatTest < Minitest::Test
       assert TestHelpers.signs?(
         alice.chat,
         arch,
-        "ConversationMetadataChangeEvent.ArchiveConversation,#{arch.message_id},1001,#{GROUP}"
+        "ConversationMetadataChangeEvent.ArchiveConversation,#{arch.message_id},1001,#{GROUP},signature_version=10"
       )
       unarch = alice.chat.prepare_conversation_archive(
         ChatXdk::ConversationArchiveParams.new(conversation_id: GROUP, archived: false)
@@ -942,7 +942,7 @@ class ChatTest < Minitest::Test
       assert TestHelpers.signs?(
         alice.chat,
         unarch,
-        "ConversationMetadataChangeEvent.UnarchiveConversation,#{unarch.message_id},1001,#{GROUP}"
+        "ConversationMetadataChangeEvent.UnarchiveConversation,#{unarch.message_id},1001,#{GROUP},signature_version=10"
       )
 
       # Screen capture (all 4 enum variants).
@@ -1116,78 +1116,67 @@ class ChatTest < Minitest::Test
   end
 
   def test_reply_and_reaction_targeting_single_attachment_in_v1
-    FeatureServer.open do |server|
-      alice_chat = ChatXdk::Chat.send(:new_with_features, nil, server.endpoint, 2000, 300_000)
-      bob = Party.new("2002", set_identity: true, cache_keys: true)
-      begin
-        reg = alice_chat.generate_keypairs.public_key
-        alice_chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: "1001", signing_key_version: KEY_VERSION))
-        alice_chat.set_cache_keys(true)
-        alice_pk = ChatXdk::PublicKeyInput.new(user_id: "1001", identity_public_key: reg.public_key, public_key_version: KEY_VERSION)
-        alice_sk = ChatXdk::SigningKeyEntry.new(
-          user_id: "1001",
-          public_key_version: KEY_VERSION,
-          public_key: reg.signing_public_key,
-          identity_public_key: reg.public_key,
-          identity_public_key_signature: reg.identity_public_key_signature
-        )
+    alice_chat = ChatXdk::Chat.new
+    bob = Party.new("2002", set_identity: true, cache_keys: true)
+    begin
+      reg = alice_chat.generate_keypairs.public_key
+      alice_chat.set_identity(ChatXdk::SetIdentityParams.new(user_id: "1001", signing_key_version: KEY_VERSION))
+      alice_chat.set_cache_keys(true)
+      alice_pk = ChatXdk::PublicKeyInput.new(user_id: "1001", identity_public_key: reg.public_key, public_key_version: KEY_VERSION)
+      alice_sk = ChatXdk::SigningKeyEntry.new(
+        user_id: "1001",
+        public_key_version: KEY_VERSION,
+        public_key: reg.signing_public_key,
+        identity_public_key: reg.public_key,
+        identity_public_key_signature: reg.identity_public_key_signature
+      )
 
-        kc = alice_chat.prepare_conversation_key_change(
-          ChatXdk::ConversationKeyChangeParams.new(public_keys: [alice_pk, bob.public_key])
-        )
-        ck_map = { kc.conversation_key_version => kc.conversation_key }
+      kc = alice_chat.prepare_conversation_key_change(
+        ChatXdk::ConversationKeyChangeParams.new(public_keys: [alice_pk, bob.public_key])
+      )
+      ck_map = { kc.conversation_key_version => kc.conversation_key }
 
-        # Wait for v1_send to turn on.
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5.0
-        loop do
-          probe = alice_chat.encrypt_message(ChatXdk::EncryptMessageParams.new(conversation_id: kc.conversation_id, text: "probe"))
-          break if probe.signature_info.signature_version == "10"
-          raise "timed out waiting for v1" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      album = alice_chat.encrypt_message(
+        ChatXdk::EncryptMessageParams.new(
+          conversation_id: kc.conversation_id,
+          text: "album",
+          attachments: [
+            ChatXdk::AttachmentDescriptor.media(media_hash_key: "mhk-a", width: 10, height: 10, filesize_bytes: 100, filename: "a.jpg", media_type: 1),
+            ChatXdk::AttachmentDescriptor.media(media_hash_key: "mhk-b", width: 20, height: 20, filesize_bytes: 200, filename: "b.jpg", media_type: 1)
+          ]
+        )
+      )
+      assert_equal "10", album.signature_info.signature_version
+      delivered = TestHelpers.delivered_event(album.event_b64, "7777")
+      dec_album = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: delivered, conversation_keys: ck_map, signing_keys: [alice_sk])
+      )
+      att_id = dec_album["attachments"][1]["attachment_id"]
+      refute_nil att_id
 
-          sleep 0.02
-        end
+      rep = alice_chat.encrypt_reply(
+        ChatXdk::EncryptReplyParams.new(
+          conversation_id: kc.conversation_id,
+          text: "second photo",
+          reply_to_event: delivered,
+          reply_to_attachment_id: att_id
+        )
+      )
+      dec_rep = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: rep.event_b64, conversation_keys: ck_map, signing_keys: [alice_sk])
+      )
+      assert_equal att_id, dec_rep.dig("content", "replying_to_preview", "replying_to_attachment_id")
 
-        album = alice_chat.encrypt_message(
-          ChatXdk::EncryptMessageParams.new(
-            conversation_id: kc.conversation_id,
-            text: "album",
-            attachments: [
-              ChatXdk::AttachmentDescriptor.media(media_hash_key: "mhk-a", width: 10, height: 10, filesize_bytes: 100, filename: "a.jpg", media_type: 1),
-              ChatXdk::AttachmentDescriptor.media(media_hash_key: "mhk-b", width: 20, height: 20, filesize_bytes: 200, filename: "b.jpg", media_type: 1)
-            ]
-          )
-        )
-        delivered = TestHelpers.delivered_event(album.event_b64, "7777")
-        dec_album = bob.chat.decrypt_event(
-          ChatXdk::DecryptEventParams.new(event_b64: delivered, conversation_keys: ck_map, signing_keys: [alice_sk])
-        )
-        att_id = dec_album["attachments"][1]["attachment_id"]
-        refute_nil att_id
-
-        rep = alice_chat.encrypt_reply(
-          ChatXdk::EncryptReplyParams.new(
-            conversation_id: kc.conversation_id,
-            text: "second photo",
-            reply_to_event: delivered,
-            reply_to_attachment_id: att_id
-          )
-        )
-        dec_rep = bob.chat.decrypt_event(
-          ChatXdk::DecryptEventParams.new(event_b64: rep.event_b64, conversation_keys: ck_map, signing_keys: [alice_sk])
-        )
-        assert_equal att_id, dec_rep.dig("content", "replying_to_preview", "replying_to_attachment_id")
-
-        react = alice_chat.encrypt_add_reaction(
-          ChatXdk::EncryptReactionParams.new(emoji: "🔥", target_event: delivered, target_attachment_id: att_id)
-        )
-        dec_react = bob.chat.decrypt_event(
-          ChatXdk::DecryptEventParams.new(event_b64: react.event_b64, conversation_keys: ck_map, signing_keys: [alice_sk])
-        )
-        assert_equal att_id, dec_react.dig("content", "target_attachment_id")
-      ensure
-        alice_chat.close
-        bob.close
-      end
+      react = alice_chat.encrypt_add_reaction(
+        ChatXdk::EncryptReactionParams.new(emoji: "🔥", target_event: delivered, target_attachment_id: att_id)
+      )
+      dec_react = bob.chat.decrypt_event(
+        ChatXdk::DecryptEventParams.new(event_b64: react.event_b64, conversation_keys: ck_map, signing_keys: [alice_sk])
+      )
+      assert_equal att_id, dec_react.dig("content", "target_attachment_id")
+    ensure
+      alice_chat.close
+      bob.close
     end
   end
 

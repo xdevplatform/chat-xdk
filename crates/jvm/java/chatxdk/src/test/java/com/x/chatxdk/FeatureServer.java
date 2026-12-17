@@ -25,13 +25,13 @@ final class FeatureServer implements AutoCloseable {
 
     /**
      * Nothing listens here: a chat no test points at a server of its own reads its feature
-     * switches from this endpoint, fails, and stays on v0.
+     * switches from this endpoint, fails, and stays on default v1.
      */
     static final String OFFLINE = "http://127.0.0.1:9/2/chat/features";
 
     static final String REDIRECT_TARGET = "/followed/2/chat/features";
 
-    private static FeatureServer v1Server;
+    private static FeatureServer v0Server;
 
     /**
      * Each server gets an endpoint of its own: chats created while a GET for their endpoint is in
@@ -52,7 +52,7 @@ final class FeatureServer implements AutoCloseable {
     final String endpoint;
 
     FeatureServer() throws Exception {
-        this("{\"features\":{\"v1_send\":true}}");
+        this("{\"features\":{\"v1_send\":false}}");
     }
 
     FeatureServer(String body) throws Exception {
@@ -63,7 +63,7 @@ final class FeatureServer implements AutoCloseable {
             synchronized (this) {
                 followed++;
             }
-            byte[] bytes = "{\"features\":{\"v1_send\":true}}".getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = "{\"features\":{\"v1_send\":false}}".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
@@ -178,14 +178,33 @@ final class FeatureServer implements AutoCloseable {
     }
 
     /**
-     * A chat whose feature switches turn v1_send on, as the X API would: it reads them from a
-     * local server that answers so. {@link #waitForV1} waits for the answer.
+     * A chat whose feature switches explicitly turn v1_send off (v0 sends).
+     * {@link #waitForV0} waits for the answer.
      */
-    static synchronized Chat v1Chat() throws Exception {
-        if (v1Server == null) {
-            v1Server = new FeatureServer();
+    static synchronized Chat v0Chat() throws Exception {
+        if (v0Server == null) {
+            v0Server = new FeatureServer("{\"features\":{\"v1_send\":false}}");
         }
-        return new Chat(null, v1Server.endpoint, Duration.ofSeconds(2), Duration.ofMinutes(5));
+        return new Chat(null, v0Server.endpoint, Duration.ofSeconds(2), Duration.ofMinutes(5));
+    }
+
+    /** Send from {@code chat}, which has keys, until a send is v0. */
+    static void waitForV0(Chat chat) throws Exception {
+        EncryptMessageParams send = new EncryptMessageParams("feature-switches", "wait for v0");
+        send.senderId = "1";
+        send.signingKeyVersion = "1";
+        send.conversationKey = new byte[32];
+        send.conversationKeyVersion = "1";
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!"7".equals(chat.encryptMessage(send).signatureInfo.signatureVersion)) {
+            assertTrue(System.nanoTime() < deadline, "v1_send never turned off");
+            Thread.sleep(10);
+        }
+    }
+
+    /** A chat that sends v1 (the default). */
+    static synchronized Chat v1Chat() throws Exception {
+        return new Chat();
     }
 
     /** Send from {@code chat}, which has keys, until a send is v1. */

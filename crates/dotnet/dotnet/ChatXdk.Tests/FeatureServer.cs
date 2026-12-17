@@ -16,7 +16,7 @@ namespace ChatXdk.Tests
     internal static class FeatureTestEnvironment
     {
         /// <summary>Nothing listens here: a chat no test points at a server of its own reads
-        /// its feature switches from this endpoint, fails, and stays on v0.</summary>
+        /// its feature switches from this endpoint, fails, and stays on default v1.</summary>
         internal const string Offline = "http://127.0.0.1:9/2/chat/features";
 
 #pragma warning disable CA2255 // This is the test assembly's own setup, not a library's.
@@ -24,14 +24,35 @@ namespace ChatXdk.Tests
         internal static void KeepFeatureReadsOffTheNetwork() => FeatureFetch.SetDefaultEndpoint(Offline);
 #pragma warning restore CA2255
 
-        private static readonly Lazy<FeatureServer> V1Server = new(() => new FeatureServer(), LazyThreadSafetyMode.ExecutionAndPublication);
+        private static readonly Lazy<FeatureServer> V0Server = new(() => new FeatureServer("{\"features\":{\"v1_send\":false}}"), LazyThreadSafetyMode.ExecutionAndPublication);
 
         /// <summary>
-        /// A chat whose feature switches turn v1_send on, as the X API would: it reads them
-        /// from a local server that answers so. <see cref="WaitForV1"/> waits for the answer.
+        /// A chat whose feature switches explicitly turn v1_send off (v0 sends).
+        /// <see cref="WaitForV0"/> waits for the answer.
         /// </summary>
-        internal static Chat V1Chat() =>
-            new(null, V1Server.Value.Endpoint, TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5));
+        internal static Chat V0Chat() =>
+            new(null, V0Server.Value.Endpoint, TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5));
+
+        /// <summary>Send from <paramref name="chat"/>, which has keys, until a send is v0.</summary>
+        internal static void WaitForV0(Chat chat)
+        {
+            var send = new EncryptMessageParams("feature-switches", "wait for v0")
+            {
+                SenderId = "1",
+                SigningKeyVersion = "1",
+                ConversationKey = new byte[32],
+                ConversationKeyVersion = "1",
+            };
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (chat.EncryptMessage(send).SignatureInfo.SignatureVersion != "7")
+            {
+                Assert.True(DateTime.UtcNow < deadline, "v1_send never turned off");
+                Thread.Sleep(10);
+            }
+        }
+
+        /// <summary>A chat that sends v1 (the default).</summary>
+        internal static Chat V1Chat() => new();
 
         /// <summary>Send from <paramref name="chat"/>, which has keys, until a send is v1.</summary>
         internal static void WaitForV1(Chat chat)
@@ -54,7 +75,7 @@ namespace ChatXdk.Tests
 
     /// <summary>
     /// A local GET /2/chat/features that records each request's query string and head. Its
-    /// <see cref="RedirectTarget"/> path answers that v1_send is on, for the tests that check a
+    /// <see cref="RedirectTarget"/> path answers that v1_send is off, for the tests that check a
     /// redirect to it is not followed. A request for another path, such as a retried read meant
     /// for an earlier server on this port, gets a 404 and is not recorded. It speaks just
     /// enough HTTP over a <see cref="TcpListener"/> for one request per connection, and
@@ -85,7 +106,7 @@ namespace ChatXdk.Tests
 
         public string Endpoint { get; }
 
-        public FeatureServer(string body = "{\"features\":{\"v1_send\":true}}")
+        public FeatureServer(string body = "{\"features\":{\"v1_send\":false}}")
         {
             _body = body;
             _listener.Start();
@@ -182,7 +203,7 @@ namespace ChatXdk.Tests
                     if (target == RedirectTarget)
                     {
                         lock (_sync) _followed++;
-                        await WriteResponseAsync(stream, 200, "{\"features\":{\"v1_send\":true}}", "");
+                        await WriteResponseAsync(stream, 200, "{\"features\":{\"v1_send\":false}}", "");
                         return;
                     }
                     var queryStart = target.IndexOf('?');

@@ -250,7 +250,7 @@ def write_parity_bundle(out_path)
 
     bundle = {
       "producer" => "ruby-ffi",
-      "v1_send" => false,
+      "v1_send" => true,
       "alice_id" => "1111",
       "bob_id" => "2222",
       "app_owner_id" => "9999",
@@ -644,6 +644,7 @@ def run_live_worker
             user_ids: req["user_ids"],
             remaining_member_ids: req["remaining_member_ids"],
             title: req["title"],
+            description: req["description"],
             sender_id: req["sender_id"]
           ))
           {
@@ -660,6 +661,7 @@ def run_live_worker
             current_admin_ids: req["current_admin_ids"],
             current_pending_member_ids: req["current_pending_member_ids"],
             current_title: req["current_title"],
+            current_description: req["current_description"],
             sender_id: req["sender_id"]
           ))
           {

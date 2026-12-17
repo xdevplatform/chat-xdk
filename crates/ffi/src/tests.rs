@@ -99,36 +99,37 @@ fn the_feature_switch_constants_are_the_cores() {
 #[test]
 fn a_caller_hands_a_chat_each_answer_for_its_senders_url() {
     let on = br#"{"features":{"v1_send":true}}"#;
+    let off = br#"{"features":{"v1_send":false}}"#;
     let chat = new_chat();
     assert_eq!(
         data(chat_xdk_feature_switches_url(chat)).as_deref(),
         Some(format!("{}?bucket=1001", chat_xdk_core::FEATURES_ENDPOINT).as_str()),
         "the bucket of user 1001"
     );
-    assert_eq!(send(chat), "7", "no answer: v0");
+    assert_eq!(send(chat), "10", "no answer: v1");
+    answer(chat, 200, off);
+    assert_eq!(send(chat), "7", "explicit false switches to v0");
     answer(chat, 200, on);
-    assert_eq!(send(chat), "10");
-    answer(chat, 200, br#"{"features":{"v1_send":false}}"#);
-    assert_eq!(send(chat), "7", "a later answer replaces it");
+    assert_eq!(send(chat), "10", "a later answer replaces it");
     chat_xdk_free(chat);
     assert_eq!(
         error(chat_xdk_feature_switches_url(std::ptr::null()))["kind"],
         "invalid_input"
     );
 
-    let mut oversized = on.to_vec();
+    let mut oversized = off.to_vec();
     oversized.resize(CHAT_XDK_FEATURES_MAX_BODY + 1, b' ');
     for (status, body) in [
-        (404, on.as_slice()),
+        (404, off.as_slice()),
         (0, b"".as_slice()),
         (200, b"not json".as_slice()),
         (200, oversized.as_slice()),
     ] {
         let chat = new_chat();
         answer(chat, status, body);
-        assert_eq!(send(chat), "7", "{status} {}", body.len());
-        answer(chat, 200, on);
-        assert_eq!(send(chat), "10", "the answer to a retried request");
+        assert_eq!(send(chat), "10", "{status} {}", body.len());
+        answer(chat, 200, off);
+        assert_eq!(send(chat), "7", "the answer to a retried request");
         chat_xdk_free(chat);
     }
 
@@ -139,7 +140,7 @@ fn a_caller_hands_a_chat_each_answer_for_its_senders_url() {
         std::ptr::null(),
         0,
     ));
-    assert_eq!(send(chat), "7", "an empty answer");
+    assert_eq!(send(chat), "10", "an empty answer");
     chat_xdk_free(chat);
     assert_eq!(
         error(chat_xdk_set_feature_switches(
@@ -169,8 +170,6 @@ fn a_group_leave_signs_at_the_version_sends_sign_at() {
             .map(|s| s["message_event_signature"]["signature_version"].to_string())
             .collect()
     };
-    assert_eq!(signed_at(&leave()), [r#""7""#, r#""7""#]);
-    answer(chat, 200, br#"{"features":{"v1_send":true}}"#);
     let signatures = leave();
     assert_eq!(signed_at(&signatures), [r#""10""#, r#""10""#]);
     for (signature, fields) in signatures.iter().zip([
@@ -194,6 +193,8 @@ fn a_group_leave_signs_at_the_version_sends_sign_at() {
         ));
         assert_eq!(valid.as_deref(), Some("true"), "{payload}");
     }
+    answer(chat, 200, br#"{"features":{"v1_send":false}}"#);
+    assert_eq!(signed_at(&leave()), [r#""7""#, r#""7""#]);
     chat_xdk_free(chat);
 }
 
@@ -1171,7 +1172,7 @@ fn file_decryption_and_the_avatar_change_read_the_key_cache_for_a_key_left_out()
             serde_json::from_str(&data(avatar(fields)).unwrap()).unwrap();
         let signature = &prepared["action_signatures"][0];
         let payload = format!(
-            "GroupChangeEvent.GroupAvatarUrlChange,{},5001,g900,{version},{url}",
+            "GroupChangeEvent.GroupAvatarUrlChange,{},5001,g900,{version},{url},signature_version=10",
             signature["message_id"].as_str().unwrap()
         );
         signed_over(chat, signature, &payload)
