@@ -238,14 +238,17 @@ jobs:
     name: live X API (${{ matrix.binding }})
     needs: hermetic-core
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         binding: [rust, python, js_node, js_browser, go, php, jvm, dotnet, ruby]
     concurrency:
-      group: live-api-${{ matrix.binding }}
-      cancel-in-progress: false
+      group: live-api-${{ github.event.pull_request.number || github.ref }}-${{ matrix.binding }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
     steps:
       - name: Check live API secrets
@@ -370,6 +373,14 @@ jobs:
           php-version: "8.3"
           extensions: ffi, apcu, curl, json, zlib
           ini-values: ffi.enable=true, apc.enable_cli=1
+
+      - name: Wait for live API slot
+        if: steps.check_secrets.outputs.enabled == 'true'
+        working-directory: chat-xdk
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CHAT_XDK_LIVE_BINDING: ${{ matrix.binding }}
+        run: python3 scripts/wait-for-live-slot.py
 
       - name: Run live X API regression (${{ matrix.binding }})
         if: steps.check_secrets.outputs.enabled == 'true'
