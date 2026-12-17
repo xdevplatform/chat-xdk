@@ -1,6 +1,6 @@
-//! The C ABI of the SDK: the one native layer under the Go, .NET and JVM
-//! bindings. Go links it as a static archive; .NET (P/Invoke) and the JVM
-//! (JNA) load it as a shared library.
+//! The C ABI of the SDK: the one native layer under the Go, .NET, JVM, Ruby,
+//! and PHP bindings. Go links it as a static archive; .NET (P/Invoke), the JVM
+//! (JNA), Ruby (FFI), and PHP (`ext-ffi`) load it as a shared library.
 //!
 //! Every function returns an [`FfiResult`], apart from
 //! [`chat_xdk_abi_version`] and the `_free` functions. Complex values cross
@@ -23,12 +23,12 @@ use chat_xdk_core::error::{ErrorKind, SdkError};
 #[cfg(feature = "juicebox")]
 use chat_xdk_core::keys::juicebox::JuiceboxConfig;
 use chat_xdk_core::{
-    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationKeyChangeParams,
-    ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
-    DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
-    EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,
-    EntityDescriptor, FileDecryptorParams, FileEncryptorParams, GroupAdminsAddParams,
-    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupCreateParams,
+    AttachmentDescriptor, CallToAction, ConversationArchiveParams, ConversationDeleteParams,
+    ConversationKeyChangeParams, ConversationMuteParams, DecryptEventParams, DecryptEventsParams,
+    DecryptFileParams, DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams,
+    EncryptFileWithKeyParams, EncryptForwardParams, EncryptMessageParams, EncryptReactionParams,
+    EncryptReplyParams, EntityDescriptor, FileDecryptorParams, FileEncryptorParams,
+    GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupCreateParams,
     GroupDescriptionChangeParams, GroupInviteDisableParams, GroupInviteEnableParams,
     GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams,
     GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams, KeyChangeCall,
@@ -592,8 +592,8 @@ pub extern "C" fn chat_xdk_set_reject_unverified(
 
 /// Set the session identity from a params JSON document:
 /// `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
-/// `client_app_id` is optional; when set, turns on connected-app mode for 1:1
-/// sends and read receipts.
+/// `client_app_id` is optional; when set, turns on connected-app mode for this
+/// session.
 #[no_mangle]
 pub extern "C" fn chat_xdk_set_identity(
     handle: *const ChatHandle,
@@ -665,10 +665,11 @@ pub extern "C" fn chat_xdk_feature_switches_url(handle: *const ChatHandle) -> Ff
 /// one byte past [`CHAT_XDK_FEATURES_MAX_BODY`]; `body` may be NULL when
 /// `body_len` is 0. Make the request without credentials once you have set
 /// the identity, within [`CHAT_XDK_FEATURES_TIMEOUT_MS`], and again every
-/// [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends are v0 until an answer turns
-/// `v1_send` on, then v1, and v0 again if a later answer turns it off. Each
-/// answer that is a 200 with a `{"features": {...}}` object replaces the one
-/// before. A status other than 200, or a body longer than
+/// [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends default to v1 (per-message keys)
+/// unless an answer explicitly sets `v1_send` to `false` (v0, the format
+/// 0.5.x sends), returning to v1 if a later answer sets it to `true` or omits
+/// it. Each answer that is a 200 with a `{"features": {...}}` object replaces
+/// the one before. A status other than 200, or a body longer than
 /// [`CHAT_XDK_FEATURES_MAX_BODY`] or that isn't a `{"features": {...}}`
 /// object, changes nothing: retry the request 1 s later, then after twice
 /// the previous wait, never more than [`CHAT_XDK_FEATURES_REFRESH_MS`] apart.

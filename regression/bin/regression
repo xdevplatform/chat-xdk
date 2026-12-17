@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REGRESSION_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# Select Python 3.10+ (needed for modern typing syntax and matching chat-xdk's Python floor).
+PYTHON=""
+for cand in python3.12 python3.11 python3.10 python3; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    if "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+      PYTHON="$cand"
+      break
+    fi
+  fi
+done
+
+if [[ -z "$PYTHON" ]]; then
+  echo "Error: Python 3.10+ is required to run regression" >&2
+  exit 1
+fi
+
+PYTHONPATH="$REGRESSION_DIR${PYTHONPATH:+:$PYTHONPATH}" exec "$PYTHON" -m chat_xdk_regression.cli "$@"

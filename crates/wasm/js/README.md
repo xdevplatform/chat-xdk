@@ -131,11 +131,14 @@ for (const [index, change] of Object.entries(result.unverifiedKeyChanges)) {
 // the cache and the unset signing keys from the store (pass either
 // explicitly to override). A key change that verifies here is cached as one
 // in a batch is.
-const event = chat.decryptEvent({ eventB64: webhookEventB64 });
+const event = chat.decryptEvent({ eventB64: p.encoded_event });
+if (p.is_message_request) {
+  // Handle message request (comes from the webhook payload, not `event`)
+}
 // The message's files decrypt from the cache too, with no key map.
 for (const { mediaHashKey } of event.mediaHashes ?? []) {
   const encrypted = await download(mediaHashKey);
-  const file = chat.decryptFile({ encrypted, eventB64: webhookEventB64, mediaHashKey });
+  const file = chat.decryptFile({ encrypted, eventB64: p.encoded_event, mediaHashKey });
 }
 
 // Sending resolves the identity and conversation key from the session too.
@@ -144,9 +147,9 @@ const payload = chat.encryptMessage({ conversationId: event.conversationId, text
 const reply = chat.encryptReply({
   conversationId: event.conversationId,
   text: "pong",
-  replyToEvent: webhookEventB64,
+  replyToEvent: p.encoded_event,
 });
-const reaction = chat.encryptAddReaction({ emoji: "👍", targetEvent: webhookEventB64 });
+const reaction = chat.encryptAddReaction({ emoji: "👍", targetEvent: p.encoded_event });
 ```
 
 While the key cache is on, it keeps every key version of a conversation
@@ -202,7 +205,11 @@ const group = await chat.prepareGroupCreateAsync({
 - The hook is called by `decryptEventsAsync`,
   `prepareConversationKeyChangeAsync`, `prepareGroupCreateAsync`,
   `prepareGroupMembersChangeAsync`, `prepareGroupMembersRemoveAsync`,
-  `recoverSendAsync`, and the cold-cache send/file/group-metadata `*Async`
+  `recoverSendAsync`, the connected-app action `*Async` wrappers
+  (`prepareMarkConversationReadAsync`, `prepareMessageDeleteAsync`,
+  `prepareConversation*Async`, `prepareMessageTtl*Async`,
+  `prepareScreenCaptureAsync`, `prepareGroup*Async`), and the cold-cache
+  send/file/group-metadata `*Async`
   wrappers when `resolveConversationKeys` fetches records whose signer's
   public key is missing. Each returns a Promise of what the method it is
   named after returns. Synchronous methods (including `addConversationKeys`
@@ -395,8 +402,8 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends. From Node 20.16 these requests, and the waits before
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends). From Node 20.16 these requests, and the waits before
 them, never keep the process alive; before it, a request in flight can delay
 exit until it ends, at most 2 seconds. In a browser, the request is a simple
 cross-origin GET made with `fetch`. A Node process that reaches the X API

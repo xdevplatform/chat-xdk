@@ -647,7 +647,7 @@ prefix, which is left for state the chat lacks, such as a missing identity
 or an empty key cache. An entity of a type the protocol doesn't have fails
 the same way: dropping it, as 0.5.x did, sent a message that differed from
 the one the app built, without saying so. So do entity offsets outside the
-text, counted in bytes of its UTF-8 encoding, a URL card without a url and a
+text (or splitting a surrogate pair), counted in UTF-16 code units, a URL card without a url and a
 post attachment without an id or a URL, which receivers can't place or open.
 Calls that answered with a bare result, such as `verify` and `export_keys`,
 report the core's error too, rather than a generic failure or no value:

@@ -1860,7 +1860,7 @@ func TestPrepareMessageDelete(t *testing.T) {
 		t.Fatalf("GetPublicKeys failed: %v", err)
 	}
 	signed := sig.MessageEventSignature
-	if signed.Signature == "" || signed.SignatureVersion != "7" || signed.PublicKeyVersion != "1" ||
+	if signed.Signature == "" || signed.SignatureVersion != "10" || signed.PublicKeyVersion != "1" ||
 		signed.SigningPublicKey != keys.Signing {
 		t.Errorf("unexpected message_event_signature: %+v", signed)
 	}
@@ -1881,7 +1881,7 @@ func TestPrepareMessageDelete(t *testing.T) {
 	if nested, ok := entry["message_event_signature"].(map[string]any); !ok || nested["signing_public_key"] != keys.Signing {
 		t.Errorf("message_event_signature missing from %s", data)
 	}
-	want := fmt.Sprintf("MessageDeleteEvent,%s,111,111:222,2,seq-10,seq-11", sig.MessageID)
+	want := fmt.Sprintf("MessageDeleteEvent,%s,111,111:222,2,seq-10,seq-11,signature_version=10", sig.MessageID)
 	if !signedOver(t, chat, sig, want) {
 		t.Errorf("expected the delete to sign %q", want)
 	}
@@ -1896,7 +1896,7 @@ func TestPrepareMessageDelete(t *testing.T) {
 		DeleteForAll:      false,
 	})
 	selfSig := onlyAction(t, selfPrepared, err)
-	want = fmt.Sprintf("MessageDeleteEvent,%s,111,g999,1,seq-1", selfSig.MessageID)
+	want = fmt.Sprintf("MessageDeleteEvent,%s,111,g999,1,seq-1,signature_version=10", selfSig.MessageID)
 	if !signedOver(t, chat, selfSig, want) {
 		t.Errorf("expected the delete to sign %q", want)
 	}
@@ -1931,9 +1931,9 @@ func TestGroupActionSignatures(t *testing.T) {
 			len(rotated.ConversationKey), len(rotated.ConversationParticipantKeys), len(rotated.ActionSignatures))
 	}
 	removal := rotated.ActionSignatures[0]
-	if removal.MessageEventSignature.SignatureVersion != "7" ||
+	if removal.MessageEventSignature.SignatureVersion != "10" ||
 		!signedOver(t, chat, removal, "GroupChangeEvent.GroupMemberRemoveChange,"+removal.MessageID+
-			",111,g100,910007") {
+			",111,g100,910007,signature_version=10") {
 		t.Fatalf("removal signature: %+v", removal)
 	}
 	_, err = chat.PrepareGroupMembersRemove(GroupMembersRemoveParams{
@@ -1957,13 +1957,13 @@ func TestGroupActionSignatures(t *testing.T) {
 		t.Fatalf("leave: %v", err)
 	}
 	if len(left.ActionSignatures) != 3 ||
-		left.ActionSignatures[0].MessageEventSignature.SignatureVersion != "7" ||
+		left.ActionSignatures[0].MessageEventSignature.SignatureVersion != "10" ||
 		!signedOver(t, chat, left.ActionSignatures[0], "GroupChangeEvent.GroupMemberRemoveChange,"+
-			left.ActionSignatures[0].MessageID+",111,g100,111") ||
+			left.ActionSignatures[0].MessageID+",111,g100,111,signature_version=10") ||
 		!signedOver(t, chat, left.ActionSignatures[1], "GroupChangeEvent.GroupAdminAddChange,"+
-			left.ActionSignatures[1].MessageID+",111,g100,910008") ||
+			left.ActionSignatures[1].MessageID+",111,g100,910008,signature_version=10") ||
 		!signedOver(t, chat, left.ActionSignatures[2], "ConversationDeleteEvent,"+
-			left.ActionSignatures[2].MessageID+",111,g100") {
+			left.ActionSignatures[2].MessageID+",111,g100,signature_version=10") {
 		t.Fatalf("leave signatures: %+v", left.ActionSignatures)
 	}
 
@@ -1995,7 +1995,7 @@ func TestGroupActionSignatures(t *testing.T) {
 			t.Fatalf("%s shape: %+v", m.prefix, prepared)
 		}
 		sig := prepared.ActionSignatures[0]
-		if !signedOver(t, chat, sig, m.prefix+sig.MessageID+",111,g100,"+version+","+prepared.EncryptedValue) {
+		if !signedOver(t, chat, sig, m.prefix+sig.MessageID+",111,g100,"+version+","+prepared.EncryptedValue+",signature_version=10") {
 			t.Fatalf("%s signature: %+v", m.prefix, sig)
 		}
 		decrypted, err := chat.Decrypt(prepared.EncryptedValue, key)
@@ -2010,7 +2010,7 @@ func TestGroupActionSignatures(t *testing.T) {
 	})
 	avatarSig := onlyAction(t, avatar, err)
 	if !signedOver(t, chat, avatarSig, "GroupChangeEvent.GroupAvatarUrlChange,"+avatarSig.MessageID+
-		",111,g100,"+version+","+avatarURL) {
+		",111,g100,"+version+","+avatarURL+",signature_version=10") {
 		t.Fatalf("avatar signature: %+v", avatarSig)
 	}
 	if _, err := chat.PrepareGroupTitleChange(GroupTitleChangeParams{
@@ -2032,7 +2032,7 @@ func TestGroupActionSignatures(t *testing.T) {
 		t.Fatalf("remove with title: %v", err)
 	}
 	if len(withTitle.ActionSignatures) != 3 ||
-		withTitle.ActionSignatures[1].MessageEventSignature.SignatureVersion != "7" ||
+		withTitle.ActionSignatures[1].MessageEventSignature.SignatureVersion != "10" ||
 		withTitle.ActionSignatures[1].EncodedMessageEventDetail == "" {
 		t.Fatalf("remove with title signatures: %+v", withTitle.ActionSignatures)
 	}
@@ -2042,7 +2042,7 @@ func TestGroupActionSignatures(t *testing.T) {
 	})
 	blocking := onlyAction(t, blockingPrepared, err)
 	if !signedOver(t, chat, blocking, "ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,"+
-		blocking.MessageID+",111,g100") {
+		blocking.MessageID+",111,g100,signature_version=10") {
 		t.Fatalf("screen capture signature: %+v", blocking)
 	}
 }
@@ -2154,10 +2154,10 @@ func TestPrepareGroupActionsSignEachAction(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			prepared, fields, err := c.prepare()
 			sig := onlyAction(t, prepared, err)
-			if sig.MessageEventSignature.SignatureVersion != "7" || sig.MessageEventSignature.SigningPublicKey != keys.Signing {
+			if sig.MessageEventSignature.SignatureVersion != "10" || sig.MessageEventSignature.SigningPublicKey != keys.Signing {
 				t.Fatalf("signature version %q, signing key %q", sig.MessageEventSignature.SignatureVersion, sig.MessageEventSignature.SigningPublicKey)
 			}
-			payload := c.event + "," + sig.MessageID + ",111" + fields
+			payload := c.event + "," + sig.MessageID + ",111" + fields + ",signature_version=10"
 			if !signedOver(t, chat, sig, payload) {
 				t.Fatalf("the signature does not verify over %q", payload)
 			}
@@ -2175,7 +2175,6 @@ func TestPrepareConversationArchive(t *testing.T) {
 	}
 
 	// A 1:1 id is signed in its canonical colon form; a group id as it is.
-	// The payload ends at the conversation id.
 	for _, c := range []struct {
 		conversation, signed string
 		archived             bool
@@ -2199,7 +2198,7 @@ func TestPrepareConversationArchive(t *testing.T) {
 		if sig.MessageEventSignature.PublicKeyVersion != "1" {
 			t.Errorf("expected public_key_version 1, got %q", sig.MessageEventSignature.PublicKeyVersion)
 		}
-		want := fmt.Sprintf("ConversationMetadataChangeEvent.%s,%s,111,%s", c.event, sig.MessageID, c.signed)
+		want := fmt.Sprintf("ConversationMetadataChangeEvent.%s,%s,111,%s,signature_version=10", c.event, sig.MessageID, c.signed)
 		if sig.MessageEventSignature.SigningPublicKey != v.SigningPublicB64 || !signedOver(t, chat, sig, want) {
 			t.Errorf("expected the action to sign %q", want)
 		}
@@ -2214,7 +2213,7 @@ func TestPrepareConversationArchive(t *testing.T) {
 	if sig.MessageEventSignature.PublicKeyVersion != "7" {
 		t.Errorf("expected public_key_version 7, got %q", sig.MessageEventSignature.PublicKeyVersion)
 	}
-	want := fmt.Sprintf("ConversationMetadataChangeEvent.UnarchiveConversation,%s,111,g999", sig.MessageID)
+	want := fmt.Sprintf("ConversationMetadataChangeEvent.UnarchiveConversation,%s,111,g999,signature_version=10", sig.MessageID)
 	if !signedOver(t, chat, sig, want) {
 		t.Errorf("expected an unset Archived to sign an unarchive: %q", want)
 	}
@@ -2255,7 +2254,7 @@ func TestPrepareMarkConversationRead(t *testing.T) {
 		t.Errorf("expected public_key_version 1, got %q", sig.MessageEventSignature.PublicKeyVersion)
 	}
 	want := fmt.Sprintf(
-		"MarkConversationReadEvent,%s,111,111:222,2011626338877079553,1700000000123",
+		"MarkConversationReadEvent,%s,111,111:222,2011626338877079553,1700000000123,signature_version=10",
 		sig.MessageID,
 	)
 	if sig.MessageEventSignature.SigningPublicKey != v.SigningPublicB64 || !signedOver(t, chat, sig, want) {
@@ -2280,7 +2279,7 @@ func TestPrepareMarkConversationRead(t *testing.T) {
 	prefix := fmt.Sprintf("MarkConversationReadEvent,%s,111,g999,seq-1,", nowSig.MessageID)
 	signedNow := false
 	for readAt := before; readAt <= after && !signedNow; readAt++ {
-		signedNow = signedOver(t, chat, nowSig, prefix+strconv.FormatInt(readAt, 10))
+		signedNow = signedOver(t, chat, nowSig, prefix+strconv.FormatInt(readAt, 10)+",signature_version=10")
 	}
 	if !signedNow {
 		t.Errorf("expected the receipt to sign a seen_at in [%d, %d]", before, after)
@@ -2328,7 +2327,7 @@ func TestPrepareConversationMute(t *testing.T) {
 		if sig.MessageEventSignature.PublicKeyVersion != "1" {
 			t.Errorf("expected public_key_version 1, got %q", sig.MessageEventSignature.PublicKeyVersion)
 		}
-		want := fmt.Sprintf("ConversationMetadataChangeEvent.%s,%s,111,111:111,%s", c.event, sig.MessageID, c.mutedID)
+		want := fmt.Sprintf("ConversationMetadataChangeEvent.%s,%s,111,111:111,%s,signature_version=10", c.event, sig.MessageID, c.mutedID)
 		if sig.MessageEventSignature.SigningPublicKey != v.SigningPublicB64 || !signedOver(t, chat, sig, want) {
 			t.Errorf("expected the action to sign %q", want)
 		}
@@ -2343,7 +2342,7 @@ func TestPrepareConversationMute(t *testing.T) {
 	if sig.MessageEventSignature.PublicKeyVersion != "7" {
 		t.Errorf("expected public_key_version 7, got %q", sig.MessageEventSignature.PublicKeyVersion)
 	}
-	want := fmt.Sprintf("ConversationMetadataChangeEvent.UnmuteConversation,%s,111,111:111,g999", sig.MessageID)
+	want := fmt.Sprintf("ConversationMetadataChangeEvent.UnmuteConversation,%s,111,111:111,g999,signature_version=10", sig.MessageID)
 	if !signedOver(t, chat, sig, want) {
 		t.Errorf("expected an unset Muted to sign an unmute: %q", want)
 	}
@@ -2584,19 +2583,19 @@ func TestPrepareGroupMembersChange(t *testing.T) {
 		t.Fatalf("expected only an encrypted title: %+v", prepared)
 	}
 	if !signedOver(t, chat, add, "GroupChangeEvent.GroupMemberAddChange,"+add.MessageID+
-		",910002,g123,910009,910002,910002,"+*prepared.EncryptedTitle+",null,null,"+prepared.ConversationKeyVersion+",null") {
+		",910002,g123,910009,910002,910002,"+*prepared.EncryptedTitle+",null,null,"+prepared.ConversationKeyVersion+",null,null,signature_version=10") {
 		t.Errorf("the add must sign the encrypted title: %+v", add)
 	}
 	title, err := chat.Decrypt(*prepared.EncryptedTitle, prepared.ConversationKey)
 	if err != nil || title != "Team" {
 		t.Errorf("encrypted title decrypts to %q, %v", title, err)
 	}
-	if add.MessageEventSignature.SignatureVersion != "7" {
-		t.Errorf("an add without a description signs at 7, got %q", add.MessageEventSignature.SignatureVersion)
+	if add.MessageEventSignature.SignatureVersion != "10" {
+		t.Errorf("an add signs at 10, got %q", add.MessageEventSignature.SignatureVersion)
 	}
 
-	// A description is encrypted the same way and signed at version 8, after
-	// the screen-capture slot; the avatar URL is signed as passed.
+	// A description is encrypted the same way and signed after the screen-capture
+	// slot; the avatar URL is signed as passed.
 	avatarURL := "https://ton.x.com/xchat_media/g123/avatar"
 	described, err := chat.PrepareGroupMembersChange(GroupMembersChangeParams{
 		SenderID:           "910002",
@@ -2621,10 +2620,10 @@ func TestPrepareGroupMembersChange(t *testing.T) {
 		t.Errorf("encrypted description decrypts to %q, %v", description, err)
 	}
 	describedAdd := described.ActionSignatures[1]
-	if described.EncryptedTitle == nil || describedAdd.MessageEventSignature.SignatureVersion != "8" ||
+	if described.EncryptedTitle == nil || describedAdd.MessageEventSignature.SignatureVersion != "10" ||
 		!signedOver(t, chat, describedAdd, "GroupChangeEvent.GroupMemberAddChange,"+describedAdd.MessageID+
 			",910002,g123,910009,910002,910002,"+*described.EncryptedTitle+","+avatarURL+",null,"+
-			described.ConversationKeyVersion+",null,"+*described.EncryptedDescription) {
+			described.ConversationKeyVersion+",null,"+*described.EncryptedDescription+",signature_version=10") {
 		t.Errorf("unexpected described add: %+v", describedAdd)
 	}
 }
@@ -2756,7 +2755,7 @@ func TestPrepareGroupCreate(t *testing.T) {
 	}
 	create := prepared.ActionSignatures[1]
 	if !signedOver(t, chat, create, "GroupChangeEvent.GroupCreate,"+create.MessageID+",910002,"+
-		prepared.ConversationKeyVersion+",910002,910005,null,"+*prepared.EncryptedTitle+",null") {
+		prepared.ConversationKeyVersion+",910002,910005,null,"+*prepared.EncryptedTitle+",null,null,null,signature_version=10") {
 		t.Errorf("the create must sign the encrypted title: %+v", create)
 	}
 	title, err := chat.Decrypt(*prepared.EncryptedTitle, prepared.ConversationKey)
@@ -2796,7 +2795,7 @@ func TestPrepareGroupCreateEmptyTitleSignsNullSentinel(t *testing.T) {
 	// sentinels.
 	create := prepared.ActionSignatures[1]
 	if !signedOver(t, chat, create, "GroupChangeEvent.GroupCreate,"+create.MessageID+",910002,"+
-		prepared.ConversationKeyVersion+",910002,910005,null,null,null") {
+		prepared.ConversationKeyVersion+",910002,910005,null,null,null,null,null,signature_version=10") {
 		t.Errorf("the title and avatar must sign as the null sentinel: %+v", create)
 	}
 	if prepared.EncryptedTitle != nil {
@@ -3740,7 +3739,7 @@ func TestPrepareGroupMembersChangeWithOptionalFields(t *testing.T) {
 	add := prepared.ActionSignatures[1]
 	if !signedOver(t, chat, add, "GroupChangeEvent.GroupMemberAddChange,"+add.MessageID+
 		",910002,g123,910010,910002,910002,"+*prepared.EncryptedTitle+
-		",https://example.com/avatar.png,86400000,"+prepared.ConversationKeyVersion+",null") {
+		",https://example.com/avatar.png,86400000,"+prepared.ConversationKeyVersion+",null,null,signature_version=10") {
 		t.Errorf("unexpected member-add signature: %+v", add)
 	}
 }
@@ -3772,7 +3771,7 @@ func TestPrepareGroupMembersChangeScreenCaptureBlocking(t *testing.T) {
 	// The group's screen-capture-blocking state fills the trailing signed slot.
 	add := prepared.ActionSignatures[1]
 	if !signedOver(t, chat, add, "GroupChangeEvent.GroupMemberAddChange,"+add.MessageID+
-		",910002,g123,910010,910002,910002,null,null,null,"+prepared.ConversationKeyVersion+",true") {
+		",910002,g123,910010,910002,910002,null,null,null,"+prepared.ConversationKeyVersion+",true,null,signature_version=10") {
 		t.Errorf("expected the add to sign the screen-capture flag: %+v", add)
 	}
 	if prepared.ActionSignatures[1].EncodedMessageEventDetail == "" {
@@ -4256,9 +4255,9 @@ func TestEncryptMessageRejectsAnUnknownEntityType(t *testing.T) {
 }
 
 // TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions checks the
-// core's invalid-input errors for entity offsets that aren't a range of the
-// text's UTF-8 bytes, a URL card without a url, a post without an id or URL,
-// and a negative width or height.
+// core's invalid-input errors for entity offsets that aren't a valid range of
+// the text's UTF-16 code units, a URL card without a url, a post without an id
+// or URL, and a negative width or height.
 func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T) {
 	v := loadVectors(t)
 	chat := New()
@@ -4288,9 +4287,10 @@ func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T
 		attachments []AttachmentDescriptor
 		want        string
 	}{
-		{[]EntityTuple{NewEntity(-1, 4, "mention")}, nil, "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0"},
+		{[]EntityTuple{NewEntity(-1, 4, "mention")}, nil, "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0"},
 		{[]EntityTuple{NewEntity(5, 3, "mention")}, nil, "Invalid entity offsets 5..3: end is before start"},
-		{[]EntityTuple{NewEntity(3, 8, "mention")}, nil, "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes of UTF-8"},
+		{[]EntityTuple{NewEntity(3, 3, "mention")}, nil, "Invalid entity offsets 3..3: range is empty (start must be less than end)"},
+		{[]EntityTuple{NewEntity(3, 8, "mention")}, nil, "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 code units"},
 		{nil, []AttachmentDescriptor{{AttachmentType: "url"}}, "a URL card's url is empty: pass the link the card shows"},
 		{nil, []AttachmentDescriptor{{AttachmentType: "post"}}, "a post attachment has neither rest_id nor post_url: pass the post's id or its URL"},
 		{nil, []AttachmentDescriptor{photo}, "media_hash_key 'photo' has width -1: pass the width in pixels, 0 or more"},
@@ -4303,9 +4303,55 @@ func TestEncryptMessageRejectsInvalidOffsetsLinksPostsAndDimensions(t *testing.T
 			t.Errorf("got %v, want %q", err, c.want)
 		}
 	}
-	// Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-	if err := send("é @bob", []EntityTuple{NewEntity(3, 7, "mention")}, nil); err != nil {
-		t.Errorf("UTF-8 byte offsets: %v", err)
+	// Offsets count UTF-16 code units: "é @bob" is 6 units ("@bob" is 2..6),
+	// and "😀 @bob" is 7 units ("@bob" is 3..7).
+	if err := send("é @bob", []EntityTuple{NewEntity(2, 6, "mention")}, nil); err != nil {
+		t.Errorf("UTF-16 offsets (BMP): %v", err)
+	}
+	if err := send("😀 @bob", []EntityTuple{NewEntity(3, 7, "mention")}, nil); err != nil {
+		t.Errorf("UTF-16 offsets (emoji): %v", err)
+	}
+	err := send("😀 @bob", []EntityTuple{NewEntity(0, 1, "mention")}, nil)
+	var chatErr *Error
+	const wantSurrogate = "Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair"
+	if !errors.As(err, &chatErr) || chatErr.Kind != ErrorKindInvalidInput || chatErr.Message != wantSurrogate {
+		t.Errorf("surrogate split: got %v, want %q", err, wantSurrogate)
+	}
+
+	repro := "こんにちは https://x.com 😀 https://www.amazon.com"
+	b1 := strings.Index(repro, "https://x.com")
+	b2 := strings.Index(repro, "https://www.amazon.com")
+	u1Start, err := UTF8ByteOffsetToUTF16(repro, b1)
+	if err != nil || u1Start != 6 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u1Start): got %d, %v", u1Start, err)
+	}
+	u1End, err := UTF8ByteOffsetToUTF16(repro, b1+len("https://x.com"))
+	if err != nil || u1End != 19 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u1End): got %d, %v", u1End, err)
+	}
+	u2Start, err := UTF8ByteOffsetToUTF16(repro, b2)
+	if err != nil || u2Start != 23 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u2Start): got %d, %v", u2Start, err)
+	}
+	u2End, err := UTF8ByteOffsetToUTF16(repro, b2+len("https://www.amazon.com"))
+	if err != nil || u2End != 45 {
+		t.Fatalf("UTF8ByteOffsetToUTF16(u2End): got %d, %v", u2End, err)
+	}
+	if cp, err := CodePointOffsetToUTF16(repro, 22); err != nil || cp != 23 {
+		t.Fatalf("CodePointOffsetToUTF16(22): got %d, %v", cp, err)
+	}
+	if err := send(repro, []EntityTuple{NewEntity(u1Start, u1End, "url"), NewEntity(u2Start, u2End, "url")}, nil); err != nil {
+		t.Errorf("repro UTF-16 offsets: %v", err)
+	}
+	for _, badByte := range []int{-1, 1, len(repro) + 1} {
+		if _, err := UTF8ByteOffsetToUTF16(repro, badByte); err == nil {
+			t.Errorf("UTF8ByteOffsetToUTF16(%d): expected error", badByte)
+		}
+	}
+	for _, badCP := range []int{-1, 45} {
+		if _, err := CodePointOffsetToUTF16(repro, badCP); err == nil {
+			t.Errorf("CodePointOffsetToUTF16(%d): expected error", badCP)
+		}
 	}
 }
 

@@ -71,6 +71,12 @@ jobs:
           ruby-version: "3.3"
           bundler-cache: true
           working-directory: chat-xdk/examples/ruby
+      - name: PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi, curl, json, zlib
+          ini-values: ffi.enable=true
 
       # --- Build the bindings the examples import -------------------------------
       - name: wasm32 target + wasm-pack
@@ -125,5 +131,10 @@ jobs:
       - name: Ruby example
         working-directory: chat-xdk/examples/ruby
         run: bundle exec rake test
+        env:
+          CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release
+
+      - name: PHP example
+        run: php -d ffi.enable=true examples/php/tests/ChatCoreTest.php
         env:
           CHAT_XDK_LIB_PATH: ${{ github.workspace }}/chat-xdk/target/release

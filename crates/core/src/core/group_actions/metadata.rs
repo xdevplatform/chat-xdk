@@ -9,7 +9,9 @@ use crate::params::{
 use crate::thrift::event::{GroupAvatarUrlChange, GroupChange};
 use crate::types::{PreparedAction, PreparedGroupMetadataChange};
 
-use super::{group_detail, one_action, require_text, sign_change, sign_metadata, GroupMetadata};
+use super::{
+    group_event_detail, one_action, require_text, sign_change, sign_metadata, GroupMetadata,
+};
 
 /// The inputs of a title or description change.
 struct MetadataChange<'a> {
@@ -89,10 +91,13 @@ impl ChatCore {
         crate::pipeline::validate_key_version("conversation_key_version", &key_version)?;
         let signature = sign_change(
             &ctx,
-            group_detail(GroupChange::GroupAvatarChange(GroupAvatarUrlChange {
-                custom_avatar_url: Some(avatar_url.to_string()),
-                conversation_key_version: Some(key_version.clone()),
-            })),
+            group_event_detail(
+                GroupChange::GroupAvatarChange(GroupAvatarUrlChange {
+                    custom_avatar_url: Some(avatar_url.to_string()),
+                    conversation_key_version: Some(key_version.clone()),
+                }),
+                false,
+            ),
         )?;
         let request_body = serde_json::json!({
             "modified_fields": ["group_avatar_url"],

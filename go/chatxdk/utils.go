@@ -3,7 +3,9 @@ package chatxdk
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"unicode/utf8"
 )
 
 // ImageDimensions is returned by [DetectImageDimensions] when a supported image header is recognized.
@@ -20,6 +22,81 @@ func EncryptedFileSize(plaintextSize uint64) (uint64, error) {
 		return 0, err
 	}
 	return strconv.ParseUint(value, 10, 64)
+}
+
+// UTF8ByteOffsetToUTF16 converts a UTF-8 byte offset into text (such as a Go
+// string index from strings.Index) to a UTF-16 code-unit offset for
+// [EntityTuple]. Returns an *Error of kind ErrorKindInvalidInput when
+// byteOffset is out of range, does not lie on a UTF-8 character boundary, or
+// the prefix contains invalid UTF-8.
+func UTF8ByteOffsetToUTF16(text string, byteOffset int) (int, error) {
+	if byteOffset < 0 || byteOffset > len(text) {
+		return 0, &Error{
+			Kind:    ErrorKindInvalidInput,
+			Message: fmt.Sprintf("byteOffset %d is out of range for text of %d bytes", byteOffset, len(text)),
+		}
+	}
+	if byteOffset < len(text) && !utf8.RuneStart(text[byteOffset]) {
+		return 0, &Error{
+			Kind:    ErrorKindInvalidInput,
+			Message: fmt.Sprintf("byteOffset %d does not lie on a UTF-8 character boundary", byteOffset),
+		}
+	}
+	prefix := text[:byteOffset]
+	if !utf8.ValidString(prefix) {
+		return 0, &Error{
+			Kind:    ErrorKindInvalidInput,
+			Message: "text prefix is not valid UTF-8",
+		}
+	}
+	utf16Len := 0
+	for _, r := range prefix {
+		if r > 0xFFFF {
+			utf16Len += 2
+		} else {
+			utf16Len++
+		}
+	}
+	return utf16Len, nil
+}
+
+// CodePointOffsetToUTF16 converts a Unicode code-point (rune) offset into text
+// to a UTF-16 code-unit offset for [EntityTuple]. Returns an *Error of kind
+// ErrorKindInvalidInput when codePointOffset is negative, past the end of
+// text, or text contains invalid UTF-8 before codePointOffset.
+func CodePointOffsetToUTF16(text string, codePointOffset int) (int, error) {
+	if codePointOffset < 0 {
+		return 0, &Error{
+			Kind:    ErrorKindInvalidInput,
+			Message: fmt.Sprintf("codePointOffset %d must be non-negative", codePointOffset),
+		}
+	}
+	utf16Len := 0
+	count := 0
+	i := 0
+	for count < codePointOffset {
+		if i >= len(text) {
+			return 0, &Error{
+				Kind:    ErrorKindInvalidInput,
+				Message: fmt.Sprintf("codePointOffset %d is past the end of text (%d code points)", codePointOffset, count),
+			}
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if r == utf8.RuneError && size == 1 {
+			return 0, &Error{
+				Kind:    ErrorKindInvalidInput,
+				Message: "text prefix is not valid UTF-8",
+			}
+		}
+		if r > 0xFFFF {
+			utf16Len += 2
+		} else {
+			utf16Len++
+		}
+		i += size
+		count++
+	}
+	return utf16Len, nil
 }
 
 // BytesToBase64 encodes bytes to standard base64.

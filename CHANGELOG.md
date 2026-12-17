@@ -4,25 +4,148 @@
 
 ### Changed
 
-- Docs: updated OAuth 2.0 scope references from `media.write` to `media`.
+- JVM (`com.x:chatxdk`): releases publish to Maven Central again, alongside
+  `https://maven.x.com`, with the same signed files on both. The sources jar no
+  longer bundles the platform `chat_xdk_ffi` libraries, which stay in the main
+  jar.
 
 ### Fixed
 
-- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby):
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  accept user public keys with an absent or empty
+  `identity_public_key_signature` when both public keys decode as valid P-256
+  keys, instead of rejecting them as unbound keys and dropping their
+  conversation keys and signed events. Present-but-invalid binding signatures
+  and all connected-app keys without a valid binding signature remain rejected.
+- PHP: passing bytes to the SDK no longer raises `Calling FFI::new()
+  statically is deprecated` on PHP 8.3 and later. Every call that hands a
+  non-empty byte string to the native library raised it, which filled error
+  logs and made the call fail in an application that turns deprecations into
+  exceptions.
+- PHP: reading feature switches and downloading the prebuilt native library no
+  longer raise `Function curl_close() is deprecated` on PHP 8.5. With
+  `ext-curl` loaded, every feature-switch read and every library download over
+  HTTP raised it, which filled error logs. In an application that turns
+  deprecations into exceptions, the download failed, and the feature-switch
+  read failed like any other failed read, so every switch stayed off. The
+  `examples/php` X API client raised it on every request and no longer does.
+
+## [0.8.2] - 2026-12-09
+
+### Added
+
+- **PHP binding** (`xdevplatform/chat-xdk`, published directly to Packagist
+  from the monorepo; namespace `XDevPlatform\ChatXdk`, PHP 8.1+ with
+  `ext-ffi`): full API parity with the other bindings (identity
+  setup/unlock/export, 1:1 and group messaging, actions, media, connected-app
+  mode, public-key hooks, and UTF-16 entity offset helpers), OPcache preload
+  (`preload.php`) and CLI support, prebuilt native library installer
+  (`vendor/bin/chat-xdk-install-native`), APCu and file-backed feature-switch
+  cache, and a runnable key-custody example under `examples/php/`. Install with
+  `composer require xdevplatform/chat-xdk`.
+- Examples (`examples/{js,python,rust,go,dotnet,jvm,ruby,php}`): added
+  `SharedPublicKeys.invalidate(userIds)` across all eight language examples and
+  documented evicting participants from any caller-side public-key TTL cache
+  before calling `recover_send` with `RecipientKeyChanged` (including when a
+  participant's `connected_apps` changed on the same `public_key_version`).
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  - Added `prepare_conversation_delete` (`prepareConversationDelete` /
+    `prepareConversationDeleteAsync` in JS, `PrepareConversationDelete` /
+    `PrepareConversationDeleteAsync` in .NET, `prepareConversationDelete` in
+    Java and PHP, `PrepareConversationDelete` in Go,
+    `chat_xdk_prepare_conversation_delete` in C ABI) with
+    `ConversationDeleteParams` to sign deleting a conversation for the signer
+    alone in both direct sessions (groups and 1:1s) and connected-app mode
+    (non-self 1:1s and groups).
+  - Connected-app mode (`client_app_id` on `set_identity`) now supports all
+    signed 1:1 actions on behalf of a connected user: message delete
+    (`prepare_message_delete`), conversation archive/unarchive
+    (`prepare_conversation_archive`), conversation delete
+    (`prepare_conversation_delete`), message TTL (`prepare_message_ttl_change`,
+    `prepare_message_ttl_remove`), screen capture (`prepare_screen_capture`),
+    and mute/unmute (`prepare_conversation_mute`). Self-DMs and bare user IDs
+    without `sender_id` remain rejected in connected-app mode.
+  - Connected-app mode (`client_app_id` on `set_identity`) now also supports
+    group (`g…`) sends, conversation actions, group actions (`prepare_group_*`),
+    and group key changes (`prepare_group_create`,
+    `prepare_group_members_change`, `prepare_group_members_remove`,
+    `prepare_conversation_key_change`, and `recover_send` with
+    `recipient_key_changed`). Group sends and actions require an explicit
+    `sender_id` (validated against the user's `connected_apps` and never equal
+    to the app owner); group key-change calls infer `sender_id` when
+    unambiguous or accept it explicitly, and keep
+    `connected_app_conversation_keys` empty and omitted from `request_body`.
+  - Added async connected-app public-key hook variants for group actions in JS
+    (`prepareGroupLeaveAsync`, `prepareGroupAdminsAddAsync`,
+    `prepareGroupAdminsRemoveAsync`, `prepareGroupInviteEnableAsync`,
+    `prepareGroupInviteDisableAsync`, `prepareGroupJoinRequestAsync`,
+    `prepareGroupJoinRejectAsync`) and .NET (`PrepareGroupLeaveAsync`,
+    `PrepareGroupAdminsAddAsync`, `PrepareGroupAdminsRemoveAsync`,
+    `PrepareGroupInviteEnableAsync`, `PrepareGroupInviteDisableAsync`,
+    `PrepareGroupJoinRequestAsync`, `PrepareGroupJoinRejectAsync`).
+  - Added async connected-app public-key hook variants in JS
+    (`prepareMessageDeleteAsync`, `prepareMessageTtlChangeAsync`,
+    `prepareMessageTtlRemoveAsync`, `prepareConversationMuteAsync`,
+    `prepareScreenCaptureAsync`, `prepareConversationArchiveAsync`,
+    `prepareConversationDeleteAsync`) and .NET (`PrepareMessageDeleteAsync`,
+    `PrepareMessageTtlChangeAsync`, `PrepareMessageTtlRemoveAsync`,
+    `PrepareConversationMuteAsync`, `PrepareScreenCaptureAsync`,
+    `PrepareConversationArchiveAsync`, `PrepareConversationDeleteAsync`), plus
+    `with_sender_id` builders on the corresponding Rust params structs.
+
+### Changed
+
+- .NET, JVM, Ruby, and PHP: the bundled Linux native library
+  (`libchat_xdk_ffi.so`, x86_64 and ARM64) now runs on glibc 2.17 and later,
+  the same floor as the Python manylinux2014 wheels, instead of glibc 2.34.
+  Releases build it with cargo-zigbuild against glibc 2.17; CI checks its
+  glibc symbol versions and loads it on Amazon Linux 2 (glibc 2.26).
+
+### Fixed
+
+- All bindings (Rust, Python, JS/WASM, C ABI/FFI, Go, .NET, JVM, Ruby, PHP):
+  - `prepare_group_members_change` now includes `encrypted_description` in
+    `request_body`, so adding members no longer drops the group description.
+  - Non-metadata group change payloads (such as group invite enable and
+    disable) now omit `for_key_rotation` instead of sending an unexpected field.
+  - Message entity offsets (mentions, hashtags, cashtags, URLs, etc.) are now
+    validated and documented as **UTF-16 code units**, half-open `[start, end)`,
+    matching receiving clients and decrypted output. Offsets that are negative,
+    reversed, empty (`start >= end`), past the text's UTF-16 length, or split a
+    UTF-16 surrogate pair now fail with `InvalidInput` instead of
+    mis-highlighting on clients.
   - `add_conversation_keys` and `recover_send` no longer spuriously re-fetch
     public keys (or ignore rejected connected-app key bindings) for
     connected-app signed `ConversationKeyChangeEvent` records when the sender's
     public keys are already stored.
-  - `prepare_conversation_key_change` in connected-app mode now fetches missing
-    `connected_apps` via the `resolve_public_keys` hook across all bindings
-    when callers pass slim `public_keys` entries that omit `connected_apps`.
+  - `prepare_conversation_key_change` now fetches missing `connected_apps` via
+    the `resolve_public_keys` hook in both direct and connected-app modes
+    across all bindings when callers pass slim `public_keys` entries that omit
+    `connected_apps` (`None`) for uncached 1:1 participants (explicit
+    `connected_apps: Some(vec![])` remains authoritative and makes no hook
+    call; without a hook, passed keys are used as given).
+  - `recover_send(RecipientKeyChanged)` in direct mode now fetches any missing
+    participant (including `sender_id` when partial `public_keys` omit the
+    sender) via the `resolve_public_keys` hook before falling back to the local
+    identity key, so the sender's `connected_apps` are preserved on 1:1 key
+    rotations.
   - Connected-app calls that target the app owner account (`sender_id` equal to
     the app owner, or inferred when only the app owner authorizes the app) now
     return an `InvalidInput` error message instructing callers to use a normal
     session without `clientAppId` to act as that user.
-- Docs (`docs/API.md`, `README.md`, `examples/README.md`): documented that
-  media upload and download require the OAuth 2.0 `media.write` scope in
-  addition to the DM scopes (`dm.read`, `dm.write`).
+- Rust (`chat_xdk_core::utils`), Go (`chatxdk`), Python (`chat_xdk`), Ruby
+  (`ChatXdk`), and PHP (`XDevPlatform\ChatXdk\ChatXdkUtilities`): added
+  `utf8_byte_offset_to_utf16` and `code_point_offset_to_utf16`
+  (`UTF8ByteOffsetToUTF16` and `CodePointOffsetToUTF16` in Go;
+  `utf8ByteOffsetToUtf16` and `codePointOffsetToUtf16` in PHP) to convert
+  UTF-8 byte offsets or Unicode code-point offsets into UTF-16 code-unit
+  offsets for entities. JavaScript, Java/Kotlin, and .NET strings already index
+  in UTF-16 code units.
+- Docs (`docs/API.md`, `README.md`, `examples/README.md`,
+  `docs/ARCHITECTURE.md`, and binding READMEs): refreshed Ruby and PHP binding
+  coverage, updated connected-app group and action notes, and documented that
+  media upload and download require the OAuth 2.0 `media` scope in addition to
+  the DM scopes (`dm.read`, `dm.write`).
 
 ## [0.8.1] - 2026-12-07
 
@@ -1561,7 +1684,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.13...v0.8.0
 [0.7.13]: https://github.com/xdevplatform/chat-xdk/compare/v0.7.12...v0.7.13

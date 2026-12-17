@@ -726,14 +726,15 @@ impl ChatCore {
         sender_id: Option<&str>,
     ) -> Option<String> {
         if self.client_app_id().is_some() {
-            // Connected-app mode only supports non-self 1:1 conversations;
-            // skip lookup recording and fetches for groups, self-DMs, or bare ids.
-            let (a, b) = super::public_keys::resolve_one_to_one_pair(
-                conversation_id.trim(),
-                sender_id.filter(|v| !v.is_empty()),
-            )?;
-            if a == b {
-                return None;
+            let trimmed = conversation_id.trim();
+            if !super::connected_app::is_group_conversation_id(trimmed) {
+                let (a, b) = super::public_keys::resolve_one_to_one_pair(
+                    trimmed,
+                    sender_id.filter(|v| !v.is_empty()),
+                )?;
+                if a == b {
+                    return None;
+                }
             }
         }
         let canonical = self.canonicalize_conversation_id_for_lookup(conversation_id, sender_id);
@@ -813,13 +814,17 @@ impl ChatCore {
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
-                if self.client_app_id().is_some() {
+                if self.client_app_id().is_some()
+                    && !super::connected_app::is_group_conversation_id(trimmed)
+                {
                     let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(
                         trimmed,
                         params.sender_id.as_deref().filter(|v| !v.is_empty()),
                     ) else {
                         return Err(SdkError::InvalidInput(format!(
-                            "recover_send in connected-app mode requires a non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got '{trimmed}'"
+                            "recover_send in connected-app mode requires a group id ('g…') or \
+                             non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got \
+                             '{trimmed}'"
                         )));
                     };
                     if a == b {
@@ -840,7 +845,7 @@ impl ChatCore {
             }
             SendProblem::RecipientKeyChanged => {
                 let (canonical, participants) = if self.client_app_id().is_some() {
-                    self.connected_app_recovery_one_to_one(trimmed, params)?
+                    self.connected_app_recovery_target(trimmed, params)?
                 } else {
                     let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
                     let canonical = crate::pipeline::canonical_conversation_id(trimmed, &sender_id)
@@ -849,11 +854,27 @@ impl ChatCore {
                         self.recovery_participants(&canonical, &sender_id, params)?;
                     (canonical, participants)
                 };
-                let fetch_public_keys = if params.public_keys.is_none() {
+                let fetch_public_keys = if let Some(records) = params.public_keys.as_ref() {
+                    let (_, stored_missing) = self.stored_public_keys(&participants);
+                    let missing: Vec<String> = stored_missing
+                        .into_iter()
+                        .filter(|uid| {
+                            !records.get(uid).is_some_and(|recs| {
+                                recs.iter().any(|r| {
+                                    !r.public_key_version.is_empty()
+                                        && !r.public_key.is_empty()
+                                        && !r.signing_public_key.is_empty()
+                                })
+                            })
+                        })
+                        .collect();
+                    if !missing.is_empty() {
+                        self.clear_public_key_lookups(&missing);
+                    }
+                    missing
+                } else {
                     self.clear_public_key_lookups(&participants);
                     participants
-                } else {
-                    Vec::new()
                 };
                 Ok(SendRecoveryFetchPlan {
                     problem: params.problem,
@@ -888,13 +909,17 @@ impl ChatCore {
 
         match params.problem {
             SendProblem::ConversationKeyOutOfDate => {
-                if self.client_app_id().is_some() {
+                if self.client_app_id().is_some()
+                    && !super::connected_app::is_group_conversation_id(trimmed)
+                {
                     let Some((a, b)) = super::public_keys::resolve_one_to_one_pair(
                         trimmed,
                         params.sender_id.as_deref().filter(|v| !v.is_empty()),
                     ) else {
                         return Err(SdkError::InvalidInput(format!(
-                            "recover_send in connected-app mode requires a non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got '{trimmed}'"
+                            "recover_send in connected-app mode requires a group id ('g…') or \
+                             non-self 1:1 conversation id ('userA:userB' or 'userA-userB'), got \
+                             '{trimmed}'"
                         )));
                     };
                     if a == b {
@@ -1010,7 +1035,7 @@ impl ChatCore {
                     self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
                 let (sender_id_opt, canonical, participants) = if connected_app_mode {
                     let (canonical, participants) =
-                        self.connected_app_recovery_one_to_one(trimmed, params)?;
+                        self.connected_app_recovery_target(trimmed, params)?;
                     let explicit_sender = params
                         .sender_id
                         .as_deref()
@@ -1029,6 +1054,14 @@ impl ChatCore {
                 if let Some(records) = params.public_keys.as_ref() {
                     if !records.is_empty() {
                         self.add_public_keys(records);
+                    }
+                    let (_, still_missing) = self.stored_public_keys(&participants);
+                    if !still_missing.is_empty() {
+                        if let Some(resolve) = self.public_keys_hook() {
+                            self.clear_public_key_lookups(&still_missing);
+                            let fetched = resolve(&still_missing);
+                            self.add_public_keys(&fetched);
+                        }
                     }
                 } else {
                     let resolve = self.public_keys_hook().ok_or_else(|| {
@@ -1050,11 +1083,14 @@ impl ChatCore {
                     if let Some(ref sender_id) = sender_id_opt {
                         if missing.iter().any(|id| id == sender_id) {
                             if let Ok(own_pks) = self.get_public_keys() {
-                                stored.push(PublicKeyInput::new(
-                                    sender_id,
-                                    &own_pks.identity,
-                                    &signing_key_version,
-                                ));
+                                stored.push(
+                                    PublicKeyInput::new(
+                                        sender_id,
+                                        &own_pks.identity,
+                                        &signing_key_version,
+                                    )
+                                    .with_connected_apps(vec![]),
+                                );
                                 missing.retain(|id| id != sender_id);
                             }
                         }

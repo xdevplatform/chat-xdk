@@ -68,7 +68,7 @@ export function sharedPublicKeys(
     return lookup.records;
   };
 
-  return async (userIds) => {
+  const resolve = async (userIds) => {
     const found = await Promise.all(userIds.map(lookUp));
     const records = {};
     userIds.forEach((userId, index) => {
@@ -76,6 +76,11 @@ export function sharedPublicKeys(
     });
     return records;
   };
+  /** Evict cached entries for `userIds` so the next lookup fetches fresh keys. */
+  resolve.invalidate = (userIds) => {
+    for (const userId of userIds ?? []) lookups.delete(userId);
+  };
+  return resolve;
 }
 
 /** One chat per signed-in user, all fetching public keys with one function. */

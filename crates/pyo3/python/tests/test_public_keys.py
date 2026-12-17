@@ -396,7 +396,10 @@ class TestPreparePublicKeys(_PublicKeysTest):
         member = _Party("5002")
         hook = _Directory()
         admin.chat.set_resolve_public_keys(hook)
-        passed = [admin.public_key, member.public_key]
+        passed = [
+            {**admin.public_key, "connected_apps": []},
+            {**member.public_key, "connected_apps": []},
+        ]
 
         for name, (prepare, _) in _PREPARES.items():
             with self.subTest(name):
@@ -550,7 +553,7 @@ class TestPreparePublicKeys(_PublicKeysTest):
         )
 
         # Misuse cases: non-participant, participant who doesn't list app, owner as sender_id,
-        # group, self-DM, unsupported prepare actions, both listed, business-key wrong sender.
+        # group without sender_id, self-DM, both listed, business-key wrong sender.
         for cid, sid in [
             (rotated["conversation_id"], "8888"),
             (rotated["conversation_id"], admin.user_id),
@@ -590,21 +593,83 @@ class TestPreparePublicKeys(_PublicKeysTest):
             app_recov["key_change"]["request_body"]["action_signatures"][0]["message_event_signature"],
         )
 
-        for unsupported in [
-            lambda: app_owner.chat.prepare_message_delete(
+        # All 7 1:1 action prepares sign with third_party_app_signature in connected-app mode.
+        for action in [
+            app_owner.chat.prepare_message_delete(
                 chat_xdk.MessageDeleteParams(rotated["conversation_id"], ["10"], True)
             ),
-            lambda: app_owner.chat.prepare_conversation_key_change(
-                chat_xdk.ConversationKeyChangeParams(
-                    public_keys=[admin.public_key, member.public_key],
-                    conversation_id=GROUP,
+            app_owner.chat.prepare_message_ttl_change(
+                chat_xdk.MessageTtlChangeParams(rotated["conversation_id"], 86_400_000)
+            ),
+            app_owner.chat.prepare_message_ttl_remove(
+                chat_xdk.MessageTtlRemoveParams(rotated["conversation_id"])
+            ),
+            app_owner.chat.prepare_conversation_mute(
+                chat_xdk.ConversationMuteParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_screen_capture(
+                chat_xdk.ScreenCaptureParams(
+                    rotated["conversation_id"],
+                    chat_xdk.ScreenCaptureChange.BlockingEnabled,
                 )
             ),
-            lambda: app_owner.chat.prepare_group_create(
-                chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+            app_owner.chat.prepare_conversation_archive(
+                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+            ),
+            app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+            ),
+        ]:
+            self.assertEqual(action["rest_conversation_id"], "5001-5002")
+            self.assertIn(
+                "third_party_app_signature",
+                action["action_signatures"][0]["message_event_signature"],
+            )
+
+        direct_conv_del = admin.chat.prepare_conversation_delete(
+            chat_xdk.ConversationDeleteParams(rotated["conversation_id"])
+        )
+        self.assertEqual(direct_conv_del["rest_conversation_id"], "5001-5002")
+        self.assertNotIn(
+            "third_party_app_signature",
+            direct_conv_del["action_signatures"][0]["message_event_signature"],
+        )
+
+        group_created = app_owner.chat.prepare_group_create(
+            chat_xdk.GroupCreateParams(conversation_id=GROUP, member_ids=["5001", "5002"], admin_ids=["5001"])
+        )
+        self.assertEqual(group_created["conversation_id"], GROUP)
+        self.assertEqual(group_created.get("connected_app_conversation_keys", []), [])
+        self.assertNotIn("connected_app_conversation_keys", group_created["request_body"])
+        self.assertIn(
+            "third_party_app_signature",
+            group_created["action_signatures"][0]["message_event_signature"],
+        )
+        group_archive = app_owner.chat.prepare_conversation_archive(
+            chat_xdk.ConversationArchiveParams(GROUP, True, sender_id=member.user_id)
+        )
+        self.assertEqual(group_archive["rest_conversation_id"], GROUP)
+        self.assertIn(
+            "third_party_app_signature",
+            group_archive["action_signatures"][0]["message_event_signature"],
+        )
+        group_leave = app_owner.chat.prepare_group_leave(
+            chat_xdk.GroupLeaveParams(GROUP, sender_id=member.user_id)
+        )
+        self.assertIn(
+            "third_party_app_signature",
+            group_leave["action_signatures"][0]["message_event_signature"],
+        )
+
+        for unsupported in [
+            lambda: app_owner.chat.prepare_message_delete(
+                chat_xdk.MessageDeleteParams(GROUP, ["10"], True)
             ),
             lambda: app_owner.chat.prepare_conversation_archive(
-                chat_xdk.ConversationArchiveParams(rotated["conversation_id"], True)
+                chat_xdk.ConversationArchiveParams(GROUP, True)
+            ),
+            lambda: app_owner.chat.prepare_conversation_delete(
+                chat_xdk.ConversationDeleteParams(GROUP)
             ),
             lambda: app_owner.chat.recover_send(
                 chat_xdk.RecoverSendParams(
@@ -668,6 +733,60 @@ class TestPreparePublicKeys(_PublicKeysTest):
                 )
             )
         self.assertEqual(pk_hook_calls, [])
+
+        # Direct-mode slim PublicKeyInputs fetch connected_apps via hook, and
+        # recover_send with partial public_keys omitting sender fetches sender via hook.
+        direct_alice = _Party("5401")
+        direct_bob = _Party("5402")
+        direct_alice.chat.set_identity(chat_xdk.SetIdentityParams(direct_alice.user_id, KEY_VERSION))
+        direct_alice_rec = {**_record(direct_alice), "connected_apps": [app]}
+        direct_bob_rec = _record(direct_bob)
+        direct_calls: list[list[str]] = []
+        direct_alice.chat.set_resolve_public_keys(
+            lambda ids: (
+                direct_calls.append(list(ids)),
+                {
+                    uid: ([direct_alice_rec] if uid == direct_alice.user_id else [direct_bob_rec])
+                    for uid in ids
+                    if uid in (direct_alice.user_id, direct_bob.user_id)
+                },
+            )[1]
+        )
+        direct_slim_kc = direct_alice.chat.prepare_conversation_key_change(
+            chat_xdk.ConversationKeyChangeParams(
+                [direct_alice.public_key, direct_bob.public_key]
+            )
+        )
+        self.assertEqual(direct_calls, [[direct_alice.user_id, direct_bob.user_id]])
+        self.assertEqual(len(direct_slim_kc["connected_app_conversation_keys"]), 1)
+        self.assertEqual(
+            direct_slim_kc["connected_app_conversation_keys"][0]["user_id"], app_owner.user_id
+        )
+
+        partial_alice = _Party("5401")
+        partial_alice.chat.set_identity(chat_xdk.SetIdentityParams(partial_alice.user_id, KEY_VERSION))
+        partial_calls: list[list[str]] = []
+        partial_alice.chat.set_resolve_public_keys(
+            lambda ids: (
+                partial_calls.append(list(ids)),
+                {partial_alice.user_id: [direct_alice_rec]} if partial_alice.user_id in ids else {},
+            )[1]
+        )
+        partial_recov = partial_alice.chat.recover_send(
+            chat_xdk.RecoverSendParams(
+                f"{partial_alice.user_id}:{direct_bob.user_id}",
+                chat_xdk.SendProblem.RECIPIENT_KEY_CHANGED,
+                public_keys={direct_bob.user_id: [direct_bob_rec]},
+            )
+        )
+        self.assertEqual(partial_calls, [[partial_alice.user_id]])
+        self.assertEqual(
+            len(partial_recov["key_change"]["connected_app_conversation_keys"]), 1
+        )
+        self.assertEqual(
+            partial_recov["key_change"]["connected_app_conversation_keys"][0]["user_id"],
+            app_owner.user_id,
+        )
 
         join_req = admin.chat.prepare_group_join_request(
             chat_xdk.GroupJoinRequestParams(GROUP, token="AbCdEf1234")

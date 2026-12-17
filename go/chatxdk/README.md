@@ -173,7 +173,7 @@ With a hook set:
   (connected apps on those records are handled automatically — post
   `RequestBody` using `RestConversationID` in the URL path, and set
   `ClientAppID` once on `SetIdentityParams` to enable connected-app mode for
-  1:1 key changes, sends, and read receipts; see
+  1:1 and group sends, actions, and key changes; see
   [Connected apps](../../docs/API.md#connected-apps)). The
   members are the users in
   `MemberIDs` and `AdminIDs` for a create, in `CurrentMemberIDs` and
@@ -274,8 +274,8 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends. A process that reaches the X API under another host
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends). A process that reaches the X API under another host
 name sets the `CHAT_XDK_API_BASE_URL` environment variable to its base URL,
 in place of `https://api.x.com`, before it creates its chats.
 

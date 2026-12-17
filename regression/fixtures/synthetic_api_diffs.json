@@ -1,0 +1,131 @@
+{
+  "description": "Deterministic API snapshot mutation fixtures proving PASS, WARN, and FAIL verdicts.",
+  "cases": [
+    {
+      "id": "additive-new-method-and-optional-field",
+      "expected_verdict": "PASS",
+      "description": "Purely additive version bump: adds a new method and an optional params field.",
+      "mutations": [
+        {
+          "op": "add_method",
+          "binding": "python",
+          "symbol": "Chat.prepare_conversation_delete",
+          "value": {
+            "async": false,
+            "params": [{"name": "params", "type": "ConversationDeleteParams", "required": true, "kwonly": false, "default": null}],
+            "return": "PreparedAction"
+          }
+        },
+        {
+          "op": "add_field",
+          "binding": "python",
+          "type": "EncryptMessageParams",
+          "field": "metadata_tag",
+          "value": {"type": "Optional[str]", "required": false}
+        }
+      ]
+    },
+    {
+      "id": "warn-new-required-param",
+      "expected_verdict": "WARN",
+      "expected_codes": ["NEW_REQUIRED_FIELD"],
+      "description": "Code-change-required bump: adds a new required field to an existing params type.",
+      "mutations": [
+        {
+          "op": "add_field",
+          "binding": "python",
+          "type": "SetIdentityParams",
+          "field": "region",
+          "value": {"type": "str", "required": true}
+        }
+      ]
+    },
+    {
+      "id": "warn-new-deprecation-and-default-change",
+      "expected_verdict": "WARN",
+      "expected_codes": ["NEW_DEPRECATION", "DEFAULT_CHANGED"],
+      "description": "Code-change-required bump: deprecates a method and changes a non-security default.",
+      "mutations": [
+        {
+          "op": "add_deprecation",
+          "binding": "rust",
+          "symbol": "ChatCore.set_signing_keys"
+        },
+        {
+          "op": "set_default",
+          "binding": "rust",
+          "key": "ChatCore.cache_keys",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "id": "warn-runtime-floor-raised",
+      "expected_verdict": "WARN",
+      "expected_codes": ["RUNTIME_FLOOR_RAISED"],
+      "description": "Code-change-required bump: raises minimum Node.js engine version.",
+      "mutations": [
+        {
+          "op": "set_floor",
+          "binding": "js_browser",
+          "value": ">=22"
+        }
+      ]
+    },
+    {
+      "id": "fail-removed-method",
+      "expected_verdict": "FAIL",
+      "expected_codes": ["SYMBOL_REMOVED"],
+      "description": "Breaking change: removes a public method from Python binding.",
+      "mutations": [
+        {
+          "op": "remove_method",
+          "binding": "python",
+          "symbol": "Chat.encrypt_reply"
+        }
+      ]
+    },
+    {
+      "id": "fail-changed-signature",
+      "expected_verdict": "FAIL",
+      "expected_codes": ["RETURN_TYPE_CHANGED"],
+      "description": "Breaking change: changes return type of an existing public method.",
+      "mutations": [
+        {
+          "op": "set_return_type",
+          "binding": "go",
+          "symbol": "Chat.EncryptMessage",
+          "value": "(string, error)"
+        }
+      ]
+    },
+    {
+      "id": "fail-browser-export-keys-leak",
+      "expected_verdict": "FAIL",
+      "expected_codes": ["BROWSER_PRIVATE_KEY_LEAK"],
+      "description": "Security invariant violation: exposes exportKeys on JS browser package.",
+      "mutations": [
+        {
+          "op": "add_method",
+          "binding": "js_browser",
+          "symbol": "ChatWithJuicebox.exportKeys",
+          "value": {"params": [], "return": "Uint8Array"}
+        }
+      ]
+    },
+    {
+      "id": "fail-reject-unverified-default-weakened",
+      "expected_verdict": "FAIL",
+      "expected_codes": ["DEFAULT_CHANGED"],
+      "description": "Security invariant violation: flips default reject_unverified to false.",
+      "mutations": [
+        {
+          "op": "set_default",
+          "binding": "rust",
+          "key": "ChatCore.reject_unverified",
+          "value": "false"
+        }
+      ]
+    }
+  ]
+}

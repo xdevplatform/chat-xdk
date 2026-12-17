@@ -1,0 +1,51 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+$sdkAutoload = __DIR__ . '/../../../crates/php/src';
+spl_autoload_register(static function (string $class) use ($sdkAutoload): void {
+    $prefixes = [
+        'XDevPlatform\\ChatXdk\\' => $sdkAutoload . '/',
+        'ChatBot\\' => __DIR__ . '/../src/',
+    ];
+    foreach ($prefixes as $prefix => $dir) {
+        if (str_starts_with($class, $prefix)) {
+            $rel = str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+            $file = $dir . $rel;
+            if (is_file($file)) {
+                require_once $file;
+                return;
+            }
+        }
+    }
+});
+
+$accessToken = getenv('X_ACCESS_TOKEN') ?: '';
+$userId = getenv('X_USER_ID') ?: '';
+$keysB64 = getenv('X_PRIVATE_KEYS_B64') ?: '';
+$keyVersion = getenv('X_SIGNING_KEY_VERSION') ?: '1';
+$baseUrl = getenv('X_API_BASE_URL') ?: 'https://api.x.com';
+
+if ($accessToken === '' || $userId === '' || $keysB64 === '') {
+    fwrite(STDERR, "Set X_ACCESS_TOKEN, X_USER_ID, and X_PRIVATE_KEYS_B64 in the environment.\n");
+    exit(1);
+}
+
+$api = new \ChatBot\XApi($accessToken, $baseUrl);
+$sharedKeys = new \ChatBot\SharedPublicKeys(fn (string $uid): array => $api->getPublicKeys($uid));
+$core = new \ChatBot\ChatCore();
+try {
+    $core->loadKeys($keysB64, $keyVersion);
+    $core->setIdentity($userId);
+    $core->resolvePublicKeysWith($sharedKeys->resolve(...));
+
+    $bot = new \ChatBot\Bot($core, $api, $userId);
+    fwrite(STDOUT, "Polling encrypted messages for user {$userId}...\n");
+    while (true) {
+        $bot->pollOnce();
+        sleep(5);
+    }
+} finally {
+    $core->close();
+}

@@ -134,6 +134,13 @@ class SharedPublicKeys:
             return
         lookup.records.set_result(records)
 
+    def invalidate(self, user_ids: list[str]) -> None:
+        """Evict cached entries for ``user_ids`` so the next lookup fetches
+        fresh keys from the X API instead of serving a stale TTL entry."""
+        with self._lock:
+            for user_id in user_ids:
+                self._lookups.pop(user_id, None)
+
 
 class UserChats:
     """One chat per signed-in user, all with one public-key hook."""

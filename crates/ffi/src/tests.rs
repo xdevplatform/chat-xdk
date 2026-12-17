@@ -99,36 +99,37 @@ fn the_feature_switch_constants_are_the_cores() {
 #[test]
 fn a_caller_hands_a_chat_each_answer_for_its_senders_url() {
     let on = br#"{"features":{"v1_send":true}}"#;
+    let off = br#"{"features":{"v1_send":false}}"#;
     let chat = new_chat();
     assert_eq!(
         data(chat_xdk_feature_switches_url(chat)).as_deref(),
         Some(format!("{}?bucket=1001", chat_xdk_core::FEATURES_ENDPOINT).as_str()),
         "the bucket of user 1001"
     );
-    assert_eq!(send(chat), "7", "no answer: v0");
+    assert_eq!(send(chat), "10", "no answer: v1");
+    answer(chat, 200, off);
+    assert_eq!(send(chat), "7", "explicit false switches to v0");
     answer(chat, 200, on);
-    assert_eq!(send(chat), "10");
-    answer(chat, 200, br#"{"features":{"v1_send":false}}"#);
-    assert_eq!(send(chat), "7", "a later answer replaces it");
+    assert_eq!(send(chat), "10", "a later answer replaces it");
     chat_xdk_free(chat);
     assert_eq!(
         error(chat_xdk_feature_switches_url(std::ptr::null()))["kind"],
         "invalid_input"
     );
 
-    let mut oversized = on.to_vec();
+    let mut oversized = off.to_vec();
     oversized.resize(CHAT_XDK_FEATURES_MAX_BODY + 1, b' ');
     for (status, body) in [
-        (404, on.as_slice()),
+        (404, off.as_slice()),
         (0, b"".as_slice()),
         (200, b"not json".as_slice()),
         (200, oversized.as_slice()),
     ] {
         let chat = new_chat();
         answer(chat, status, body);
-        assert_eq!(send(chat), "7", "{status} {}", body.len());
-        answer(chat, 200, on);
-        assert_eq!(send(chat), "10", "the answer to a retried request");
+        assert_eq!(send(chat), "10", "{status} {}", body.len());
+        answer(chat, 200, off);
+        assert_eq!(send(chat), "7", "the answer to a retried request");
         chat_xdk_free(chat);
     }
 
@@ -139,7 +140,7 @@ fn a_caller_hands_a_chat_each_answer_for_its_senders_url() {
         std::ptr::null(),
         0,
     ));
-    assert_eq!(send(chat), "7", "an empty answer");
+    assert_eq!(send(chat), "10", "an empty answer");
     chat_xdk_free(chat);
     assert_eq!(
         error(chat_xdk_set_feature_switches(
@@ -169,8 +170,6 @@ fn a_group_leave_signs_at_the_version_sends_sign_at() {
             .map(|s| s["message_event_signature"]["signature_version"].to_string())
             .collect()
     };
-    assert_eq!(signed_at(&leave()), [r#""7""#, r#""7""#]);
-    answer(chat, 200, br#"{"features":{"v1_send":true}}"#);
     let signatures = leave();
     assert_eq!(signed_at(&signatures), [r#""10""#, r#""10""#]);
     for (signature, fields) in signatures.iter().zip([
@@ -194,6 +193,8 @@ fn a_group_leave_signs_at_the_version_sends_sign_at() {
         ));
         assert_eq!(valid.as_deref(), Some("true"), "{payload}");
     }
+    answer(chat, 200, br#"{"features":{"v1_send":false}}"#);
+    assert_eq!(signed_at(&leave()), [r#""7""#, r#""7""#]);
     chat_xdk_free(chat);
 }
 
@@ -230,12 +231,13 @@ fn invalid_entities_and_attachments_fail_with_invalid_input() {
         );
     }
     for (start, end, problem) in [
-        (-1, 4, "offsets count bytes of the UTF-8 text, from 0"),
+        (-1, 4, "offsets count UTF-16 code units of the text, from 0"),
         (5, 3, "end is before start"),
+        (3, 3, "range is empty (start must be less than end)"),
         (
             3,
             8,
-            "end is past the end of the text, which is 7 bytes of UTF-8",
+            "end is past the end of the text, which is 7 UTF-16 code units",
         ),
     ] {
         assert_eq!(
@@ -243,6 +245,10 @@ fn invalid_entities_and_attachments_fail_with_invalid_input() {
             invalid_input(format!("Invalid entity offsets {start}..{end}: {problem}"))
         );
     }
+    assert_eq!(
+        encrypt(serde_json::json!({ "text": "😀 @bob", "entities": [[0, 1, "mention"]] })),
+        invalid_input("Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair".into())
+    );
     let photo = |filesize_bytes: i64, filename: &str| {
         serde_json::json!({
             "attachment_type": "media",
@@ -1166,7 +1172,7 @@ fn file_decryption_and_the_avatar_change_read_the_key_cache_for_a_key_left_out()
             serde_json::from_str(&data(avatar(fields)).unwrap()).unwrap();
         let signature = &prepared["action_signatures"][0];
         let payload = format!(
-            "GroupChangeEvent.GroupAvatarUrlChange,{},5001,g900,{version},{url}",
+            "GroupChangeEvent.GroupAvatarUrlChange,{},5001,g900,{version},{url},signature_version=10",
             signature["message_id"].as_str().unwrap()
         );
         signed_over(chat, signature, &payload)
@@ -1619,13 +1625,113 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         "delete_for_all": true,
     })
     .to_string());
-    assert_eq!(
-        error(prepare::chat_xdk_prepare_message_delete(
-            app_owner,
-            del_params.as_ptr(),
-        ))["kind"],
-        "invalid_input"
+    let del_action = document(prepare::chat_xdk_prepare_message_delete(
+        app_owner,
+        del_params.as_ptr(),
+    ));
+    assert_eq!(del_action["rest_conversation_id"], "5001-5002");
+    assert!(
+        del_action["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
+            .is_object()
     );
+
+    let ttl_set_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "ttl_msec": 86_400_000,
+    })
+    .to_string());
+    let ttl_set_action = document(prepare::chat_xdk_prepare_message_ttl_change(
+        app_owner,
+        ttl_set_params.as_ptr(),
+    ));
+    assert!(
+        ttl_set_action["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let ttl_rm_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+    })
+    .to_string());
+    let ttl_rm_action = document(prepare::chat_xdk_prepare_message_ttl_remove(
+        app_owner,
+        ttl_rm_params.as_ptr(),
+    ));
+    assert!(
+        ttl_rm_action["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let mute_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "muted": true,
+    })
+    .to_string());
+    let mute_action = document(prepare::chat_xdk_prepare_conversation_mute(
+        app_owner,
+        mute_params.as_ptr(),
+    ));
+    assert_eq!(mute_action["rest_conversation_id"], "5001-5002");
+    assert!(
+        mute_action["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
+            .is_object()
+    );
+
+    let sc_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "change": "BlockingEnabled",
+    })
+    .to_string());
+    let sc_action = document(prepare::chat_xdk_prepare_screen_capture(
+        app_owner,
+        sc_params.as_ptr(),
+    ));
+    assert!(sc_action["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
+
+    let archive_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+        "archived": true,
+    })
+    .to_string());
+    let archive_action = document(prepare::chat_xdk_prepare_conversation_archive(
+        app_owner,
+        archive_params.as_ptr(),
+    ));
+    assert!(
+        archive_action["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let conv_del_params = c(&serde_json::json!({
+        "conversation_id": rotated["conversation_id"],
+    })
+    .to_string());
+    let conv_del_action = document(prepare::chat_xdk_prepare_conversation_delete(
+        app_owner,
+        conv_del_params.as_ptr(),
+    ));
+    assert_eq!(conv_del_action["rest_conversation_id"], "5001-5002");
+    assert!(
+        conv_del_action["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+    let direct_conv_del = document(prepare::chat_xdk_prepare_conversation_delete(
+        admin,
+        conv_del_params.as_ptr(),
+    ));
+    assert_eq!(direct_conv_del["rest_conversation_id"], "5001-5002");
+    assert!(
+        direct_conv_del["action_signatures"][0]["message_event_signature"]
+            .get("third_party_app_signature")
+            .is_none()
+    );
+
     let app_kc = document(chat_xdk_prepare_conversation_key_change(
         app_owner,
         slim.as_ptr(),
@@ -1635,38 +1741,86 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         app_kc["action_signatures"][0]["message_event_signature"]["third_party_app_signature"]
             .is_object()
     );
-    let group_kc = c(&serde_json::json!({
+    let group_kc_params = c(&serde_json::json!({
         "conversation_id": "g999",
         "member_ids": ["5001", "5002"],
     })
     .to_string());
+    let group_kc = document(chat_xdk_prepare_conversation_key_change(
+        app_owner,
+        group_kc_params.as_ptr(),
+    ));
+    assert_eq!(group_kc["conversation_id"], "g999");
+    assert!(group_kc["action_signatures"][0]["message_event_signature"]
+        ["third_party_app_signature"]
+        .is_object());
+    assert!(group_kc.get("connected_app_conversation_keys").is_none());
+    assert!(group_kc["request_body"]
+        .get("connected_app_conversation_keys")
+        .is_none());
+
+    let group_created = document(prepare::chat_xdk_prepare_group_create(
+        app_owner,
+        create.as_ptr(),
+    ));
+    assert_eq!(group_created["conversation_id"], "g1");
     assert_eq!(
-        error(chat_xdk_prepare_conversation_key_change(
-            app_owner,
-            group_kc.as_ptr(),
-        ))["kind"],
-        "invalid_input"
+        group_created["action_signatures"].as_array().unwrap().len(),
+        2
     );
-    assert_eq!(
-        error(prepare::chat_xdk_prepare_group_create(
-            app_owner,
-            create.as_ptr(),
-        ))["kind"],
-        "invalid_input"
-    );
-    let archive_params = c(&serde_json::json!({
-        "conversation_id": rotated["conversation_id"],
+    for sig in group_created["action_signatures"].as_array().unwrap() {
+        assert!(sig["message_event_signature"]["third_party_app_signature"].is_object());
+    }
+    assert!(group_created
+        .get("connected_app_conversation_keys")
+        .is_none());
+
+    let group_archive_no_sender = c(&serde_json::json!({
+        "conversation_id": "g999",
         "archived": true,
     })
     .to_string());
     assert_eq!(
         error(prepare::chat_xdk_prepare_conversation_archive(
             app_owner,
-            archive_params.as_ptr(),
+            group_archive_no_sender.as_ptr(),
         ))["kind"],
         "invalid_input"
     );
-    let recover_group_params = c(&serde_json::json!({
+    let group_archive = c(&serde_json::json!({
+        "conversation_id": "g999",
+        "archived": true,
+        "sender_id": "5002",
+    })
+    .to_string());
+    let group_archive_doc = document(prepare::chat_xdk_prepare_conversation_archive(
+        app_owner,
+        group_archive.as_ptr(),
+    ));
+    assert_eq!(group_archive_doc["rest_conversation_id"], "g999");
+    assert!(
+        group_archive_doc["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let group_conv_del = c(&serde_json::json!({
+        "conversation_id": "g999",
+        "sender_id": "5002",
+    })
+    .to_string());
+    let group_conv_del_doc = document(prepare::chat_xdk_prepare_conversation_delete(
+        app_owner,
+        group_conv_del.as_ptr(),
+    ));
+    assert_eq!(group_conv_del_doc["rest_conversation_id"], "g999");
+    assert!(
+        group_conv_del_doc["action_signatures"][0]["message_event_signature"]
+            ["third_party_app_signature"]
+            .is_object()
+    );
+
+    let recover_group_no_members = c(&serde_json::json!({
         "conversation_id": "g999",
         "problem": "recipient_key_changed",
     })
@@ -1674,7 +1828,7 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
     assert_eq!(
         error(chat_xdk_recover_send(
             app_owner,
-            recover_group_params.as_ptr(),
+            recover_group_no_members.as_ptr(),
         ))["kind"],
         "invalid_input"
     );
@@ -1683,16 +1837,15 @@ fn connected_apps_are_kept_through_add_public_keys_and_public_key_inputs() {
         "params": {
             "conversation_id": "g999",
             "problem": "recipient_key_changed",
+            "member_ids": ["5001", "5002"],
         },
     })
     .to_string());
-    assert_eq!(
-        error(chat_xdk_conversation_key_fetch_plan(
-            app_owner,
-            recover_group_plan.as_ptr(),
-        ))["kind"],
-        "invalid_input"
-    );
+    let group_plan_doc = document(chat_xdk_conversation_key_fetch_plan(
+        app_owner,
+        recover_group_plan.as_ptr(),
+    ));
+    assert_eq!(group_plan_doc["conversation_id"], "g999");
     let recover_one_to_one_plan = c(&serde_json::json!({
         "kind": "for_recovery",
         "params": {

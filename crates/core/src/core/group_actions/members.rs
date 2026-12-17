@@ -56,17 +56,62 @@ impl ChatCore {
         params: &GroupMembersRemoveParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
-        let ctx = self.action_ctx(
-            &params.conversation_id,
-            params.sender_id.as_deref(),
-            params.signing_key_version.as_deref(),
-        )?;
+        if params.conversation_id.is_empty() {
+            return Err(SdkError::InvalidInput(
+                "conversation_id is empty: pass the conversation this action belongs to".into(),
+            ));
+        }
         require_user_ids("user_ids", &params.user_ids)?;
         crate::pipeline::validate_key_version(
             "conversation_key_version",
             conversation_key_version,
         )?;
-        let public_keys = self.key_change_public_keys(KeyChangeCall::GroupMembersRemove(params))?;
+        let signing_key_version =
+            self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
+        let signing_key = self.get_signing_private_key()?;
+        let send_version = self.send_version();
+        let (ctx, public_keys) = if let Some(client_app_id) = self.client_app_id() {
+            let resolved = self.resolve_connected_app_group_key_change(
+                &params.conversation_id,
+                &params.public_keys,
+                KeyChangeCall::GroupMembersRemove(params),
+                params.sender_id.as_deref(),
+                client_app_id,
+            )?;
+            let ctx = ActionCtx {
+                sender_id: resolved.sender_id,
+                signing_key_version,
+                conversation_id: resolved.conversation_id,
+                signing_key,
+                send_version,
+                signature_version: crate::core::signing::action_signature_version(
+                    send_version,
+                    crate::signatures::CURRENT_SIGNATURE_VERSION,
+                ),
+                connected_app: resolved.connected_app,
+            };
+            (ctx, resolved.public_keys)
+        } else {
+            let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+            let conversation_id =
+                crate::pipeline::canonical_conversation_id(&params.conversation_id, &sender_id)
+                    .into_owned();
+            let public_keys =
+                self.key_change_public_keys(KeyChangeCall::GroupMembersRemove(params))?;
+            let ctx = ActionCtx {
+                sender_id,
+                signing_key_version,
+                conversation_id,
+                signing_key,
+                send_version,
+                signature_version: crate::core::signing::action_signature_version(
+                    send_version,
+                    crate::signatures::CURRENT_SIGNATURE_VERSION,
+                ),
+                connected_app: None,
+            };
+            (ctx, public_keys)
+        };
         if public_keys.is_empty() {
             return Err(SdkError::InvalidInput(
                 "public_keys is empty: pass the public keys of the remaining members".into(),
@@ -118,7 +163,7 @@ impl ChatCore {
             encrypted_description = Some(encrypted);
             action_signatures.push(signature);
         }
-        action_signatures.push(self.sign_key_change(
+        action_signatures.push(self.sign_key_change_with_connected_app(
             &ctx.signing_key_version,
             &ctx.sender_id,
             &ctx.conversation_id,
@@ -127,6 +172,7 @@ impl ChatCore {
             &participant_keys,
             &connected_app_conversation_keys,
             ctx.send_version,
+            ctx.connected_app.as_ref(),
         )?);
 
         self.cache_prepared_key(&ctx.conversation_id, conversation_key_version, &ckey);

@@ -27,9 +27,11 @@ pub struct EncryptMessageParams {
     /// Version of the conversation key, as its key-change event carries it.
     pub(crate) conversation_key_version: Option<String>,
     /// ``(start, end, entity_type)`` tuples for rich text. ``start`` and
-    /// ``end`` count bytes of the text's UTF-8 encoding, not ``str`` indices
-    /// (``len(text[:i].encode())`` converts index ``i``), so
-    /// ``0 <= start <= end <=`` the text's UTF-8 length; other offsets raise
+    /// ``end`` are a non-empty half-open range ``[start, end)`` in UTF-16 code
+    /// units (use ``code_point_offset_to_utf16(text, i)`` to convert a ``str``
+    /// index ``i``, or ``utf8_byte_offset_to_utf16(text, b)`` for a UTF-8 byte
+    /// offset), so ``0 <= start < end <=`` the text's UTF-16 length and
+    /// neither offset may split a surrogate pair; other offsets raise
     /// ``InvalidInputError``.
     pub(crate) entities: Option<Py<PyAny>>,
     /// Attachment dicts, each with an ``"attachment_type"`` key. Each file
@@ -129,12 +131,13 @@ pub struct EncryptForwardParams {
     /// The full text of the message being forwarded; ``""`` when it has none.
     pub(crate) forwarded_text: String,
     /// ``(start, end, entity_type)`` tuples of the forwarded message, as
-    /// UTF-8 byte offsets into ``forwarded_text``.
+    /// half-open ``[start, end)`` UTF-16 code-unit offsets into
+    /// ``forwarded_text``.
     pub(crate) forwarded_entities: Option<Py<PyAny>>,
     /// Optional comment sent with the forward.
     pub(crate) text: Option<String>,
-    /// ``(start, end, entity_type)`` tuples of the comment, as UTF-8 byte
-    /// offsets into ``text``.
+    /// ``(start, end, entity_type)`` tuples of the comment, as half-open
+    /// ``[start, end)`` UTF-16 code-unit offsets into ``text``.
     pub(crate) entities: Option<Py<PyAny>>,
     /// The forwarded message's attachment dicts, as for
     /// ``EncryptMessageParams.attachments``, each file uploaded again to
@@ -1610,6 +1613,46 @@ impl ConversationArchiveParams {
             self.conversation_id.as_str(),
             self.archived,
         );
+        params.sender_id = self.sender_id.clone();
+        params.signing_key_version = self.signing_key_version.clone();
+        params
+    }
+}
+
+/// Parameters for ``Chat.prepare_conversation_delete``.
+#[pyclass(get_all, set_all)]
+pub struct ConversationDeleteParams {
+    /// ID of the conversation: a group id or a one-to-one id, in either
+    /// ``A:B`` or ``A-B`` form.
+    pub(crate) conversation_id: String,
+    /// Your user ID; defaults to the ``set_identity`` value.
+    pub(crate) sender_id: Option<String>,
+    /// Your registered signing public key version; defaults to the
+    /// ``set_identity`` value.
+    pub(crate) signing_key_version: Option<String>,
+}
+
+#[pymethods]
+impl ConversationDeleteParams {
+    #[new]
+    #[pyo3(signature = (conversation_id, *, sender_id=None, signing_key_version=None))]
+    pub(crate) fn new(
+        conversation_id: String,
+        sender_id: Option<String>,
+        signing_key_version: Option<String>,
+    ) -> Self {
+        Self {
+            conversation_id,
+            sender_id,
+            signing_key_version,
+        }
+    }
+}
+
+impl ConversationDeleteParams {
+    pub(crate) fn to_core(&self) -> chat_xdk_core::ConversationDeleteParams {
+        let mut params =
+            chat_xdk_core::ConversationDeleteParams::new(self.conversation_id.as_str());
         params.sender_id = self.sender_id.clone();
         params.signing_key_version = self.signing_key_version.clone();
         params

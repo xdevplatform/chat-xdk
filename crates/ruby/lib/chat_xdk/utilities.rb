@@ -21,6 +21,67 @@ module ChatXdk
       Native.consume(Native.chat_xdk_encrypted_file_size(plaintext_size)).to_i
     end
 
+    # Convert a UTF-8 byte offset in +text+ to a UTF-16 code-unit offset for
+    # {EntityDescriptor}.
+    #
+    # @param text [String]
+    # @param byte_offset [Integer] non-negative UTF-8 byte offset on a character boundary
+    # @return [Integer]
+    def utf8_byte_offset_to_utf16(text, byte_offset)
+      raise TypeError, "text must be a String" unless text.is_a?(String)
+      raise TypeError, "byte_offset must be an Integer" unless byte_offset.is_a?(Integer)
+
+      utf8 = utf8_text(text)
+      if byte_offset.negative? || byte_offset > utf8.bytesize
+        raise InvalidInputError.new(
+          "byte_offset #{byte_offset} is out of range for text of #{utf8.bytesize} bytes",
+          kind: :invalid_input
+        )
+      end
+
+      prefix = utf8.byteslice(0, byte_offset)
+      unless prefix.valid_encoding?
+        raise InvalidInputError.new(
+          "byte_offset #{byte_offset} does not lie on a UTF-8 character boundary",
+          kind: :invalid_input
+        )
+      end
+
+      prefix.each_codepoint.sum { |cp| cp > 0xFFFF ? 2 : 1 }
+    end
+
+    # Convert a Unicode code-point offset (a Ruby String character index, such
+    # as from +String#index+) in +text+ to a UTF-16 code-unit offset for
+    # {EntityDescriptor}.
+    #
+    # @param text [String]
+    # @param code_point_offset [Integer] non-negative character offset
+    # @return [Integer]
+    def code_point_offset_to_utf16(text, code_point_offset)
+      raise TypeError, "text must be a String" unless text.is_a?(String)
+      raise TypeError, "code_point_offset must be an Integer" unless code_point_offset.is_a?(Integer)
+
+      utf8 = utf8_text(text)
+      if code_point_offset.negative? || code_point_offset > utf8.length
+        raise InvalidInputError.new(
+          "code_point_offset #{code_point_offset} is out of range for text of #{utf8.length} code points",
+          kind: :invalid_input
+        )
+      end
+
+      utf8[0, code_point_offset].each_codepoint.sum { |cp| cp > 0xFFFF ? 2 : 1 }
+    end
+
+    def utf8_text(text)
+      utf8 = text.encoding == Encoding::UTF_8 ? text : text.encode(Encoding::UTF_8)
+      raise InvalidInputError.new("text is not valid UTF-8", kind: :invalid_input) unless utf8.valid_encoding?
+
+      utf8
+    rescue EncodingError
+      raise InvalidInputError.new("text is not valid UTF-8", kind: :invalid_input)
+    end
+    private :utf8_text
+
     # Encode bytes to standard base64.
     #
     # @param data [String]

@@ -516,6 +516,9 @@ class TestPythonSdkVectors(unittest.TestCase):
             return event["content"]
 
         target = v["event_message_b64"]
+        target_id = chat.decrypt_event(
+            DecryptEventParams(target, {version: conv_key}, signing_keys=_fixture_signing_keys(v))
+        )["id"]
         self.assertEqual(
             content(chat.encrypt_add_reaction(EncryptReactionParams(target, "👍", **key))),
             {"content_type": "Reaction", "emoji": "👍", "target_message_sequence_id": "1"},
@@ -524,10 +527,15 @@ class TestPythonSdkVectors(unittest.TestCase):
             content(chat.encrypt_remove_reaction(EncryptReactionParams(target, "👍", **key))),
             {"content_type": "ReactionRemoved", "emoji": "👍", "target_message_sequence_id": "1"},
         )
-        # A v0 edit names its target by sequence id only.
+        # A v1 edit names its target by both sequence id and message id.
         self.assertEqual(
             content(chat.encrypt_edit(EncryptEditParams(target, "fixed", **key))),
-            {"content_type": "Edit", "target_message_sequence_id": "1", "updated_text": "fixed"},
+            {
+                "content_type": "Edit",
+                "target_message_sequence_id": "1",
+                "target_message_id": target_id,
+                "updated_text": "fixed",
+            },
         )
 
     def test_v1_sends_name_the_original_and_carry_the_file_hash_from_explicit_fields(self):

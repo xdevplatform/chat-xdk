@@ -94,7 +94,7 @@ The X Chat Rust SDK is a **cryptographic library** for encrypted direct messagin
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              X Infrastructure                               │
 │  ┌────────────────┐    ┌────────────────┐    ┌────────────────────────┐    │
-│  │  /2/chat/ API  │    │  UET/CT Store  │    │   Webhook Delivery     │    │
+│  │  /2/chat/ API  │    │  Chat Storage  │    │   Webhook Delivery     │    │
 │  │   (REST)       │    │  (Encrypted)   │    │   (Push to Developer)  │    │
 │  └────────────────┘    └────────────────┘    └────────────────────────┘    │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -120,7 +120,7 @@ The SDK is a **pure function library**. It transforms data but does not perform 
 │  EXTERNAL I/O (SDK handles):                                                │
 │  ────────────────────────────                                               │
 │  • Juicebox SDK communication (key storage/retrieval)                       │
-│  • GET /2/chat/features, anonymous and fail-closed (bindings only)          │
+│  • GET /2/chat/features, anonymous and non-blocking (bindings only)         │
 │                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -133,13 +133,26 @@ The SDK is a **pure function library**. It transforms data but does not perform 
 crates/core/src/
 ├── lib.rs                        # Public API exports & prelude
 ├── core.rs                       # ChatCore — platform-agnostic encryption engine
-├── core/media.rs                 # Media keys found from the event that carries the media
+├── core/
+│   ├── connected_app.rs          # Connected-app resolution and validation
+│   ├── conversation.rs           # Canonical conversation-id handling
+│   ├── conversation_key_store.rs # Conversation key fetch & send recovery
+│   ├── decrypt.rs                # Event & batch decryption + verification
+│   ├── encrypt.rs                # Message/reply/forward/reaction/edit encryption
+│   ├── files.rs                  # Whole-file and streaming file encryption
+│   ├── group_actions/            # Group & conversation metadata/settings prepares
+│   ├── key_cache.rs              # Per-conversation key cache & encryption start
+│   ├── media.rs                  # Media keys found from the event that carries the media
+│   ├── public_keys.rs            # Public-key store and missing-key lookups
+│   └── signing.rs                # Action-signature helpers and version floors
 ├── chat.rs                       # Chat — Juicebox wrapper over ChatCore
+├── features.rs                   # Feature-switch fetch schedule and validation
+├── params.rs                     # Public *Params input types
 ├── pipeline.rs                   # Stateless encrypt-sign pipeline (internal)
 ├── signatures.rs                 # Group operation action signatures
 ├── types.rs                      # Public types (Event, SendPayload, etc.)
 ├── error.rs                      # Error type hierarchy
-├── utils.rs                      # base64/hex, MIME sniffing, image dimensions
+├── utils.rs                      # base64/hex, MIME sniffing, image dimensions, UTF-16 offsets
 │
 ├── crypto/                       # Layer 1: Cryptographic Primitives
 │   ├── mod.rs
@@ -176,7 +189,7 @@ crates/
 ├── pyo3/                         # Python bindings via PyO3
 │   └── src/lib.rs                # Thin wrapper: delegates to core Chat
 │
-├── ffi/                          # C ABI shared by Go, .NET and the JVM
+├── ffi/                          # C ABI shared by Go, .NET, the JVM, Ruby, and PHP
 │   └── src/lib.rs                # `chat_xdk.h` (cbindgen) and NativeMethods.g.cs (csbindgen)
 │
 ├── wasm/                         # JavaScript/WASM bindings via wasm-bindgen
@@ -190,8 +203,11 @@ crates/
 ├── jvm/                          # JVM bindings (JNA over the ffi shared library)
 │   └── java/chatxdk/             # Java package
 │
-└── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
-    └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+├── ruby/                         # Ruby bindings (Ruby FFI over the ffi shared library)
+│   └── lib/chat_xdk/             # Ruby gem (`chat_xdk`)
+│
+└── php/                          # PHP bindings (ext-ffi over the ffi shared library)
+    └── src/                      # Composer package (`xdevplatform/chat-xdk`)
 
 go/chatxdk/                       # Go bindings (cgo over the ffi static archive)
 ```
@@ -199,20 +215,21 @@ go/chatxdk/                       # Go bindings (cgo over the ffi static archive
 ### Feature Switches
 
 The X API serves boolean feature switches at `GET /2/chat/features`, for
-example `{"features":{"v1_send":false}}`. `v1_send` picks the send format: v0,
-the format 0.5.x sends, while it is off, and v1 (per-message keys) while it
-is on. The core holds the whole policy: what to fetch, when to refresh and
-when to retry, how chats share an answer, response validation and the
-fail-closed default. It never makes the request itself. Each language
-binding performs each GET the core hands it, after the delay the core sets
-for a refresh or a retry, with its own HTTP stack (`fetch` in a browser),
-and hands the status and body back. A Rust app, or code that calls the C ABI
-directly, is its own binding: it GETs the URL `feature_switches_url`
-(`chat_xdk_feature_switches_url`) returns, on the same schedule, and hands
-the status and body to `set_feature_switches` (`chat_xdk_set_feature_switches`
-in the C ABI, whose header defines the endpoint, timeout, body limit and
-refresh interval as `CHAT_XDK_FEATURES_*`), which applies the same
-validation; without it, every switch stays off:
+example `{"features":{"v1_send":false}}`. `v1_send` selects the send format:
+v1 (per-message keys) by default, and v0 (the format 0.5.x sends) only when
+an answer explicitly sets `v1_send` to `false`. The core holds the whole
+policy: what to fetch, when to refresh and when to retry, how chats share an
+answer, response validation and switch defaults. It never makes the request
+itself. Each language binding performs each GET the core hands it, after the
+delay the core sets for a refresh or a retry, with its own HTTP stack (`fetch`
+in a browser), and hands the status and body back. A Rust app, or code that
+calls the C ABI directly, is its own binding: it GETs the URL
+`feature_switches_url` (`chat_xdk_feature_switches_url`) returns, on the same
+schedule, and hands the status and body to `set_feature_switches`
+(`chat_xdk_set_feature_switches` in the C ABI, whose header defines the
+endpoint, timeout, body limit and refresh interval as `CHAT_XDK_FEATURES_*`),
+which applies the same validation; without it, every switch uses its default
+(`v1_send` on, so sends use v1):
 
 - **When:** a chat reads the switches when it is created, again when
   `set_identity` gives it a sender whose bucket differs from the one it
@@ -220,14 +237,15 @@ validation; without it, every switch stays off:
   the X API reaches a running chat. Each answer replaces the one before. Chats
   that read the same URL share one request; a chat that joins it takes the
   latest answer at once. Until an answer for its URL arrives every switch
-  reads off for the chat, so its first sends can be v0.
+  uses its default (`v1_send` on, so sends start in v1).
 - **Short-lived chats:** a URL's latest answer stays for 5 minutes after it
   arrived, also once no chat reads the URL. A chat created in that time takes
   it at once and reads the URL again when the answer's refresh is due. An app
   that creates a chat for each send therefore makes one request per URL every
-  5 minutes, and sends v0 only from the chats it creates before the URL's
-  first answer, or more than 5 minutes after its latest. A process that sends
-  once and exits never has an answer: keep a chat alive to follow the switch.
+  5 minutes, and falls back to defaults only for the chats it creates before
+  the URL's first answer, or more than 5 minutes after its latest. A process
+  that sends once and exits never has an answer: keep a chat alive to follow
+  the switch.
 - **Retries:** a request that fails is retried 1 s later, then after twice
   the previous wait, never more than 5 minutes apart, while a chat still
   waits for its answer. A failure keeps the answer the chats already have.
@@ -237,18 +255,22 @@ validation; without it, every switch stays off:
   the session identity, its URL carries the sender's bucket, the last four
   digits of the user id (`?bucket=1234`), and no other user data; the X API
   buckets a request without one by its address. Every chat of one sender
-  reads the same bucket, so a ramp of `v1_send` turns it on for the same
+  reads the same bucket, so a change to `v1_send` applies to the same
   senders wherever they run. The GET sends and stores no cookies and follows
   no redirect: a 3xx answer is a status other than 200.
-- **Fail-closed:** a network error, a request that takes more than 2 s in
-  all, a status other than 200, a body over 64 KiB, or a body that isn't JSON
-  with a `features` object changes no switch, and the request is retried. A
-  switch whose value isn't a boolean reads off. No request blocks or fails an
-  SDK call.
+- **Non-blocking & error handling:** a network error, a request that takes
+  more than 2 s in all, a status other than 200, a body over 64 KiB, or a
+  body that isn't JSON with a `features` object changes no switch, and the
+  request is retried. A switch whose value isn't a boolean is ignored and
+  keeps its default. No request blocks or fails an SDK call.
 - **Where it runs:** in the background, so creating a chat never waits for
   it: daemon threads in Python (one for each request under way, and one that
   waits for the times of the next), a goroutine in Go, a daemon thread in the
-  JVM, a thread-pool task in .NET and a promise in JavaScript. From Node
+  JVM, a thread-pool task in .NET, a background thread in Ruby, and a promise
+  in JavaScript. PHP-FPM has no background threads, so the PHP binding fetches
+  per request and shares both answers and retry backoff windows across
+  requests via APCu (or atomic files under `sys_get_temp_dir()` when APCu is
+  unavailable), keeping the default switch values on any failure. From Node
   20.16 the request's socket and timer are unref'd, so it never keeps a
   process alive; on older Node, `fetch()` can hold the process open until the
   request ends, at most 2 s. A refresh or a retry waits on a timer that never
@@ -274,8 +296,9 @@ validation; without it, every switch stays off:
   unless `NO_PROXY` exempts `api.x.com`, with the credentials in the proxy's
   URL sent to the proxy alone; with a proxy of any other scheme it connects
   directly. Go follows `HTTPS_PROXY` and `NO_PROXY`, .NET its default proxy
-  (the same variables, or the system's settings on Windows), and the JVM its
-  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`). Node
+  (the same variables, or the system's settings on Windows), the JVM its
+  default `ProxySelector` (`-Dhttps.proxyHost`, `-Dhttps.proxyPort`), and Ruby
+  and PHP follow `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`. Node
   uses a proxy only where it is told to use the environment's
   (`NODE_USE_ENV_PROXY=1`), and a browser uses its own.
 - **Another host name:** a process that reaches the X API under a host name
@@ -292,7 +315,8 @@ validation; without it, every switch stays off:
 - **Browsers:** the request is a simple cross-origin GET (an `Accept` header
   and nothing else, so no preflight). A browser app reads the answer only
   while the endpoint sends `Access-Control-Allow-Origin: *`; without it the
-  chat stays on v0 and the browser logs a CORS error for its request.
+  chat keeps its defaults (v1 sends) and the browser logs a CORS error for
+  its request.
 
 **Release gate:** before each release, check that
 `GET https://api.x.com/2/chat/features` still answers with
@@ -418,7 +442,7 @@ Uses `xsalsa20poly1305` (messages) and `crypto_secretstream` (files) crates.
 
 #### `keys/juicebox.rs` — Secure Key Storage
 
-Integrates with the Juicebox Rust SDK for PIN-protected key storage. This is the **only external I/O** the SDK performs.
+Integrates with the Juicebox Rust SDK for PIN-protected key storage. Along with the bindings' anonymous [feature-switch fetch](#feature-switches), this is the only external I/O the SDK performs.
 
 | Type / Function | Description |
 |-----------------|-------------|
@@ -579,7 +603,7 @@ input types callers fill in (`PublicKeyInput`, `SigningKeyEntry`,
 | `SendPayload` | Encrypted content + signature + metadata ready for the X API |
 | `PublicKeys` | Identity + signing public keys (base64) |
 | `PublicKeyRegistrationPayload` | Registration payload for the X API |
-| `EntityDescriptor` | Rich-text entity descriptor (URL, mention, hashtag) with UTF-8 byte offsets; used by `EncryptMessageParams` and `EncryptReplyParams` |
+| `EntityDescriptor` | Rich-text entity descriptor (URL, mention, hashtag) with UTF-16 code-unit offsets `[start, end)`; used by `EncryptMessageParams`, `EncryptReplyParams`, `EncryptForwardParams`, and `EncryptEditParams` |
 
 #### `error.rs` — Error Hierarchy
 

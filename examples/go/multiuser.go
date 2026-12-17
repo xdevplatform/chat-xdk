@@ -145,6 +145,16 @@ func (s *SharedPublicKeys) run(userID string, lookup *publicKeyLookup) {
 	lookup.found, lookup.records = true, records
 }
 
+// Invalidate drops cached entries for userIDs so the next Resolve call fetches
+// fresh records from the X API instead of serving a stale TTL entry.
+func (s *SharedPublicKeys) Invalidate(userIDs []string) {
+	s.mu.Lock()
+	for _, userID := range userIDs {
+		delete(s.lookups, userID)
+	}
+	s.mu.Unlock()
+}
+
 // UserChats keeps one ChatCore per signed-in user, all fetching public keys
 // through one hook. It may be used from several goroutines at once.
 type UserChats struct {

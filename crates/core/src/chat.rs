@@ -82,16 +82,16 @@ use crate::error::{JuiceboxError, KeyError, SdkError};
 use crate::keys::juicebox::{JuiceboxApi, JuiceboxClient, JuiceboxConfig, RegisterResult};
 #[cfg(feature = "juicebox")]
 use crate::params::{
-    ConversationArchiveParams, ConversationKeyChangeParams, ConversationMuteParams,
-    DecryptEventParams, DecryptEventsParams, DecryptFileParams, DecryptFileWithKeyParams,
-    EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams, EncryptForwardParams,
-    EncryptMessageParams, EncryptReactionParams, EncryptReplyParams, FileDecryptorParams,
-    FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams, GroupAvatarChangeParams,
-    GroupCreateParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
-    GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupLeaveParams,
-    GroupMembersChangeParams, GroupMembersRemoveParams, GroupTitleChangeParams, ImportKeysParams,
-    MarkConversationReadParams, MessageDeleteParams, MessageTtlChangeParams,
-    MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
+    ConversationArchiveParams, ConversationDeleteParams, ConversationKeyChangeParams,
+    ConversationMuteParams, DecryptEventParams, DecryptEventsParams, DecryptFileParams,
+    DecryptFileWithKeyParams, EncryptEditParams, EncryptFileParams, EncryptFileWithKeyParams,
+    EncryptForwardParams, EncryptMessageParams, EncryptReactionParams, EncryptReplyParams,
+    FileDecryptorParams, FileEncryptorParams, GroupAdminsAddParams, GroupAdminsRemoveParams,
+    GroupAvatarChangeParams, GroupCreateParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupLeaveParams, GroupMembersChangeParams, GroupMembersRemoveParams,
+    GroupTitleChangeParams, ImportKeysParams, MarkConversationReadParams, MessageDeleteParams,
+    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams, SetIdentityParams,
 };
 #[cfg(feature = "juicebox")]
 use crate::types::*;
@@ -713,6 +713,13 @@ impl Chat {
         params: &ConversationArchiveParams,
     ) -> Result<crate::PreparedAction, SdkError> {
         self.inner.prepare_conversation_archive(params)
+    }
+    /// Sign deleting a conversation for the signer alone.
+    pub fn prepare_conversation_delete(
+        &self,
+        params: &ConversationDeleteParams,
+    ) -> Result<crate::PreparedAction, SdkError> {
+        self.inner.prepare_conversation_delete(params)
     }
     /// Sign application data; see [`crate::ChatCore::sign`] for the data it
     /// refuses.
@@ -1632,15 +1639,16 @@ mod tests {
         assert!(!payload.signature.is_empty());
         assert!(!payload.encoded_message_event_signature.is_empty());
         assert_eq!(payload.conversation_key_version, "1");
-        assert_eq!(payload.signature_info.signature_version, "7");
+        assert_eq!(payload.signature_info.signature_version, "10");
         assert!(payload.should_notify);
 
-        chat.inner.force_features(&[crate::features::V1_SEND]);
+        chat.inner
+            .force_features(&[(crate::features::V1_SEND, false)]);
         let params = EncryptMessageParams::new("conv-1", "Hello again")
             .with_identity("4001", "1")
             .with_conversation_key(ckey.to_bytes(), "1");
         let payload = chat.encrypt_message(&params).unwrap();
-        assert_eq!(payload.signature_info.signature_version, "10");
+        assert_eq!(payload.signature_info.signature_version, "7");
     }
 
     // File encrypt/decrypt
@@ -1820,7 +1828,7 @@ mod tests {
             .signature_payload
             .starts_with("GroupChangeEvent.GroupMemberAddChange,"));
         assert_eq!(sig.message_event_signature.public_key_version, "1");
-        assert_eq!(sig.message_event_signature.signature_version, "7");
+        assert_eq!(sig.message_event_signature.signature_version, "10");
     }
 
     #[tokio::test]
@@ -1832,7 +1840,7 @@ mod tests {
         let ckey = chat.inner.generate_conversation_key().unwrap();
         let sig = chat
             .inner
-            .sign_key_change(
+            .sign_key_change_with_connected_app(
                 "1",
                 "910003",
                 "conv-1",
@@ -1841,6 +1849,7 @@ mod tests {
                 &[],
                 &[],
                 crate::pipeline::SendVersion::V0,
+                None,
             )
             .unwrap();
 

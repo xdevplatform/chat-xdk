@@ -382,8 +382,8 @@ async function asyncPrepareCallsFetchThroughTheHook(newChat) {
     admin.chat.setResolvePublicKeys(hook.resolvePublicKeys);
     const prepareAsync = (callParams) => admin.chat[`${method}Async`](callParams);
 
-    // Public keys that are passed are used as they are.
-    const publicKeys = users.map((userId) => everyone[userId].publicKey);
+    // Public keys passed with explicit connectedApps are used as they are.
+    const publicKeys = users.map((userId) => ({ ...everyone[userId].publicKey, connectedApps: [] }));
     assert.deepEqual(recipients(await prepareAsync({ ...params, publicKeys })), users);
     assert.deepEqual(hook.calls, []);
 
@@ -575,7 +575,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   ]);
 
   // Misuse cases in connected-app mode: non-participant, participant who doesn't
-  // list the app, owner as senderId, group, self-DM, unsupported prepare actions.
+  // list the app, owner as senderId, group without senderId, self-DM.
   for (const badParams of [
     { conversationId: rotated.conversationId, text: "bad", senderId: "8888" },
     { conversationId: rotated.conversationId, text: "bad", senderId: admin.userId },
@@ -604,17 +604,96 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     Object.keys(appKc.requestBody.action_signatures[0].message_event_signature),
     ["third_party_app_signature"],
   );
+  // All 7 1:1 action prepares (and their *Async variants) work in connected-app mode.
+  for (const action of [
+    await appOwner.chat.prepareMessageDeleteAsync({
+      conversationId: rotated.conversationId,
+      sequenceIds: ["10"],
+      deleteForAll: true,
+    }),
+    await appOwner.chat.prepareMessageTtlChangeAsync({
+      conversationId: rotated.conversationId,
+      ttlMsec: 86_400_000,
+    }),
+    await appOwner.chat.prepareMessageTtlRemoveAsync({
+      conversationId: rotated.conversationId,
+    }),
+    await appOwner.chat.prepareConversationMuteAsync({
+      conversationId: rotated.conversationId,
+      muted: true,
+    }),
+    await appOwner.chat.prepareScreenCaptureAsync({
+      conversationId: rotated.conversationId,
+      change: "blockingEnabled",
+    }),
+    await appOwner.chat.prepareConversationArchiveAsync({
+      conversationId: rotated.conversationId,
+      archived: true,
+    }),
+    await appOwner.chat.prepareConversationDeleteAsync({
+      conversationId: rotated.conversationId,
+    }),
+  ]) {
+    assert.equal(action.restConversationId, "5001-5002");
+    assert.ok(action.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+  }
+  const directConvDel = admin.chat.prepareConversationDelete({
+    conversationId: rotated.conversationId,
+  });
+  assert.equal(directConvDel.restConversationId, "5001-5002");
+  assert.equal(directConvDel.actionSignatures[0].messageEventSignature.thirdPartyAppSignature, undefined);
+
+  const groupCreated = await appOwner.chat.prepareGroupCreateAsync({
+    conversationId: GROUP,
+    memberIds: ["5001", "5002"],
+    adminIds: ["5001"],
+  });
+  assert.equal(groupCreated.conversationId, GROUP);
+  assert.deepEqual(groupCreated.connectedAppConversationKeys ?? [], []);
+  assert.equal(groupCreated.requestBody.connected_app_conversation_keys, undefined);
+  assert.ok(groupCreated.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+
+  const groupLeave = await appOwner.chat.prepareGroupLeaveAsync({
+    conversationId: GROUP,
+    senderId: member.userId,
+  });
+  assert.equal(groupLeave.restConversationId, GROUP);
+  assert.ok(groupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+
+  // Cold-cache prepareGroup*Async fetches missing sender public keys via resolvePublicKeys.
+  const coldGroupApp = await party(newChat, "9001");
+  coldGroupApp.chat.setIdentity({
+    userId: coldGroupApp.userId,
+    signingKeyVersion: KEY_VERSION,
+    clientAppId: "app-1",
+  });
+  const coldAppEntry = {
+    client_app_id: "app-1",
+    owner_id: coldGroupApp.userId,
+    public_key: coldGroupApp.signingKey.identityPublicKey,
+    public_key_version: KEY_VERSION,
+    signing_public_key: coldGroupApp.signingKey.publicKey,
+    identity_public_key_signature: coldGroupApp.signingKey.identityPublicKeySignature,
+  };
+  const coldHookCalls = [];
+  coldGroupApp.chat.setResolvePublicKeys(async (ids) => {
+    coldHookCalls.push([...ids]);
+    return { [member.userId]: [{ ...record(member), connected_apps: [coldAppEntry] }] };
+  });
+  const coldGroupLeave = await coldGroupApp.chat.prepareGroupLeaveAsync({
+    conversationId: GROUP,
+    senderId: member.userId,
+  });
+  assert.deepEqual(coldHookCalls, [[member.userId]]);
+  assert.ok(coldGroupLeave.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
+  coldGroupApp.chat.free();
+
   for (const fn of [
     () =>
       appOwner.chat.prepareMessageDelete({
-        conversationId: rotated.conversationId,
+        conversationId: GROUP,
         sequenceIds: ["10"],
         deleteForAll: true,
-      }),
-    () =>
-      appOwner.chat.prepareConversationKeyChange({
-        conversationId: GROUP,
-        publicKeys: [admin.publicKey, member.publicKey],
       }),
     () =>
       appOwner.chat.prepareConversationKeyChange({
@@ -622,15 +701,13 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
         publicKeys: [member.publicKey],
       }),
     () =>
-      appOwner.chat.prepareGroupCreate({
+      appOwner.chat.prepareConversationArchive({
         conversationId: GROUP,
-        memberIds: ["5001", "5002"],
-        adminIds: ["5001"],
+        archived: true,
       }),
     () =>
-      appOwner.chat.prepareConversationArchive({
-        conversationId: rotated.conversationId,
-        archived: true,
+      appOwner.chat.prepareConversationDelete({
+        conversationId: GROUP,
       }),
   ]) {
     assert.throws(fn, { name: "ChatXdkError", kind: "invalidInput" });
@@ -666,7 +743,7 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
   assert.ok(slimKc.actionSignatures[0].messageEventSignature.thirdPartyAppSignature);
 
   // recoverSend(recipientKeyChanged) works for non-self 1:1 in connected-app mode
-  // and rejects groups/self-DMs up front without calling hooks or flipping cache.
+  // and rejects groups without participantIds and self-DMs up front without calling hooks or flipping cache.
   const pkHookCalls = [];
   const ckHookCalls = [];
   const isolatedApp = await party(newChat, "9009");
@@ -728,6 +805,52 @@ async function connectedAppsAreEncryptedOnConversationKeyChange(newChat) {
     ["third_party_app_signature"],
   );
   free(isolatedApp);
+
+  // Direct-mode Gap 3(a) & (b): slim PublicKeyInputs fetch connected_apps via hook,
+  // and recoverSendAsync with partial publicKeys (omitting sender) fetches sender via hook.
+  const directAlice = await party(newChat, "5401");
+  const directBob = await party(newChat, "5402");
+  try {
+    directAlice.chat.setIdentity({ userId: directAlice.userId, signingKeyVersion: KEY_VERSION });
+    const directAliceRec = { ...record(directAlice), connected_apps: [app] };
+    const directBobRec = record(directBob);
+    const directSlimCalls = [];
+    directAlice.chat.setResolvePublicKeys(async (ids) => {
+      directSlimCalls.push([...ids]);
+      const out = {};
+      if (ids.includes(directAlice.userId)) out[directAlice.userId] = [directAliceRec];
+      if (ids.includes(directBob.userId)) out[directBob.userId] = [directBobRec];
+      return out;
+    });
+    const directSlimKc = await directAlice.chat.prepareConversationKeyChangeAsync({
+      publicKeys: [directAlice.publicKey, directBob.publicKey],
+    });
+    assert.deepEqual(directSlimCalls, [[directAlice.userId, directBob.userId]]);
+    assert.equal(directSlimKc.connectedAppConversationKeys.length, 1);
+    assert.equal(directSlimKc.connectedAppConversationKeys[0].userId, appOwner.userId);
+
+    const directPartialAlice = await party(newChat, "5401");
+    try {
+      directPartialAlice.chat.setIdentity({ userId: directPartialAlice.userId, signingKeyVersion: KEY_VERSION });
+      const partialCalls = [];
+      directPartialAlice.chat.setResolvePublicKeys(async (ids) => {
+        partialCalls.push([...ids]);
+        return ids.includes(directPartialAlice.userId) ? { [directPartialAlice.userId]: [directAliceRec] } : {};
+      });
+      const partialRecov = await directPartialAlice.chat.recoverSendAsync({
+        conversationId: `${directPartialAlice.userId}:${directBob.userId}`,
+        problem: "recipientKeyChanged",
+        publicKeys: { [directBob.userId]: [directBobRec] },
+      });
+      assert.deepEqual(partialCalls, [[directPartialAlice.userId]]);
+      assert.equal(partialRecov.keyChange.connectedAppConversationKeys.length, 1);
+      assert.equal(partialRecov.keyChange.connectedAppConversationKeys[0].userId, appOwner.userId);
+    } finally {
+      free(directPartialAlice);
+    }
+  } finally {
+    free(directAlice, directBob);
+  }
 
   // Group join request with optional invite token puts token in requestBody.
   const joinReq = admin.chat.prepareGroupJoinRequest({

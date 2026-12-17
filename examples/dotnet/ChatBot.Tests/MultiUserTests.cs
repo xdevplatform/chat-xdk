@@ -150,6 +150,14 @@ public class MultiUserTests
         Assert.Equal(3, asked.Count);
         time = time.AddMilliseconds(1);
         Assert.Equal("4", VersionOf(await shared.ResolveAsync(new[] { "5" }), "5"));
+
+        // Invalidating before TTL forces a fresh fetch for the evicted user only.
+        await shared.ResolveAsync(new[] { "7" });
+        var beforeInvalidate = asked.Count;
+        shared.Invalidate(new[] { "5" });
+        Assert.Equal($"{beforeInvalidate + 1}", VersionOf(await shared.ResolveAsync(new[] { "5" }), "5"));
+        Assert.Equal($"{beforeInvalidate}", VersionOf(await shared.ResolveAsync(new[] { "7" }), "7"));
+        Assert.Equal(beforeInvalidate + 1, asked.Count);
     }
 
     [Fact]

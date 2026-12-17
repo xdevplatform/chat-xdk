@@ -838,12 +838,13 @@ fail with an `invalid_input` error naming the value, where 0.5.x sent it:
   with `Invalid entity_type 'user_mention': pass url, mention, hashtag,
   cashtag, email, address or phone_number`, for a message's, a reply's, a
   reply preview's and an edit's entities.
-- Entity offsets count bytes of the text's UTF-8 encoding, the start
-  inclusive and the end exclusive. An entity whose offsets are negative,
-  end before they start or run past the end of the text fails, such as
-  `Invalid entity offsets 3..8: end is past the end of the text, which is 7
-  bytes of UTF-8`. A reply preview's entities, which index the quoted
-  message's text, are checked for all but the end.
+- Entity offsets count UTF-16 code units of the text as a non-empty
+  half-open range `[start, end)`. An entity whose offsets are negative,
+  empty (`start >= end`), split a surrogate pair, or run past the end of the
+  text fails, such as `Invalid entity offsets 3..8: end is past the end of
+  the text, which is 7 UTF-16 code units`. A reply preview's entities, which
+  index the quoted message's text, are checked for sign and order
+  (`0 <= start < end`).
 - A file a message carries, a media attachment or a URL card's banner or
   favicon, fails with an empty `filename`, a `filesize_bytes` of 0 or less,
   or a negative `width` or `height`, since receiving clients discard such a
@@ -856,7 +857,7 @@ fail with an `invalid_input` error naming the value, where 0.5.x sent it:
 
 ```c
 // 0.7.x
-// {"conversation_id": "1001:1002", "text": "café @bob", "entities": [[6, 10, "mention"]]}
+// {"conversation_id": "1001:1002", "text": "café @bob", "entities": [[5, 9, "mention"]]}
 char *sent = take(chat_xdk_encrypt_message(chat, mention_json));
 ```
 

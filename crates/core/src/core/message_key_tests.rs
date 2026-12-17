@@ -1,9 +1,9 @@
 //! Per-message keys, and reply previews that carry message keys.
 
 use super::test_support::{
-    decrypt_message, enable_v1_send, frame, hex_key, holder, key, keys, known_answer_media_message,
-    media, message_event, message_key, sent_event, Party, CONVERSATION, KAT_CONVERSATION_KEY,
-    KAT_KEY_SENDER, SIGNING_KEY_VERSION,
+    decrypt_message, disable_v1_send, enable_v1_send, frame, hex_key, holder, key, keys,
+    known_answer_media_message, media, message_event, message_key, sent_event, Party, CONVERSATION,
+    KAT_CONVERSATION_KEY, KAT_KEY_SENDER, SIGNING_KEY_VERSION,
 };
 use super::*;
 use crate::pipeline::{build_message_content, serialize_thrift};
@@ -797,7 +797,8 @@ fn a_reply_embeds_no_key_change_even_the_one_that_opened_its_original() {
     let Some(Detail::MessageCreateEvent(mce)) = event.detail else {
         panic!("expected a MessageCreateEvent");
     };
-    let plaintext = decrypt_message_bytes(&new_key, mce.contents.as_ref().unwrap()).unwrap();
+    let mkey = message_key(&new_key, REPLIER, &payload.message_id);
+    let plaintext = decrypt_message_bytes(&mkey, mce.contents.as_ref().unwrap()).unwrap();
     let Contents::Message(message) = ChatCore::parse_thrift_entry_contents(&plaintext).unwrap()
     else {
         panic!("expected a message");
@@ -929,6 +930,7 @@ fn a_v1_send_without_a_quoted_event_lists_only_its_sender() {
 fn a_v0_send_lists_no_signing_keys() {
     let author = Party::new(AUTHOR);
     let replier = Party::new(REPLIER);
+    disable_v1_send(&replier.core);
     let ckey = key(7);
     let original = message_event(
         &author,

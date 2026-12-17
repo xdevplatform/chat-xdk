@@ -7,9 +7,7 @@ __version__: str
 
 def encrypted_file_size(plaintext_size: int) -> int: ...
 
-# ---------------------------------------------------------------------------
 # Errors
-# ---------------------------------------------------------------------------
 
 class ChatXdkError(ValueError):
     """Raised when the SDK fails. ``kind`` names the failure the same way in
@@ -44,9 +42,7 @@ class InvalidPinError(ChatXdkError):
 class JuiceboxError(ChatXdkError):
     """Another Juicebox key-storage failure."""
 
-# ---------------------------------------------------------------------------
 # Classes
-# ---------------------------------------------------------------------------
 
 class QuickReplyOption(TypedDict, total=False):
     """A single selectable quick-reply option."""
@@ -454,9 +450,7 @@ class SendPayload:
     rest_conversation_id: str
     request_body: dict[str, Any]
 
-# ---------------------------------------------------------------------------
 # Params
-# ---------------------------------------------------------------------------
 
 class EncryptMessageParams:
     conversation_id: str
@@ -627,6 +621,18 @@ class ConversationArchiveParams:
         self,
         conversation_id: str,
         archived: bool,
+        *,
+        sender_id: Optional[str] = None,
+        signing_key_version: Optional[str] = None,
+    ) -> None: ...
+
+class ConversationDeleteParams:
+    conversation_id: str
+    sender_id: Optional[str]
+    signing_key_version: Optional[str]
+    def __init__(
+        self,
+        conversation_id: str,
         *,
         sender_id: Optional[str] = None,
         signing_key_version: Optional[str] = None,
@@ -1229,6 +1235,7 @@ class Chat:
     def prepare_conversation_mute(self, params: ConversationMuteParams) -> PreparedAction: ...
     def prepare_screen_capture(self, params: ScreenCaptureParams) -> PreparedAction: ...
     def prepare_conversation_archive(self, params: ConversationArchiveParams) -> PreparedAction: ...
+    def prepare_conversation_delete(self, params: ConversationDeleteParams) -> PreparedAction: ...
 
     # Events
     def extract_conversation_keys(self, events: list[str]) -> ConversationKeyResult: ...
@@ -1277,9 +1284,7 @@ class FileDecryptor:
     def push(self, ciphertext: bytes) -> bytes: ...
     def finish(self) -> bytes: ...
 
-# ---------------------------------------------------------------------------
 # Utility Functions
-# ---------------------------------------------------------------------------
 
 def bytes_to_base64(bytes: bytes) -> str: ...
 def base64_to_bytes(b64: str) -> Optional[bytes]: ...
@@ -1287,3 +1292,5 @@ def bytes_to_hex(bytes: bytes) -> str: ...
 def hex_to_bytes(hex: str) -> Optional[bytes]: ...
 def detect_mime_type(bytes: bytes) -> Optional[str]: ...
 def detect_image_dimensions(bytes: bytes) -> Optional[tuple[int, int]]: ...
+def utf8_byte_offset_to_utf16(text: str, byte_offset: int) -> int: ...
+def code_point_offset_to_utf16(text: str, code_point_offset: int) -> int: ...

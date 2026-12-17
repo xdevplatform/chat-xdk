@@ -188,4 +188,18 @@ fn a_shared_lookup_is_fetched_once_retried_after_a_failure_and_fetched_again_aft
     assert_eq!(asked.lock().unwrap().len(), 4);
     *time.lock().unwrap() += Duration::from_millis(1);
     assert_eq!(shared.resolve(&ids(&["5"])), answer(&[("5", "5")]));
+
+    // Invalidating before TTL forces a fresh fetch for the evicted user only.
+    shared.resolve(&ids(&["6"]));
+    let before_invalidate = asked.lock().unwrap().len();
+    shared.invalidate(&ids(&["5"]));
+    assert_eq!(
+        shared.resolve(&ids(&["5"])),
+        answer(&[("5", &(before_invalidate + 1).to_string())])
+    );
+    assert_eq!(
+        shared.resolve(&ids(&["6"])),
+        answer(&[("6", &before_invalidate.to_string())])
+    );
+    assert_eq!(asked.lock().unwrap().len(), before_invalidate + 1);
 }

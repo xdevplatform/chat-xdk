@@ -366,7 +366,7 @@ impl Chat {
     }
 
     /// Set the session identity: `{ userId, signingKeyVersion, clientAppId? }`.
-    /// Passing `clientAppId` turns on connected-app mode for 1:1 key changes, sends, and read receipts.
+    /// Passing `clientAppId` turns on connected-app mode for non-self 1:1 and group sends, actions, and key changes.
     #[wasm_bindgen(js_name = setIdentity)]
     pub fn set_identity(&self, params: JsValue) -> Result<(), JsValue> {
         let p: JsSetIdentityParams = from_js_params("setIdentity", params)?;
@@ -1274,6 +1274,18 @@ impl Chat {
         self.prepare_action(self.inner.prepare_conversation_archive(&p.into_core()))
     }
 
+    /// Sign deleting a conversation, group or one-to-one, for the signer alone.
+    ///
+    /// Takes a single params object with camelCase keys: `conversationId`, plus
+    /// optional `senderId` / `signingKeyVersion` (resolved from the session
+    /// identity when omitted). Returns the request's `actionSignatures`,
+    /// shaped as `prepareMessageDelete` returns them.
+    #[wasm_bindgen(js_name = prepareConversationDelete)]
+    pub fn prepare_conversation_delete(&self, params: JsValue) -> Result<JsValue, JsValue> {
+        let p: JsConversationDeleteParams = from_js_params("prepareConversationDelete", params)?;
+        self.prepare_action(self.inner.prepare_conversation_delete(&p.into_core()))
+    }
+
     fn prepare_action(
         &self,
         prepared: Result<chat_xdk_core::PreparedAction, chat_xdk_core::error::SdkError>,
@@ -1952,7 +1964,7 @@ fn entity_tuples_to_descs(tuples: Vec<(i32, i32, String)>) -> Vec<chat_xdk_core:
         .collect()
 }
 
-// JS params mirrors — camelCase keys, deserialized from a single JS object.
+// JS params shapes — camelCase keys, deserialized from a single JS object.
 // Attachment objects keep the snake_case keys of the wire format (see
 // `AttachmentDescriptor` in the core).
 
@@ -2501,6 +2513,23 @@ impl JsConversationArchiveParams {
     fn into_core(self) -> chat_xdk_core::ConversationArchiveParams {
         let mut params =
             chat_xdk_core::ConversationArchiveParams::new(self.conversation_id, self.archived);
+        params.sender_id = self.sender_id;
+        params.signing_key_version = self.signing_key_version;
+        params
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JsConversationDeleteParams {
+    conversation_id: String,
+    sender_id: Option<String>,
+    signing_key_version: Option<String>,
+}
+
+impl JsConversationDeleteParams {
+    fn into_core(self) -> chat_xdk_core::ConversationDeleteParams {
+        let mut params = chat_xdk_core::ConversationDeleteParams::new(self.conversation_id);
         params.sender_id = self.sender_id;
         params.signing_key_version = self.signing_key_version;
         params

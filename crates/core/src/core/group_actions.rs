@@ -10,12 +10,15 @@
 use crate::crypto::keys::XChatConversationKey;
 use crate::error::SdkError;
 use crate::protocol::serialization::base64_encode;
-use crate::signatures::{sign_event, ActionSignature, CURRENT_SIGNATURE_VERSION};
+use crate::signatures::{
+    sign_event, sign_event_as_connected_app, ActionSignature, CURRENT_SIGNATURE_VERSION,
+};
 use crate::thrift::event::{
     GroupChange, GroupChangeEvent, GroupDescriptionChange, GroupTitleChange, MessageEventDetail,
 };
 use crate::types::PreparedAction;
 
+use super::connected_app::ResolvedConnectedApp;
 use super::ChatCore;
 
 struct ActionCtx {
@@ -28,6 +31,7 @@ struct ActionCtx {
     /// The version this call's group and conversation actions sign at; a key
     /// change it carries signs at `ChatCore::key_change_signature_version`.
     signature_version: i32,
+    connected_app: Option<ResolvedConnectedApp>,
 }
 
 /// A group field the SDK encrypts under the conversation key before signing.
@@ -73,13 +77,21 @@ impl ChatCore {
         sender_id: Option<&str>,
         signing_key_version: Option<&str>,
     ) -> Result<ActionCtx, SdkError> {
-        self.reject_if_connected_app_mode("This prepare action")?;
+        self.conversation_action_ctx(conversation_id, sender_id, signing_key_version)
+    }
+
+    fn conversation_action_ctx(
+        &self,
+        conversation_id: &str,
+        sender_id: Option<&str>,
+        signing_key_version: Option<&str>,
+    ) -> Result<ActionCtx, SdkError> {
         if conversation_id.is_empty() {
             return Err(SdkError::InvalidInput(
                 "conversation_id is empty: pass the conversation this action belongs to".into(),
             ));
         }
-        let sender_id = self.resolve_sender_id(sender_id)?;
+        let (sender_id, connected_app) = self.resolve_message_sender(conversation_id, sender_id)?;
         let signing_key_version = self.resolve_signing_key_version(signing_key_version)?;
         let conversation_id =
             crate::pipeline::canonical_conversation_id(conversation_id, &sender_id).into_owned();
@@ -95,6 +107,7 @@ impl ChatCore {
                 send_version,
                 CURRENT_SIGNATURE_VERSION,
             ),
+            connected_app,
         })
     }
 
@@ -194,20 +207,37 @@ fn sign_metadata(
 
 /// Sign `detail` as a new action of `ctx`, at `ctx`'s signature version.
 fn sign_change(ctx: &ActionCtx, detail: MessageEventDetail) -> Result<ActionSignature, SdkError> {
-    sign_event(
-        &ctx.signing_key,
-        &ctx.signing_key_version,
-        &ChatCore::generate_message_id(),
-        &ctx.sender_id,
-        &ctx.conversation_id,
-        ctx.signature_version,
-        detail,
-        None,
-    )
+    match &ctx.connected_app {
+        Some(app) => sign_event_as_connected_app(
+            &ctx.signing_key,
+            &ctx.signing_key_version,
+            &app.client_app_id,
+            &app.owner_id,
+            &ChatCore::generate_message_id(),
+            &ctx.sender_id,
+            &ctx.conversation_id,
+            ctx.signature_version,
+            detail,
+            None,
+        ),
+        None => sign_event(
+            &ctx.signing_key,
+            &ctx.signing_key_version,
+            &ChatCore::generate_message_id(),
+            &ctx.sender_id,
+            &ctx.conversation_id,
+            ctx.signature_version,
+            detail,
+            None,
+        ),
+    }
 }
 
 fn group_detail(change: GroupChange) -> MessageEventDetail {
-    group_event_detail(change, false)
+    MessageEventDetail::GroupChangeEvent(GroupChangeEvent {
+        group_change: Some(change),
+        for_key_rotation: None,
+    })
 }
 
 fn group_event_detail(change: GroupChange, for_key_rotation: bool) -> MessageEventDetail {

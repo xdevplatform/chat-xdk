@@ -256,9 +256,9 @@ in one of two formats:
   `contents_encryption_version` unset, and is signed at signature version 7,
   as 0.5.x sends.
 
-A chat sends v1 while the X API's `v1_send` feature switch is on for it, and
-v0 otherwise: the language bindings read the switch themselves, and a Rust
-app or a direct C ABI caller hands a chat the answer with
+A chat sends v1 by default, and switches to v0 only when the X API's `v1_send`
+feature switch explicitly returns `false`: the language bindings read the switch
+themselves, and a Rust app or a direct C ABI caller hands a chat the answer with
 `set_feature_switches` (`chat_xdk_set_feature_switches`). The sender id must be
 the sender's numeric user id, the form the key derivation and recipients use.
 The SDK generates the message id and returns it in the `SendPayload`: one
@@ -496,8 +496,8 @@ All ECDSA signatures are raw `r || s` (64 bytes):
 
 | Context | Format | Length | Used By |
 |---------|--------|--------|---------|
-| Message signing (`KeyFactory::sign`) | Raw `r \|\| s` | 64 bytes | `encrypt_message`, `encrypt_reply`, `encrypt_add_reaction`, `encrypt_remove_reaction` |
-| Action signing | Raw `r \|\| s` | 64 bytes | `prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change` |
+| Message signing (`KeyFactory::sign`) | Raw `r \|\| s` | 64 bytes | `encrypt_message`, `encrypt_reply`, `encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit` |
+| Action signing | Raw `r \|\| s` | 64 bytes | `prepare_conversation_key_change`, `prepare_group_create`, `prepare_group_members_change`, `prepare_group_members_remove`, `prepare_message_delete`, `prepare_conversation_delete`, `prepare_mark_conversation_read`, and the other group/metadata `prepare_*` calls |
 | Key registration (`generate_keypairs`) | Raw `r \|\| s` | 64 bytes | `identity_public_key_signature` in registration payload |
 
 ### Signature Versions
@@ -517,8 +517,8 @@ as `message_event_signature.signature_version`).
 ### What Gets Signed
 
 All message-creation methods (`encrypt_message`, `encrypt_reply`,
-`encrypt_add_reaction`, `encrypt_remove_reaction`, `encrypt_edit`) share one
-signing path (`encrypt_and_sign`), which signs with the payload builder
+`encrypt_forward`, `encrypt_add_reaction`, `encrypt_remove_reaction`,
+`encrypt_edit`) share one signing path (`encrypt_and_sign`), which signs with the payload builder
 verification uses: at version 10 for a v1 send, at version 7 for a v0 send.
 The signature is computed over a **comma-separated component payload**, not
 over the raw ciphertext. A v1 send signs:
@@ -624,7 +624,16 @@ the event so X clients don't show the re-encryption as a change; then the
 `prepare_group_leave` signs that same removal of the sender, without
 rotating the key, so the key version its event names is the one the caller
 passes, if any; then a `GroupAdminAddChange` when a member is promoted, then
-`ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}`. The
+`ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}`.
+`prepare_conversation_delete` signs a standalone `ConversationDeleteEvent`
+(with `conversation_id` set to the canonical conversation id and
+`clear_conversation_options` unset) over that same canonical payload:
+
+```
+"ConversationDeleteEvent,{message_id},{sender_id},{conversation_id}"
+```
+
+(ending with `,signature_version=10` under v1 sends, like all other actions). The
 other group and metadata prepares sign one payload: title
 (`GroupTitleChange`, key version then the encrypted title), avatar
 (`GroupAvatarUrlChange`, the version of the key the image is encrypted under
@@ -757,7 +766,7 @@ output = K_1 || K_2 || ... truncated to key_length
 
 ## 9. Encryption Flow
 
-Complete flow for encrypting a message via `encrypt_message()` (the `encrypt_reply` / `encrypt_add_reaction` / `encrypt_remove_reaction` / `encrypt_edit` methods share the same pipeline). The diagram shows a v1 send; a v0 send encrypts under the conversation key in step 4, leaves `contents_encryption_version` unset in step 5, and signs the version 7 payload in steps 6 and 7 (see [What Gets Signed](#what-gets-signed)):
+Complete flow for encrypting a message via `encrypt_message()` (the `encrypt_reply` / `encrypt_forward` / `encrypt_add_reaction` / `encrypt_remove_reaction` / `encrypt_edit` methods share the same pipeline). The diagram shows a v1 send; a v0 send encrypts under the conversation key in step 4, leaves `contents_encryption_version` unset in step 5, and signs the version 7 payload in steps 6 and 7 (see [What Gets Signed](#what-gets-signed)):
 
 ```
                   Text: "Hello!"  +  optional entities
@@ -1102,7 +1111,11 @@ key map is empty. Its guardrails:
   identity-binding checks run against the stored entries exactly as they do
   for caller-passed keys. A signing key whose identity binding does not
   verify is left out of verification; `decrypt_events` reports it in
-  `rejected_signing_keys`.
+  `rejected_signing_keys`.   For user public keys only, an empty `identity_public_key_signature` is
+  accepted when both public keys decode as valid P-256 keys, so key
+  registrations without an identity-key binding signature remain usable; any
+  present signature is always verified and rejected on mismatch, and
+  connected-app keys always require a valid `identity_public_key_signature`.
 - Public keys a `resolve_public_keys` hook returns enter that store through
   `add_public_keys` and get the same checks. A prepare call that is passed
   no public keys encrypts its conversation key only to a stored identity key
@@ -1127,21 +1140,37 @@ key map is empty. Its guardrails:
   passed-in and stored/hook paths and reported in `skipped_connected_apps`
   instead of aborting the 1:1 key change.
   Connected-app mode is enabled once via `set_identity` with `client_app_id`.
-  App-signed events are valid only in **non-self 1:1** conversations (groups,
-  self-DMs, and unencrypted messages are rejected). In connected-app mode, this
-  SDK signs non-self 1:1 conversation key changes (`ConversationKeyChangeEvent`,
-  both directly via `prepare_conversation_key_change` and through `recover_send`
-  with `recipient_key_changed`), encrypted messages (`MessageCreateEvent`), and
-  read receipts (`MarkConversationReadEvent`), while rejecting group/self-DM
-  key changes, message deletes, and group/settings prepares so the session
-  never falls back to signing directly as the app owner. On each 1:1 key
-  change, send, or read receipt, the SDK loads both participants' public keys
-  and infers the event's `sender_id` from the participant whose verified
-  `connected_apps` authorizes `client_app_id` for the session's `owner_id`
-  (requiring an explicit `sender_id` only if both participants authorize it,
-  and rejecting groups, self-DMs, non-participants, and the app owner). On
-  encrypted messages (Thrift `MessageEventSignature` field 6) and prepared
-  actions (`PreparedConversationChange` and `PreparedAction`, JSON
+  Self-DMs, bare user ids without `sender_id`, and unencrypted messages are
+  rejected. In connected-app mode, this SDK signs events for both **non-self
+  1:1** conversations and **group** conversations (`g…`): conversation key
+  changes (`ConversationKeyChangeEvent`, directly via
+  `prepare_conversation_key_change`, through `recover_send` with
+  `recipient_key_changed`, and paired inside `prepare_group_create`,
+  `prepare_group_members_change`, and `prepare_group_members_remove`),
+  encrypted messages (`MessageCreateEvent`), read receipts
+  (`MarkConversationReadEvent`), message deletes (`MessageDeleteEvent` for self
+  and for all), conversation deletes (`ConversationDeleteEvent`), conversation
+  settings changes (`ConversationMetadataChangeEvent`: `ArchiveConversation`,
+  `UnarchiveConversation`, `MessageDurationChange`, `MessageDurationRemove`,
+  `EnableScreenCaptureBlocking`, `DisableScreenCaptureBlocking`,
+  `EnableScreenCaptureDetection`, `DisableScreenCaptureDetection`,
+  `MuteConversation`, and `UnmuteConversation` — where mute/unmute targets the
+  conversation in `muted_conversation_ids` / `unmuted_conversation_ids` while
+  signing on the acted-for user's self conversation `{sender_id}:{sender_id}`),
+  and group actions (`GroupChangeEvent`: create, member add/remove, leave,
+  title/avatar/description changes, admin add/remove, invite enable/disable,
+  join request/reject). On non-self 1:1 calls, the SDK loads both participants'
+  public keys and infers the event's `sender_id` from the participant whose
+  verified `connected_apps` authorizes `client_app_id` for the session's
+  `owner_id` (requiring an explicit `sender_id` only if both participants
+  authorize it, and rejecting self-DMs, non-participants, and the app owner). On
+  group (`g…`) sends and actions, an explicit `sender_id` is required (validated
+  against that user's verified `connected_apps` and never equal to `owner_id`);
+  group key-change calls infer `sender_id` when a single member authorizes the
+  app or accept `sender_id` explicitly. Group key changes keep
+  `connected_app_conversation_keys` empty and omit the field from
+  `request_body`. On encrypted messages (Thrift `MessageEventSignature` field 6)
+  and prepared actions (`PreparedConversationChange` and `PreparedAction`, JSON
   `action_signatures[].message_event_signature`), all four outer signature
   fields (`signature`, `public_key_version`, `signature_version`,
   `signing_public_key`) are omitted and `third_party_app_signature`
@@ -1205,7 +1234,7 @@ If an identity key is compromised and later rotated, messages encrypted under th
 
 #### Conversation Key Reuse
 
-A single conversation key is generated per conversation (or per key rotation event) and reused for every message until the next rotation. All messages under the same conversation key share the same symmetric secret.
+A single conversation key is generated per conversation (or per key rotation event) and reused for every message until the next rotation. In v1 sends, each message derives a per-message key from the conversation key via HKDF, but the derivation is deterministic from the conversation key and message metadata, so all messages under the same conversation key still depend on the same root symmetric secret.
 
 #### Implications
 

@@ -423,39 +423,10 @@ impl ChatCore {
         })
     }
 
-    /// Sign the change to the conversation key `ckey` at
-    /// `conversation_key_version`: a `ConversationKeyChangeEvent` carrying
-    /// the per-participant encrypted keys and any connected-app owner keys,
-    /// the event the API persists and relays. Its signed payload covers the
-    /// plaintext key, which recipients decrypt from their participant key.
-    /// It signs at [`Self::key_change_signature_version`] under `send_version`.
+    /// Sign a `ConversationKeyChangeEvent` with either the sender's own key
+    /// (`connected_app == None`) or a connected app owner's key.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sign_key_change(
-        &self,
-        public_key_version: &str,
-        sender_id: &str,
-        conversation_id: &str,
-        conversation_key_version: &str,
-        ckey: &XChatConversationKey,
-        participant_keys: &[ConversationParticipantKey],
-        third_party_app_keys: &[ConversationParticipantKey],
-        send_version: crate::pipeline::SendVersion,
-    ) -> Result<crate::signatures::ActionSignature, SdkError> {
-        self.sign_key_change_with_connected_app(
-            public_key_version,
-            sender_id,
-            conversation_id,
-            conversation_key_version,
-            ckey,
-            participant_keys,
-            third_party_app_keys,
-            send_version,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn sign_key_change_with_connected_app(
+    pub(crate) fn sign_key_change_with_connected_app(
         &self,
         public_key_version: &str,
         sender_id: &str,
@@ -542,7 +513,7 @@ impl ChatCore {
         crate::thrift::event::MessageEventDetail::GroupChangeEvent(
             crate::thrift::event::GroupChangeEvent {
                 group_change: Some(crate::thrift::event::GroupChange::GroupCreate(group_create)),
-                for_key_rotation: Some(false),
+                for_key_rotation: None,
             },
         )
     }
@@ -583,7 +554,7 @@ impl ChatCore {
         crate::thrift::event::MessageEventDetail::GroupChangeEvent(
             crate::thrift::event::GroupChangeEvent {
                 group_change: Some(crate::thrift::event::GroupChange::GroupMemberAdd(change)),
-                for_key_rotation: Some(false),
+                for_key_rotation: None,
             },
         )
     }
@@ -619,8 +590,6 @@ impl ChatCore {
         params: &GroupCreateParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
-        self.reject_if_connected_app_mode("prepare_group_create")?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         crate::pipeline::validate_key_version(
@@ -635,7 +604,29 @@ impl ChatCore {
 
         crate::pipeline::validate_user_ids("member_ids", &params.member_ids)?;
         crate::pipeline::validate_user_ids("admin_ids", &params.admin_ids)?;
-        let public_keys = self.key_change_public_keys(KeyChangeCall::GroupCreate(params))?;
+        let super::connected_app::ResolvedKeyChange {
+            sender_id,
+            conversation_id,
+            public_keys,
+            connected_app,
+        } = if let Some(client_app_id) = self.client_app_id() {
+            self.resolve_connected_app_group_key_change(
+                &params.conversation_id,
+                &params.public_keys,
+                KeyChangeCall::GroupCreate(params),
+                params.sender_id.as_deref(),
+                client_app_id,
+            )?
+        } else {
+            let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+            let public_keys = self.key_change_public_keys(KeyChangeCall::GroupCreate(params))?;
+            super::connected_app::ResolvedKeyChange {
+                sender_id,
+                conversation_id: params.conversation_id.clone(),
+                public_keys,
+                connected_app: None,
+            }
+        };
         let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = title
@@ -645,43 +636,58 @@ impl ChatCore {
         // A group create needs two signed actions: the conversation-key change
         // that seeds the group's key, and the group-create action itself.
         let send_version = self.send_version();
-        let ckce_sig = self.sign_key_change(
+        let ckce_sig = self.sign_key_change_with_connected_app(
             &signing_key_version,
             &sender_id,
-            &params.conversation_id,
+            &conversation_id,
             conversation_key_version,
             &ckey,
             &participant_keys,
             &connected_app_conversation_keys,
             send_version,
+            connected_app.as_ref(),
         )?;
-        let create_sig = self.sign_action_event_at(
-            &signing_key_version,
-            &sender_id,
-            &params.conversation_id,
-            signing::action_signature_version(
-                send_version,
-                crate::signatures::CURRENT_SIGNATURE_VERSION,
-            ),
-            Self::group_create_detail(
-                &params.member_ids,
-                &params.admin_ids,
-                encrypted_title.as_deref(),
-                conversation_key_version,
-                ttl_msec,
-                None,
-            ),
+        let create_sig_version = signing::action_signature_version(
+            send_version,
+            crate::signatures::CURRENT_SIGNATURE_VERSION,
+        );
+        let create_detail = Self::group_create_detail(
+            &params.member_ids,
+            &params.admin_ids,
+            encrypted_title.as_deref(),
+            conversation_key_version,
+            ttl_msec,
             None,
-        )?;
+        );
+        let create_sig = match connected_app.as_ref() {
+            Some(app) => self.sign_connected_app_action_event_at(
+                &app.client_app_id,
+                &app.owner_id,
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                create_sig_version,
+                create_detail,
+                None,
+            )?,
+            None => self.sign_action_event_at(
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                create_sig_version,
+                create_detail,
+                None,
+            )?,
+        };
 
-        self.cache_prepared_key(&params.conversation_id, conversation_key_version, &ckey);
+        self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
         let action_signatures = vec![ckce_sig, create_sig];
         let rest_conversation_id =
-            super::conversation_key_store::rest_conversation_id(&params.conversation_id);
+            super::conversation_key_store::rest_conversation_id(&conversation_id);
         let mut body = serde_json::Map::new();
         body.insert(
             "conversation_id".into(),
-            serde_json::json!(&params.conversation_id),
+            serde_json::json!(&conversation_id),
         );
         body.insert(
             "conversation_key_version".into(),
@@ -755,8 +761,6 @@ impl ChatCore {
         params: &GroupMembersChangeParams,
         conversation_key_version: &str,
     ) -> Result<PreparedConversationChange, SdkError> {
-        self.reject_if_connected_app_mode("prepare_group_members_change")?;
-        let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
         let signing_key_version =
             self.resolve_signing_key_version(params.signing_key_version.as_deref())?;
         crate::pipeline::validate_key_version(
@@ -784,7 +788,30 @@ impl ChatCore {
             "current_pending_member_ids",
             &params.current_pending_member_ids,
         )?;
-        let public_keys = self.key_change_public_keys(KeyChangeCall::GroupMembersChange(params))?;
+        let super::connected_app::ResolvedKeyChange {
+            sender_id,
+            conversation_id,
+            public_keys,
+            connected_app,
+        } = if let Some(client_app_id) = self.client_app_id() {
+            self.resolve_connected_app_group_key_change(
+                &params.conversation_id,
+                &params.public_keys,
+                KeyChangeCall::GroupMembersChange(params),
+                params.sender_id.as_deref(),
+                client_app_id,
+            )?
+        } else {
+            let sender_id = self.resolve_sender_id(params.sender_id.as_deref())?;
+            let public_keys =
+                self.key_change_public_keys(KeyChangeCall::GroupMembersChange(params))?;
+            super::connected_app::ResolvedKeyChange {
+                sender_id,
+                conversation_id: params.conversation_id.clone(),
+                public_keys,
+                connected_app: None,
+            }
+        };
         let (ckey, participant_keys, connected_app_conversation_keys, skipped_connected_apps) =
             self.build_participant_keys(&public_keys, false)?;
         let encrypted_title = current_title
@@ -797,15 +824,16 @@ impl ChatCore {
         // A member add needs two signed actions: the conversation-key change
         // that rotates the group's key, and the member-add action itself.
         let send_version = self.send_version();
-        let ckce_sig = self.sign_key_change(
+        let ckce_sig = self.sign_key_change_with_connected_app(
             &signing_key_version,
             &sender_id,
-            &params.conversation_id,
+            &conversation_id,
             conversation_key_version,
             &ckey,
             &participant_keys,
             &connected_app_conversation_keys,
             send_version,
+            connected_app.as_ref(),
         )?;
         // A description is first part of the member-add payload at version
         // 8, so a v0 add that carries one signs at 8.
@@ -814,30 +842,45 @@ impl ChatCore {
         } else {
             crate::signatures::CURRENT_SIGNATURE_VERSION
         };
-        let member_add_sig = self.sign_action_event_at(
-            &signing_key_version,
-            &sender_id,
-            &params.conversation_id,
-            signing::action_signature_version(send_version, legacy_version),
-            Self::group_member_add_detail(
-                &params.new_member_ids,
-                &params.current_member_ids,
-                &params.current_admin_ids,
-                &params.current_pending_member_ids,
-                encrypted_title.as_deref(),
-                current_avatar_url,
-                encrypted_description.as_deref(),
-                current_ttl_msec,
-                params.current_screen_capture_blocking_enabled,
-                conversation_key_version,
-            ),
-            None,
-        )?;
+        let member_add_sig_version =
+            signing::action_signature_version(send_version, legacy_version);
+        let member_add_detail = Self::group_member_add_detail(
+            &params.new_member_ids,
+            &params.current_member_ids,
+            &params.current_admin_ids,
+            &params.current_pending_member_ids,
+            encrypted_title.as_deref(),
+            current_avatar_url,
+            encrypted_description.as_deref(),
+            current_ttl_msec,
+            params.current_screen_capture_blocking_enabled,
+            conversation_key_version,
+        );
+        let member_add_sig = match connected_app.as_ref() {
+            Some(app) => self.sign_connected_app_action_event_at(
+                &app.client_app_id,
+                &app.owner_id,
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                member_add_sig_version,
+                member_add_detail,
+                None,
+            )?,
+            None => self.sign_action_event_at(
+                &signing_key_version,
+                &sender_id,
+                &conversation_id,
+                member_add_sig_version,
+                member_add_detail,
+                None,
+            )?,
+        };
 
-        self.cache_prepared_key(&params.conversation_id, conversation_key_version, &ckey);
+        self.cache_prepared_key(&conversation_id, conversation_key_version, &ckey);
         let action_signatures = vec![ckce_sig, member_add_sig];
         let rest_conversation_id =
-            super::conversation_key_store::rest_conversation_id(&params.conversation_id);
+            super::conversation_key_store::rest_conversation_id(&conversation_id);
         let mut body = serde_json::Map::new();
         body.insert("user_ids".into(), serde_json::json!(&params.new_member_ids));
         body.insert(
@@ -850,6 +893,12 @@ impl ChatCore {
         );
         if let Some(ref title) = encrypted_title {
             body.insert("encrypted_title".into(), serde_json::json!(title));
+        }
+        if let Some(ref description) = encrypted_description {
+            body.insert(
+                "encrypted_description".into(),
+                serde_json::json!(description),
+            );
         }
         if let Some(avatar_url) = current_avatar_url {
             body.insert("encrypted_avatar_url".into(), serde_json::json!(avatar_url));

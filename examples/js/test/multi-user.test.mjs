@@ -151,4 +151,12 @@ test("sharedPublicKeys shares a lookup under way, retries a failed one and fetch
   assert.equal(asked.length, 4);
   time += 1;
   assert.deepEqual(await resolvePublicKeys(["5"]), { 5: [{ public_key_version: "5" }] });
+
+  // Invalidating before TTL forces a fresh fetch for the evicted user only.
+  await resolvePublicKeys(["6"]);
+  const beforeInvalidate = asked.length;
+  resolvePublicKeys.invalidate(["5"]);
+  assert.deepEqual(await resolvePublicKeys(["5"]), { 5: [{ public_key_version: String(beforeInvalidate + 1) }] });
+  assert.deepEqual(await resolvePublicKeys(["6"]), { 6: [{ public_key_version: String(beforeInvalidate) }] });
+  assert.equal(asked.length, beforeInvalidate + 1);
 });

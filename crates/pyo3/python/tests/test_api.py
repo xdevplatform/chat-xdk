@@ -230,6 +230,7 @@ class TestParams(unittest.TestCase):
             "ScreenCaptureChange",
             "ScreenCaptureParams",
             "ConversationArchiveParams",
+            "ConversationDeleteParams",
             "MarkConversationReadParams",
             "SetIdentityParams",
             "ImportKeysParams",
@@ -605,9 +606,9 @@ class TestApiShapes(unittest.TestCase):
         self.assertTrue(payload.public_key.identity_public_key_signature)
         self.assertIsInstance(payload.public_key.registration_method, str)
 
-    def test_encrypt_message_signs_at_version_7_until_v1_send_is_on(self):
+    def test_encrypt_message_signs_at_version_10_until_v1_send_is_off(self):
         from chat_xdk import EncryptMessageParams
-        from features_support import FeatureServer, reading, wait_for_v1
+        from features_support import FeatureServer, reading, wait_for_v0
 
         server = FeatureServer()
         server.delay = 0.5
@@ -627,18 +628,18 @@ class TestApiShapes(unittest.TestCase):
                 )
             )
 
-        self.assertEqual(send().signature_info.signature_version, "7")
-        wait_for_v1(chat, sender_id="1001", signing_key_version="1")
         payload = send()
         self.assertEqual(payload.signature_info.signature_version, "10")
         self.assertTrue(payload.xdk_version)
         # The SDK generates and returns the message id.
         self.assertTrue(payload.message_id)
         self.assertTrue(payload.event_b64)
+        wait_for_v0(chat, sender_id="1001", signing_key_version="1")
+        self.assertEqual(send().signature_info.signature_version, "7")
 
-    def test_group_actions_sign_at_version_7_until_v1_send_is_on(self):
+    def test_group_actions_sign_at_version_10_until_v1_send_is_off(self):
         from chat_xdk import GroupLeaveParams
-        from features_support import FeatureServer, reading, wait_for_v1
+        from features_support import FeatureServer, reading, wait_for_v0
 
         server = FeatureServer()
         server.delay = 0.5
@@ -650,9 +651,6 @@ class TestApiShapes(unittest.TestCase):
                 GroupLeaveParams("g100", sender_id="1001", signing_key_version="1")
             )["action_signatures"]
 
-        versions = [s["message_event_signature"]["signature_version"] for s in leave()]
-        self.assertEqual(versions, ["7", "7"])
-        wait_for_v1(chat, sender_id="1001", signing_key_version="1")
         removal, delete = leave()
         self.assertEqual(removal["message_event_signature"]["signature_version"], "10")
         self.assertTrue(
@@ -671,6 +669,9 @@ class TestApiShapes(unittest.TestCase):
                 f"ConversationDeleteEvent,{delete['message_id']},1001,g100,signature_version=10",
             )
         )
+        wait_for_v0(chat, sender_id="1001", signing_key_version="1")
+        versions = [s["message_event_signature"]["signature_version"] for s in leave()]
+        self.assertEqual(versions, ["7", "7"])
 
     def test_encrypt_message_key_without_version_rejected(self):
         from chat_xdk import EncryptMessageParams
@@ -784,7 +785,7 @@ class TestApiShapes(unittest.TestCase):
         self.assertTrue(payload.signature)
         self.assertTrue(payload.encoded_message_event_signature)
         self.assertEqual(payload.conversation_key_version, "1")
-        self.assertEqual(payload.signature_info.signature_version, "7")
+        self.assertEqual(payload.signature_info.signature_version, "10")
 
     def test_user_ids_are_digit_strings(self):
         from chat_xdk import EncryptReplyParams, SetIdentityParams
@@ -1066,12 +1067,12 @@ class TestApiShapes(unittest.TestCase):
                 add,
                 f"GroupChangeEvent.GroupMemberAddChange,{add['message_id']},910002,g123,"
                 f"910009,910002,910002,{encrypted_title},null,null,"
-                f"{result['conversation_key_version']},null",
+                f"{result['conversation_key_version']},null,null,signature_version=10",
             )
         )
         self.assertEqual(chat.decrypt(encrypted_title, result["conversation_key"]), "Team")
         self.assertNotIn("encrypted_description", result)
-        self.assertEqual(add["message_event_signature"]["signature_version"], "7")
+        self.assertEqual(add["message_event_signature"]["signature_version"], "10")
 
     def test_prepare_group_members_change_encrypts_the_description(self):
         from chat_xdk import GroupMembersChangeParams
@@ -1101,16 +1102,14 @@ class TestApiShapes(unittest.TestCase):
         self.assertEqual(
             chat.decrypt(encrypted_description, result["conversation_key"]), "Ships the app"
         )
-        # The description is signed at version 8, after the screen-capture
-        # slot; the avatar URL is signed as passed.
-        self.assertEqual(add["message_event_signature"]["signature_version"], "8")
+        self.assertEqual(add["message_event_signature"]["signature_version"], "10")
         self.assertTrue(
             _signs(
                 chat,
                 add,
                 f"GroupChangeEvent.GroupMemberAddChange,{add['message_id']},910002,g123,"
                 f"910009,910002,910002,{result['encrypted_title']},{avatar_url},null,"
-                f"{result['conversation_key_version']},null,{encrypted_description}",
+                f"{result['conversation_key_version']},null,{encrypted_description},signature_version=10",
             )
         )
 
@@ -1137,13 +1136,13 @@ class TestApiShapes(unittest.TestCase):
         )
 
         add = result["action_signatures"][1]
-        # The group's screen-capture-blocking state fills the trailing slot.
         self.assertTrue(
             _signs(
                 chat,
                 add,
                 f"GroupChangeEvent.GroupMemberAddChange,{add['message_id']},910002,g123,"
-                f"910009,910002,910002,null,null,null,{result['conversation_key_version']},true",
+                f"910009,910002,910002,null,null,null,{result['conversation_key_version']},true,null,"
+                "signature_version=10",
             )
         )
         self.assertTrue(add["encoded_message_event_detail"])
@@ -1184,7 +1183,8 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 create,
                 f"GroupChangeEvent.GroupCreate,{create['message_id']},910002,"
-                f"{result['conversation_key_version']},910002,910005,null,{encrypted_title},null",
+                f"{result['conversation_key_version']},910002,910005,null,{encrypted_title},null,"
+                "null,null,signature_version=10",
             )
         )
         self.assertEqual(chat.decrypt(encrypted_title, result["conversation_key"]), "Team")
@@ -1249,7 +1249,8 @@ class TestApiShapes(unittest.TestCase):
                     chat,
                     create,
                     f"GroupChangeEvent.GroupCreate,{create['message_id']},910002,"
-                    f"{result['conversation_key_version']},910002,910005,null,null,null",
+                    f"{result['conversation_key_version']},910002,910005,null,null,null,null,null,"
+                    "signature_version=10",
                 ),
                 "the title and avatar must sign as the null sentinel",
             )
@@ -1297,19 +1298,19 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 removal,
                 f"GroupChangeEvent.GroupMemberRemoveChange,{removal['message_id']},910002,g100,"
-                "910007",
+                "910007,signature_version=10",
             )
         )
-        self.assertEqual(title["message_event_signature"]["signature_version"], "7")
+        self.assertEqual(title["message_event_signature"]["signature_version"], "10")
         self.assertTrue(title["encoded_message_event_detail"])
         removal = rotated["action_signatures"][0]
-        self.assertEqual(removal["message_event_signature"]["signature_version"], "7")
+        self.assertEqual(removal["message_event_signature"]["signature_version"], "10")
         self.assertTrue(
             _signs(
                 chat,
                 removal,
                 f"GroupChangeEvent.GroupMemberRemoveChange,{removal['message_id']},910002,g100,"
-                "910007",
+                "910007,signature_version=10",
             )
         )
         with self.assertRaises(ValueError) as raised:
@@ -1326,24 +1327,29 @@ class TestApiShapes(unittest.TestCase):
         )
         self.assertEqual(len(left["action_signatures"]), 3)
         removal, promote, delete = left["action_signatures"]
-        self.assertEqual(removal["message_event_signature"]["signature_version"], "7")
+        self.assertEqual(removal["message_event_signature"]["signature_version"], "10")
         self.assertTrue(
             _signs(
                 chat,
                 removal,
                 f"GroupChangeEvent.GroupMemberRemoveChange,{removal['message_id']},910002,g100,"
-                "910002",
+                "910002,signature_version=10",
             )
         )
         self.assertTrue(
             _signs(
                 chat,
                 promote,
-                f"GroupChangeEvent.GroupAdminAddChange,{promote['message_id']},910002,g100,910008",
+                f"GroupChangeEvent.GroupAdminAddChange,{promote['message_id']},910002,g100,910008,"
+                "signature_version=10",
             )
         )
         self.assertTrue(
-            _signs(chat, delete, f"ConversationDeleteEvent,{delete['message_id']},910002,g100")
+            _signs(
+                chat,
+                delete,
+                f"ConversationDeleteEvent,{delete['message_id']},910002,g100,signature_version=10",
+            )
         )
 
         conv_key = base64.b64decode(v["conversation_key_b64"])
@@ -1381,7 +1387,8 @@ class TestApiShapes(unittest.TestCase):
                 _signs(
                     chat,
                     sig,
-                    f"{prefix}{sig['message_id']},910002,g100,4,{prepared['encrypted_value']}",
+                    f"{prefix}{sig['message_id']},910002,g100,4,{prepared['encrypted_value']},"
+                    "signature_version=10",
                 )
             )
             self.assertEqual(chat.decrypt(prepared["encrypted_value"], conv_key), plaintext)
@@ -1395,7 +1402,8 @@ class TestApiShapes(unittest.TestCase):
             _signs(
                 chat,
                 sig,
-                f"GroupChangeEvent.GroupAvatarUrlChange,{sig['message_id']},910002,g100,4,{avatar_url}",
+                f"GroupChangeEvent.GroupAvatarUrlChange,{sig['message_id']},910002,g100,4,{avatar_url},"
+                "signature_version=10",
             )
         )
         with self.assertRaises(ValueError) as raised:
@@ -1409,7 +1417,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 admins,
                 f"GroupChangeEvent.GroupAdminAddChange,{admins['message_id']},910002,g100,"
-                "910008,910009",
+                "910008,910009,signature_version=10",
             )
         )
         invite = chat.prepare_group_invite_enable(
@@ -1420,7 +1428,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 invite,
                 f"GroupChangeEvent.GroupInviteEnable,{invite['message_id']},910002,g100,"
-                "https://x.com/i/invite/abc,null,null",
+                "https://x.com/i/invite/abc,null,null,signature_version=10",
             )
         )
         rejected = chat.prepare_group_join_reject(
@@ -1430,7 +1438,8 @@ class TestApiShapes(unittest.TestCase):
             _signs(
                 chat,
                 rejected,
-                f"GroupChangeEvent.GroupJoinReject,{rejected['message_id']},910002,g100,910010",
+                f"GroupChangeEvent.GroupJoinReject,{rejected['message_id']},910002,g100,910010,"
+                "signature_version=10",
             )
         )
         ttl = chat.prepare_message_ttl_change(
@@ -1441,7 +1450,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 ttl,
                 "ConversationMetadataChangeEvent.MessageDurationChange,"
-                f"{ttl['message_id']},910002,g100,86400000",
+                f"{ttl['message_id']},910002,g100,86400000,signature_version=10",
             )
         )
         cleared = chat.prepare_message_ttl_remove(
@@ -1452,7 +1461,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 cleared,
                 "ConversationMetadataChangeEvent.MessageDurationRemove,"
-                f"{cleared['message_id']},910002,g100",
+                f"{cleared['message_id']},910002,g100,signature_version=10",
             )
         )
         blocking = chat.prepare_screen_capture(
@@ -1463,7 +1472,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 blocking,
                 "ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,"
-                f"{blocking['message_id']},910002,g100",
+                f"{blocking['message_id']},910002,g100,signature_version=10",
             )
         )
         with self.assertRaises(ValueError) as raised:
@@ -1526,9 +1535,9 @@ class TestApiShapes(unittest.TestCase):
             with self.subTest(event=event):
                 result = prepare()
                 (action,) = result["action_signatures"]
-                payload = f"{event},{action['message_id']},111{signed_fields(result)}"
+                payload = f"{event},{action['message_id']},111{signed_fields(result)},signature_version=10"
                 sig = action["message_event_signature"]
-                self.assertEqual(sig["signature_version"], "7")
+                self.assertEqual(sig["signature_version"], "10")
                 self.assertEqual(sig["signing_public_key"], signing_key)
                 # The signature is base64 without padding, as the wire carries it.
                 raw = base64.b64decode(sig["signature"] + "=" * (-len(sig["signature"]) % 4))
@@ -1562,11 +1571,15 @@ class TestApiShapes(unittest.TestCase):
             ["public_key_version", "signature", "signature_version", "signing_public_key"],
         )
         self.assertTrue(signed["signature"])
-        self.assertEqual(signed["signature_version"], "7")
+        self.assertEqual(signed["signature_version"], "10")
         self.assertEqual(signed["public_key_version"], "1")
         self.assertEqual(signed["signing_public_key"], chat.get_public_keys().signing)
         self.assertTrue(
-            _signs(chat, sig, f"MessageDeleteEvent,{sig['message_id']},111,111:222,2,seq-10,seq-11")
+            _signs(
+                chat,
+                sig,
+                f"MessageDeleteEvent,{sig['message_id']},111,111:222,2,seq-10,seq-11,signature_version=10",
+            )
         )
 
     def test_prepare_message_delete_for_self(self):
@@ -1588,7 +1601,9 @@ class TestApiShapes(unittest.TestCase):
             )
         )
 
-        self.assertTrue(_signs(chat, sig, f"MessageDeleteEvent,{sig['message_id']},111,g999,1,seq-1"))
+        self.assertTrue(
+            _signs(chat, sig, f"MessageDeleteEvent,{sig['message_id']},111,g999,1,seq-1,signature_version=10")
+        )
 
     def test_prepare_conversation_mute_signs_for_the_self_conversation(self):
         from chat_xdk import ConversationMuteParams
@@ -1616,7 +1631,8 @@ class TestApiShapes(unittest.TestCase):
                     _signs(
                         chat,
                         sig,
-                        f"ConversationMetadataChangeEvent.{event},{sig['message_id']},111,111:111,{muted_id}",
+                        f"ConversationMetadataChangeEvent.{event},{sig['message_id']},111,111:111,{muted_id},"
+                        "signature_version=10",
                     )
                 )
 
@@ -1633,7 +1649,8 @@ class TestApiShapes(unittest.TestCase):
             _signs(
                 chat,
                 sig,
-                f"ConversationMetadataChangeEvent.MuteConversation,{sig['message_id']},111,111:111,g999",
+                f"ConversationMetadataChangeEvent.MuteConversation,{sig['message_id']},111,111:111,g999,"
+                "signature_version=10",
             )
         )
 
@@ -1678,7 +1695,7 @@ class TestApiShapes(unittest.TestCase):
                 chat,
                 sig,
                 f"MarkConversationReadEvent,{sig['message_id']},111,111:222,"
-                "2011626338877079553,1700000000123",
+                "2011626338877079553,1700000000123,signature_version=10",
             )
         )
 
@@ -1700,7 +1717,7 @@ class TestApiShapes(unittest.TestCase):
         self.assertEqual(sig["message_event_signature"]["public_key_version"], "7")
         prefix = f"MarkConversationReadEvent,{sig['message_id']},111,g999,seq-1,"
         self.assertTrue(
-            any(_signs(chat, sig, f"{prefix}{seen_at}") for seen_at in range(before, after + 1))
+            any(_signs(chat, sig, f"{prefix}{seen_at},signature_version=10") for seen_at in range(before, after + 1))
         )
 
     def test_prepare_mark_conversation_read_rejects_empty_ids(self):
@@ -1722,8 +1739,7 @@ class TestApiShapes(unittest.TestCase):
 
         chat, v = self._unlocked_chat()
 
-        # A 1:1 id is signed in its canonical colon form, a group id as it is;
-        # the payload ends at the conversation id.
+        # A 1:1 id is signed in its canonical colon form, a group id as it is.
         for conversation, signed in (("222-111", "111:222"), ("g999", "g999")):
             for archived, event in ((True, "ArchiveConversation"), (False, "UnarchiveConversation")):
                 sig = _only_action(
@@ -1743,7 +1759,8 @@ class TestApiShapes(unittest.TestCase):
                     _signs(
                         chat,
                         sig,
-                        f"ConversationMetadataChangeEvent.{event},{sig['message_id']},111,{signed}",
+                        f"ConversationMetadataChangeEvent.{event},{sig['message_id']},111,{signed},"
+                        "signature_version=10",
                     )
                 )
 
@@ -1760,7 +1777,8 @@ class TestApiShapes(unittest.TestCase):
             _signs(
                 chat,
                 sig,
-                f"ConversationMetadataChangeEvent.ArchiveConversation,{sig['message_id']},111,g999",
+                f"ConversationMetadataChangeEvent.ArchiveConversation,{sig['message_id']},111,g999,"
+                "signature_version=10",
             )
         )
 
@@ -1931,13 +1949,17 @@ class TestApiShapes(unittest.TestCase):
         cases = [
             (
                 {"entities": [(-1, 4, "mention")]},
-                "Invalid entity offsets -1..4: offsets count bytes of the UTF-8 text, from 0",
+                "Invalid entity offsets -1..4: offsets count UTF-16 code units of the text, from 0",
             ),
             ({"entities": [(5, 3, "mention")]}, "Invalid entity offsets 5..3: end is before start"),
             (
+                {"entities": [(3, 3, "mention")]},
+                "Invalid entity offsets 3..3: range is empty (start must be less than end)",
+            ),
+            (
                 {"entities": [(3, 8, "mention")]},
-                "Invalid entity offsets 3..8: end is past the end of the text, which is 7 bytes "
-                "of UTF-8",
+                "Invalid entity offsets 3..8: end is past the end of the text, which is 7 UTF-16 "
+                "code units",
             ),
             (
                 {"attachments": [{"attachment_type": "url", "url": ""}]},
@@ -1968,8 +1990,70 @@ class TestApiShapes(unittest.TestCase):
             with self.assertRaises(InvalidInputError) as ctx:
                 send(**fields)
             self.assertEqual(str(ctx.exception), message)
-        # Offsets count UTF-8 bytes: "é @bob" is 7 bytes, and "@bob" is bytes 3..7.
-        send(text="é @bob", entities=[(3, 7, "mention")])
+        # Offsets count UTF-16 code units: "é @bob" is 6 units ("@bob" is 2..6),
+        # and "😀 @bob" is 7 units ("@bob" is 3..7).
+        send(text="é @bob", entities=[(2, 6, "mention")])
+        send(text="😀 @bob", entities=[(3, 7, "mention")])
+        with self.assertRaises(InvalidInputError) as ctx:
+            send(text="😀 @bob", entities=[(0, 1, "mention")])
+        self.assertEqual(
+            str(ctx.exception),
+            "Invalid entity offsets 0..1: end (1) splits a UTF-16 surrogate pair",
+        )
+
+    def test_utf16_offset_helpers(self):
+        from chat_xdk import (
+            Chat,
+            EncryptMessageParams,
+            ImportKeysParams,
+            InvalidInputError,
+            code_point_offset_to_utf16,
+            utf8_byte_offset_to_utf16,
+        )
+
+        text = "こんにちは https://x.com 😀 https://www.amazon.com"
+        cp1 = text.index("https://x.com")
+        cp2 = text.index("https://www.amazon.com")
+        u1 = (
+            code_point_offset_to_utf16(text, cp1),
+            code_point_offset_to_utf16(text, cp1 + len("https://x.com")),
+        )
+        u2 = (
+            code_point_offset_to_utf16(text, cp2),
+            code_point_offset_to_utf16(text, cp2 + len("https://www.amazon.com")),
+        )
+        self.assertEqual(u1, (6, 19))
+        self.assertEqual(u2, (23, 45))
+
+        raw = text.encode("utf-8")
+        b1 = raw.index(b"https://x.com")
+        b2 = raw.index(b"https://www.amazon.com")
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b1), 6)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b1 + len(b"https://x.com")), 19)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b2), 23)
+        self.assertEqual(utf8_byte_offset_to_utf16(text, b2 + len(b"https://www.amazon.com")), 45)
+
+        for bad_cp in (-1, len(text) + 1):
+            with self.assertRaises(InvalidInputError):
+                code_point_offset_to_utf16(text, bad_cp)
+        for bad_b in (-1, 1, len(raw) + 1):
+            with self.assertRaises(InvalidInputError):
+                utf8_byte_offset_to_utf16(text, bad_b)
+
+        v = _load_vectors()
+        chat = Chat()
+        chat.import_keys(ImportKeysParams(base64.b64decode(v["private_keys_concat_b64"])))
+        chat.encrypt_message(
+            EncryptMessageParams(
+                "123:456",
+                text,
+                sender_id="123",
+                signing_key_version="1",
+                conversation_key=bytes(32),
+                conversation_key_version="1",
+                entities=[(*u1, "url"), (*u2, "url")],
+            )
+        )
 
     def test_an_empty_juicebox_config_fails_with_the_no_config_error(self):
         from chat_xdk import Chat, InvalidStateError
@@ -2190,7 +2274,10 @@ class TestApiShapes(unittest.TestCase):
         self.assertNotEqual(send("draft", []), send("draft", []))
 
     def test_a_v0_message_with_files_takes_a_random_id(self):
-        _, send = self._sender_of_files()
+        from features_support import v0_chat, wait_for_v0
+
+        chat, send = self._sender_of_files(v0_chat())
+        wait_for_v0(chat)
 
         self.assertNotEqual(send("draft", ["photo-a", "photo-b"]), send("draft", ["photo-a", "photo-b"]))
 
@@ -2271,7 +2358,7 @@ class TestApiShapes(unittest.TestCase):
                     )
 
     def test_files_under_a_key_are_libsodium_secretstream_files(self):
-        """X Android encrypts a group's avatar under the raw conversation key
+        """X clients encrypt a group's avatar under the raw conversation key
         with libsodium's crypto_secretstream_xchacha20poly1305: a header,
         then 1,024-byte chunks with no additional data, the last tagged final.
         Files under a key open with libsodium itself, and files libsodium

@@ -96,6 +96,21 @@ public final class SharedPublicKeys implements PublicKeyResolver {
         return records;
     }
 
+    /**
+     * Evict cached entries for {@code userIds} so the next lookup fetches fresh
+     * records from the X API instead of serving a stale TTL entry.
+     */
+    public void invalidate(List<String> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return;
+        }
+        synchronized (lookups) {
+            for (String userId : userIds) {
+                lookups.remove(userId);
+            }
+        }
+    }
+
     /** One user's records, or null when their fetch failed. */
     private List<PublicKeyRecord> lookUp(String userId) {
         Lookup lookup;

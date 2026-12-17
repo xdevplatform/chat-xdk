@@ -1,0 +1,52 @@
+{
+  "description": "Frozen golden cryptographic and canonical signature payload vectors for chat-xdk regression testing.",
+  "keys": {
+    "alice_id": "1111",
+    "bob_id": "2222",
+    "charlie_id": "3333",
+    "app_owner_id": "9999",
+    "client_app_id": "900001",
+    "alice_identity_priv_hex": "0000000000000000000000000000000000000000000000000000000000000001",
+    "alice_signing_priv_hex": "0000000000000000000000000000000000000000000000000000000000000002",
+    "bob_identity_priv_hex": "0000000000000000000000000000000000000000000000000000000000000003",
+    "bob_signing_priv_hex": "0000000000000000000000000000000000000000000000000000000000000004",
+    "charlie_identity_priv_hex": "0000000000000000000000000000000000000000000000000000000000000005",
+    "charlie_signing_priv_hex": "0000000000000000000000000000000000000000000000000000000000000006",
+    "app_identity_priv_hex": "0000000000000000000000000000000000000000000000000000000000000007",
+    "app_signing_priv_hex": "0000000000000000000000000000000000000000000000000000000000000008"
+  },
+  "hkdf": {
+    "conversation_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "sender_id": "1876543210987654321",
+    "message_id": "9d8c7b6a-5f4e-4d3c-8b2a-190807060504",
+    "expected_message_key_hex": "4d443b9a862e9584ccd0aee2753162aa7c5c1dbcb5f967610155f65ae41d8084",
+    "expected_first_attachment_key_hex": "1ef86545f91f8a3078e276949f7555df2ca584e9c6509b261a558a2e618a1b4b",
+    "expected_second_attachment_key_hex": "8a7bc01f2ff35c661140da68606b2370cecc13810f245d791aeb8ba6b40d4ea8"
+  },
+  "canonical_signature_payloads": {
+    "message_create_v7": "MessageCreateEvent,11111111-2222-4333-8444-555555555555,1111,1111:2222,1001,SGVsbG8",
+    "message_create_v10_cev1": "MessageCreateEvent,11111111-2222-4333-8444-555555555555,1111,1111:2222,1001,SGVsbG8,1,signature_version=10",
+    "ckey_change_v7": "ConversationKeyChangeEvent,22222222-2222-4333-8444-555555555555,1111,1111:2222,1001,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+    "ckey_change_v10": "ConversationKeyChangeEvent,22222222-2222-4333-8444-555555555555,1111,1111:2222,1001,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM,signature_version=10",
+    "mark_read_v7": "MarkConversationReadEvent,33333333-2222-4333-8444-555555555555,1111,1111:2222,90001,1700000000000",
+    "mark_read_v10": "MarkConversationReadEvent,33333333-2222-4333-8444-555555555555,1111,1111:2222,90001,1700000000000,signature_version=10",
+    "message_delete_self_v7": "MessageDeleteEvent,44444444-2222-4333-8444-555555555555,1111,1111:2222,1,90001,90002",
+    "message_delete_all_v7": "MessageDeleteEvent,44444444-2222-4333-8444-555555555555,1111,1111:2222,2,90001",
+    "archive_v7": "ConversationMetadataChangeEvent.ArchiveConversation,55555555-2222-4333-8444-555555555555,1111,1111:2222",
+    "unarchive_v7": "ConversationMetadataChangeEvent.UnarchiveConversation,55555555-2222-4333-8444-555555555555,1111,1111:2222",
+    "mute_v7": "ConversationMetadataChangeEvent.MuteConversation,66666666-2222-4333-8444-555555555555,1111,1111:1111,1111:2222",
+    "unmute_v7": "ConversationMetadataChangeEvent.UnmuteConversation,66666666-2222-4333-8444-555555555555,1111,1111:1111,1111:2222",
+    "ttl_change_v7": "ConversationMetadataChangeEvent.MessageDurationChange,77777777-2222-4333-8444-555555555555,1111,1111:2222,3600000",
+    "ttl_remove_v7": "ConversationMetadataChangeEvent.MessageDurationRemove,77777777-2222-4333-8444-555555555555,1111,1111:2222",
+    "screen_capture_block_on_v7": "ConversationMetadataChangeEvent.EnableScreenCaptureBlocking,88888888-2222-4333-8444-555555555555,1111,1111:2222",
+    "screen_capture_block_off_v7": "ConversationMetadataChangeEvent.DisableScreenCaptureBlocking,88888888-2222-4333-8444-555555555555,1111,1111:2222",
+    "screen_capture_detect_on_v7": "ConversationMetadataChangeEvent.EnableScreenCaptureDetection,88888888-2222-4333-8444-555555555555,1111,1111:2222",
+    "screen_capture_detect_off_v7": "ConversationMetadataChangeEvent.DisableScreenCaptureDetection,88888888-2222-4333-8444-555555555555,1111,1111:2222",
+    "group_create_v7": "GroupChangeEvent.GroupCreate,99999999-2222-4333-8444-555555555555,1111,1001,1111,2222,3333,false,ZW5jX3RpdGxl,null",
+    "group_member_add_v7": "GroupChangeEvent.GroupMemberAddChange,aaaaaaaa-2222-4333-8444-555555555555,1111,g100,3333,1111,2222,1111,ZW5jX3RpdGxl,null,null,1002,false",
+    "group_member_add_v8_desc": "GroupChangeEvent.GroupMemberAddChange,aaaaaaaa-2222-4333-8444-555555555555,1111,g100,3333,1111,2222,1111,ZW5jX3RpdGxl,null,null,1002,false,ZW5jX2Rlc2M=",
+    "group_member_remove_v7": "GroupChangeEvent.GroupMemberRemoveChange,bbbbbbbb-2222-4333-8444-555555555555,1111,g100,3333",
+    "group_member_remove_v11": "GroupChangeEvent.GroupMemberRemoveChange,bbbbbbbb-2222-4333-8444-555555555555,1111,g100,3333,1003,signature_version=11",
+    "conversation_delete_v7": "ConversationDeleteEvent,cccccccc-2222-4333-8444-555555555555,1111,1111:2222"
+  }
+}

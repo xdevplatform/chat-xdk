@@ -1,4 +1,4 @@
-//! The signature version of every signed action: the legacy one while sends
+//! The signature version of every signed action: the v0 one while sends
 //! are v0, and the version v1 sends sign at while they are v1; a key change
 //! never signs below one the chat signed or verified in its conversation.
 //!
@@ -7,13 +7,14 @@
 //! verifier that shares its builder; a round trip through `decrypt_event`
 //! checks the signature covers it.
 
-use super::test_support::{enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
+use super::test_support::{disable_v1_send, enable_v1_send, frame, Party, SIGNING_KEY_VERSION};
 use super::*;
 use crate::params::{
-    ConversationArchiveParams, GroupAdminsAddParams, GroupAdminsRemoveParams,
-    GroupAvatarChangeParams, GroupDescriptionChangeParams, GroupInviteDisableParams,
-    GroupInviteEnableParams, GroupJoinRejectParams, GroupJoinRequestParams, GroupTitleChangeParams,
-    MessageTtlChangeParams, MessageTtlRemoveParams, ScreenCaptureParams,
+    ConversationArchiveParams, ConversationDeleteParams, GroupAdminsAddParams,
+    GroupAdminsRemoveParams, GroupAvatarChangeParams, GroupDescriptionChangeParams,
+    GroupInviteDisableParams, GroupInviteEnableParams, GroupJoinRejectParams,
+    GroupJoinRequestParams, GroupTitleChangeParams, MessageTtlChangeParams, MessageTtlRemoveParams,
+    ScreenCaptureParams,
 };
 use crate::signatures::ActionSignature;
 use crate::thrift::event::{
@@ -227,6 +228,13 @@ fn single_actions(party: &Party) -> Vec<(ActionSignature, String)> {
         ),
         (
             first(
+                core.prepare_conversation_delete(&ConversationDeleteParams::new(GROUP))
+                    .unwrap(),
+            ),
+            "ConversationDeleteEvent,{id},910004,g100".to_string(),
+        ),
+        (
+            first(
                 core.prepare_group_avatar_change(&GroupAvatarChangeParams::new(
                     GROUP,
                     "https://ton.x.com/avatar.jpg",
@@ -286,6 +294,7 @@ fn every_single_action_signs_at_10_in_the_v10_layout_while_sends_are_v1() {
 #[test]
 fn every_single_action_keeps_version_7_while_sends_are_v0() {
     let party = signer();
+    disable_v1_send(&party.core);
     for (signature, layout) in single_actions(&party) {
         let expected = layout.replace("{id}", &signature.message_id);
         assert_eq!(signature.signature_payload, expected);
@@ -346,6 +355,8 @@ fn key_changes_sign_at_the_version_of_the_send_format() {
         let party = signer();
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         let mut keys = public_keys(&party);
         keys.push(PublicKeyInput::new(
@@ -440,6 +451,7 @@ fn next_key_change_versions(party: &Party) -> [String; 2] {
 #[test]
 fn a_key_change_never_signs_below_one_the_chat_verified_in_its_conversation() {
     let party = signer();
+    disable_v1_send(&party.core);
     assert_eq!(next_key_change_versions(&party), ["7", "7"]);
 
     let (peer, change) = peer_key_change(&party);
@@ -467,6 +479,7 @@ fn a_key_change_never_signs_below_one_the_chat_verified_in_its_conversation() {
 #[test]
 fn a_key_change_verified_in_a_batch_raises_the_floor_too() {
     let party = signer();
+    disable_v1_send(&party.core);
     let (peer, change) = peer_key_change(&party);
     let event = frame(&delivered_from(
         &change.action_signatures[0],
@@ -483,6 +496,7 @@ fn a_key_change_verified_in_a_batch_raises_the_floor_too() {
 #[test]
 fn a_key_change_that_does_not_verify_leaves_the_floor_where_it_was() {
     let party = signer();
+    disable_v1_send(&party.core);
     party.core.set_reject_unverified(false);
     let (_, change) = peer_key_change(&party);
     let event = frame(&delivered_from(
@@ -560,6 +574,8 @@ fn a_group_create_signs_its_type_and_ttl_while_sends_are_v1() {
         let party = signer();
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         let created = party
             .core
@@ -606,6 +622,8 @@ fn a_member_add_signs_its_description_slot_while_sends_are_v1() {
         let party = signer();
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         let mut params = GroupMembersChangeParams::new(
             public_keys(&party),
@@ -658,6 +676,8 @@ fn conversation_mute_signs_at_the_action_version_in_the_self_conversation() {
         let party = signer();
         if v1 {
             enable_v1_send(&party.core);
+        } else {
+            disable_v1_send(&party.core);
         }
         for (muted, event) in [(true, "MuteConversation"), (false, "UnmuteConversation")] {
             let signature = party

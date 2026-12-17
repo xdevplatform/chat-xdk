@@ -38,8 +38,8 @@ use serde::{Deserialize, Serialize};
 #[non_exhaustive]
 pub struct EmptyObject {}
 
-/// A rich-text entity (mention, URL, hashtag, etc.) spanning a range of the
-/// message text.
+/// A rich-text entity (mention, URL, hashtag, etc.) spanning a half-open
+/// range `[start_index, end_index)` of the message text in UTF-16 code units.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "js", derive(chat_xdk_macros::JsCamelCase))]
 #[non_exhaustive]
@@ -1358,18 +1358,21 @@ fn default_sig_version() -> String {
 }
 
 /// Describes a rich-text entity (URL, mention, hashtag, etc.) to embed in a
-/// message. `start` and `end` count bytes of the UTF-8 text the entity is
-/// in, so `0 <= start <= end <= text.len()`; other offsets fail the call
-/// with an `InvalidInput` error naming them. A reply preview's entities
+/// message. `start` and `end` are a non-empty half-open range `[start, end)`
+/// of UTF-16 code units in the text the entity indexes, so
+/// `0 <= start < end <= text.encode_utf16().count()`, and neither offset may
+/// split a UTF-16 surrogate pair; other offsets fail the call with an
+/// `InvalidInput` error naming them. Convert Rust UTF-8 byte offsets or
+/// code-point offsets with [`crate::utils::utf8_byte_offset_to_utf16`] and
+/// [`crate::utils::code_point_offset_to_utf16`]. A reply preview's entities
 /// index the quoted message's text, so their end isn't checked against the
 /// preview's.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct EntityDescriptor {
-    /// Byte offset of the entity's first byte in the UTF-8 text (inclusive).
+    /// UTF-16 code-unit offset where the entity starts (inclusive).
     pub start: i32,
-    /// Byte offset just past the entity's last byte in the UTF-8 text
-    /// (exclusive).
+    /// UTF-16 code-unit offset where the entity ends (exclusive).
     pub end: i32,
     /// One of: `"url"`, `"mention"`, `"hashtag"`, `"cashtag"`, `"email"`,
     /// `"address"`, `"phone_number"`. Any other value, an empty one
@@ -1378,7 +1381,8 @@ pub struct EntityDescriptor {
 }
 
 impl EntityDescriptor {
-    /// Describe an entity of `entity_type` spanning `start..end` of the text.
+    /// Describe an entity of `entity_type` spanning UTF-16 code units
+    /// `[start, end)` of the text.
     pub fn new(start: i32, end: i32, entity_type: impl Into<String>) -> Self {
         Self {
             start,
@@ -1578,6 +1582,13 @@ pub struct PublicKeyRegistration {
 
 /// A signing key entry for `decrypt_event` and `decrypt_events`.
 ///
+fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 /// Pass the full set of known signing keys for participants; the SDK selects
 /// the one matching the `public_key_version` embedded in the message signature.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1593,6 +1604,7 @@ pub struct SigningKeyEntry {
     pub identity_public_key: String,
     /// Base64-encoded raw r||s signature proving the signing key is bound
     /// to the identity key. Returned by the X API on the public key response.
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub identity_public_key_signature: String,
     /// Connected apps authorized for this user (`connected_apps`).
     ///
@@ -1673,6 +1685,7 @@ pub struct JsSigningKeyEntry {
     pub public_key_version: String,
     pub public_key: String,
     pub identity_public_key: String,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub identity_public_key_signature: String,
     #[serde(
         default,

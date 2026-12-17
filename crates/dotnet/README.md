@@ -8,7 +8,7 @@
 C# (ChatXdk) → P/Invoke → Rust cdylib (chat_xdk_ffi) → chat-xdk-core
 ```
 
-Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
+Complex values cross the FFI boundary as JSON strings. P/Invoke entry points are generated with csbindgen from `crates/ffi/src/lib.rs` into `dotnet/ChatXdk/NativeMethods.g.cs`.
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ cd crates/dotnet/dotnet/ChatXdk
 dotnet build -c Release
 ```
 
-The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
+The published `XDevPlatform.ChatXdk` package multi-targets `netstandard2.0` and `net8.0` and bundles the native library for macOS (`osx-arm64`, `osx-x64`), Linux (`linux-x64`, `linux-arm64`; glibc 2.17 or later), and Windows (`win-x64`, `win-x86`) under `runtimes/<rid>/native/`. With a wrapper you build yourself, place the native library (`libchat_xdk_ffi.dylib` / `.so` / `chat_xdk_ffi.dll`) on the loader path next to your app (or set `CHAT_XDK_LIB_PATH`). `NativeMethods.g.cs` is generated from the C ABI in `crates/ffi` by its build script, so building the native library regenerates it.
 
 ## .NET Framework 4.7.2+ notes
 
@@ -155,7 +155,11 @@ var created = await chat.PrepareGroupCreateAsync(
 
 - `DecryptEventsAsync`, `PrepareConversationKeyChangeAsync`,
   `PrepareGroupCreateAsync`, `PrepareGroupMembersChangeAsync`,
-  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, and the cold-cache
+  `PrepareGroupMembersRemoveAsync`, `RecoverSendAsync`, the connected-app
+  action `*Async` wrappers (`PrepareMarkConversationReadAsync`,
+  `PrepareMessageDeleteAsync`, `PrepareConversation*Async`,
+  `PrepareMessageTtl*Async`, `PrepareScreenCaptureAsync`, `PrepareGroup*Async`),
+  and the cold-cache
   send/file/group-metadata `*Async` wrappers (when `ResolveConversationKeys`
   fetches records whose signer's public key is missing) call the hook. An
   exception it throws is thrown by that call. Synchronous methods (including
@@ -175,7 +179,7 @@ var created = await chat.PrepareGroupCreateAsync(
   Connected apps on those records are handled automatically — post
   `RequestBody` using `RestConversationId` in the URL path, and set
   `ClientAppId` once on `SetIdentityParams` to enable connected-app mode for
-  1:1 key changes, sends, and read receipts (see
+  1:1 and group sends, actions, and key changes (see
   [Connected apps](../../docs/API.md#connected-apps)).
   A member who still has no stored key fails the call with a `ChatXdkException` of
   kind `InvalidInput` that names the member.
@@ -256,8 +260,8 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends. A process that reaches the X API under another host
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends). A process that reaches the X API under another host
 name sets the `CHAT_XDK_API_BASE_URL` environment variable to its base URL,
 in place of `https://api.x.com`, before it creates its chats.
 

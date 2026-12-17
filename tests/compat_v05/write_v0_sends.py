@@ -8,8 +8,11 @@ extension installed, as in CI). Every send must be v0, the 0.5.x format.
 """
 
 import base64
+import http.server
 import json
 import sys
+import threading
+import time
 
 import chat_xdk
 from chat_xdk import (
@@ -35,15 +38,48 @@ def b64(data):
     return base64.b64encode(bytes(data)).decode()
 
 
+def _start_v0_feature_server():
+    body = b'{"features":{"v1_send":false}}'
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/2/chat/features"
+
+
 def main(out_path):
-    # Fetch the feature switches from a closed port, so no server answer can
-    # turn v1 sends on here.
-    chat_xdk._native._feature_set_default_endpoint("http://127.0.0.1:9/2/chat/features")
+    # Serve v1_send=false from a local endpoint so sends use the v0 (0.5.x) format.
+    httpd, endpoint = _start_v0_feature_server()
+    chat_xdk._native._feature_set_default_endpoint(endpoint)
     chat = Chat()
     registration = chat.generate_keypairs()
     chat.set_identity(SetIdentityParams(SENDER, SIGNING_KEY_VERSION))
     key = dict(conversation_key=CONVERSATION_KEY, conversation_key_version=KEY_VERSION)
     target = dict(conversation_id=CONVERSATION, target_message_sequence_id=TARGET_SEQUENCE_ID)
+
+    try:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            probe = chat.encrypt_message(EncryptMessageParams(CONVERSATION, "probe", **key))
+            if probe.signature_info.signature_version == "7":
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("v1_send=false never took effect")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
     original = chat.encrypt_message(EncryptMessageParams(CONVERSATION, "hello from 0.6", **key))
     with_file = chat.encrypt_message(

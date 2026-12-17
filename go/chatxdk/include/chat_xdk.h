@@ -241,8 +241,8 @@ struct FfiResult chat_xdk_set_reject_unverified(const struct ChatHandle *handle,
 /**
  * Set the session identity from a params JSON document:
  * `{"user_id": "...", "signing_key_version": "...", "client_app_id": "..."}`.
- * `client_app_id` is optional; when set, turns on connected-app mode for 1:1
- * sends and read receipts.
+ * `client_app_id` is optional; when set, turns on connected-app mode for this
+ * session.
  */
 struct FfiResult chat_xdk_set_identity(const struct ChatHandle *handle, const char *params_json);
 
@@ -282,10 +282,11 @@ struct FfiResult chat_xdk_feature_switches_url(const struct ChatHandle *handle);
  * one byte past [`CHAT_XDK_FEATURES_MAX_BODY`]; `body` may be NULL when
  * `body_len` is 0. Make the request without credentials once you have set
  * the identity, within [`CHAT_XDK_FEATURES_TIMEOUT_MS`], and again every
- * [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends are v0 until an answer turns
- * `v1_send` on, then v1, and v0 again if a later answer turns it off. Each
- * answer that is a 200 with a `{"features": {...}}` object replaces the one
- * before. A status other than 200, or a body longer than
+ * [`CHAT_XDK_FEATURES_REFRESH_MS`]. Sends default to v1 (per-message keys)
+ * unless an answer explicitly sets `v1_send` to `false` (v0, the format
+ * 0.5.x sends), returning to v1 if a later answer sets it to `true` or omits
+ * it. Each answer that is a 200 with a `{"features": {...}}` object replaces
+ * the one before. A status other than 200, or a body longer than
  * [`CHAT_XDK_FEATURES_MAX_BODY`] or that isn't a `{"features": {...}}`
  * object, changes nothing: retry the request 1 s later, then after twice
  * the previous wait, never more than [`CHAT_XDK_FEATURES_REFRESH_MS`] apart.
@@ -1074,6 +1075,18 @@ struct FfiResult chat_xdk_prepare_screen_capture(const struct ChatHandle *handle
  */
 struct FfiResult chat_xdk_prepare_conversation_archive(const struct ChatHandle *handle,
                                                        const char *params_json);
+
+/**
+ * Sign deleting a conversation, group or one-to-one, for the signer alone.
+ *
+ * `params_json` — `conversation_id`, plus optional `sender_id` /
+ * `signing_key_version`.
+ *
+ * Returns JSON `PreparedAction`: the delete-conversation request's
+ * `action_signatures`.
+ */
+struct FfiResult chat_xdk_prepare_conversation_delete(const struct ChatHandle *handle,
+                                                      const char *params_json);
 
 /**
  * Build the signed action for marking a conversation read.

@@ -160,6 +160,18 @@ class TestMultiUser(unittest.TestCase):
         clock.now += 1.0
         self.assertEqual(shared.resolve(["5"]), {"5": [{"public_key_version": "5"}]})
 
+        # Invalidating before TTL forces a fresh fetch for the evicted user only.
+        shared.resolve(["6"])
+        before_invalidate = len(asked)
+        shared.invalidate(["5"])
+        self.assertEqual(
+            shared.resolve(["5"]), {"5": [{"public_key_version": str(before_invalidate + 1)}]}
+        )
+        self.assertEqual(
+            shared.resolve(["6"]), {"6": [{"public_key_version": str(before_invalidate)}]}
+        )
+        self.assertEqual(len(asked), before_invalidate + 1)
+
 
 if __name__ == "__main__":
     unittest.main()

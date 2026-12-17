@@ -17,7 +17,7 @@ The native library is `libchat_xdk_ffi`, the C ABI shared library built from `cr
 
 ## Installation
 
-Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.com` (earlier `0.7.x` releases remain on Maven Central). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`), and Windows (`x64`) and loads it automatically.
+Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.com` (earlier `0.7.x` releases remain on Maven Central). The published jar bundles `chat_xdk_ffi` for macOS (`arm64`, `x64`), Linux (`x64`, `arm64`; glibc 2.17 or later), and Windows (`x64`) and loads it automatically.
 
 ### Maven (`pom.xml`)
 
@@ -30,11 +30,11 @@ Releases `0.8.0` and later of `com.x:chatxdk` are published to `https://maven.x.
 </repositories>
 
 <dependencies>
-  <dependency>
-    <groupId>com.x</groupId>
-    <artifactId>chatxdk</artifactId>
-    <version>0.8.0</version>
-  </dependency>
+    <dependency>
+      <groupId>com.x</groupId>
+      <artifactId>chatxdk</artifactId>
+      <version>0.8.2</version>
+    </dependency>
 </dependencies>
 ```
 
@@ -47,7 +47,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.x:chatxdk:0.8.0")
+    implementation("com.x:chatxdk:0.8.2")
 }
 ```
 
@@ -60,7 +60,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.x:chatxdk:0.8.0'
+    implementation 'com.x:chatxdk:0.8.2'
 }
 ```
 
@@ -87,7 +87,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.x.chatxdk.*;
 import com.x.chatxdk.Types.*;
 
-import java.util.Map;
+import java.util.Collections;
 
 try (Chat chat = new Chat()) {
     // Load a key blob + its registered version, then set the session once:
@@ -124,7 +124,7 @@ try (Chat chat = new Chat()) {
 
     // Individual events: the empty key map and unset signing keys resolve
     // from the session stores.
-    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Map.of()));
+    JsonNode event = chat.decryptEvent(new DecryptEventParams(eventB64, Collections.emptyMap()));
     String conversationId = event.path("conversation_id").asText();
 
     // Sending resolves the identity and conversation key from the session too.
@@ -165,7 +165,7 @@ chat.setResolvePublicKeys(userIds -> {
         // The "data" array of GET /2/users/{id}/public_keys, fetched with
         // your X API client.
         JsonNode data = fetchPublicKeys(userId);
-        records.put(userId, List.of(mapper.treeToValue(data, PublicKeyRecord[].class)));
+        records.put(userId, Arrays.asList(mapper.treeToValue(data, PublicKeyRecord[].class)));
     }
     return records;
 });
@@ -202,7 +202,7 @@ PreparedConversationChange created =
   apps on those records are handled automatically — post `requestBody` using
   `restConversationId` in the URL path, and call
   `new SetIdentityParams(...).withClientAppId(...)` once to enable
-  connected-app mode for 1:1 key changes, sends, and read receipts (see
+  connected-app mode for 1:1 and group sends, actions, and key changes (see
   [Connected apps](../../docs/API.md#connected-apps)). A member
   with no stored key fails the call with an `INVALID_INPUT` error that names
   the member.
@@ -279,8 +279,8 @@ creates a chat for each send makes one request per URL every 5 minutes. The
 request carries no credentials and never delays or fails a call.
 One that fails is retried in the background, 1 second later, then after
 twice the previous wait, at most 5 minutes apart. Each answer replaces the
-one before; until an answer for the chat's URL arrives, sends stay in v0,
-the format 0.5.x sends. A process that reaches the X API under another host
+one before; sends default to v1 (per-message keys) unless an answer
+explicitly sets `v1_send` to `false` (v0, the format 0.5.x sends). A process that reaches the X API under another host
 name sets the `CHAT_XDK_API_BASE_URL` environment variable to its base URL,
 in place of `https://api.x.com`, before it creates its chats.
 
