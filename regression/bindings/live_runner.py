@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
+import random
 import secrets
 import subprocess
 import sys
@@ -26,7 +28,46 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
+
+_RETRYABLE_READ_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRYABLE_WRITE_STATUSES = frozenset({429, 502, 503, 504})
+_RETRYABLE_TRANSPORT_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    http.client.HTTPException,
+    OSError,
+)
+
+
+def _compute_retry_delay(
+    attempt: int,
+    status: int | None,
+    headers: dict[str, str] | None = None,
+    *,
+    max_delay: float = 30.0,
+    now_fn: Callable[[], float] = time.time,
+    jitter_fn: Callable[[], float] = lambda: random.uniform(0.0, 0.5),
+) -> float:
+    hdrs = {k.lower(): v for k, v in (headers or {}).items()}
+    if status == 429:
+        retry_after = hdrs.get("retry-after", "").strip()
+        if retry_after:
+            try:
+                return min(max_delay, max(1.0, float(retry_after))) + jitter_fn()
+            except ValueError:
+                pass
+        reset_raw = hdrs.get("x-rate-limit-reset", "").strip()
+        if reset_raw:
+            try:
+                wait = float(reset_raw) - now_fn()
+                if wait > 0:
+                    return min(max_delay, max(1.0, wait + 0.5)) + jitter_fn()
+            except ValueError:
+                pass
+        return min(max_delay, 2.0 * (2**attempt)) + jitter_fn()
+    return min(max_delay, 1.0 * (2**attempt)) + jitter_fn()
 
 
 def _build_opener(proxy: str) -> urllib.request.OpenerDirector:
@@ -41,10 +82,21 @@ def _build_opener(proxy: str) -> urllib.request.OpenerDirector:
 
 
 class ApiClient:
-    def __init__(self, api_base: str, extra_headers: dict[str, str], proxy: str) -> None:
+    def __init__(
+        self,
+        api_base: str,
+        extra_headers: dict[str, str],
+        proxy: str,
+        *,
+        max_attempts: int = 5,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        opener: urllib.request.OpenerDirector | None = None,
+    ) -> None:
         self.api_base = api_base.rstrip("/")
         self.extra_headers = dict(extra_headers)
-        self.opener = _build_opener(proxy)
+        self.opener = opener if opener is not None else _build_opener(proxy)
+        self.max_attempts = max(1, max_attempts)
+        self.sleep_fn = sleep_fn
 
     def call(
         self,
@@ -75,7 +127,11 @@ class ApiClient:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
 
-        for attempt in range(3):
+        retry_statuses = (
+            _RETRYABLE_READ_STATUSES if method.upper() in ("GET", "HEAD") else _RETRYABLE_WRITE_STATUSES
+        )
+        last_transport_err: str = ""
+        for attempt in range(self.max_attempts):
             req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
                 with self.opener.open(req, timeout=25) as resp:
@@ -88,19 +144,34 @@ class ApiClient:
                     parsed = json.loads(txt) if txt.strip() else {}
                     return {"status": resp.status, "ok": True, "trace_id": trace_id, "json": parsed, "headers": hdrs}
             except urllib.error.HTTPError as exc:
-                trace_id = exc.headers.get("x-transaction-id") or exc.headers.get("x-b3-traceid") or "-"
-                hdrs = {k.lower(): v for k, v in exc.headers.items()}
+                trace_id = (
+                    (exc.headers.get("x-transaction-id") if exc.headers else None)
+                    or (exc.headers.get("x-b3-traceid") if exc.headers else None)
+                    or "-"
+                )
+                hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
                 txt = exc.read().decode("utf-8", errors="replace")
-                if exc.code == 429 and attempt < 2:
-                    retry_after = min(15.0, max(2.0, float(hdrs.get("retry-after", "3") or "3")))
-                    time.sleep(retry_after)
+                if exc.code in retry_statuses and attempt + 1 < self.max_attempts:
+                    self.sleep_fn(_compute_retry_delay(attempt, exc.code, hdrs))
                     continue
                 try:
                     parsed = json.loads(txt) if txt.strip() else {}
                 except json.JSONDecodeError:
                     parsed = {"raw": txt[:300]}
                 return {"status": exc.code, "ok": False, "trace_id": trace_id, "json": parsed, "headers": hdrs}
-        return {"status": 0, "ok": False, "trace_id": "-", "json": {}, "headers": {}}
+            except _RETRYABLE_TRANSPORT_ERRORS as exc:
+                last_transport_err = f"{type(exc).__name__}: {exc}"
+                if attempt + 1 < self.max_attempts:
+                    self.sleep_fn(_compute_retry_delay(attempt, None))
+                    continue
+                return {
+                    "status": 0,
+                    "ok": False,
+                    "trace_id": "-",
+                    "json": {"detail": f"transport error after {self.max_attempts} attempts: {last_transport_err}"},
+                    "headers": {},
+                }
+        return {"status": 0, "ok": False, "trace_id": "-", "json": {"detail": last_transport_err}, "headers": {}}
 
 
 class BindingWorker:
@@ -167,14 +238,25 @@ def _fetch_public_keys(
     api: ApiClient,
     token: str,
     user_ids: list[str],
+    *,
+    tries: int = 3,
+    delay_s: float = 1.5,
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
     q = urllib.parse.urlencode({"ids": ",".join(user_ids)})
-    res = api.call(token, "GET", f"/2/users/public_keys?{q}")
+    expected_ids = {str(u) for u in user_ids}
+    res: dict[str, Any] = {"status": 0, "ok": False, "trace_id": "-", "json": {}, "headers": {}}
     by_user: dict[str, list[dict[str, Any]]] = {}
-    for rec in (res.get("json") or {}).get("data", []):
-        uid = str(rec.get("user_id") or "")
-        if uid:
-            by_user.setdefault(uid, []).append(rec)
+    for attempt in range(max(1, tries)):
+        res = api.call(token, "GET", f"/2/users/public_keys?{q}")
+        by_user = {}
+        for rec in (res.get("json") or {}).get("data", []):
+            uid = str(rec.get("user_id") or "")
+            if uid:
+                by_user.setdefault(uid, []).append(rec)
+        if not _has_api_errors(res) and expected_ids.issubset(by_user.keys()):
+            return res, by_user
+        if attempt + 1 < tries:
+            api.sleep_fn(delay_s * (attempt + 1))
     return res, by_user
 
 
@@ -190,26 +272,28 @@ def _verify_recipient_keys(
     expected_key_version: str | None = None,
     tries: int = 6,
     delay_s: float = 0.6,
+    retry_404: bool = False,
 ) -> tuple[dict[str, Any], bool, str]:
     """Cold-start a fresh direct-mode recipient Chat with reject_unverified=True and verify every CKCE from /keys."""
     last_kres: dict[str, Any] = {"status": 0, "trace_id": "-"}
     last_note = "GET /keys did not return expected key"
+    fatal_statuses = (400, 401, 403) if retry_404 else (400, 401, 403, 404)
 
     for attempt in range(max(1, tries)):
         kres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/keys")
         last_kres = kres
         if _has_api_errors(kres):
             last_note = f"GET /keys failed: {_err_snippet(kres)}"
-            if kres["status"] in (400, 401, 403, 404) or attempt + 1 >= tries:
+            if kres["status"] in fatal_statuses or attempt + 1 >= tries:
                 return kres, False, last_note
-            time.sleep(delay_s)
+            api.sleep_fn(delay_s)
             continue
 
         raw_events = [row["encoded_event"] for row in (kres.get("json") or {}).get("data", []) if row.get("encoded_event")]
         if not raw_events:
             last_note = "GET /keys returned 0 key events"
             if attempt + 1 < tries:
-                time.sleep(delay_s)
+                api.sleep_fn(delay_s)
                 continue
             return kres, False, last_note
 
@@ -252,7 +336,7 @@ def _verify_recipient_keys(
             if expected_key_version in keys_map:
                 return kres, True, last_note
             if attempt + 1 < tries:
-                time.sleep(delay_s)
+                api.sleep_fn(delay_s)
                 continue
             return kres, False, f"expected key version {expected_key_version} not observed | {last_note}"
 
@@ -270,16 +354,21 @@ def _wait_for_message(
     recipient_chat_id: str,
     rest_conv_id: str,
     expected_text: str,
-    tries: int = 8,
-    delay_s: float = 0.9,
+    tries: int = 12,
+    delay_s: float = 1.0,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, str | None, str | None, dict[str, str], str]:
     last_resp: dict[str, Any] = {"status": 0, "trace_id": "-"}
     last_note = "message not found"
     last_keys: dict[str, str] = {}
-    for _ in range(tries):
+    for attempt in range(tries):
         kres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/keys")
-        eres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/events?max_results=20")
+        eres = api.call(recipient_token, "GET", f"/2/chat/conversations/{rest_conv_id}/events?max_results=25")
         last_resp = eres
+        if _has_api_errors(eres):
+            last_note = f"GET /events failed (HTTP {eres['status']}): {_err_snippet(eres)}"
+            if attempt + 1 < tries:
+                api.sleep_fn(delay_s)
+            continue
         encoded: list[str] = []
         for k in (kres.get("json") or {}).get("data", []):
             if k.get("encoded_event"):
@@ -305,7 +394,8 @@ def _wait_for_message(
                         raw_ev = item.get("original_b64") or raw_by_id.get(seq)
                         return eres, ev, seq or None, raw_ev, last_keys, f"seq={seq} verified={ev.get('verified')}"
             last_note = f"events={len(dec.get('events', []))} errors={str(dec.get('errors', {}))[:160]}"
-        time.sleep(delay_s)
+        if attempt + 1 < tries:
+            api.sleep_fn(delay_s)
     return last_resp, None, None, None, last_keys, last_note
 
 
@@ -381,13 +471,26 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
             r_pks, pks_by_user = shared_pks["resp"], shared_pks["by_user"]
         else:
             r_pks, pks_by_user = _fetch_public_keys(api, tok_peer, [peer_id, grp_id, enr_id])
+        pks_missing = [uid for uid in (peer_id, grp_id, enr_id) if uid not in pks_by_user]
+        pks_note = f"users_resolved={len(pks_by_user)}"
+        if _has_api_errors(r_pks):
+            pks_note += f" err={_err_snippet(r_pks)}"
         obs(
             "meta.batch_public_keys",
             r_pks["status"],
             r_pks["trace_id"],
-            _has_api_errors(r_pks) or len(pks_by_user) < 3,
-            note=f"users_resolved={len(pks_by_user)}",
+            _has_api_errors(r_pks) or bool(pks_missing),
+            note=pks_note,
         )
+        if pks_missing:
+            return {
+                "binding": binding_name,
+                "run_id": run_id,
+                "observations": observations,
+                "shared_features": r_feat,
+                "shared_public_keys": None,
+                "last_group": None,
+            }
 
         probe_uid = cfg.get("connected_apps_probe_user_id")
         if probe_uid:
@@ -449,17 +552,21 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 member_ids=[peer_id, enr_id],
             )
             r_ck = api.call(tok_peer, "POST", f"/2/chat/conversations/{dm_pe}/keys", ck_prep["request_body"])
-            rk_resp, rk_ok, rk_note = _verify_recipient_keys(
-                api,
-                worker,
-                tok_enr,
-                enr_id,
-                users["enr"]["key_version"],
-                users["enr"]["private_keys_b64"],
-                pks_by_user,
-                dm_pe,
-                expected_key_version=ck_prep["conversation_key_version"],
-            )
+            if _has_api_errors(r_ck):
+                rk_resp, rk_ok, rk_note = {"trace_id": "-"}, False, f"write failed: {_err_snippet(r_ck)}"
+            else:
+                rk_resp, rk_ok, rk_note = _verify_recipient_keys(
+                    api,
+                    worker,
+                    tok_enr,
+                    enr_id,
+                    users["enr"]["key_version"],
+                    users["enr"]["private_keys_b64"],
+                    pks_by_user,
+                    dm_pe,
+                    expected_key_version=ck_prep["conversation_key_version"],
+                    retry_404=True,
+                )
             obs(
                 "direct.1on1.ckce_rotate",
                 r_ck["status"],
@@ -710,10 +817,23 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 direct_gkey_b64 = pgc["conversation_key_b64"]
                 direct_gkey_ver = pgc["conversation_key_version"]
                 r_gc = api.call(tok_peer, "POST", "/2/chat/conversations/group", pgc["request_body"])
-                gk_r, gk_ok, gk_note = _verify_recipient_keys(
-                    api, worker, tok_grp, grp_id, users["grp"]["key_version"], users["grp"]["private_keys_b64"], pks_by_user, direct_gid,
-                    expected_key_version=direct_gkey_ver,
-                )
+                if _has_api_errors(r_gc):
+                    gk_r, gk_ok, gk_note = {"trace_id": "-"}, False, f"write failed: {_err_snippet(r_gc)}"
+                else:
+                    gk_r, gk_ok, gk_note = _verify_recipient_keys(
+                        api,
+                        worker,
+                        tok_grp,
+                        grp_id,
+                        users["grp"]["key_version"],
+                        users["grp"]["private_keys_b64"],
+                        pks_by_user,
+                        direct_gid,
+                        expected_key_version=direct_gkey_ver,
+                        tries=8,
+                        delay_s=0.8,
+                        retry_404=True,
+                    )
                 obs(
                     "direct.group.create",
                     r_gc["status"],
@@ -766,10 +886,20 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 direct_gkey_b64 = prm["conversation_key_b64"]
                 direct_gkey_ver = prm["conversation_key_version"]
                 r_rm = api.call(tok_peer, "POST", f"/2/chat/conversations/{direct_gid}/members/remove", prm["request_body"])
-                rk_r, rk_ok, rk_note = _verify_recipient_keys(
-                    api, worker, tok_grp, grp_id, users["grp"]["key_version"], users["grp"]["private_keys_b64"], pks_by_user, direct_gid,
-                    expected_key_version=direct_gkey_ver,
-                )
+                if _has_api_errors(r_rm):
+                    rk_r, rk_ok, rk_note = {"trace_id": "-"}, False, f"write failed: {_err_snippet(r_rm)}"
+                else:
+                    rk_r, rk_ok, rk_note = _verify_recipient_keys(
+                        api,
+                        worker,
+                        tok_grp,
+                        grp_id,
+                        users["grp"]["key_version"],
+                        users["grp"]["private_keys_b64"],
+                        pks_by_user,
+                        direct_gid,
+                        expected_key_version=direct_gkey_ver,
+                    )
                 obs(
                     "direct.group.remove_members",
                     r_rm["status"],
@@ -793,10 +923,23 @@ def run_all(cfg: dict[str, Any]) -> dict[str, Any]:
                 direct_gkey_b64 = pam["conversation_key_b64"]
                 direct_gkey_ver = pam["conversation_key_version"]
                 r_am = api.call(tok_peer, "POST", f"/2/chat/conversations/{direct_gid}/members", pam["request_body"])
-                ak_r, ak_ok, ak_note = _verify_recipient_keys(
-                    api, worker, tok_enr, enr_id, users["enr"]["key_version"], users["enr"]["private_keys_b64"], pks_by_user, direct_gid,
-                    expected_key_version=direct_gkey_ver,
-                )
+                if _has_api_errors(r_am):
+                    ak_r, ak_ok, ak_note = {"trace_id": "-"}, False, f"write failed: {_err_snippet(r_am)}"
+                else:
+                    ak_r, ak_ok, ak_note = _verify_recipient_keys(
+                        api,
+                        worker,
+                        tok_enr,
+                        enr_id,
+                        users["enr"]["key_version"],
+                        users["enr"]["private_keys_b64"],
+                        pks_by_user,
+                        direct_gid,
+                        expected_key_version=direct_gkey_ver,
+                        tries=8,
+                        delay_s=0.8,
+                        retry_404=True,
+                    )
                 obs(
                     "direct.group.add_members",
                     r_am["status"],

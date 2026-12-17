@@ -598,10 +598,14 @@ jobs:
       - name: Smoke-load on Amazon Linux 2 (glibc 2.26)
         if: matrix.glibc
         run: |
+          set -euo pipefail
+          IMAGE="$(scripts/docker-pull.sh \
+            public.ecr.aws/docker/library/amazonlinux:2 \
+            amazonlinux:2)"
           docker run --rm \
             -v "$PWD/target/${{ matrix.rust_target }}/release:/native:ro" \
             -v "$PWD/scripts:/scripts:ro" \
-            amazonlinux:2 \
+            "$IMAGE" \
             sh -c 'yum install -y -q python3 >/dev/null && python3 /scripts/smoke_load_ffi.py /native/${{ matrix.lib }}'
       - name: Upload native library
         uses: actions/upload-artifact@v4
