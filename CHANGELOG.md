@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-17
+
 ### Fixed
 
 - All bindings: a non-self 1:1 conversation key change now includes a
@@ -1737,7 +1739,8 @@ juicebox-sdk.
   Any other data signs to the same signature bytes, and the SDK signs events
   on its own path, which this does not touch.
 
-[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/xdevplatform/chat-xdk/compare/v0.8.0...v0.8.1
