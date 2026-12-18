@@ -73,9 +73,11 @@ impl ChatCore {
     ///
     /// Groups `public_keys` by user and keeps the highest version per user.
     /// Connected-app copies are only produced for non-self 1:1 conversations
-    /// (`include_connected_apps` and two distinct participants), skipping any
-    /// owner who is already a participant and deduplicating by `owner_id`
-    /// (keeping the highest `public_key_version`). Invalid or broken
+    /// (`include_connected_apps` and two distinct participants), one per
+    /// distinct `owner_id` (keeping the highest `public_key_version`). An owner
+    /// who is also a participant still gets a connected-app copy: the server
+    /// rejects a 1:1 key upload that lacks an entry for any expected app
+    /// owner, participants included. Invalid or broken
     /// connected-app entries are skipped and reported in the returned
     /// `skipped_connected_apps` list identically whether keys were passed in,
     /// stored, or fetched via a hook.
@@ -118,11 +120,6 @@ impl ChatCore {
             sorted_users.sort_by(|(a, _), (b, _)| a.cmp(b));
             for (_, pk) in sorted_users {
                 for app in pk.connected_apps.iter().flatten() {
-                    // Participants already receive a key in conversation_participant_keys;
-                    // POST /2/chat/conversations/{id}/keys expects connected-app owners to be non-participants.
-                    if best_by_user.contains_key(&app.owner_id) {
-                        continue;
-                    }
                     if crate::pipeline::validate_user_id("connected_apps owner_id", &app.owner_id)
                         .is_err()
                     {

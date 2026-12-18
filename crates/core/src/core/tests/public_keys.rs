@@ -717,8 +717,8 @@ fn connected_apps_encrypted_into_one_to_one_key_change_and_skipped_for_groups_an
         .third_party_app_keys
         .is_none());
 
-    // 4. Connected-app owner who is already a participant in the 1:1 is skipped
-    //    from connected_app_conversation_keys.
+    // 4. A connected-app owner who is also a participant still gets a
+    //    connected_app_conversation_keys entry, alongside other owners.
     let participant_owned = admin
         .core
         .prepare_conversation_key_change_with_version(
@@ -731,7 +731,33 @@ fn connected_apps_encrypted_into_one_to_one_key_change_and_skipped_for_groups_an
         )
         .unwrap();
     assert_eq!(recipients(&participant_owned), ["5001", "5002"]);
-    assert_eq!(app_key_owners(&participant_owned), ["9001"]);
+    assert_eq!(app_key_owners(&participant_owned), ["5002", "9001"]);
+    assert!(participant_owned.skipped_connected_apps.is_empty());
+    let thrift_app_owners: Vec<String> = decode_key_change_detail(&participant_owned)
+        .third_party_app_keys
+        .unwrap()
+        .into_iter()
+        .map(|key| key.user_id.unwrap())
+        .collect();
+    assert_eq!(thrift_app_owners, ["5002", "9001"]);
+    let ckey = participant_owned
+        .conversation_key
+        .as_ref()
+        .unwrap()
+        .to_bytes();
+    for (owner, key) in [&member, &member_app]
+        .into_iter()
+        .zip(&participant_owned.connected_app_conversation_keys)
+    {
+        assert_eq!(
+            owner
+                .core
+                .decrypt_conversation_key(&key.encrypted_conversation_key)
+                .unwrap()
+                .to_bytes(),
+            ckey
+        );
+    }
 
     // 5. prepare_conversation_key_change with slim public_keys enriches from
     //    stored connected apps for those users in a 1:1.
@@ -1204,6 +1230,80 @@ fn connected_apps_dedup_selects_latest_owner_key_version() {
             &prepared.connected_app_conversation_keys[0].encrypted_conversation_key
         )
         .is_err());
+}
+
+#[test]
+fn connected_apps_owned_by_a_participant_get_a_key_for_the_owner() {
+    let owner = with_identity("5001");
+    let member = Party::new("5002");
+    let owner_app = || connected_app_for(&owner, "app-owned");
+
+    let prepare = |owner_apps: Vec<ConnectedApp>, member_apps: Vec<ConnectedApp>, version| {
+        let mut directory = HashMap::new();
+        directory.insert(
+            owner.user_id.clone(),
+            vec![record(&owner).with_connected_apps(owner_apps)],
+        );
+        directory.insert(
+            member.user_id.clone(),
+            vec![record(&member).with_connected_apps(member_apps)],
+        );
+        owner.core.add_public_keys(&directory);
+        owner
+            .core
+            .prepare_conversation_key_change_with_version(
+                &ConversationKeyChangeParams::new(Vec::new()).with_conversation_id("5001:5002"),
+                version,
+            )
+            .unwrap()
+    };
+
+    // The sender's own record lists the app it owns.
+    let sender_owned = prepare(vec![owner_app()], Vec::new(), "4501");
+    // The recipient authorized an app the sender owns.
+    let recipient_authorized = prepare(Vec::new(), vec![owner_app()], "4502");
+    // Both participants list the sender's app: one entry per owner.
+    let both = prepare(vec![owner_app()], vec![owner_app()], "4503");
+    for prepared in [&sender_owned, &recipient_authorized, &both] {
+        assert_eq!(recipients(prepared), ["5001", "5002"]);
+        assert_eq!(app_key_owners(prepared), ["5001"]);
+        assert!(prepared.skipped_connected_apps.is_empty());
+        let wire_apps = decode_key_change_detail(prepared)
+            .third_party_app_keys
+            .unwrap();
+        assert_eq!(wire_apps.len(), 1);
+        assert_eq!(wire_apps[0].user_id.as_deref(), Some("5001"));
+        assert_eq!(
+            owner
+                .core
+                .decrypt_conversation_key(
+                    &prepared.connected_app_conversation_keys[0].encrypted_conversation_key
+                )
+                .unwrap()
+                .to_bytes(),
+            prepared.conversation_key.as_ref().unwrap().to_bytes()
+        );
+    }
+
+    // The recipient lists an app it owns itself.
+    let recipient_owned = prepare(
+        Vec::new(),
+        vec![connected_app_for(&member, "app-member-owned")],
+        "4504",
+    );
+    assert_eq!(app_key_owners(&recipient_owned), ["5002"]);
+    assert!(recipient_owned.skipped_connected_apps.is_empty());
+
+    // The recipient reads the key change carrying the owner's connected-app copy.
+    let kc_event = key_change_event_b64(&sender_owned, &owner.user_id, ENFORCED_SEQUENCE);
+    let batch = member.core.decrypt_events(
+        &DecryptEventsParams::new(vec![kc_event]).with_signing_keys(vec![owner.entry.clone()]),
+    );
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    assert_eq!(
+        batch.conversation_keys.keys.get("4501").unwrap().to_bytes(),
+        sender_owned.conversation_key.unwrap().to_bytes()
+    );
 }
 
 fn decode_wire_event(encoded_b64: &str) -> ThriftMessageEvent {

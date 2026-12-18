@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- All bindings: a non-self 1:1 conversation key change now includes a
+  `connected_app_conversation_keys` entry for a connected-app owner who is
+  also a participant (one entry per distinct owner). Previously that owner was
+  skipped, so `POST /2/chat/conversations/{id}/keys` failed with
+  `400 INVALID_PARTICIPANT_KEY_LIST` when an app owner messaged from their own
+  account.
+
 ## [0.8.3] - 2026-12-16
 
 ### Added
