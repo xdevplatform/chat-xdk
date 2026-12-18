@@ -713,12 +713,16 @@ conventions.
 
 ### Public Key Encoding
 
-When registering keys or embedding in signatures:
-
 | Format | Size | Where Used |
 |--------|------|------------|
-| SEC1 uncompressed (`0x04 \|\| x \|\| y`) | 65 bytes | Internal key storage, ECDH |
-| SPKI/DER | 91 bytes | X API registration, `MessageEventSignature.signing_public_key` |
+| SEC1 uncompressed (`0x04 \|\| x \|\| y`) | 65 bytes | Internal key storage, ECDH, `MessageEventSignature.signing_public_key` |
+| SPKI/DER | 91 bytes | X API key registration, and the keys `GET /2/users/{id}/public_keys` returns |
+
+`MessageEventSignature.signing_public_key` on events the SDK signs is the
+signer's 65-byte uncompressed SEC1 point (base64), not SPKI. It is
+informational only: the server verifies the signature against the signing key
+registered for the signature's `public_key_version`, and the SDK verifies
+against caller-supplied signing keys, never the key embedded in the event.
 
 The `Chat::verify()` method automatically handles both 91-byte SPKI and 65-byte raw keys by stripping the 26-byte SPKI header when present.
 
@@ -1132,9 +1136,10 @@ key map is empty. Its guardrails:
   `identity_public_key_signature`; the SDK verifies that per-app binding via
   `verify_key_binding` before encrypting a conversation-key copy to the app
   owner (in non-self 1:1 `ConversationKeyChangeEvent` Thrift field 6, returned
-  as `connected_app_conversation_keys` — skipped for groups, self-DMs, and
-  owners who are already participants, deduplicated by `owner_id` keeping the
-  highest `public_key_version`) or trusting the app owner's
+  as `connected_app_conversation_keys` — skipped for groups and self-DMs,
+  one entry per distinct `owner_id` keeping the highest `public_key_version`,
+  including an owner who is also a participant, since X rejects a 1:1 key
+  upload missing any expected app owner's entry) or trusting the app owner's
   `signing_public_key` when verifying a `ThirdPartyAppSignature` on decrypt.
   Broken or invalid connected-app entries are skipped identically on both
   passed-in and stored/hook paths and reported in `skipped_connected_apps`
