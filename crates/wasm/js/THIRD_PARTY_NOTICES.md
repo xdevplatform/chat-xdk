@@ -332,7 +332,7 @@ Versions are from the repository `Cargo.lock` at generation time.
 - `primeorder@0.13.6`
 - `proc-macro2@1.0.106`
 - `quote@1.0.45`
-- `rand@0.8.5`
+- `rand@0.8.6`
 - `rand_chacha@0.3.1`
 - `rand_core@0.6.4`
 - `rfc6979@0.4.0`
