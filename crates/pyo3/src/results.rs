@@ -194,7 +194,7 @@ pub(crate) fn to_py_send_payload(payload: chat_xdk_core::SendPayload) -> PyResul
 }
 
 /// Public keys returned by setup/get_public_keys.
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct PublicKeys {
     /// Base64-encoded identity public key (P-256, for ECDH).
@@ -206,7 +206,7 @@ pub struct PublicKeys {
 }
 
 /// Public key registration payload returned by generate_keypairs().
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct PublicKeyRegistrationPayload {
     #[pyo3(get)]
@@ -214,7 +214,7 @@ pub struct PublicKeyRegistrationPayload {
 }
 
 /// Public key registration fields expected by the X API.
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct PublicKeyRegistration {
     #[pyo3(get)]
@@ -232,7 +232,7 @@ pub struct PublicKeyRegistration {
 }
 
 /// Signature metadata for a sent message.
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct SignatureInfo {
     /// Version of the signing key used.
@@ -244,7 +244,7 @@ pub struct SignatureInfo {
 }
 
 /// Encrypted message payload ready to send to the X API.
-#[pyclass]
+#[pyclass(skip_from_py_object)]
 #[derive(Clone)]
 pub struct SendPayload {
     /// Message id (UUID) the SDK generated and embedded in the signed event.
