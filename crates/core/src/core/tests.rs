@@ -339,6 +339,7 @@ fn wrap_signed_payload_with_seq(
 mod caches;
 mod conversation_keys;
 mod decrypt_events;
+mod duplicate_key_versions;
 mod events;
 mod file_encryption;
 mod group_events;
