@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- All bindings: two key changes of one conversation that carry different keys
+  at the same `conversation_key_version`, as two members who rotate the key at
+  once write them, no longer break decryption of that version.
+  - `decrypt_events` verifies each key change over the key it carries itself.
+    Before, it verified every one over a single key, so a key change sequenced
+    since the enforcement cut-over (`sequence_id` ≥ `2070276095283454002`)
+    failed beside a valid one, the version's key was dropped, and every
+    message under that version landed in `errors`. Now a key change that does
+    not verify loses its own key only.
+  - A message, or a group title or description, decrypts under whichever of
+    the version's kept keys opens it. Before, only messages under the key
+    change that came last in the batch decrypted.
+  - `conversation_keys` (and `extract_conversation_keys`) still hold one key
+    per version, now the key of the key change sequenced last (the highest
+    `sequence_id`), which is the one the conversation keys endpoint returns;
+    from `decrypt_events`, a key change that verified comes before one that
+    did not. No type or signature changes.
+  - With the key cache on, `decrypt_event` falls back to the other verified
+    keys of the version, and a call that omits its conversation key encrypts
+    with the key sequenced last.
+  - This needs the key changes from the events endpoint
+    (`meta.conversation_key_events`). The conversation keys endpoint and the
+    Account Activity API hold only the last key change written per version, so
+    a message sealed under the other key cannot be decrypted from them alone.
+
 ## [0.8.4] - 2026-12-17
 
 ### Fixed
