@@ -1269,6 +1269,12 @@ numerically and colon-separated (`111:222`). If you hold a one-to-one's id in
 the hyphen form of a URL path, or as the other user's id, convert it before a
 lookup.
 
+When key changes of one conversation carry different keys at one version,
+as two members who rotate the key at once write them, the version's key is
+the key of the one sequenced last, the one the conversation keys endpoint
+returns. `decrypt_events` also decrypts the messages sealed under the other
+one (see [Key changes that share a key version](#key-changes-that-share-a-key-version)).
+
 This call checks no signature: its versions are the highest in the batch,
 verified or not. For the version to encrypt with, use `decrypt_events`, which
 reports only versions whose key change verified. This call does not report
@@ -1334,7 +1340,7 @@ An entry of `unverified_key_changes` has:
 | Field | Meaning |
 |---|---|
 | `reason` | `MissingSigningKey`: none of the signing keys the call verified with is the sender's at the key version the signature names. `RejectedSigningKey`: that key was among the signing keys, but its identity binding does not verify, so the call left it out; it is in `rejected_signing_keys`, and fetching the same entry again changes nothing. `InvalidSignature`: the signature does not verify against the sender's signing key. `Unverifiable`: the key change carries no signature, or one the SDK cannot check (an unsupported signature version, or one below 6, the first whose payload a recipient can rebuild). |
-| `key_dropped` | Whether the key was left out of `conversation_keys`. A dropped key decrypts nothing: every message of its conversation under that key version lands in `errors`. A key that was kept decrypts messages, but never becomes the version to encrypt with. |
+| `key_dropped` | Whether the key was dropped. A dropped key decrypts nothing: every message of its conversation sealed under it lands in `errors`. Another key change that carries a different key at the same version keeps its own (see [Key changes that share a key version](#key-changes-that-share-a-key-version)). A key that was kept decrypts messages, but never becomes the version to encrypt with. |
 | `conversation_id` | The conversation the key change belongs to. |
 | `conversation_key_version` | The conversation key version the key change carries. |
 | `sender_id` | The user who signed the key change: the member who made it. |
@@ -1425,6 +1431,34 @@ batch lacked, add them with `add_public_keys`, and decrypt again.
 a retry with the same keys. `InvalidSignature` also results from passing the
 wrong user's keys under the signer's user id, so check the entries you passed
 before treating the key change as forged.
+
+##### Key changes that share a key version
+
+Two members who rotate a conversation's key at the same moment each write a
+key change at the same `conversation_key_version`, with different keys, and
+the messages that follow are sealed under either. `decrypt_events` handles a
+batch that holds both:
+
+- Each key change is verified over the key it carries itself. One that does
+  not verify loses its own key only; the other keeps its key.
+- A message, or a group title or description, decrypts under whichever of
+  the version's kept keys opens it.
+- `conversation_keys` still holds one key per version: the key of the key
+  change that verified and is sequenced last (the highest `sequence_id`), the
+  one the conversation keys endpoint returns. It is the key to encrypt with.
+
+With the key cache on (`set_cache_keys`), the cache keeps the other verified
+keys too, so `decrypt_event` reads a message under any of them, with an empty
+key map or with the one-key-per-version map of a batch result. Without the
+cache, `decrypt_event` has the keys of its key map only.
+
+This needs the key changes themselves, which the events endpoint returns in
+`meta.conversation_key_events`. The conversation keys endpoint and the Account
+Activity API hold one key change per version, the last one written, so a
+message sealed under the other key cannot be decrypted from them alone.
+Reply previews and `decrypt_file` use the version's one key.
+
+##### Key-rotation re-encryptions
 
 A member removal re-encrypts the group's title and description under the
 new key, as title and description changes marked `for_key_rotation`. They

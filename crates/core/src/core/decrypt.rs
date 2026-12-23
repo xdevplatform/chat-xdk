@@ -3,34 +3,85 @@
 use super::key_cache::{parse_event_created_at_msec, parse_event_sequence_id, EncryptionStart};
 use super::*;
 use std::borrow::Cow;
+use std::collections::HashSet;
+
+/// One key change's copy of a conversation key: the key the key change
+/// carries for this identity at its conversation and key version.
+struct KeyCopy {
+    /// The key change's index in the batch.
+    index: usize,
+    /// The key change's sequence id, when it is a number.
+    sequence_id: Option<i64>,
+    /// Whether the key change's signature verified over `key`.
+    verified: bool,
+    key: XChatConversationKey,
+}
+
+impl KeyCopy {
+    /// What orders the copies of one key version, the primary copy highest:
+    /// a copy whose key change verified, then the one sequenced last, then
+    /// the one last in the batch.
+    fn rank(&self) -> (bool, Option<i64>, usize) {
+        (self.verified, self.sequence_id, self.index)
+    }
+}
+
+/// The primary copy among the `copies` of one key version.
+fn primary(copies: &[KeyCopy]) -> Option<&KeyCopy> {
+    copies.iter().max_by_key(|copy| copy.rank())
+}
 
 /// The conversation keys a batch's key changes carry, each under the
 /// conversation of its key change, so two conversations' keys at one key
 /// version stay apart.
+///
+/// Two key changes of one conversation can carry different keys at one key
+/// version, and messages are then sealed under either. Every copy is kept:
+/// the key at the version is its primary copy's, and the other copies' keys
+/// are tried on what the primary's does not open.
 #[derive(Default)]
 pub(super) struct BatchKeys {
     /// By conversation, then key version.
-    by_conversation: HashMap<String, HashMap<String, XChatConversationKey>>,
+    by_conversation: HashMap<String, HashMap<String, Vec<KeyCopy>>>,
     /// By key version, for key changes that carry no conversation id.
-    unattributed: HashMap<String, XChatConversationKey>,
+    unattributed: HashMap<String, Vec<KeyCopy>>,
 }
 
 impl BatchKeys {
-    /// The key a key change of `conversation` carries at `version`.
-    pub(super) fn get(
+    /// The copies the key changes of `conversation` carry at `version`.
+    fn copies(&self, conversation: Option<&str>, version: &str) -> &[KeyCopy] {
+        let versions = match conversation {
+            Some(conversation) => self.by_conversation.get(conversation),
+            None => Some(&self.unattributed),
+        };
+        versions
+            .and_then(|versions| versions.get(version))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The key that the key change at `index` of the batch carries.
+    pub(super) fn key_of(
         &self,
         conversation: Option<&str>,
         version: &str,
+        index: usize,
     ) -> Option<&XChatConversationKey> {
-        match conversation {
-            Some(conversation) => self.by_conversation.get(conversation)?.get(version),
-            None => self.unattributed.get(version),
-        }
+        self.copies(conversation, version)
+            .iter()
+            .find(|copy| copy.index == index)
+            .map(|copy| &copy.key)
     }
 
-    /// File `key` as the key at `version` of `conversation`, replacing an
-    /// earlier one filed there.
-    fn insert(&mut self, conversation: Option<&str>, version: String, key: XChatConversationKey) {
+    /// Whether a copy at `version` of `conversation` carries `key`.
+    fn holds(&self, conversation: Option<&str>, version: &str, key: &XChatConversationKey) -> bool {
+        self.copies(conversation, version)
+            .iter()
+            .any(|copy| same_key(&copy.key, key))
+    }
+
+    /// File `copy` at `version` of `conversation`, beside the copies
+    /// already filed there.
+    fn insert(&mut self, conversation: Option<&str>, version: String, copy: KeyCopy) {
         let versions = match conversation {
             Some(conversation) => self
                 .by_conversation
@@ -38,34 +89,92 @@ impl BatchKeys {
                 .or_default(),
             None => &mut self.unattributed,
         };
-        versions.insert(version, key);
+        versions.entry(version).or_default().push(copy);
     }
 
-    fn remove(&mut self, conversation: Option<&str>, version: &str) {
-        match conversation {
-            Some(conversation) => {
-                if let Some(versions) = self.by_conversation.get_mut(conversation) {
-                    versions.remove(version);
-                    if versions.is_empty() {
-                        self.by_conversation.remove(conversation);
-                    }
-                }
+    /// Remove the copy of the key change at `index` of the batch, leaving
+    /// the other copies at its version.
+    fn remove(
+        &mut self,
+        conversation: Option<&str>,
+        version: &str,
+        index: usize,
+    ) -> Option<KeyCopy> {
+        let versions = match conversation {
+            Some(conversation) => self.by_conversation.get_mut(conversation)?,
+            None => &mut self.unattributed,
+        };
+        let copies = versions.get_mut(version)?;
+        let position = copies.iter().position(|copy| copy.index == index)?;
+        let removed = copies.remove(position);
+        if copies.is_empty() {
+            versions.remove(version);
+        }
+        if let Some(conversation) = conversation {
+            if versions.is_empty() {
+                self.by_conversation.remove(conversation);
             }
-            None => {
-                self.unattributed.remove(version);
-            }
+        }
+        Some(removed)
+    }
+
+    /// Note that the signature of the key change at `index` of the batch
+    /// verified over the key it carries.
+    fn mark_verified(&mut self, conversation: Option<&str>, version: &str, index: usize) {
+        let versions = match conversation {
+            Some(conversation) => self.by_conversation.get_mut(conversation),
+            None => Some(&mut self.unattributed),
+        };
+        let copy = versions
+            .and_then(|versions| versions.get_mut(version))
+            .and_then(|copies| copies.iter_mut().find(|copy| copy.index == index));
+        if let Some(copy) = copy {
+            copy.verified = true;
         }
     }
 
-    /// Every key by its version alone. A version that key changes of more
-    /// than one conversation carry is left out: a lookup by version cannot
-    /// say which conversation's key it wants.
+    /// The keys an event of `conversation` decrypts with at `version`, the
+    /// primary copy's first: its conversation's copies, and for a version
+    /// its conversation has no key change of, the copies of the one
+    /// conversation that has, as [`Self::by_version`] files them.
+    fn candidates(&self, conversation: Option<&str>, version: &str) -> Vec<&XChatConversationKey> {
+        let own = conversation.map_or(&[][..], |id| self.copies(Some(id), version));
+        let copies = if own.is_empty() {
+            let mut carrying = self
+                .by_conversation
+                .values()
+                .chain([&self.unattributed])
+                .filter_map(|versions| versions.get(version));
+            match (carrying.next(), carrying.next()) {
+                (Some(copies), None) => copies.as_slice(),
+                _ => &[],
+            }
+        } else {
+            own
+        };
+        let mut ranked: Vec<&KeyCopy> = copies.iter().collect();
+        ranked.sort_by_key(|copy| std::cmp::Reverse(copy.rank()));
+        let mut keys: Vec<&XChatConversationKey> = Vec::new();
+        for copy in ranked {
+            if !keys.iter().any(|key| same_key(key, &copy.key)) {
+                keys.push(&copy.key);
+            }
+        }
+        keys
+    }
+
+    /// Every version's key by its version alone. A version that key changes
+    /// of more than one conversation carry is left out: a lookup by version
+    /// cannot say which conversation's key it wants.
     fn by_version(&self) -> HashMap<String, XChatConversationKey> {
         let mut keys: HashMap<String, XChatConversationKey> = HashMap::new();
         let mut shared: Vec<&str> = Vec::new();
         for versions in self.by_conversation.values().chain([&self.unattributed]) {
-            for (version, key) in versions {
-                if keys.insert(version.clone(), key.clone()).is_some() {
+            for (version, copies) in versions {
+                let Some(copy) = primary(copies) else {
+                    continue;
+                };
+                if keys.insert(version.clone(), copy.key.clone()).is_some() {
                     shared.push(version);
                 }
             }
@@ -76,15 +185,29 @@ impl BatchKeys {
         keys
     }
 
-    /// The result a decrypt call returns for these keys.
-    fn into_result(
-        self,
+    /// The result a decrypt call returns for these keys: each version's
+    /// key, one per version.
+    fn result(
+        &self,
         latest_version: Option<String>,
         latest_versions: HashMap<String, String>,
     ) -> ConversationKeyResult {
+        let keys_by_conversation = self
+            .by_conversation
+            .iter()
+            .map(|(conversation, versions)| {
+                let keys = versions
+                    .iter()
+                    .filter_map(|(version, copies)| {
+                        primary(copies).map(|copy| (version.clone(), copy.key.clone()))
+                    })
+                    .collect();
+                (conversation.clone(), keys)
+            })
+            .collect();
         ConversationKeyResult {
             keys: self.by_version(),
-            keys_by_conversation: self.by_conversation,
+            keys_by_conversation,
             latest_version,
             latest_versions,
         }
@@ -271,6 +394,11 @@ impl ChatCore {
     /// nor a replayed older one sets what callers encrypt with; per-message
     /// signatures are verified in [`Self::decrypt_event`].
     ///
+    /// When key changes of one conversation carry different keys at one key
+    /// version, `keys` holds the key of the one sequenced last, which is the
+    /// one the X API's conversation keys endpoint returns.
+    /// [`Self::decrypt_events`] also decrypts what the others' keys sealed.
+    ///
     /// `latest_version` here is the highest version within this batch only.
     /// A batch whose events belong to more than one conversation has none:
     /// one version cannot name each conversation's key, and `latest_versions`
@@ -285,12 +413,12 @@ impl ChatCore {
         };
         extracted
             .keys
-            .into_result(latest_version, extracted.highest_versions)
+            .result(latest_version, extracted.highest_versions)
     }
 
     /// The conversation keys a batch's key changes carry for this identity,
-    /// kept apart by conversation, and the key changes whose key it could
-    /// not decrypt. Signatures are not checked.
+    /// kept apart by conversation, one copy per key change, and the key
+    /// changes whose key it could not decrypt. Signatures are not checked.
     pub(super) fn extract_batch_keys(&self, events: &[&str]) -> ExtractedKeys {
         let mut extracted = ExtractedKeys::default();
 
@@ -335,9 +463,16 @@ impl ChatCore {
                         .insert(conversation.to_string(), version.clone());
                 }
             }
-            extracted
-                .keys
-                .insert(conversation.as_deref(), version, ckey);
+            extracted.keys.insert(
+                conversation.as_deref(),
+                version,
+                KeyCopy {
+                    index,
+                    sequence_id: parse_event_sequence_id(&parsed),
+                    verified: false,
+                    key: ckey,
+                },
+            );
         }
 
         extracted
@@ -472,9 +607,9 @@ impl ChatCore {
     /// from the batch, and every entry's `key_dropped` is left `false` for
     /// the caller to set once signature enforcement has run.
     ///
-    /// Each key change is checked against the key its conversation holds for
-    /// its version, as [`Self::enforce_ckey_signatures`] checks it, so an
-    /// entry explains what enforcement does to that key. A key change signed
+    /// Each key change is checked against the key it carries, as
+    /// [`Self::enforce_ckey_signatures`] checks it, so an entry explains
+    /// what enforcement does to that key. A key change signed
     /// below [`crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION`] signs a
     /// payload no recipient can rebuild, so it is unverifiable whichever
     /// signing keys are given.
@@ -496,7 +631,8 @@ impl ChatCore {
                 continue;
             };
             let version = kce.conversation_key_version.clone().unwrap_or_default();
-            let Some(key) = keys.get(conversation_of(&parsed).as_deref(), &version) else {
+            let Some(key) = keys.key_of(conversation_of(&parsed).as_deref(), &version, index)
+            else {
                 continue;
             };
 
@@ -540,27 +676,31 @@ impl ChatCore {
         unverified
     }
 
-    /// Drop the conversation keys whose key change fails signature
-    /// enforcement.
+    /// Drop the copies of the conversation keys whose key change fails
+    /// signature enforcement, and return the batch indices of the key
+    /// changes whose key `keys` then no longer holds at their version.
     ///
     /// A key change is rejected only when its sequence number is at or above
     /// the configured threshold, its signature version is missing or carries
-    /// a verifiable plaintext-key payload, and its signature does not verify.
-    /// Below the threshold, or for earlier signature versions whose payload
-    /// cannot be reproduced, the key is kept. Does nothing while `floor` is
-    /// at the maximum.
+    /// a verifiable plaintext-key payload, and its signature does not verify
+    /// over the key it carries. Below the threshold, or for earlier signature
+    /// versions whose payload cannot be reproduced, the key is kept. A
+    /// rejected key change loses its own copy only: another key change of
+    /// the same version keeps the key it carries. Does nothing while `floor`
+    /// is at the maximum.
     pub(super) fn enforce_ckey_signatures(
         &self,
         events: &[&str],
         signing_keys: &[SigningKeyEntry],
         keys: &mut BatchKeys,
         floor: i64,
-    ) {
+    ) -> HashSet<usize> {
         if floor == i64::MAX {
-            return;
+            return HashSet::new();
         }
 
-        for event_b64 in events {
+        let mut rejected = Vec::new();
+        for (index, event_b64) in events.iter().enumerate() {
             let Ok(event_bytes) = base64_decode(event_b64) else {
                 continue;
             };
@@ -596,7 +736,7 @@ impl ChatCore {
 
             let version = kce.conversation_key_version.clone().unwrap_or_default();
             let conversation = conversation_of(&parsed);
-            let Some(adopted) = keys.get(conversation.as_deref(), &version) else {
+            let Some(adopted) = keys.key_of(conversation.as_deref(), &version, index) else {
                 continue;
             };
             // Base64 of a live conversation key; wiped on drop like the
@@ -615,22 +755,32 @@ impl ChatCore {
                 .is_verified();
             if verified {
                 self.raise_key_change_signature_floor_for(&parsed);
-            } else {
-                keys.remove(conversation.as_deref(), &version);
+            } else if let Some(copy) = keys.remove(conversation.as_deref(), &version, index) {
+                rejected.push((conversation.map(Cow::into_owned), version, copy));
             }
         }
+        rejected
+            .into_iter()
+            .filter(|(conversation, version, copy)| {
+                !keys.holds(conversation.as_deref(), version, &copy.key)
+            })
+            .map(|(_, _, copy)| copy.index)
+            .collect()
     }
 
     /// Record the newest key version whose key change verified, per
     /// conversation and monotonically across this instance's lifetime, cache
-    /// the key of each key change that verified, and return the latest
-    /// versions a batch reports: `latest_version` and `latest_versions`.
+    /// the key of each key change that verified, mark its copy in `keys` as
+    /// verified, and return the latest versions a batch reports:
+    /// `latest_version` and `latest_versions`.
     ///
     /// A malicious relay can replay an old, validly signed key change to make a
     /// caller encrypt under a stale key, or inject a key change it cannot sign.
     /// Recording the highest *verified* version per conversation and never
     /// reporting a lower or unverified one defeats both, while every key in
-    /// `keys` stays available for decryption. Only signature versions
+    /// `keys` stays available for decryption. A verified copy outranks the
+    /// other copies of its version, so the key at the latest version is one
+    /// whose key change verified. Only signature versions
     /// carrying a reproducible plaintext-key payload can be verified, so a
     /// batch whose conversations have no verified key change reports no
     /// latest version.
@@ -645,11 +795,11 @@ impl ChatCore {
         &self,
         events: &[&str],
         signing_keys: &[SigningKeyEntry],
-        keys: &BatchKeys,
+        keys: &mut BatchKeys,
     ) -> (Option<String>, HashMap<String, String>) {
         let mut batch_conversations: Vec<String> = Vec::new();
 
-        for event_b64 in events {
+        for (index, event_b64) in events.iter().enumerate() {
             let Ok(event_bytes) = base64_decode(event_b64) else {
                 continue;
             };
@@ -681,7 +831,7 @@ impl ChatCore {
                 _ => continue,
             }
 
-            let Some(adopted) = keys.get(Some(conv_id), &version) else {
+            let Some(adopted) = keys.key_of(Some(conv_id), &version, index) else {
                 continue;
             };
             // Base64 of a live conversation key; wiped on drop like the
@@ -702,13 +852,15 @@ impl ChatCore {
                 self.raise_key_change_signature_floor_for(&parsed);
                 // Only a key whose key change verified here is recorded and
                 // cached, never a merely adopted one.
-                self.record_verified_key(conv_id, &version, adopted);
+                let sequence_id = parse_event_sequence_id(&parsed);
+                self.record_verified_key(conv_id, &version, adopted, sequence_id);
                 self.record_encryption_start_event(
                     conv_id,
-                    parse_event_sequence_id(&parsed),
+                    sequence_id,
                     parse_event_created_at_msec(&parsed),
                     Some(&version),
                 );
+                keys.mark_verified(Some(conv_id), &version, index);
             }
         }
 
@@ -787,6 +939,15 @@ impl ChatCore {
     /// not that member sent a message in it: a key change sequenced at or
     /// after the enforcement cut-over whose signature does not verify has
     /// its key dropped, and every message under that key then fails.
+    ///
+    /// Two key changes of one conversation can carry different keys at one
+    /// key version, as two members who rotate the key at once write them,
+    /// and messages are then sealed under either. Each key change is
+    /// verified over the key it carries itself, and one that fails loses
+    /// its own key only. A message decrypts under whichever of the
+    /// version's kept keys opens it. `conversation_keys` still holds one key
+    /// per version: the key of the key change that verified and is
+    /// sequenced last, or without a verified one, of the one sequenced last.
     ///
     /// Under the default `reject_unverified` policy, unencrypted messages
     /// (`conversation_key_version: None`) are returned with `verified: false`
@@ -882,7 +1043,7 @@ impl ChatCore {
         let signing_keys = self.checked_signing_keys(signing_keys);
 
         // First pass: extract conversation keys, note the key changes whose
-        // signature does not verify, then drop the keys of those that fail
+        // signature does not verify, then drop the copies of those that fail
         // signature enforcement.
         let ExtractedKeys {
             mut keys,
@@ -890,26 +1051,20 @@ impl ChatCore {
             ..
         } = self.extract_batch_keys(events);
         let mut unverified_key_changes = self.unverified_key_changes(events, &signing_keys, &keys);
-        self.enforce_ckey_signatures(
+        let dropped = self.enforce_ckey_signatures(
             events,
             &signing_keys.verified,
             &mut keys,
             CKEY_SIG_V6_ENFORCE_AFTER_SEQ,
         );
-        for change in unverified_key_changes.values_mut() {
-            let conversation = change
-                .conversation_id
-                .as_deref()
-                .map(canonical_event_conversation_id);
-            change.key_dropped = keys
-                .get(conversation.as_deref(), &change.conversation_key_version)
-                .is_none();
+        for (index, change) in unverified_key_changes.iter_mut() {
+            change.key_dropped = dropped.contains(index);
         }
         // Only a verified key change may set the reported latest version, and
         // a replayed older one cannot lower it.
         let (latest_version, latest_versions) =
-            self.apply_ckey_freshness(events, &signing_keys.verified, &keys);
-        let conversation_keys = keys.into_result(latest_version, latest_versions);
+            self.apply_ckey_freshness(events, &signing_keys.verified, &mut keys);
+        let conversation_keys = keys.result(latest_version, latest_versions);
         let lost = lost_key_versions(&unverified_key_changes, &undecryptable_key_changes);
         let missing_signing_keys = self.missing_signing_keys(events, &signing_keys);
         let batch_starts = batch_encryption_starts(events);
@@ -928,13 +1083,19 @@ impl ChatCore {
             };
 
             let conv_id = conversation_of(&parsed);
-            let keys = event_keys(&conversation_keys, conv_id.as_deref(), &lost);
+            let own_keys = event_keys(&conversation_keys, conv_id.as_deref(), &lost);
             let encryption_start = conv_id
                 .as_deref()
                 .filter(|c| !c.is_empty())
                 .map(|c| self.encryption_start_for(c, batch_starts.get(c), None))
                 .unwrap_or_default();
-            match self.decrypt_event_prefiltered(&parsed, &keys, &signing_keys, &encryption_start) {
+            match self.decrypt_event_prefiltered(
+                &parsed,
+                &own_keys,
+                Some(&keys),
+                &signing_keys,
+                &encryption_start,
+            ) {
                 Ok(event) => {
                     decrypted.push(DecryptedEvent {
                         event,
@@ -946,7 +1107,7 @@ impl ChatCore {
                         .missing_key_error(
                             &parsed,
                             &e,
-                            &keys,
+                            &own_keys,
                             &unverified_key_changes,
                             &undecryptable_key_changes,
                         )
@@ -1176,7 +1337,13 @@ impl ChatCore {
             .filter(|c| !c.is_empty())
             .map(|c| self.encryption_start_for(c, None, supplied))
             .unwrap_or_default();
-        self.decrypt_event_prefiltered(&parsed, conversation_keys, &signing_keys, &encryption_start)
+        self.decrypt_event_prefiltered(
+            &parsed,
+            conversation_keys,
+            None,
+            &signing_keys,
+            &encryption_start,
+        )
     }
 
     /// [`Self::decrypt_event`] body for an already-parsed event and signing
@@ -1186,6 +1353,11 @@ impl ChatCore {
     /// The batch path does the binding verification once per batch instead
     /// of once per event.
     ///
+    /// `batch_keys` holds every copy of the keys the batch's key changes
+    /// carry, for the batch path: what the key `conversation_keys` holds at
+    /// a version does not open is tried with the other copies' keys, as
+    /// [`Self::alternate_keys`] lists them.
+    ///
     /// `encryption_start` is the effective encryption boundary for the event's
     /// conversation, used to allow pre-encryption unencrypted messages while
     /// rejecting post-encryption unencrypted downgrades under
@@ -1194,6 +1366,7 @@ impl ChatCore {
         &self,
         parsed: &MessageEvent,
         conversation_keys: &HashMap<String, XChatConversationKey>,
+        batch_keys: Option<&BatchKeys>,
         signing_keys: &CheckedSigningKeys,
         encryption_start: &EncryptionStart,
     ) -> Result<Event, SdkError> {
@@ -1252,32 +1425,49 @@ impl ChatCore {
                 // verifies without extra caller code. The base64 of the live
                 // key is wiped on drop like the sign-path payloads.
                 let ckey_version = key_change.conversation_key_version.as_deref().unwrap_or("");
-                let ckey = conversation_keys
-                    .get(ckey_version)
+                let check_over = |ckey: Option<&XChatConversationKey>| {
+                    let ckey_b64 =
+                        ckey.map(|k| zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(k.encoded())));
+                    match self.check_sender_signature(
+                        parsed,
+                        detail,
+                        signing_keys,
+                        ckey_b64.as_deref().map(String::as_str),
+                    ) {
+                        // From CKEY_PLAINTEXT_SIGNATURE_VERSION on the payload
+                        // holds the plaintext key, so without the key there is
+                        // none to rebuild.
+                        SignatureCheck::NoPayload
+                            if ckey_b64.is_none()
+                                && signature_version(parsed).is_some_and(|v| {
+                                    v >= crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION
+                                }) =>
+                        {
+                            SignatureCheck::NoConversationKey
+                        }
+                        check => check,
+                    }
+                };
+                let supplied = conversation_keys.get(ckey_version);
+                let mut ckey = supplied
                     .cloned()
                     .or_else(|| self.decrypt_key_change_ckey(key_change));
-                let ckey_b64 = ckey
-                    .as_ref()
-                    .map(|k| zeroize::Zeroizing::new(STANDARD_NO_PAD.encode(k.encoded())));
-                let check = match self.check_sender_signature(
-                    parsed,
-                    detail,
-                    signing_keys,
-                    ckey_b64.as_deref().map(String::as_str),
-                ) {
-                    // From CKEY_PLAINTEXT_SIGNATURE_VERSION on the payload
-                    // holds the plaintext key, so without the key there is
-                    // none to rebuild.
-                    SignatureCheck::NoPayload
-                        if ckey_b64.is_none()
-                            && signature_version(parsed).is_some_and(|v| {
-                                v >= crate::signatures::CKEY_PLAINTEXT_SIGNATURE_VERSION
-                            }) =>
-                    {
-                        SignatureCheck::NoConversationKey
+                let mut check = check_over(ckey.as_ref());
+                // The key map holds one key per version, which is another
+                // key change's when two carry different keys at this version:
+                // this one's signature covers the key it carries itself.
+                if let (false, Some(supplied)) = (check.is_verified(), supplied) {
+                    let own = self
+                        .decrypt_key_change_ckey(key_change)
+                        .filter(|own| !same_key(own, supplied));
+                    if let Some(own) = own {
+                        let own_check = check_over(Some(&own));
+                        if own_check.is_verified() {
+                            ckey = Some(own);
+                            check = own_check;
+                        }
                     }
-                    check => check,
-                };
+                }
                 let verified = check.is_verified();
                 self.reject_if_unverified(&check, parsed, "KeyChange")?;
                 if verified {
@@ -1384,6 +1574,7 @@ impl ChatCore {
                     parsed.conversation_id.as_deref(),
                     group_change.group_change.as_ref(),
                     conversation_keys,
+                    batch_keys,
                 );
                 Event::GroupChange(GroupChangeEvent {
                     meta,
@@ -1492,8 +1683,28 @@ impl ChatCore {
                                 )))
                             })?,
                     };
-                    let message_key = Self::message_key_for(parsed, &ckey)?;
-                    decrypt_message_bytes(message_key.as_ref().unwrap_or(&ckey), contents)?
+                    let open = |ckey: &XChatConversationKey| -> Result<Vec<u8>, SdkError> {
+                        let message_key = Self::message_key_for(parsed, ckey)?;
+                        Ok(decrypt_message_bytes(
+                            message_key.as_ref().unwrap_or(ckey),
+                            contents,
+                        )?)
+                    };
+                    // A message sealed under another key change's key at
+                    // this version opens with that key; one that no key
+                    // opens reports the failure of the version's own key.
+                    open(&ckey).or_else(|error| {
+                        self.alternate_keys(
+                            parsed.conversation_id.as_deref(),
+                            version,
+                            conversation_keys,
+                            batch_keys,
+                        )
+                        .iter()
+                        .filter(|alternate| !same_key(alternate, &ckey))
+                        .find_map(|alternate| open(alternate).ok())
+                        .ok_or(error)
+                    })?
                 };
 
                 let parsed_content = parse_message_content(&plaintext)?;
@@ -1534,6 +1745,41 @@ impl ChatCore {
         Ok(event)
     }
 
+    /// The keys to try, in order, on what the key of `conversation_id` at
+    /// `version` does not open. Two key changes can carry different keys at
+    /// one key version, and what was sealed under the one that is not the
+    /// version's key opens only with that one: the keys of the other copies
+    /// among the batch's key changes, then the keys cached at the version.
+    ///
+    /// The batch's copies apply only where `conversation_keys`, the keys
+    /// the event decrypts with, holds a key at the version: a version
+    /// without one is one whose key change gave the event no key.
+    pub(super) fn alternate_keys(
+        &self,
+        conversation_id: Option<&str>,
+        version: &str,
+        conversation_keys: &HashMap<String, XChatConversationKey>,
+        batch_keys: Option<&BatchKeys>,
+    ) -> Vec<XChatConversationKey> {
+        let conversation = conversation_id.map(canonical_event_conversation_id);
+        let mut keys: Vec<XChatConversationKey> = batch_keys
+            .filter(|_| conversation_keys.contains_key(version))
+            .map(|batch| batch.candidates(conversation.as_deref(), version))
+            .unwrap_or_default()
+            .into_iter()
+            .cloned()
+            .collect();
+        for cached in conversation_id
+            .map(|id| self.cached_keys_at(id, version))
+            .unwrap_or_default()
+        {
+            if !keys.iter().any(|key| same_key(key, &cached)) {
+                keys.push(cached);
+            }
+        }
+        keys
+    }
+
     /// The group change an event carries, its title and description
     /// decrypted under the conversation key for the change's key version.
     pub(super) fn group_change(
@@ -1541,12 +1787,14 @@ impl ChatCore {
         conversation_id: Option<&str>,
         change: Option<&crate::thrift::event::GroupChange>,
         conversation_keys: &HashMap<String, XChatConversationKey>,
+        batch_keys: Option<&BatchKeys>,
     ) -> GroupChange {
         use crate::thrift::event::GroupChange as GenGC;
         let text = |version: &Option<String>, value: &Option<String>| {
             self.group_text(
                 conversation_id,
                 conversation_keys,
+                batch_keys,
                 version.as_deref(),
                 value.as_deref().unwrap_or_default(),
             )
@@ -1606,14 +1854,16 @@ impl ChatCore {
 
     /// A group title or description as an event carries it: base64
     /// ciphertext under the conversation key for `conversation_key_version`,
-    /// from the caller's key map or the opt-in key cache. A value an event
-    /// carries without a key version is plaintext. A value whose key isn't
+    /// from the caller's key map or the opt-in key cache, or under one of
+    /// that version's [`Self::alternate_keys`]. A value an event carries
+    /// without a key version is plaintext. A value whose key isn't
     /// available, or that doesn't decrypt under it, is `Unavailable` with the
     /// value as carried, and the rest of the event still decrypts.
     pub(super) fn group_text(
         &self,
         conversation_id: Option<&str>,
         conversation_keys: &HashMap<String, XChatConversationKey>,
+        batch_keys: Option<&BatchKeys>,
         conversation_key_version: Option<&str>,
         value: &str,
     ) -> GroupText {
@@ -1631,7 +1881,13 @@ impl ChatCore {
             .or_else(|| conversation_id.and_then(|cid| self.cached_key_for(cid, version)));
         let text = key.and_then(|key| {
             let ciphertext = base64_decode(value).ok()?;
-            String::from_utf8(decrypt_message_bytes(&key, &ciphertext).ok()?).ok()
+            let plaintext = decrypt_message_bytes(&key, &ciphertext).ok().or_else(|| {
+                self.alternate_keys(conversation_id, version, conversation_keys, batch_keys)
+                    .iter()
+                    .filter(|alternate| !same_key(alternate, &key))
+                    .find_map(|alternate| decrypt_message_bytes(alternate, &ciphertext).ok())
+            })?;
+            String::from_utf8(plaintext).ok()
         });
         match text {
             Some(text) => GroupText::Text { text },

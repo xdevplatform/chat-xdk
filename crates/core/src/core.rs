@@ -115,7 +115,8 @@ pub struct ChatCore {
     resolve_conversation_keys: std::sync::RwLock<Option<ResolveConversationKeys>>,
 }
 
-/// One cached conversation-key entry.
+/// One cached conversation-key entry: the key of a conversation at a key
+/// version.
 ///
 /// Keys with `send_eligible == false` come from historical pre-v6 key changes
 /// and are available for decryption only.
@@ -123,6 +124,17 @@ pub struct ChatCore {
 struct CachedKeyEntry {
     key: XChatConversationKey,
     send_eligible: bool,
+    /// The sequence id of the key change `key` came from, when it has one.
+    sequence_id: Option<i64>,
+    /// The other keys filed at this version, each from a key change that
+    /// carried a different key than `key`. They decrypt what was sealed
+    /// under them and are never sent with.
+    alternates: Vec<XChatConversationKey>,
+}
+
+/// Whether `a` and `b` are the same conversation key.
+fn same_key(a: &XChatConversationKey, b: &XChatConversationKey) -> bool {
+    a.encoded() == b.encoded()
 }
 
 /// A cached conversation key with its version.
