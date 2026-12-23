@@ -794,7 +794,7 @@ fn convert_rate_limit_tier_all_variants() {
 
 #[test]
 fn group_change_none_returns_unknown() {
-    let change = ChatCore::new().group_change(None, None, &HashMap::new());
+    let change = ChatCore::new().group_change(None, None, &HashMap::new(), None);
     assert!(matches!(change, GroupChange::Unknown));
 }
 

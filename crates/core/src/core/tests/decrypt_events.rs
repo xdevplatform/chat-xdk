@@ -336,19 +336,19 @@ fn ckey_sig_v6_enforcement_gates_adoption_by_sequence_number() {
     let good = build(&core, "100", false);
     let mut keys = core.extract_batch_keys(&[&good]).keys;
     core.enforce_ckey_signatures(&[&good], &signing_keys, &mut keys, 0);
-    assert!(keys.get(Some("conv-1"), "1001").is_some());
+    assert!(keys.key_of(Some("conv-1"), "1001", 0).is_some());
 
     // Enforce from sequence 0: a bad signature is dropped, not adopted.
     let bad = build(&core, "100", true);
     let mut keys = core.extract_batch_keys(&[&bad]).keys;
     core.enforce_ckey_signatures(&[&bad], &signing_keys, &mut keys, 0);
-    assert!(keys.get(Some("conv-1"), "1001").is_none());
+    assert!(keys.key_of(Some("conv-1"), "1001", 0).is_none());
 
     // Threshold above the event sequence: the bad signature is kept.
     let bad = build(&core, "100", true);
     let mut keys = core.extract_batch_keys(&[&bad]).keys;
     core.enforce_ckey_signatures(&[&bad], &signing_keys, &mut keys, 200);
-    assert!(keys.get(Some("conv-1"), "1001").is_some());
+    assert!(keys.key_of(Some("conv-1"), "1001", 0).is_some());
 }
 
 #[test]

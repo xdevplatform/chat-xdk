@@ -105,6 +105,7 @@ fn reencrypted_text(
     core.group_text(
         None,
         keys,
+        None,
         version.as_deref(),
         value.as_deref().unwrap_or_default(),
     )

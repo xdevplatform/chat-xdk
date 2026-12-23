@@ -1755,7 +1755,13 @@ pub struct ConversationKeyResult {
     /// one conversation carry is left out, because a lookup by version alone
     /// cannot say which conversation's key it wants: read
     /// `keys_by_conversation`. For a batch of one conversation this holds
-    /// every key.
+    /// every version's key.
+    ///
+    /// A version has one key here and in `keys_by_conversation`. When key
+    /// changes of one conversation carry different keys at one version, it
+    /// is the key of the one sequenced last, as the X API's conversation
+    /// keys endpoint returns it; from `decrypt_events`, a key change that
+    /// verified comes before one that did not.
     #[serde(skip)]
     pub keys: std::collections::HashMap<String, crate::crypto::keys::XChatConversationKey>,
     /// Map of conversation id → key version → raw conversation key bytes:
@@ -1866,8 +1872,9 @@ pub struct UnverifiedKeyChange {
     /// Why its signature did not verify.
     #[cfg_attr(feature = "js", js_camel(wrap))]
     pub reason: UnverifiedKeyChangeReason,
-    /// Whether its key was left out of `conversation_keys`, so the messages
-    /// of its conversation under that key version did not decrypt. A key
+    /// Whether its key was dropped, so the messages of its conversation
+    /// sealed under that key did not decrypt. Another key change that
+    /// carries a different key at the same key version keeps its own. A key
     /// that was kept decrypts messages but never becomes the version to
     /// encrypt with.
     pub key_dropped: bool,

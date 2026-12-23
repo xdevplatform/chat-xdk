@@ -6,6 +6,10 @@
 //! send-eligible; historical pre-v6 key changes enter for decryption only.
 //! Sends use a conversation's newest send-eligible key; decrypts use the key
 //! at the version an event names.
+//!
+//! Two key changes can carry different keys at one key version. The cache
+//! keeps both: one is the version's key, and the other an alternate that
+//! decrypts what the version's key does not open.
 
 use super::*;
 use std::collections::HashSet;
@@ -210,16 +214,53 @@ impl EncryptionStart {
     }
 }
 
+impl CachedKeyEntry {
+    /// File `key`, which a key change at `sequence_id` carried when it has
+    /// one, at this entry's version. A key other than the entry's becomes
+    /// the version's key, and the one it replaces an alternate, unless the
+    /// entry's outranks it: a decrypt-only key never replaces a
+    /// send-eligible one, and of two keys alike in that, each from a key
+    /// change with a sequence id, the one sequenced last is the version's.
+    fn file(&mut self, key: &XChatConversationKey, send_eligible: bool, sequence_id: Option<i64>) {
+        if same_key(&self.key, key) {
+            self.send_eligible |= send_eligible;
+            self.sequence_id = self.sequence_id.max(sequence_id);
+            return;
+        }
+        let sequenced_earlier = matches!(
+            (sequence_id, self.sequence_id),
+            (Some(new), Some(held)) if new < held
+        );
+        let outranked = if send_eligible == self.send_eligible {
+            sequenced_earlier
+        } else {
+            self.send_eligible
+        };
+        if outranked {
+            if !self.alternates.iter().any(|held| same_key(held, key)) {
+                self.alternates.push(key.clone());
+            }
+            return;
+        }
+        self.alternates.retain(|held| !same_key(held, key));
+        self.alternates
+            .push(std::mem::replace(&mut self.key, key.clone()));
+        self.send_eligible = send_eligible;
+        self.sequence_id = sequence_id;
+    }
+}
+
 impl ChatCore {
     /// File `key` as the key of `conversation_id` at `version`, while the
-    /// cache is on. A decrypt-only insert never downgrades an already
-    /// send-eligible entry at the same version.
+    /// cache is on, as [`CachedKeyEntry::file`] files it beside a key the
+    /// version already has.
     fn cache_conversation_key(
         &self,
         conversation_id: &str,
         version: u64,
         key: &XChatConversationKey,
         send_eligible: bool,
+        sequence_id: Option<i64>,
     ) {
         if !self.cache_keys.load(Ordering::Relaxed) {
             return;
@@ -236,28 +277,27 @@ impl ChatCore {
                 .entry(canonical_event_conversation_id(conversation_id).into_owned())
                 .or_default()
                 .entry(version)
-                .and_modify(|existing| {
-                    if send_eligible || !existing.send_eligible {
-                        existing.key = key.clone();
-                    }
-                    existing.send_eligible |= send_eligible;
-                })
+                .and_modify(|existing| existing.file(key, send_eligible, sequence_id))
                 .or_insert_with(|| CachedKeyEntry {
                     key: key.clone(),
                     send_eligible,
+                    sequence_id,
+                    alternates: Vec::new(),
                 });
         }
     }
 
-    /// Record a key change of `conversation_id` whose signature verified
-    /// over `key` at `version`: the conversation's verified high-water
-    /// version never goes below it, and the key is cached as send-eligible.
-    /// A version that is not a number records nothing.
+    /// Record a key change of `conversation_id`, sequenced at `sequence_id`
+    /// when it has one, whose signature verified over `key` at `version`:
+    /// the conversation's verified high-water version never goes below it,
+    /// and the key is cached as send-eligible. A version that is not a
+    /// number records nothing.
     pub(super) fn record_verified_key(
         &self,
         conversation_id: &str,
         version: &str,
         key: &XChatConversationKey,
+        sequence_id: Option<i64>,
     ) {
         let Ok(number) = version.parse::<u64>() else {
             return;
@@ -274,24 +314,26 @@ impl ChatCore {
         // The cache is read by the version as events carry it, so a version
         // written another way than its number reads is not cached.
         if number.to_string() == version {
-            self.cache_conversation_key(&conversation_id, number, key, true);
+            self.cache_conversation_key(&conversation_id, number, key, true, sequence_id);
         }
     }
 
     /// Cache a historical pre-v6 key for `conversation_id` at `version` for
-    /// decryption only. It never advances the verified high-water version and
-    /// is never selected by [`Self::newest_cached_key`].
+    /// decryption only, from a key change sequenced at `sequence_id` when it
+    /// has one. It never advances the verified high-water version and is
+    /// never selected by [`Self::newest_cached_key`].
     pub(super) fn cache_decrypt_only_key(
         &self,
         conversation_id: &str,
         version: &str,
         key: &XChatConversationKey,
+        sequence_id: Option<i64>,
     ) {
         let Ok(number) = version.parse::<u64>() else {
             return;
         };
         if number.to_string() == version {
-            self.cache_conversation_key(conversation_id, number, key, false);
+            self.cache_conversation_key(conversation_id, number, key, false, sequence_id);
         }
     }
 
@@ -311,10 +353,11 @@ impl ChatCore {
         if let (true, Some(conversation_id)) =
             (signs_the_key, key_change.conversation_id.as_deref())
         {
-            self.record_verified_key(conversation_id, version, key);
+            let sequence_id = parse_event_sequence_id(key_change);
+            self.record_verified_key(conversation_id, version, key, sequence_id);
             self.record_encryption_start_event(
                 conversation_id,
-                parse_event_sequence_id(key_change),
+                sequence_id,
                 parse_event_created_at_msec(key_change),
                 Some(version),
             );
@@ -331,7 +374,7 @@ impl ChatCore {
         key: &XChatConversationKey,
     ) {
         if let Ok(version) = version.parse::<u64>() {
-            self.cache_conversation_key(conversation_id, version, key, true);
+            self.cache_conversation_key(conversation_id, version, key, true, None);
         }
     }
 
@@ -374,23 +417,45 @@ impl ChatCore {
         conversation_id: &str,
         version: &str,
     ) -> Option<XChatConversationKey> {
+        self.cached_keys_at(conversation_id, version)
+            .into_iter()
+            .next()
+    }
+
+    /// Every key cached for `conversation_id` at key version `version`: the
+    /// version's key, then its alternates. Used by the decrypt path on what
+    /// the version's key does not open.
+    pub(super) fn cached_keys_at(
+        &self,
+        conversation_id: &str,
+        version: &str,
+    ) -> Vec<XChatConversationKey> {
         if !self.cache_keys.load(Ordering::Relaxed) {
-            return None;
+            return Vec::new();
         }
-        let number = version.parse::<u64>().ok()?;
         // A version is looked up as events carry it, so one written another
         // way than its number reads (a leading zero, a sign) matches none.
-        if number.to_string() != version {
-            return None;
-        }
+        let Some(number) = version
+            .parse::<u64>()
+            .ok()
+            .filter(|number| number.to_string() == version)
+        else {
+            return Vec::new();
+        };
         let cache = self
             .conversation_key_cache
             .read()
             .unwrap_or_else(|e| e.into_inner());
         cache
-            .get(canonical_event_conversation_id(conversation_id).as_ref())?
-            .get(&number)
-            .map(|entry| entry.key.clone())
+            .get(canonical_event_conversation_id(conversation_id).as_ref())
+            .and_then(|versions| versions.get(&number))
+            .map(|entry| {
+                std::iter::once(&entry.key)
+                    .chain(&entry.alternates)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Every cached key of `conversation_id`, by key version: the key map a

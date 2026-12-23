@@ -193,7 +193,12 @@ impl ChatCore {
                 Some(&rec.version),
             );
             if rec.send_eligible {
-                self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                self.record_verified_key(
+                    &rec.canonical_conv_id,
+                    &rec.version,
+                    &rec.key,
+                    rec.sequence_id,
+                );
                 self.record_verified_ckce_floor(
                     &rec.canonical_conv_id,
                     rec.sequence_id,
@@ -202,7 +207,12 @@ impl ChatCore {
                 self.clear_conversation_key_lookup(&rec.canonical_conv_id, Some(&rec.version));
                 self.clear_conversation_key_lookup(&rec.canonical_conv_id, None);
             } else {
-                self.cache_decrypt_only_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                self.cache_decrypt_only_key(
+                    &rec.canonical_conv_id,
+                    &rec.version,
+                    &rec.key,
+                    rec.sequence_id,
+                );
                 self.clear_conversation_key_lookup(&rec.canonical_conv_id, Some(&rec.version));
             }
         }
@@ -1008,7 +1018,12 @@ impl ChatCore {
                         rec.created_at_msec,
                         Some(&rec.version),
                     );
-                    self.record_verified_key(&rec.canonical_conv_id, &rec.version, &rec.key);
+                    self.record_verified_key(
+                        &rec.canonical_conv_id,
+                        &rec.version,
+                        &rec.key,
+                        rec.sequence_id,
+                    );
                     self.record_verified_ckce_floor(
                         &rec.canonical_conv_id,
                         rec.sequence_id,
