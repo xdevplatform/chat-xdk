@@ -33,7 +33,7 @@
     runtimes/win-x64/native/chat_xdk_ffi.dll and runtimes/win-x86/native/chat_xdk_ffi.dll
     to the output directory and NativeLibraryLoader pre-loads the binary
     matching the running process architecture. CI builds one cdylib per RID
-    (osx-arm64, osx-x64, linux-x64, linux-arm64, win-x64, win-x86) and stages
+    (osx-arm64, osx-x64, linux-x64, linux-arm64, linux-musl-x64, win-x64, win-x86) and stages
     it under runtimes/ before packing.
   -->
   <ItemGroup>
