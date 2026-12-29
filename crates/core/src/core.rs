@@ -1441,8 +1441,28 @@ pub fn build_event_signature_payload(
                         &refs,
                     )
                 }
-                // Not part of the signed payload.
-                GenGC::GroupAdminSettingsChange(_) => None,
+                GenGC::GroupAdminSettingsChange(c) => {
+                    let add_member = nullable_bool(c.add_member);
+                    let edit_group_info = nullable_bool(c.edit_group_info);
+                    let send_message = nullable_bool(c.send_message);
+                    let start_call = nullable_bool(c.start_call);
+                    let edit_message_ttl = nullable_bool(c.edit_message_ttl);
+                    let block_screen_capture = nullable_bool(c.block_screen_capture);
+                    build_component_payload(
+                        "GroupChangeEvent.GroupAdminSettingsChange",
+                        msg_id,
+                        sender_id,
+                        conv_id,
+                        &[
+                            &add_member,
+                            &edit_group_info,
+                            &send_message,
+                            &start_call,
+                            &edit_message_ttl,
+                            &block_screen_capture,
+                        ],
+                    )
+                }
                 // Key version, then the description, as a title change signs
                 // its title.
                 GenGC::GroupDescriptionChange(c) => {
@@ -1749,13 +1769,54 @@ fn collect_attachments(
     (parsed, media_hashes)
 }
 
+fn is_thrift_string_list(data: &[u8]) -> bool {
+    if data.len() < 5 || data[0] != 0x0b {
+        return false;
+    }
+    let count = i32::from_be_bytes([data[1], data[2], data[3], data[4]]);
+    if count < 0 {
+        return false;
+    }
+    let mut offset = 5usize;
+    for _ in 0..count {
+        let Some(len_bytes) = data.get(offset..offset + 4) else {
+            return false;
+        };
+        let len = i32::from_be_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]);
+        if len < 0 {
+            return false;
+        }
+        offset += 4;
+        let Some(next) = offset.checked_add(len as usize) else {
+            return false;
+        };
+        if next > data.len() {
+            return false;
+        }
+        offset = next;
+    }
+    offset == data.len()
+}
+
 /// Parse decrypted message content using generated types from product.thrift.
 pub(crate) fn parse_message_content(data: &[u8]) -> Result<ParsedMessageContent, SdkError> {
     let cursor = Cursor::new(data);
     let mut raw = TBinaryInputProtocol::new(cursor, true);
     let mut protocol = BoundedProtocol::new(&mut raw);
-    let holder = MessageEntryHolder::read_from_in_protocol(&mut protocol)
-        .map_err(|e| SdkError::Parse(format!("Content parse error: {}", e)))?;
+    let holder = match MessageEntryHolder::read_from_in_protocol(&mut protocol) {
+        Ok(holder) => holder,
+        Err(e) => {
+            if is_thrift_string_list(data) {
+                return Ok(ParsedMessageContent {
+                    content: MessageContent::Unknown { type_id: None },
+                    attachments: Vec::new(),
+                    media_hashes: Vec::new(),
+                    raw_reply_preview: None,
+                });
+            }
+            return Err(SdkError::Parse(format!("Content parse error: {}", e)));
+        }
+    };
 
     let mut attachments: Vec<AttachmentInfo> = Vec::new();
     let mut media_hashes: Vec<MediaHashReference> = Vec::new();
@@ -2254,3 +2315,60 @@ mod conversation_keys_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod group_admin_and_list_content_tests {
+    use super::*;
+    use crate::thrift::event::{
+        GroupAdminSettingsChange, GroupChange, GroupChangeEvent, MessageEvent, MessageEventDetail,
+        MessageEventSignature,
+    };
+
+    #[test]
+    fn test_group_admin_settings_change_payload_format() {
+        let gc = GroupAdminSettingsChange {
+            edit_group_info: Some(false),
+            edit_message_ttl: Some(false),
+            block_screen_capture: Some(false),
+            add_member: Some(false),
+            send_message: Some(true),
+            start_call: Some(false),
+        };
+        let detail = MessageEventDetail::GroupChangeEvent(GroupChangeEvent {
+            group_change: Some(GroupChange::GroupAdminSettingsChange(gc)),
+            for_key_rotation: None,
+        });
+        let event = MessageEvent {
+            message_id: Some("msg-1".into()),
+            sender_id: Some("sender-1".into()),
+            conversation_id: Some("g100".into()),
+            message_event_signature: Some(MessageEventSignature {
+                signature_version: Some("7".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let payload = build_event_signature_payload(&event, &detail, None)
+            .expect("GroupAdminSettingsChange must build signed payload");
+        assert_eq!(
+            String::from_utf8(payload.to_vec()).unwrap(),
+            "GroupChangeEvent.GroupAdminSettingsChange,msg-1,sender-1,g100,false,false,true,false,false,false"
+        );
+    }
+
+    #[test]
+    fn test_parse_message_content_string_list_returns_unknown() {
+        // Thrift LIST<STRING> with 1 element "meta": [0x0b, count=1, len=4, b"meta"]
+        let mut data = vec![0x0b, 0, 0, 0, 1, 0, 0, 0, 4];
+        data.extend_from_slice(b"meta");
+        let parsed = parse_message_content(&data).expect("LIST<STRING> should parse as Unknown");
+        assert!(matches!(
+            parsed.content,
+            MessageContent::Unknown { type_id: None }
+        ));
+
+        // Truncated LIST<STRING> still returns Content parse error
+        let truncated = vec![0x0b, 0, 0, 0, 1, 0, 0, 0, 10, b'a'];
+        assert!(parse_message_content(&truncated).is_err());
+    }
+}
